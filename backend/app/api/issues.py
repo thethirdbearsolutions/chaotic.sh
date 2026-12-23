@@ -88,7 +88,6 @@ from app.services.waiting_move import (
     ClaimUnreviewedError,
     IntentInFlightError,
     TicketRitualsError,
-    UnclaimedCloseRitualsError,
     held_intents,
 )
 from app.services.document_service import DocumentService
@@ -375,6 +374,68 @@ async def _ritual_refusal_detail(
     }
 
 
+class _RitualsPending(HTTPException):
+    """The 409 for a claim or close its rituals still hold, with the
+    service ``error`` it was made from."""
+    error: TicketRitualsError | ClaimRitualsError
+
+
+# What the service raises when it will not create or change a ticket.
+REFUSED = (
+    CannotPointAtError, RequirementMissingError, SprintInLimboError, SprintInArrearsError,
+    TicketRitualsError, ClaimRitualsError, IntentInFlightError, IssueAlreadyClaimedError, AssigneeChangedError,
+)
+
+
+async def _refusal(e: Exception, created_as: IssueStatus | None = None) -> HTTPException:
+    """The answer for one of ``REFUSED``. ``created_as`` is the status a new
+    ticket was to have: it has no rituals to answer yet, so what it is told
+    about them is worded for that."""
+    if isinstance(e, (CannotPointAtError, RequirementMissingError)):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    if isinstance(e, (TicketRitualsError, ClaimRitualsError)):
+        refusal = _RitualsPending(status_code=status.HTTP_409_CONFLICT, detail=await _pending_detail(e, created_as))
+        refusal.error = e
+        return refusal
+    if isinstance(e, SprintInLimboError):
+        detail = await _limbo_detail(e)
+    elif isinstance(e, SprintInArrearsError):
+        detail = _arrears_detail(e)
+    elif isinstance(e, IntentInFlightError):
+        detail = {
+            "error_code": "intent_in_flight",
+            "message": str(e),
+            "issue_id": e.issue_id,
+            "intent_type": e.intent_type,
+            "initiator_user_id": e.initiator_user_id,
+        }
+    else:
+        # Someone else holds the ticket: a self-claim that lost (CHT-1246),
+        # or the assignee changed between our read and our write (CHT-1832),
+        # which names the assignee the issue has now.
+        detail = {
+            "error_code": "already_claimed" if isinstance(e, IssueAlreadyClaimedError) else "assignee_changed",
+            "message": str(e),
+            "issue_id": e.issue_id,
+            "assignee_id": e.assignee_id,
+        }
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
+async def _pending_detail(e: TicketRitualsError | ClaimRitualsError, created_as: IssueStatus | None) -> dict:
+    closing = isinstance(e, TicketRitualsError)
+    if created_as:
+        lead = f"Cannot create issue as {created_as.value} - ticket has pending {'' if closing else 'claim '}rituals"
+    elif isinstance(e, ClaimUnreviewedError):
+        lead = "Ticket was claimed before its review, and nobody has decided it yet"
+    else:
+        lead = f"Ticket has pending {'' if closing else 'claim '}rituals"
+    return await _ritual_refusal_detail(
+        e, "ticket_rituals_pending" if closing else "claim_rituals_pending", lead,
+        "closing" if closing else e.verb, on_create=created_as.value if created_as else None,
+    )
+
+
 @writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "sprint.modify")
 async def create_issue(
     project_id: str,
@@ -418,52 +479,8 @@ async def create_issue(
     warnings: list[str] = []
     try:
         issue = await issue_service.create(issue_in, project, current_user.id, is_human_request, warnings=warnings)
-    except CannotPointAtError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except RequirementMissingError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
-    except SprintInLimboError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=await _limbo_detail(e),
-        )
-    except SprintInArrearsError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=_arrears_detail(e),
-        )
-    except TicketRitualsError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=await _ritual_refusal_detail(
-                e, "ticket_rituals_pending", "Cannot create issue as done - ticket has pending rituals", "closing",
-                on_create="done",
-            ),
-        )
-    except ClaimRitualsError as e:
-        asked = "done" if isinstance(e, UnclaimedCloseRitualsError) else "in_progress"
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=await _ritual_refusal_detail(
-                e, "claim_rituals_pending",
-                f"Cannot create issue as {asked} - ticket has pending claim rituals",
-                e.verb, on_create=asked,
-            ),
-        )
-    except IntentInFlightError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "intent_in_flight",
-                "message": str(e),
-                "issue_id": e.issue_id,
-                "intent_type": e.intent_type,
-                "initiator_user_id": e.initiator_user_id,
-            },
-        )
+    except REFUSED as e:
+        raise await _refusal(e, created_as=issue_in.status) from e
 
     base = await issue_response(issue)
     response = IssueCreateResponse(**base.model_dump(), warnings=warnings)
@@ -1338,16 +1355,10 @@ async def _attest_or_update(issue_id: str, issue_in: IssueUpdate, current_user) 
         original = e.refusal.error
         original.rituals = original.rituals + [r for r in e.recorded if r.id not in {p.id for p in original.rituals}]
         original.answered_rejection_ids = set()
-        refusal = await _rituals_refusal(original)
+        refusal = await _refusal(original)
         refusal.detail["attested"] = []
         refusal.detail["message"] += " Nothing was recorded, the notes sent with this included: send them all together."
         raise refusal from e
-
-
-class _RitualsPending(HTTPException):
-    """The 409 for a claim or close its rituals still hold, with the
-    service ``error`` it was made from."""
-    error: TicketRitualsError | ClaimRitualsError
 
 
 class _NotRecorded(Exception):
@@ -1472,21 +1483,6 @@ async def _settle_held_intents(issue, held: list, abandoned: set[str], new_statu
         await waiting_move.end_held(issue, intent, new_status, current_user.id)
 
 
-async def _rituals_refusal(e: TicketRitualsError | ClaimRitualsError) -> _RitualsPending:
-    if isinstance(e, TicketRitualsError):
-        detail = await _ritual_refusal_detail(e, "ticket_rituals_pending", "Ticket has pending rituals", "closing")
-    else:
-        detail = await _ritual_refusal_detail(
-            e, "claim_rituals_pending",
-            "Ticket was claimed before its review, and nobody has decided it yet"
-            if isinstance(e, ClaimUnreviewedError) else "Ticket has pending claim rituals",
-            e.verb,
-        )
-    refusal = _RitualsPending(status_code=status.HTTP_409_CONFLICT, detail=detail)
-    refusal.error = e
-    return refusal
-
-
 async def _update_issue(
     issue_id: str, issue_in: IssueUpdate, current_user: CurrentUser,
 ) -> IssueUpdateResponse:
@@ -1510,62 +1506,8 @@ async def _update_issue(
         issue = await issue_service.update(
             issue, issue_in, current_user.id, is_human_request=is_human_request, warnings=warnings,
         )
-    except RequirementMissingError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
-    except SprintInLimboError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=await _limbo_detail(e),
-        )
-    except SprintInArrearsError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=_arrears_detail(e),
-        )
-    except (TicketRitualsError, ClaimRitualsError) as e:
-        raise await _rituals_refusal(e) from e
-    except IntentInFlightError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "intent_in_flight",
-                "message": str(e),
-                "issue_id": e.issue_id,
-                "intent_type": e.intent_type,
-                "initiator_user_id": e.initiator_user_id,
-            },
-        )
-    except IssueAlreadyClaimedError as e:
-        # Self-claim lost -- either the fast-path guard (valid lease held
-        # by someone else) or the CAS (raced another claimant and lost).
-        # CHT-1246, PR #217 review finding 1.
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "already_claimed",
-                "message": str(e),
-                "issue_id": e.issue_id,
-                "assignee_id": e.assignee_id,
-            },
-        )
-    except CannotPointAtError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except AssigneeChangedError as e:
-        # Another request changed the assignee between our read and our
-        # write (CHT-1832); same body as already_claimed, naming the
-        # assignee the issue has now.
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "assignee_changed",
-                "message": str(e),
-                "issue_id": e.issue_id,
-                "assignee_id": e.assignee_id,
-            },
-        )
+    except REFUSED as e:
+        raise await _refusal(e) from e
 
     if (issue.owner_id, issue.assignee_id, issue.status) != old_work:
         # After the commit: the change stands whether or not they hear of it.
@@ -1966,52 +1908,12 @@ async def create_comment(
     """Create a comment on an issue. `warnings` names each @handle that
     reached nobody (CHT-1735)."""
     issue, project = await visible_issue(current_user, issue_id)
-    await authorize("comment.create", issue)
-
-    warnings: list[str] = []
-    comment = await issue_comments.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
-
-    # Auto-link cross-referenced issues (CHT-133)
-    try:
-        await issue_relations.create_cross_references(
-            issue_id, comment_in.content, project_id=confined_project_id(current_user),
-        )
-    except Exception:
-        logger.warning("Failed to create cross-references for issue %s", issue_id, exc_info=True)
-
-    response = IssueCommentCreated(
-        id=comment.id,
-        issue_id=comment.issue_id,
-        author_id=comment.author_id,
-        author_name=current_user.name,
-        content=comment.content,
-        created_at=ensure_utc(comment.created_at),
-        updated_at=ensure_utc(comment.updated_at),
-        warnings=warnings,
-    )
-    await fill_principals(response)
-    await _with_recipients([response])
-    # The warnings are the author's alone.
-    await broadcast_comment_event(
-        project.team_id, "created", response.model_dump(mode="json", exclude={"warnings"}),
-        project_id=project.id,
-    )
-    await broadcast_activity_event(project.team_id, "created", {"issue_id": comment.issue_id}, project_id=project.id)
-    return response
+    return await issue_comments.post(issue, project, comment_in, current_user)
 
 
 # The most rows one cursor read returns (PR #643 review): that path loads
 # its page by id, one SQL parameter each.
 MAX_COMMENT_CURSOR_PAGE = 1000
-
-
-async def _with_recipients(responses: list) -> list:
-    """Fill each comment response's `recipients` (CHT-2251): one query
-    per list."""
-    found = await issue_comments.comment_recipients([r.id for r in responses])
-    for r in responses:
-        r.recipients = [CommentRecipient(id=i, name=n) for i, n in found.get(r.id, [])]
-    return responses
 
 
 @router.get("/{issue_id}/comments", response_model=list[IssueCommentResponse])
@@ -2072,7 +1974,7 @@ async def list_comments(
     comments = await issue_comments.list_comments(
         issue.id, skip, limit, after=cursor, since=since, newest=newest,
     )
-    return await _with_recipients(await fill_principals([
+    return await issue_comments.with_recipients(await fill_principals([
         IssueCommentResponse(
             id=c.id,
             issue_id=c.issue_id,
@@ -2131,7 +2033,7 @@ async def update_comment(
         updated_at=ensure_utc(comment.updated_at),
     )
     await fill_principals(response)
-    await _with_recipients([response])
+    await issue_comments.with_recipients([response])
     project = await project_service.get_by_id(issue.project_id)
     if project:
         await broadcast_comment_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)

@@ -28,7 +28,6 @@ from app.schemas.team import (
     PresenceEntry,
     TeamPresenceResponse,
 )
-from app.config import get_settings
 from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
@@ -36,19 +35,14 @@ from app.oxyde_models.team import OxydeTeamActivity, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.services.agent_service import AgentService, is_asleep, is_idle
 from app.services.credential_events import revoking
-from app.services import presence
+from app.services import invitations, presence
 from app.services.mention_handles import MentionDirectory
 from app.services.team_service import (
     LastOwnerError, MembershipChanged, NotAnOwnerCandidate, InvitationRefused, TeamService,
 )
 from app.services.user_service import UserService
-from app.services.email_service import EmailService
-from app.services.email_verification_service import (
-    CODE_NOT_NEEDED, INVALID_CODE_MESSAGE, EmailVerificationService, VerificationRefused,
-)
+from app.services.email_verification_service import VerificationRefused
 from app.utils import ensure_utc
-from app.utils.email_address import same_email
-from app.db.transactions import atomic
 from app.enums import TeamActivityAction, TeamRole
 
 logger = logging.getLogger(__name__)
@@ -756,63 +750,25 @@ async def create_invitation(
             detail="Team not found",
         )
 
-    # Already a member? Every account at the address, ignoring case: an
-    # older database can hold two that differ only in case (left without
-    # email_folded by migration 0034), and the address is a member if
-    # either account is (CHT-1804).
-    user_service = UserService()
-    for existing_user in await user_service.find_by_email_ignoring_case(invitation_in.email):
-        if await team_service.get_member(team_id, existing_user.id):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="User is already a team member",
-            )
-
-    # One live invitation per (team, address) (CHT-1265 review F5): with
-    # two, accepting used up both and silently applied whichever role
-    # the first claim carried. Cancel the old one to send another; the
-    # refusal says so, with the id to cancel, since the usual reason to
-    # invite again is that the first email never arrived (CHT-1824).
-    pending = await team_service.get_live_invitation(team_id, invitation_in.email)
-    if pending:
+    try:
+        invitation, accept_url, email_queued = await invitations.invite(team, invitation_in, current_user)
+    except invitations.AlreadyMember:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User is already a team member",
+        ) from None
+    except invitations.InvitationPending as pending:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
                 "error_code": "invitation_pending",
                 "message": "A pending invitation for this email already exists. "
                            "If it did not reach them, cancel it and invite again for a new link.",
-                "invitation_id": pending.id,
+                "invitation_id": pending.invitation_id,
             },
-        )
-
-    try:
-        invitation = await team_service.create_invitation(team, invitation_in, current_user)
+        ) from None
     except MembershipChanged:
         raise _membership_changed() from None
-
-    # CHT-1251: the invitation token is otherwise undeliverable without DB
-    # access (TeamInvitationResponse deliberately omits it) -- email the
-    # accept link. send_invitation_email itself only schedules a
-    # fire-and-forget task (never blocks, never raises in normal
-    # operation) -- this try/except is the fail-soft backstop for that
-    # dispatch call itself, so the invitation create can never 500 on
-    # email trouble.
-    accept_url = f"{get_settings().app_base_url.rstrip('/')}/invite/{invitation.token}"
-    email_service = EmailService()
-    dispatched = False
-    try:
-        email_service.send_invitation_email(
-            invitation_in.email,
-            team_name=team.name,
-            role=invitation_in.role.value,
-            invited_by_name=current_user.name,
-            accept_url=accept_url,
-        )
-        dispatched = True
-    except Exception:
-        logger.exception("Failed to dispatch invitation email for team=%s", team.id)
-    # Without SMTP the send above only logs that it skipped.
-    email_queued = dispatched and email_service.is_configured()
 
     # The link goes to the inviting admin, here and only here: never in
     # the list, never logged (CHT-1794). Always, not only without SMTP:
@@ -845,8 +801,8 @@ async def list_team_invitations(
             detail="Only admins can view invitations",
         )
 
-    invitations = await team_service.get_team_invitations(team_id)
-    return invitations[skip:skip + limit]
+    pending = await team_service.get_team_invitations(team_id)
+    return pending[skip:skip + limit]
 
 
 def mask_email(email: str) -> str:
@@ -866,20 +822,6 @@ INVITATION_GONE = "This invitation is no longer valid"
 # Every answer about an invitation, error or not: never stored by a
 # cache, never sent on as a Referer.
 INVITATION_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
-
-
-INVITATION_CODE_STALE = {
-    "error_code": "invitation_code_expired",
-    "message": "The code a team admin gave you for this invitation has expired, been used up "
-               "or been replaced. Ask the admin for a new one.",
-}
-
-
-EMAIL_UNVERIFIED = {
-    "error_code": "email_unverified",
-    "message": "Verify your email address before accepting an invitation: "
-               "run `chaotic auth verify-email`, then accept again.",
-}
 
 
 def _invitation_gone() -> HTTPException:
@@ -968,85 +910,17 @@ async def accept_invitation(
     newcomer (CHT-1778).
     """
     await authorize("team.join")
-    team_service = TeamService()
-    invitation = await team_service.get_valid_invitation_by_token(token)
-
-    if invitation is None:
-        raise _invitation_gone()
-
-    # CHT-1790: signup takes any address on trust, so with SMTP configured
-    # the account must have proved it receives mail at its address. Checked
-    # before the email match, so an unverified account gets this same
-    # answer whichever address it has and cannot use the mismatch 403 to
-    # guess the invitee's. Without SMTP nothing can verify an address and
-    # the invitation link (handed over by hand) is the only delivery path,
-    # so the token itself stays the credential, as before.
-    if EmailService().is_configured() and current_user.email_verified_at is None:
-        code = body.code if body else None
-        if not code:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail=dict(EMAIL_UNVERIFIED), headers=INVITATION_HEADERS,
-            )
-        verification = EmailVerificationService()
-        # The admin's code vouches for this invitation and this account
-        # only; nothing about the address is recorded (PR #446 review 1).
-        # While one is live, only it is checked, so a wrong try costs one
-        # of its attempts and never counts against the address's daily
-        # failure cap; with none, the code can only be a mailed one.
-        redeemed = await verification.redeem_for_invitation(current_user, invitation.id, code)
-        if redeemed == "wrong":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"error_code": "invalid_verification_code", "message": INVALID_CODE_MESSAGE},
-                headers=INVITATION_HEADERS,
-            )
-        if redeemed == "stale":
-            # Not tried as a mailed code: that would spend a mailed code's
-            # attempt on what is almost surely the admin's old code.
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=dict(INVITATION_CODE_STALE),
-                headers=INVITATION_HEADERS,
-            )
-        if redeemed == "none":
-            await authorize("account.manage")  # it verifies the account's address
-            try:
-                await verification.confirm(current_user, code)
-            except VerificationRefused as refused:
-                raise HTTPException(
-                    status_code=refused.status_code, detail=refused.detail(), headers=INVITATION_HEADERS,
-                ) from refused
-
-    # Ignoring case (CHT-1789): an address's case is not part of whose it is.
-    if not same_email(invitation.email, current_user.email):
+    try:
+        member = await invitations.accept(token, current_user, body.code if body else None)
+    except VerificationRefused as refused:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invitation is for a different email",
-            headers=INVITATION_HEADERS,
-        )
-
-    from app.db.transactions import atomic
-    from app.services.handle_changes import HandleWatch, take_writer_lock
-
-    # Joining can move @handles; whoever loses one is told (CHT-1778).
-    # The writer lock first, so the snapshots bracket this join alone.
-    refused = None
-    async with atomic():
-        await take_writer_lock()
-        watch = await HandleWatch.start([await team_service.get_by_id(invitation.team_id)])
-        try:
-            member = await team_service.accept_invitation(invitation, current_user)
-        except InvitationRefused as e:
-            # Caught inside: the invitation it voided must commit.
-            refused, member = e, None
-        if member is not None:
-            await watch.finish(subject=current_user, actor=current_user)
-    if refused is not None:
+            status_code=refused.status_code, detail=refused.detail(), headers=INVITATION_HEADERS,
+        ) from refused
+    except InvitationRefused as refused:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=refused.message, headers=INVITATION_HEADERS,
         ) from None
     if member is None:
-        # Accepted, declined or revoked by someone else meanwhile.
         raise _invitation_gone()
     return TeamMemberResponse(
         id=member.id,
@@ -1073,8 +947,8 @@ async def delete_invitation(
             detail="Only admins can delete invitations",
         )
 
-    invitations = await team_service.get_team_invitations(team_id)
-    invitation = next((i for i in invitations if i.id == invitation_id), None)
+    pending = await team_service.get_team_invitations(team_id)
+    invitation = next((i for i in pending if i.id == invitation_id), None)
 
     if not invitation:
         raise HTTPException(
@@ -1100,15 +974,6 @@ ISSUE_CODE_INSTRUCTIONS = (
     "invitation only (it verifies nothing else), works only from a session signed in as "
     "this account, and expires in 15 minutes."
 )
-
-NOT_WAITING = {
-    "error_code": "no_verification_requested",
-    "message": "No unverified account with the invited address has asked for a verification code "
-               "since this invitation was created (within the last 24 hours). Ask the invitee to "
-               "sign up and request one (on the invitation page, or with `chaotic auth "
-               "verify-email`); if it doesn't arrive, issue the code then. An invitee whose "
-               "address is already verified can accept without one.",
-}
 
 
 @router.post(
@@ -1179,55 +1044,12 @@ async def issue_invitation_verification_code(
             detail="Invitation not found",
         )
 
-    verification = EmailVerificationService()
-    if not verification.email.is_configured():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CODE_NOT_NEEDED.detail())
-
-    # People only: an agent account has no mailbox and cannot accept.
-    # And only an unverified account that asked for a mailed code itself
-    # since this invitation was created, which is what a stuck invitee
-    # has done: anyone can make a team and
-    # invite any address, so without this the answer would describe any
-    # account (PR #446 self-review F1). With no account, the same query
-    # runs for nobody, so both paths do the same work (review 6).
-    accounts = [
-        u for u in await UserService().find_by_email_ignoring_case(invitation.email)
-        if not u.is_agent and u.is_active
-    ]
-    eligible = []
-    for account in accounts or [None]:
-        asked = await verification.asked_recently(
-            account.id if account else "", invitation.email, invitation.created_at,
-        )
-        if account is not None and asked and account.email_verified_at is None:
-            eligible.append(account)
-    if not eligible:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=dict(NOT_WAITING))
-    if len(eligible) > 1:
-        # Only on a database older than case-insensitive signup (CHT-1790):
-        # which one is the invitee's is for the operator to sort out.
+    try:
+        code, row, account = await invitations.issue_code(invitation, current_user.id)
+    except VerificationRefused as refused:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error_code": "ambiguous_account",
-                "message": "More than one account has the invited address (differing only in "
-                           "case). Ask the server's operator to remove the one that is not the invitee's.",
-            },
-        )
-    account = eligible[0]
-
-    # The code and its row in the team's log commit together (CHT-1845).
-    async with atomic():
-        try:
-            code, row = await verification.issue_for_invitation(account, invitation.id, team_id, invitation.email)
-        except VerificationRefused as refused:
-            raise HTTPException(
-                status_code=refused.status_code, detail=refused.detail(), headers=refused.headers,
-            ) from refused
-        await team_service.record_activity(
-            team_id, TeamActivityAction.VERIFICATION_CODE_ISSUED, actor_id=current_user.id,
-            target_user_id=account.id, invitation_id=invitation.id, email=invitation.email,
-        )
+            status_code=refused.status_code, detail=refused.detail(), headers=refused.headers,
+        ) from refused
 
     in_a_team = await OxydeTeamMember.objects.filter(user_id=account.id).first() is not None
     # A credential in a body: not to be cached.

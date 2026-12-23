@@ -45,11 +45,11 @@ from app.services.ritual_service import (
     RitualNotApplicableError,
     RitualService,
 )
+from app.services import waiting_move
 from app.services.team_service import TeamService
 from app.services.sprint_service import SprintService
-from app.enums import ApprovalMode, RitualTrigger, ActivityType
+from app.enums import ApprovalMode, RitualTrigger
 from app.services.principals import fill_principals, load_principals
-from app.services.notices import NothingToDecide, try_to_tell
 from app.services.owner_review import who_answers
 from app.websocket import broadcast_attestation_event
 
@@ -398,8 +398,6 @@ async def force_clear_ticket_limbo(
     current_user: CurrentUser,
 ):
     """Force-clear ticket-level limbo for a specific issue (admin only)."""
-    from app.oxyde_models.issue import OxydeTicketLimbo
-
     team_service = TeamService()
 
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
@@ -413,57 +411,16 @@ async def force_clear_ticket_limbo(
             detail="Only admins can force-clear limbo",
         )
 
-    limbo_records = await OxydeTicketLimbo.objects.filter(
-        issue_id=issue_id,
-        cleared_at=None,
-    ).all()
-
-    if not limbo_records:
+    cleared = await waiting_move.force_clear(issue, current_user.id)
+    if not cleared:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Issue has no pending ticket limbo",
         )
 
-    from app.services import waiting_move
-    from app.websocket import broadcast_activity_event
-    from app.db.transactions import atomic
-
-    canceled_payloads = []
-    # All-or-nothing: clear blockers, parent intents, AND audit rows in
-    # a single transaction. A mid-loop failure (DB error, FK violation,
-    # etc.) rolls everything back so the admin can retry without
-    # leaving a half-canceled state.
-    async with atomic():
-        for limbo in limbo_records:
-            await waiting_move.force_clear(limbo, current_user.id)
-            canceled_payloads.append({
-                "issue_id": issue_id,
-                "issue_identifier": issue.identifier,
-                "limbo_type": limbo.limbo_type.value,
-                "user_id": current_user.id,
-                "intent_initiator_id": limbo.requested_by_id,
-            })
-
-    # Broadcast outside the per-row loop and outside any transaction;
-    # one event per canceled intent.
-    for payload in canceled_payloads:
-        try:
-            await broadcast_activity_event(
-                project.team_id,
-                ActivityType.INTENT_CANCELED.value,
-                payload,
-                project_id=project.id,
-            )
-        except Exception:
-            pass
-
-    # Nothing on the ticket waits on a decision now: settle the gate and
-    # review inbox entries, so a syncing client drops them (CHT-1607).
-    await try_to_tell(NothingToDecide(issue_id=issue_id))
-
     return {
-        "message": f"Cleared {len(limbo_records)} ticket limbo record(s)",
-        "cleared_count": len(limbo_records),
+        "message": f"Cleared {cleared} ticket limbo record(s)",
+        "cleared_count": cleared,
     }
 
 

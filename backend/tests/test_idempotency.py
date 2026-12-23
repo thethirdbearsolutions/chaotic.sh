@@ -430,7 +430,7 @@ class TestIssuePatch:
 
     @pytest.mark.parametrize("code", [408, 425, 429])
     async def test_a_retry_me_status_is_not_stored(self, client, auth_headers, test_issue, code):
-        with patch("app.api.issues.fill_principals", side_effect=HTTPException(status_code=code, detail="later")):
+        with patch("app.services.issue_comments.fill_principals", side_effect=HTTPException(status_code=code, detail="later")):
             resp = await _comment(client, auth_headers, test_issue, key="k-1")
         assert resp.status_code == code
         assert await OxydeIdempotencyRecord.objects.count() == 0
@@ -439,7 +439,7 @@ class TestIssuePatch:
         """The detail is stored as it was rendered (jsonable_encoder): an
         enum as its value, a tuple as a list."""
         detail = {"status": IssueStatus.DONE, "issue_ids": ("a", "b")}
-        with patch("app.api.issues.fill_principals", side_effect=HTTPException(status_code=400, detail=detail)):
+        with patch("app.services.issue_comments.fill_principals", side_effect=HTTPException(status_code=400, detail=detail)):
             first = await _comment(client, auth_headers, test_issue, key="k-1")
         again = await _comment(client, auth_headers, test_issue, key="k-1")
         assert first.status_code == again.status_code == 400
@@ -486,7 +486,7 @@ class TestFailures:
             yield ac
 
     async def test_a_5xx_rolls_the_write_back_and_stores_nothing(self, lenient_client, auth_headers, test_issue):
-        with patch("app.api.issues.fill_principals", side_effect=RuntimeError("boom")):
+        with patch("app.services.issue_comments.fill_principals", side_effect=RuntimeError("boom")):
             failed = await _comment(lenient_client, auth_headers, test_issue, key="k-1")
         assert failed.status_code == 500
         # The comment was written before the failure, and went with it,
@@ -502,7 +502,7 @@ class TestFailures:
     async def test_a_claim_that_cannot_be_released_goes_stale(self, lenient_client, auth_headers, test_issue):
         """The release after a rollback failed too: the claim stays, and
         is taken over once stale (TestConcurrentResend)."""
-        with patch("app.api.issues.fill_principals", side_effect=RuntimeError("boom")), \
+        with patch("app.services.issue_comments.fill_principals", side_effect=RuntimeError("boom")), \
              patch.object(idempotency, "_release", side_effect=RuntimeError("disk")):
             failed = await _comment(lenient_client, auth_headers, test_issue, key="k-1")
         assert failed.status_code == 500
@@ -511,7 +511,7 @@ class TestFailures:
         assert claim.status is None
 
     async def test_an_http_5xx_is_not_stored(self, lenient_client, auth_headers, test_issue):
-        with patch("app.api.issues.fill_principals", side_effect=HTTPException(status_code=503, detail="later")):
+        with patch("app.services.issue_comments.fill_principals", side_effect=HTTPException(status_code=503, detail="later")):
             failed = await _comment(lenient_client, auth_headers, test_issue, key="k-1")
         assert failed.status_code == 503
         assert await _comments(test_issue) == []
@@ -742,7 +742,7 @@ class TestConcurrentResend:
             await execute_raw("UPDATE idempotency_records SET claim_token = 'someone-else'", [])
             raise HTTPException(status_code=409, detail={"error_code": "sprint_in_arrears"})
 
-        with patch("app.api.issues.fill_principals", side_effect=taken_over_then_refused):
+        with patch("app.services.issue_comments.fill_principals", side_effect=taken_over_then_refused):
             resp = await _comment(client, auth_headers, test_issue, key="k-1")
         assert resp.status_code == 409
         assert resp.json()["detail"]["error_code"] == "idempotency_in_flight"

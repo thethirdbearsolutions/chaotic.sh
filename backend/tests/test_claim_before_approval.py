@@ -335,7 +335,7 @@ class TestClose:
 
         intent = await OxydeTicketLimbo.objects.create(
             issue_id=test_issue.id, limbo_type=LimboType.CLOSE, requested_by_id=agent.id)
-        await waiting_move.apply(test_issue.id, LimboType.CLOSE, agent.id, intent_id=intent.id)
+        await waiting_move.finish(test_issue.id, intent, agent.id)
         assert (await _row(test_issue)).status == IssueStatus.IN_PROGRESS
         canceled = await OxydeIssueActivity.objects.filter(
             issue_id=test_issue.id, activity_type=ActivityType.INTENT_CANCELED).first()

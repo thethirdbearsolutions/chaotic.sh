@@ -15,9 +15,9 @@ because there the check and the write must be one statement. The sprint's
 response carries it, with how far over and how much is left, so clients
 show it and do not work it out (the phone app still does: CHT-2544).
 
-IssueService calls this module, which knows nothing of tickets' own rules:
-what an unestimated ticket costs, or that it may not close at all, is
-decided there.
+`start_and_close` asks the first and IssueService the second. This module
+knows nothing of tickets' own rules: what an unestimated ticket costs, or
+that it may not close at all, is decided in `start_and_close`.
 """
 import logging
 
