@@ -30,7 +30,7 @@ def register(cli):
         has_token = bool(m.get_token())
         has_key = bool(m.get_api_key())
         team_id = m.get_current_team()
-        project_id = m.get_current_project()
+        project_id = m.chosen_project()
         try:
             from cli import session_identity
             session_mode = session_identity.mode()

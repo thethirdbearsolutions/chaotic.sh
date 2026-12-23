@@ -18,7 +18,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from cli import config as cli_config
+from cli import config as cli_config, scope as cli_scope
 from cli import session_identity as si
 from cli.client import APIError, Client
 
@@ -26,8 +26,8 @@ API = "http://chaotic.test/api"
 REGISTRAR_KEY = "ck_registrar"
 SESSION_ID = "4f2a9c1e-7777-4abc-9def-000000000001"
 REF = si.REF_PREFIX + SESSION_ID
-_REAL_GET_CURRENT_TEAM = cli_config.get_current_team
-_REAL_GET_CURRENT_PROJECT = cli_config.get_current_project
+_REAL_GET_CURRENT_TEAM = cli_scope.get_current_team
+_REAL_GET_CURRENT_PROJECT = cli_scope.get_current_project
 
 
 class FakeServer:
@@ -164,7 +164,7 @@ def _set_profile(monkeypatch, key=REGISTRAR_KEY, url=API, team="team-1"):
     monkeypatch.setattr("cli.client.get_api_url", lambda: url)
     monkeypatch.setattr("cli.client.get_api_key", lambda: key)
     monkeypatch.setattr("cli.client.get_token", lambda: None)
-    monkeypatch.setattr("cli.config.get_current_team", lambda: team)
+    monkeypatch.setattr("cli.scope.get_current_team", lambda: team)
 
 
 @pytest.fixture
@@ -620,7 +620,7 @@ def _process_worker(home, log, start, results):
     cli_config.GLOBAL_CONFIG_DIR = home
     counter = iter(range(1000))
 
-    cli_config.get_current_team = lambda: "team-1"
+    cli_scope.get_current_team = lambda: "team-1"
 
     si._whoami = lambda credential, api_url: {"is_agent": True, "can_register": True, "name": "R"}
 
@@ -805,7 +805,7 @@ class TestMcpDefaultTeam:
         _set_profile(monkeypatch, team=None)
         # The real getter: no repository .chaotic, an empty profile, then
         # the process default.
-        monkeypatch.setattr("cli.config.get_current_team", _REAL_GET_CURRENT_TEAM)
+        monkeypatch.setattr("cli.scope.get_current_team", _REAL_GET_CURRENT_TEAM)
         import cli.main as m
         monkeypatch.setattr(m, "get_current_team", _REAL_GET_CURRENT_TEAM)
         monkeypatch.setattr(m, "client", Client())
@@ -879,7 +879,7 @@ class TestMcpDefaultTeam:
             monkeypatch.setattr(cli_config, "get_token", lambda: REGISTRAR_KEY)
         teams_server.me = {"id": "u-1", "name": "Ada", "is_agent": False}
         teams_server.teams += [{"id": "team-2", "name": "Beta", "key": "BET"}, {"id": "team-3", "name": "C", "key": "C"}]
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "APP")
         base = teams_server.handler
 
         def handler(request):
@@ -904,9 +904,9 @@ class TestMcpDefaultTeam:
         assert m.get_current_project() == "p-1"
         if first == "request":
             # Another project, in a new process: not the remembered team.
-            for memo in (cli_config._process_teams, cli_config._env_projects, cli_config._env_project_teams):
+            for memo in (cli_scope._process_teams, cli_scope._env_projects, cli_scope._env_project_teams):
                 memo.clear()
-            monkeypatch.setenv(cli_config.PROJECT_ENV, "DEMO")
+            monkeypatch.setenv(cli_scope.PROJECT_ENV, "DEMO")
             Client()._request("GET", "/issues")
             assert teams_server.registrations[-1]["team_id"] == "team-only"
 
@@ -917,27 +917,27 @@ class TestMcpDefaultTeam:
 
         teams_server.me = {"id": "u-1", "name": "Ada", "is_agent": False}
         teams_server.teams.append({"id": "team-2", "name": "Beta", "key": "BET"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "bet")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "bet")
         # No require_team first (issue view, MCP issue_view): the getter
         # resolves the variable itself (review I2).
         assert m.get_current_team is _REAL_GET_CURRENT_TEAM
         Client()._request("GET", "/issues/identifier/BET-1")
         assert teams_server.registrations[0]["team_id"] == "team-2"
-        assert cli_config.get_current_team() == "team-2"
+        assert cli_scope.get_current_team() == "team-2"
 
     async def test_an_mcp_first_call_that_needs_no_team_uses_chaotic_team(self, auto, teams_server, monkeypatch):
         from cli.mcp_backend import RestBackend
 
         teams_server.me = {"id": "u-1", "name": "Ada", "is_agent": False}
         teams_server.teams.append({"id": "team-2", "name": "Beta", "key": "BET"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "BET")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "BET")
         assert (await RestBackend().get_issue("BET-1"))["as"] == "sess-1-team-2"
 
     def test_the_plain_cli_registers_in_the_only_team_without_adopting_it(self, auto, teams_server):
         teams_server.me = {"id": "u-1", "name": "Ada", "is_agent": False}
         Client()._request("GET", "/issues")
         assert teams_server.registrations[0]["team_id"] == "team-only"
-        assert cli_config.get_current_team() is None
+        assert cli_scope.get_current_team() is None
 
     async def test_one_teams_lookup_per_process_shared_with_the_mcp_default(self, auto, teams_server):
         """CHT-1691 N2: session identity listed the registrar's teams for
@@ -957,8 +957,8 @@ class TestMcpDefaultTeam:
 
     def _new_process(self):
         """What a fresh `chaotic` process starts with: no in-memory team."""
-        cli_config._only_teams.clear()
-        cli_config._process_teams.clear()
+        cli_scope._only_teams.clear()
+        cli_scope._process_teams.clear()
 
     def test_a_later_cli_process_finds_the_session_key_without_asking_again(self, auto, teams_server):
         """CHT-1691 N1: the team a person registrar with no current team
@@ -972,7 +972,7 @@ class TestMcpDefaultTeam:
         assert Client()._request("GET", "/issues")["as"] == "sess-1-team-only"
         assert [r[1] for r in teams_server.requests[before:]] == ["/issues"]
         assert len(teams_server.registrations) == 1
-        assert cli_config.get_current_team() is None  # remembered, not adopted
+        assert cli_scope.get_current_team() is None  # remembered, not adopted
         hint = si.team_hint_path(REF, API, si.fingerprint(REGISTRAR_KEY))
         assert stat.S_IMODE(os.stat(hint).st_mode) == 0o600
 
@@ -1036,7 +1036,7 @@ class TestMcpDefaultTeam:
         assert "/teams" in [r[1] for r in teams_server.requests[before:]]
         assert teams_server.refused == []
         assert teams_server.registrations[-1]["team_id"] == "team-new"
-        assert cli_config.known_only_team(API, REGISTRAR_KEY) == "team-new"
+        assert cli_scope.known_only_team(API, REGISTRAR_KEY) == "team-new"
 
     async def test_a_refused_key_under_the_mcp_default_team_lists_the_teams_again(self, auto, teams_server):
         """Review M2 in `chaotic mcp` itself: the default team the server
@@ -1082,7 +1082,7 @@ class TestMcpDefaultTeam:
         with pytest.raises(si.SessionIdentityError):
             si.session_key(REF, REGISTRAR_KEY, API)
         assert si._hinted_team(REF, API, fp) == "team-only"
-        assert cli_config.known_only_team(API, REGISTRAR_KEY) == "team-only"
+        assert cli_scope.known_only_team(API, REGISTRAR_KEY) == "team-only"
 
     def test_a_refused_registration_forgets_the_team(self, auto, teams_server):
         """The registration in a looked-up team is refused (the person was
@@ -1098,7 +1098,7 @@ class TestMcpDefaultTeam:
             si.session_key(REF, REGISTRAR_KEY, API)
         assert teams_server.refused == ["team-only"]
         assert not si.team_hint_path(REF, API, fp).exists()
-        assert cli_config.known_only_team(API, REGISTRAR_KEY) is None
+        assert cli_scope.known_only_team(API, REGISTRAR_KEY) is None
 
     async def test_the_hint_is_written_when_the_mcp_default_found_the_team(self, auto, teams_server):
         """Review L1: the MCP server's first call was team-scoped, so the
@@ -1118,7 +1118,7 @@ class TestMcpDefaultTeam:
         teams_server.teams_status = 503
         with pytest.raises(APIError):
             Client()._request("GET", "/issues")
-        assert cli_config.known_only_team(API, REGISTRAR_KEY) is None
+        assert cli_scope.known_only_team(API, REGISTRAR_KEY) is None
 
         teams_server.teams_status = 200
         assert Client()._request("GET", "/issues")["as"] == "sess-1-team-only"
@@ -1313,7 +1313,7 @@ class TestRegistrarKeyViaHeader:
 
     def test_agent_register_project_by_key_without_a_team_says_what_to_do(self, proxied, monkeypatch):
         monkeypatch.delenv(si.SESSION_ENV, raising=False)
-        monkeypatch.setattr("cli.config.get_current_team", lambda: None)
+        monkeypatch.setattr("cli.scope.get_current_team", lambda: None)
         monkeypatch.setattr("cli.main.get_current_team", lambda: None, raising=False)
         result = self._agent_register(monkeypatch, "--ref", "script:job:4", "--project", "APP")
         assert result.exit_code != 0
@@ -1387,7 +1387,7 @@ class TestRegistrarKeyViaHeader:
     def test_a_uuid_with_a_trailing_newline_is_not_an_id(self, proxied, monkeypatch):
         """PR #661 review M3."""
         monkeypatch.delenv(si.SESSION_ENV, raising=False)
-        monkeypatch.setattr("cli.config.get_current_team", lambda: None)
+        monkeypatch.setattr("cli.scope.get_current_team", lambda: None)
         result = self._agent_register(monkeypatch, "--ref", "script:job:9", "--project", "0b5e3d2a-1c4f-4e7a-9b8d-2f6a1c3e5d7b\n")
         assert result.exit_code != 0 and proxied.requests == []
 
@@ -1424,14 +1424,14 @@ class TestMcpInHeaderMode:
 
     @pytest.fixture
     def mcp(self, proxied, monkeypatch):
-        monkeypatch.setattr("cli.config.get_current_team", _REAL_GET_CURRENT_TEAM)
+        monkeypatch.setattr("cli.scope.get_current_team", _REAL_GET_CURRENT_TEAM)
         import cli.main as m
         monkeypatch.setattr(m, "get_current_team", _REAL_GET_CURRENT_TEAM)
         monkeypatch.setattr(m, "get_api_key", lambda: None)
         monkeypatch.setattr(m, "get_token", lambda: None)
         monkeypatch.setattr(m, "client", Client())
-        monkeypatch.setattr(cli_config, "_process_teams", {})
-        monkeypatch.setattr(cli_config, "_only_teams", {})
+        monkeypatch.setattr(cli_scope, "_process_teams", {})
+        monkeypatch.setattr(cli_scope, "_only_teams", {})
         base = proxied.handler
 
         def handler(request):
@@ -1455,7 +1455,7 @@ class TestMcpInHeaderMode:
         teams = [r for r in mcp.requests if r[1] == "/teams"]
         assert teams and all(r[2].startswith("ck_session_") for r in teams)
         # Kept for the process, keyed on the header-mode marker.
-        assert cli_config.get_current_team() == "team-reg"
+        assert cli_scope.get_current_team() == "team-reg"
 
     async def test_a_local_personal_key_is_not_asked(self, mcp, monkeypatch):
         """Review L2: header mode never uses a key configured here inside a
@@ -1547,7 +1547,7 @@ class TestCliDefaultScope:
         from click.testing import CliRunner
         import cli.main as m
 
-        monkeypatch.setattr("cli.config.get_current_team", _REAL_GET_CURRENT_TEAM)
+        monkeypatch.setattr("cli.scope.get_current_team", _REAL_GET_CURRENT_TEAM)
         monkeypatch.setattr(m, "get_current_team", _REAL_GET_CURRENT_TEAM)
         monkeypatch.setattr(m, "get_current_project", _REAL_GET_CURRENT_PROJECT)
         monkeypatch.setattr(m, "client", Client())
@@ -1555,9 +1555,9 @@ class TestCliDefaultScope:
 
     def _new_process(self):
         """What a fresh `chaotic` process starts with: nothing in memory."""
-        for memo in (cli_config._only_teams, cli_config._process_teams, cli_config._process_projects,
-                     cli_config._key_projects, cli_config._env_teams, cli_config._env_projects,
-                     cli_config._env_project_teams):
+        for memo in (cli_scope._only_teams, cli_scope._process_teams, cli_scope._process_projects,
+                     cli_scope._key_projects, cli_scope._env_teams, cli_scope._env_projects,
+                     cli_scope._env_project_teams):
             memo.clear()
 
     def test_a_project_scoped_registrar_lists_issues_on_the_first_call(self, mode, monkeypatch, home):
@@ -1601,8 +1601,8 @@ class TestCliDefaultScope:
 
     def test_the_environment_chooses_among_several_teams(self, mode, monkeypatch):
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "eng")
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "eng")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "APP")
         result = self._cli(monkeypatch, "issue", "list")
         assert result.exit_code == 0, result.output
         assert mode.issue_queries[-1][0]["project_id"] == "proj-app"
@@ -1611,21 +1611,21 @@ class TestCliDefaultScope:
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
         monkeypatch.setattr(cli_config, "load_local_config",
                             lambda: {"current_team": "team-ops", "current_project": "proj-ops"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "ENG")
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "Other")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "ENG")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "Other")
         result = self._cli(monkeypatch, "issue", "list")
         assert result.exit_code == 0, result.output
         assert mode.issue_queries[-1][0]["project_id"] == "proj-oth"
 
     def test_an_unknown_environment_team_is_named(self, mode, monkeypatch):
-        monkeypatch.setenv(cli_config.TEAM_ENV, "NOPE")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "NOPE")
         result = self._cli(monkeypatch, "issue", "list")
         assert result.exit_code != 0
         flat = " ".join(result.output.split())
         assert "CHAOTIC_TEAM='NOPE'" in flat and "Engineering (ENG)" in flat
 
     def test_an_unknown_environment_project_is_named(self, mode, monkeypatch):
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "NOPE")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "NOPE")
         result = self._cli(monkeypatch, "issue", "list")
         assert result.exit_code != 0
         assert "CHAOTIC_PROJECT='NOPE'" in " ".join(result.output.split())
@@ -1635,7 +1635,7 @@ class TestCliDefaultScope:
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
         for value, project in (("OPS", "proj-ops"), ("proj-app", "proj-app"), ("other", "proj-oth")):
             self._new_process()
-            monkeypatch.setenv(cli_config.PROJECT_ENV, value)
+            monkeypatch.setenv(cli_scope.PROJECT_ENV, value)
             result = self._cli(monkeypatch, "issue", "list")
             assert result.exit_code == 0, result.output
             assert mode.issue_queries[-1][0]["project_id"] == project
@@ -1644,14 +1644,14 @@ class TestCliDefaultScope:
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
         monkeypatch.setattr(type(self), "PROJECTS", [
             *self.PROJECTS, {"id": "proj-app2", "team_id": "team-ops", "key": "APP", "name": "App"}])
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "APP")
         flat = " ".join(self._cli(monkeypatch, "issue", "list").output.split())
         assert "is in several teams: Engineering (ENG), Operations (OPS). Set CHAOTIC_TEAM=<key> too." in flat
         assert "Not authorized" not in flat and mode.issue_queries == []
 
     def test_a_project_read_with_no_team_step_first_works_too(self, mode, monkeypatch):
         """The getter alone: it used to list the projects of team None."""
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "APP")
         import cli.main as m
         self._cli(monkeypatch, "--help")
         assert m.get_current_project() == "proj-app"
@@ -1673,7 +1673,7 @@ class TestCliDefaultScope:
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
         monkeypatch.setattr(cli_config, "load_local_config",
                             lambda: {"current_team": "team-ops", "current_project": "proj-ops"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "ENG")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "ENG")
         result = self._cli(monkeypatch, "issue", "list")
         assert result.exit_code != 0
         assert "No project selected" in result.output
@@ -1686,7 +1686,7 @@ class TestCliDefaultScope:
     def test_chaotic_team_naming_the_configured_team_keeps_its_project(self, mode, monkeypatch):
         monkeypatch.setattr(cli_config, "load_local_config",
                             lambda: {"current_team": "team-eng", "current_project": "proj-oth"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "eng")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "eng")
         result = self._cli(monkeypatch, "issue", "list")
         assert result.exit_code == 0, result.output
         assert mode.issue_queries[-1][0]["project_id"] == "proj-oth"
@@ -1695,7 +1695,7 @@ class TestCliDefaultScope:
         """Review I3: the key's project is used only in its own team."""
         mode.project_scope = "proj-app"  # in ENG
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "OPS")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "OPS")
         result = self._cli(monkeypatch, "issue", "list")
         assert result.exit_code != 0
         assert "No project selected" in result.output
@@ -1801,8 +1801,8 @@ class TestCliDefaultScope:
         result = self._cli(monkeypatch, "--json", "epic", "create", "An epic")
         assert result.exit_code == 1
         assert json.loads(result.stdout) == {
-            "error": "No project selected. Use --project or run 'chaotic project use <project_id>' first.",
-            "error_code": "command_error",
+            "error": "No project selected. Use --project or run 'chaotic project use <key>' first.",
+            "error_code": "no_project",
         }
 
     def test_the_gone_message_from_another_lookup_still_propagates(self, mode, monkeypatch):
@@ -1813,7 +1813,7 @@ class TestCliDefaultScope:
         import cli.main as m
 
         def boom():
-            raise click.ClickException(cli_config.PROJECT_SCOPE_GONE)
+            raise click.ClickException(cli_scope.PROJECT_SCOPE_GONE)
 
         monkeypatch.setattr(m, "default_project", boom)
         result = self._cli(monkeypatch, "issue", "list", "--all-projects", "--json")
@@ -1870,22 +1870,22 @@ class TestCliDefaultScope:
         environment names, not None."""
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
         monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "OPS")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "OPS")
         self._cli(monkeypatch, "auth", "whoami")  # registers cli.main's resolvers, patches its client
-        assert cli_config.get_current_team() == "team-ops"
-        assert cli_config.configured_team() == "team-ops"
+        assert cli_scope.get_current_team() == "team-ops"
+        assert cli_scope.configured_team() == "team-ops"
 
     def test_team_use_warns_while_chaotic_team_overrides_it(self, mode, monkeypatch):
         """CHT-1953: the switch is written but the environment still wins."""
         monkeypatch.setattr(cli_config, "save_local_config", lambda config: None)
         monkeypatch.setattr("cli.client.Client.get_team", lambda self, team_id: {"id": team_id, "name": "Engineering"},
                             raising=False)
-        monkeypatch.setenv(cli_config.TEAM_ENV, "ENG")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "ENG")
         result = self._cli(monkeypatch, "team", "use", "team-eng")
         assert result.exit_code == 0, result.output
         flat = " ".join(result.output.split())
         assert "CHAOTIC_TEAM=ENG is set and overrides this" in flat
-        monkeypatch.delenv(cli_config.TEAM_ENV)
+        monkeypatch.delenv(cli_scope.TEAM_ENV)
         result = self._cli(monkeypatch, "team", "use", "team-eng")
         assert "overrides" not in result.output
 
@@ -1920,8 +1920,8 @@ class TestCliDefaultScope:
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
         monkeypatch.setattr(cli_config, "load_local_config",
                             lambda: {"current_team": "team-ops", "current_project": "proj-ops"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "eng")
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "Other")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "eng")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "Other")
         flat = " ".join(self._status(monkeypatch).output.split())
         assert "Team: Engineering (ENG) (from CHAOTIC_TEAM)" in flat
         assert "Project: Other (OTH) (from CHAOTIC_PROJECT)" in flat
@@ -1952,17 +1952,20 @@ class TestCliDefaultScope:
         assert "Team: Engineering (ENG) (saved in ~/config.json)" in flat
 
     def test_status_agrees_with_issue_list_on_a_saved_team(self, mode, monkeypatch):
-        """Review: with a project-scoped key and a .chaotic naming only a
-        team, `issue list` has no project, so status must not show the
-        key's project either."""
+        """With a project-scoped key and a .chaotic naming only a team, both
+        take the key's own project, as `chaotic mcp` does (CHT-2543)."""
         mode.project_scope = "proj-app"
         monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
         flat = " ".join(self._status(monkeypatch).output.split())
         assert "Team: Engineering (ENG) (saved in" in flat
-        assert "No project selected" in flat and "App (APP)" not in flat
+        assert "Project: App (APP) (your key's project)" in flat
+        self._new_process()
+        data = json.loads(self._status(monkeypatch, "--json").output)
+        assert data["project_id"] == data["key_project_id"] == "proj-app"
         self._new_process()
         result = self._cli(monkeypatch, "issue", "list")
-        assert result.exit_code != 0 and "No project selected" in result.output
+        assert result.exit_code == 0, result.output
+        assert mode.issue_queries[-1][0]["project_id"] == "proj-app"
 
     def test_status_names_the_teams_to_choose_from(self, mode, monkeypatch):
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
@@ -1974,7 +1977,7 @@ class TestCliDefaultScope:
         assert "several teams" in data["team_error"]
 
     def test_status_names_an_unknown_environment_team_and_still_succeeds(self, mode, monkeypatch):
-        monkeypatch.setenv(cli_config.TEAM_ENV, "NOPE")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "NOPE")
         flat = " ".join(self._status(monkeypatch).output.split())
         assert "CHAOTIC_TEAM='NOPE' matches no single team" in flat
 
@@ -2021,24 +2024,13 @@ class TestCliDefaultScope:
         assert counts["/auth/me"] == (1 if mode.mode == "header" else 3)
         assert "/teams/team-eng" not in counts
 
-    def test_status_notes_the_project_the_project_commands_use(self, mode, monkeypatch):
-        """Review 2: with only a team saved, the issue commands have no
-        project but sprint, ritual and epic use the key's: status says
-        both."""
-        mode.project_scope = "proj-app"
-        monkeypatch.setattr(cli_config, "load_local_config", lambda: {"current_team": "team-eng"})
-        flat = " ".join(self._status(monkeypatch).output.split())
-        assert "No project selected (sprint, ritual and epic commands use APP, your key's project)" in flat
-        data = json.loads(self._status(monkeypatch, "--json").output)
-        assert data["project_id"] is None and data["key_project_id"] == "proj-app"
-
     def test_status_shows_chaotic_project_unchecked_without_a_team(self, mode, monkeypatch):
         """Review 4. Since CHT-2214 only when the project does not name
         the team by itself."""
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
         monkeypatch.setattr(type(self), "PROJECTS", [
             *self.PROJECTS, {"id": "proj-app2", "team_id": "team-ops", "key": "APP", "name": "App"}])
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "APP")
         flat = " ".join(self._status(monkeypatch).output.split())
         assert "Project: CHAOTIC_PROJECT=APP (not checked: no team)" in flat
         data = json.loads(self._status(monkeypatch, "--json").output)
@@ -2046,7 +2038,7 @@ class TestCliDefaultScope:
 
     def test_status_says_the_project_chose_the_team(self, mode, monkeypatch):
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "OPS")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "OPS")
         flat = " ".join(self._status(monkeypatch).output.split())
         assert "(the team of CHAOTIC_PROJECT)" in flat and "Project: Ops (OPS) (from CHAOTIC_PROJECT)" in flat
         self._new_process()
@@ -2055,7 +2047,7 @@ class TestCliDefaultScope:
     def test_status_source_names_an_unresolved_variable(self, mode, monkeypatch):
         """Review 5: `team_source` says what supplied the team even when it
         names no team."""
-        monkeypatch.setenv(cli_config.TEAM_ENV, "NOPE")
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "NOPE")
         data = json.loads(self._status(monkeypatch, "--json").output)
         assert (data["team_source"], data["team_id"]) == ("env", None)
         assert "matches no single team" in data["team_error"]
@@ -2067,9 +2059,9 @@ class TestCliDefaultScope:
         import cli.main as m
 
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
-        monkeypatch.setenv(cli_config.TEAM_ENV, "ENG")
-        monkeypatch.setenv(cli_config.PROJECT_ENV, "OTH")
-        monkeypatch.setattr("cli.config.get_current_team", _REAL_GET_CURRENT_TEAM)
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "ENG")
+        monkeypatch.setenv(cli_scope.PROJECT_ENV, "OTH")
+        monkeypatch.setattr("cli.scope.get_current_team", _REAL_GET_CURRENT_TEAM)
         monkeypatch.setattr(m, "get_current_team", _REAL_GET_CURRENT_TEAM)
         monkeypatch.setattr(m, "get_current_project", _REAL_GET_CURRENT_PROJECT)
         monkeypatch.setattr(m, "get_api_key", lambda: REGISTRAR_KEY if mode.mode == "local" else None)
@@ -2090,28 +2082,29 @@ class TestEnvResolution:
     @pytest.fixture
     def env(self, home, monkeypatch):
         _set_profile(monkeypatch, team=None)
-        monkeypatch.setattr("cli.config.get_current_team", _REAL_GET_CURRENT_TEAM)
-        monkeypatch.setenv(cli_config.TEAM_ENV, "ENG")
+        monkeypatch.setattr("cli.scope.get_current_team", _REAL_GET_CURRENT_TEAM)
+        monkeypatch.setenv(cli_scope.TEAM_ENV, "ENG")
         calls = []
-        monkeypatch.setattr(cli_config, "_env_resolvers", {})
+        import cli.main  # noqa: F401 - whose client a lookup would use
+        self.monkeypatch = monkeypatch
         return calls
 
     def _resolver(self, calls, body):
         def resolve():
             calls.append(threading.get_ident())
             return body()
-        cli_config.set_env_resolvers(resolve, lambda: None)
+        self.monkeypatch.setattr(cli_scope, "resolve_env_team", resolve)
 
     def test_a_lookup_that_reads_the_team_does_not_recurse(self, env):
         seen = []
 
         def body():
-            seen.append(cli_config.get_current_team())  # e.g. an error hint
-            cli_config.set_env_team("team-eng")
+            seen.append(cli_scope.get_current_team())  # e.g. an error hint
+            cli_scope.set_env_team("team-eng")
             return "team-eng"
 
         self._resolver(env, body)
-        assert cli_config.get_current_team() == "team-eng"
+        assert cli_scope.get_current_team() == "team-eng"
         assert seen == [None] and len(env) == 1
 
     def test_concurrent_readers_wait_for_the_one_lookup(self, env):
@@ -2120,12 +2113,12 @@ class TestEnvResolution:
         def body():
             started.set()
             release.wait(5)
-            cli_config.set_env_team("team-eng")
+            cli_scope.set_env_team("team-eng")
             return "team-eng"
 
         self._resolver(env, body)
         results = []
-        threads = [threading.Thread(target=lambda: results.append(cli_config.get_current_team()))
+        threads = [threading.Thread(target=lambda: results.append(cli_scope.get_current_team()))
                    for _ in range(8)]
         threads[0].start()
         assert started.wait(5)
@@ -2146,34 +2139,34 @@ class TestEnvResolution:
         self._resolver(env, body)
         for _ in range(3):
             with pytest.raises(click.ClickException, match="matches no single team"):
-                cli_config.get_current_team()
+                cli_scope.get_current_team()
         assert len(env) == 1
 
     def test_a_miss_is_asked_again_once_it_expires(self, env, monkeypatch):
         """CHT-1986: a long-running `chaotic mcp` sees a team created
-        after its first miss, once ENV_MISS_TTL has passed."""
+        after its first miss, once LOOKUP_TTL has passed."""
         import click
 
         now = [1000.0]
-        monkeypatch.setattr(cli_config, "_clock", lambda: now[0])
+        monkeypatch.setattr(cli_scope, "_clock", lambda: now[0])
         exists = []
 
         def body():
             if not exists:
                 raise click.ClickException("CHAOTIC_TEAM='ENG' matches no single team.")
-            cli_config.set_env_team("team-eng")
+            cli_scope.set_env_team("team-eng")
             return "team-eng"
 
         self._resolver(env, body)
         with pytest.raises(click.ClickException):
-            cli_config.get_current_team()
+            cli_scope.get_current_team()
         exists.append(True)  # the team is created
-        now[0] += cli_config.ENV_MISS_TTL - 1
+        now[0] += cli_scope.LOOKUP_TTL - 1
         with pytest.raises(click.ClickException):
-            cli_config.get_current_team()
+            cli_scope.get_current_team()
         assert len(env) == 1
         now[0] += 1
-        assert cli_config.get_current_team() == "team-eng"
+        assert cli_scope.get_current_team() == "team-eng"
         assert len(env) == 2
 
     def test_a_replayed_miss_keeps_its_error_code(self, env):
@@ -2188,7 +2181,7 @@ class TestEnvResolution:
         self._resolver(env, body)
         for _ in range(2):
             with pytest.raises(click.ClickException) as e:
-                cli_config.get_current_team()
+                cli_scope.get_current_team()
             assert e.value.error_code == "some_code"
         assert len(env) == 1
 
@@ -2199,5 +2192,5 @@ class TestEnvResolution:
         self._resolver(env, body)
         for _ in range(2):
             with pytest.raises(APIError):
-                cli_config.get_current_team()
+                cli_scope.get_current_team()
         assert len(env) == 2

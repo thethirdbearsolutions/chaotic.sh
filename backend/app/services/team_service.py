@@ -22,7 +22,7 @@ TeamInvitation = OxydeTeamInvitation
 
 
 def eligible_on_project_work(user, team_id: str, project_id: str | None, *, is_member: bool) -> bool:
-    """The rule behind ``app.api.deps.is_eligible_project_member``, with the
+    """The rule behind ``app.auth.reach.is_eligible_project_member``, with the
     one fact it must look up passed in: ``is_member``, whether ``user``
     has a ``team_members`` row in ``team_id`` (read only for a person).
     For a caller that already holds the team's member rows
