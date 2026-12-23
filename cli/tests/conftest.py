@@ -110,13 +110,17 @@ def _empty_working_directory(tmp_path_factory):
     os.chdir(before)
 
 
+# The real ones: a test may have its own in place still.
+_rmtree, _unlink = shutil.rmtree, os.unlink
+
+
 @pytest.fixture(autouse=True)
 def _signed_out(monkeypatch):
     """Every test starts signed out, on the default profile (CHT-2370). The
     paths under ~/.chaotic are worked out once, at import, so the home stays
     the same folder and is emptied, after each test: what cannot be removed
-    then fails the test that left it. A login made in a wider fixture lasts
-    for one test."""
+    then fails the test that left it. A login or a CHAOTIC_* variable from a
+    wider fixture lasts for one test."""
     from cli import config
     monkeypatch.setattr(config, "_current_profile", None)
     yield
@@ -125,9 +129,9 @@ def _signed_out(monkeypatch):
     _HOME.mkdir(exist_ok=True)
     for left in _HOME.iterdir():  # ours, whatever $HOME says by now
         if left.is_dir() and not left.is_symlink():
-            shutil.rmtree(left)
+            _rmtree(left)
         else:
-            left.unlink()
+            _unlink(left)
 
 
 @pytest.fixture(autouse=True)

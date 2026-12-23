@@ -1,5 +1,6 @@
 """The suite cannot reach a real server (CHT-2413)."""
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import httpx
+import network_guard
 import pytest
 
 from cli import config
@@ -262,11 +264,62 @@ def test_fine():
     assert "1 passed" in out and not code, out
 
 
+def test_the_checkouts_configs_are_the_ones_a_command_would_write():
+    cli_dir = Path(__file__).resolve().parents[1]
+    assert network_guard._CHECKOUT_CONFIGS == {
+        str(folder / ".chaotic") for folder in (cli_dir.parent, cli_dir, cli_dir / "tests")}
+
+
+@pytest.fixture
+def stand_in(tmp_path, monkeypatch):
+    """A folder guarded as the checkout is, for calls that would harm a
+    developer's own file if the guard were gone."""
+    config_file = tmp_path / "checkout" / ".chaotic"
+    config_file.parent.mkdir()
+    config_file.write_text("{}")
+    monkeypatch.setattr(network_guard, "_CHECKOUT_CONFIGS", {str(config_file.resolve())})
+    yield config_file
+    network_guard.take()
+
+
+@pytest.mark.parametrize("change", [
+    lambda c: c.write_text("x"),
+    lambda c: c.open("a"),
+    lambda c: c.unlink(),
+    lambda c: c.rename(c.with_name("moved")),
+    lambda c: os.replace(c.with_name("another"), c),
+    lambda c: c.mkdir(),
+], ids=["write", "append", "remove", "rename", "replace", "mkdir"])
+def test_every_way_to_change_it_is_refused(stand_in, change):
+    with pytest.raises(PermissionError, match="blocked by cli/tests/network_guard"):
+        change(stand_in)
+    assert stand_in.read_text() == "{}"
+    assert [r["checkout"] for r in network_guard.take()] == [True]
+
+
+def test_the_clis_own_write_is_refused(stand_in, monkeypatch):
+    """It copes with a folder it may not write, so only the record tells."""
+    monkeypatch.chdir(stand_in.parent)
+    config.save_local_config({"team_id": "t"})
+    assert stand_in.read_text() == "{}"
+    assert [r["checkout"] for r in network_guard.take()] == [True]
+
+
+def test_clearing_a_temporary_folder_from_the_checkout_is_fine(stand_in, monkeypatch, tmp_path):
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / ".chaotic").write_text("{}")
+    monkeypatch.chdir(stand_in.parent)
+    shutil.rmtree(mine)
+    assert not network_guard.take()
+
+
 def test_a_login_ends_with_its_test(tmp_path):
     code, out = _run_suite(tmp_path, """
 import os
 from cli import config
-def test_signs_in():
+def test_signs_in(monkeypatch):
+    monkeypatch.setattr('shutil.rmtree', lambda *a, **k: None)
     config.set_profile('work'); config.set_token('t'); assert config.get_token() == 't'
     os.environ['CHAOTIC_API_KEY'] = 'k'
 def test_after():

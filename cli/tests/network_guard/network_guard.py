@@ -25,7 +25,9 @@ The checkout's ``.chaotic`` is a developer's own, and git ignores it, so
 nothing else would show that a test wrote it; a broken one fails every
 later test that reads it. Refusing the write here, not comparing the file
 before and after, blames the right test when several run at once, and
-leaves alone what the developer changes meanwhile.
+leaves alone what the developer changes meanwhile. Opening it to write,
+making, renaming and removing it are what the CLI could do; links to it,
+chmod and truncate by name are not covered.
 
 Programs that are not Python (git, uv, curl) are outside it.
 """
@@ -136,16 +138,24 @@ def _is_checkout_config(path) -> bool:
     path = os.fsdecode(path)
     if os.path.basename(path) != ".chaotic":  # first: this sees every file opened
         return False
-    folder = os.path.realpath(os.path.dirname(path) or os.curdir)
+    try:
+        folder = os.path.realpath(os.path.dirname(path) or os.curdir)
+    except OSError:  # relative to a working folder deleted since
+        return False
     return os.path.join(folder, ".chaotic") in _CHECKOUT_CONFIGS
 
 
 def _file(event: str, args: tuple) -> None:
     if event == "open":
-        changed = args[:1] if args[2] & _WRITES else ()
-    else:  # a rename changes both ends
-        changed = args[:2] if event == "os.rename" else args[:1]
-    for path in changed:
+        changed = [(args[0], -1)] if args[2] & _WRITES else []
+    elif event == "os.rename":  # changes both ends
+        changed = [(args[0], args[2]), (args[1], args[3])]
+    else:  # os.remove has (path, dir_fd), os.mkdir (path, mode, dir_fd)
+        changed = [(args[0], args[-1])]
+    for path, dir_fd in changed:
+        # Named from another folder: rmtree at work in a temporary one.
+        if dir_fd != -1 and not os.path.isabs(path):
+            continue
         if _is_checkout_config(path):
             raise PermissionError(errno.EPERM, _refuse(f"change {os.path.abspath(os.fsdecode(path))}", checkout=True))
 
