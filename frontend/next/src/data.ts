@@ -59,7 +59,7 @@ export const openBlockers = (id: string) => (data.blockers.get(id) ?? []).filter
 
 // ---- the server -------------------------------------------------------------
 export const token = { get: () => localStorage.getItem('chaotic_token') ?? '', set: (t: string) => localStorage.setItem('chaotic_token', t) };
-export class Refusal extends Error { constructor(message: string, public code = '', public status = 0) { super(message); } }
+export class Refusal extends Error { constructor(message: string, public code = '', public status = 0, public detail: any = null) { super(message); } }
 
 export async function api<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
     let res: Response;
@@ -73,7 +73,7 @@ export async function api<T>(method: string, path: string, body?: unknown, keepa
     if (res.ok) return res.status === 204 ? (null as T) : res.json();
     if (res.status === 401 && data.ready) { token.set(''); location.reload(); }
     const detail = (await res.json().catch(() => ({}))).detail;
-    throw new Refusal(typeof detail === 'string' ? detail : detail?.message ?? `The server said ${res.status}`, detail?.error_code, res.status);
+    throw new Refusal(typeof detail === 'string' ? detail : detail?.message ?? `The server said ${res.status}`, detail?.error_code, res.status, detail);
 }
 
 const load = {
@@ -216,7 +216,8 @@ export const toasts: Toast[] = [];
 let toastId = 0;
 export function toast(text: string, more: Omit<Toast, 'id' | 'text'> = {}) {
     const t = { id: ++toastId, text, ...more };
-    toasts.splice(0, toasts.length - 2);
+    // One piece of news at a time; a refusal stays until it has been read.
+    for (const old of [...toasts]) if (!old.bad || more.bad) toasts.splice(toasts.indexOf(old), 1);
     toasts.push(t); changed();
     setTimeout(() => dismiss(t.id), more.bad ? 9000 : 5000);
 }
@@ -268,6 +269,15 @@ const pickOld = (i: Issue, patch: Patch): Patch => Object.fromEntries(Object.key
 
 export const named = (ids: string[]) => (ids.length === 1 ? data.issues.get(ids[0])?.identifier ?? 'an issue' : `${ids.length} issues`);
 
+/** Set by the screen: how to ask for the words a ritual wants before a ticket may move. */
+export interface Rite { id: string; name: string; prompt: string; approval_mode: string; attestation: unknown }
+export const gate = { ask: null as null | ((issue: string, rites: Rite[], again: () => void) => boolean) };
+export async function attest(issue: string, rite: Rite, note: string) {
+    await api('POST', `/rituals/${rite.id}/${rite.approval_mode === 'gate' ? 'complete-issue' : 'attest-issue'}/${issue}`, { note });
+    await load.approvals(); changed();
+}
+export const failed = sorry;
+
 /** Change one issue or many. `say` puts up a toast; many always do. */
 export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label: string, say = false) {
     const steps = ids.map((id) => data.issues.get(id)).filter((i): i is Issue => !!i).map((i) => {
@@ -279,6 +289,7 @@ export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label
     const go = (side: 'patch' | 'old') => {
         let told = false;
         const all = steps.map((s) => send(s.id, s[side]).catch((e) => {
+            if (!told && steps.length === 1 && side === 'patch' && e.code === 'ticket_rituals_pending' && gate.ask?.(s.id, e.detail.pending_rituals, () => { change([s.id], s.patch, label, true); })) return;
             if (!told) sorry(e, `Could not change ${named([s.id])}${steps.length > 1 ? ' and others' : ''}`);
             told = true;
         }));

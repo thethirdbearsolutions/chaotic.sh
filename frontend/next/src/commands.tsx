@@ -2,7 +2,7 @@
  * The one list of things you can do and the keys that do them.
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
-import { activeSprint, archive, change, changed, childrenOf, data, decide, issueOf, markRead, named, redo, toast, token, undo } from './data.ts';
+import { activeSprint, archive, attest, change, changed, childrenOf, data, decide, failed, gate, issueOf, markRead, named, redo, toast, token, undo } from './data.ts';
 import { go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon } from './ui.tsx';
@@ -127,6 +127,14 @@ const second = () => {
     const ids = targets();
     if (d?.kind === 'approval') { const a = data.approvals.get(d.issue.id)![0]; screen.prompt = { title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, done: (t) => decide(d.issue.id, a, false, t) }; changed(); }
     else change(ids, { status: 'canceled' }, 'declined', true);
+};
+/** A ticket that a ritual holds asks its question here, then carries on with what you were doing. */
+gate.ask = (issue, rites, again) => {
+    const i = data.issues.get(issue)!, next = rites.find((r) => !r.attestation);
+    if (!next) { toast(`${i.identifier} is waiting for approval`, { detail: data.approvals.get(issue)?.length ? 'Approve it first: open it and press 1.' : `${rites[0].name} has been answered, and someone has to approve it.`, bad: true }); return true; }
+    screen.prompt = { title: `${i.identifier}: ${next.name}`, hint: next.prompt, action: 'Continue', need: true, done: (note) => attest(issue, next, note).then(again, (e) => failed(e, `Could not answer ${next.name}`)) };
+    changed();
+    return true;
 };
 const triaging = () => where().view === 'triage' && targets().length > 0;
 
