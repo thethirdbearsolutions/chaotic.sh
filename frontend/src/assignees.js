@@ -160,6 +160,16 @@ export function canBeAssigned(assigneeId) {
     return !assignees.length || assignees.some(a => a.id === assigneeId);
 }
 
+/**
+ * canBeAssigned, asking the server again about someone the list lacks: they
+ * may only be newer than it. True when that cannot be found out: the server
+ * then has the last word.
+ */
+export async function canBeAssignedNow(assigneeId) {
+    if (canBeAssigned(assigneeId) || !unknownAssigneeHandler) return true;
+    return await unknownAssigneeHandler() !== true || canBeAssigned(assigneeId);
+}
+
 export function formatAssigneeName(assignee) {
     if (!assignee) return null;
     if (assignee.is_agent) {
