@@ -1308,6 +1308,7 @@ export function renderRitualList(containerId, rituals, type) {
           ${!ritual.group_name && ritual.approval_mode === 'auto' ? 'Agent clears immediately' : ''}
           ${!ritual.group_name && ritual.approval_mode === 'review' ? 'Requires human approval' : ''}
           ${!ritual.group_name && ritual.approval_mode === 'gate' ? 'Human only' : ''}
+          ${ritual.claim_before_approval ? '<span class="badge badge-claim-before">work can start before approval</span>' : ''}
           ${ritual.note_required === false ? '<span class="badge badge-no-note">no note</span>' : ''}
           ${ritual.artifact ? `<span class="badge badge-artifact">${escapeHtml(ritual.artifact)}</span>` : ''}
         </div>
@@ -1371,6 +1372,13 @@ export async function showCreateProjectRitualModal(triggerType) {
           Require note on attestation
         </label>
         <p class="form-help">When checked, agents must provide a note when attesting.</p>
+      </div>
+      <div class="form-group" id="ritual-claim-before-group">
+        <label class="checkbox-label">
+          <input type="checkbox" id="ritual-claim-before">
+          Let work start before approval
+        </label>
+        <p class="form-help">For a Ticket Claim ritual in Review mode. Once the note is written the ticket can be claimed. It cannot close until a person approves, and a rejection undoes the claim.</p>
       </div>
       <div class="form-group">
         <label for="ritual-artifact">Artifact</label>
@@ -1513,6 +1521,7 @@ export async function handleCreateProjectRitual(event) {
     note_required: document.getElementById('ritual-note-required').checked,
     artifact: document.getElementById('ritual-artifact')?.value || null,
     conditions: conditions,
+    claim_before_approval: claimBeforeApproval(),
   };
 
   if (groupId) {
@@ -1590,6 +1599,13 @@ export async function showEditProjectRitualModal(ritualId) {
         </label>
         <p class="form-help">When checked, agents must provide a note when attesting.</p>
       </div>
+      <div class="form-group" id="ritual-claim-before-group">
+        <label class="checkbox-label">
+          <input type="checkbox" id="ritual-claim-before"${ritual.claim_before_approval ? ' checked' : ''}>
+          Let work start before approval
+        </label>
+        <p class="form-help">For a Ticket Claim ritual in Review mode. Once the note is written the ticket can be claimed. It cannot close until a person approves, and a rejection undoes the claim.</p>
+      </div>
       <div class="form-group">
         <label for="ritual-artifact">Artifact</label>
         <select id="ritual-artifact">
@@ -1647,6 +1663,14 @@ export async function showEditProjectRitualModal(ritualId) {
  * @param {Event} event - Form submit event
  * @param {string} ritualId - Ritual ID to update
  */
+/** The option as the form stands: it means something only on a claim
+ * ritual a person reviews, so anywhere else it is off (CHT-1379). */
+function claimBeforeApproval() {
+  return document.getElementById('ritual-trigger').value === 'ticket_claim'
+    && document.getElementById('ritual-mode').value === 'review'
+    && !!document.getElementById('ritual-claim-before')?.checked;
+}
+
 /** Two condition objects say the same thing, key order aside. */
 export function sameConditions(a, b) {
   const norm = (c) => (c && Object.keys(c).length ? JSON.stringify(Object.keys(c).sort().map(k => [k, c[k]])) : '');
@@ -1678,6 +1702,7 @@ export async function handleUpdateProjectRitual(event, ritualId) {
     note_required: document.getElementById('ritual-note-required').checked,
     artifact: document.getElementById('ritual-artifact')?.value || null,
     conditions: conditions,
+    claim_before_approval: claimBeforeApproval(),
     group_id: groupId || '',  // empty string removes from group
   };
   // Unchanged conditions are not sent (PR #587 review): one stored before

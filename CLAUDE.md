@@ -118,11 +118,22 @@ smell — treat the following as invariants:
   (`chaotic ritual pending`); otherwise close rotates to the next sprint
   immediately. Arrears and limbo are checked before any ticket ritual gate.
 - **A claim gate is passed once per ticket** (CHT-1672). `issues.claimed_at`
-  is stamped the first time a ticket enters `in_progress` and is never
-  cleared. Moving a ticket with no `claimed_at` to `done` (from backlog, todo,
+  is stamped the first time a ticket enters `in_progress` and is cleared
+  only when a rejected review undoes the claim (next rule). Moving a ticket with no `claimed_at` to `done` (from backlog, todo,
   in_review, anywhere) must pass its pending `ticket_claim` rituals first;
   once claimed, closes never re-check them, even after the ticket is reopened.
   Canceling is never claim-gated.
+- **A claim gate can let work start before its review** (CHT-1379), only
+  where a ritual says so: `rituals.claim_before_approval`, on `ticket_claim`
+  rituals in `review` mode, off by default. Only a person signed in to the
+  web app turns it on (not an agent, a key or the CLI's login); anyone who
+  may edit the ritual turns it off. With it on, a written attestation is
+  enough to claim. The ticket then shows `claim_pending_review` and
+  **nobody** can close it until the review is approved, not even a person
+  whom rituals do not hold (`human_rituals_required` off). A rejection
+  undoes the claim: `todo`, unassigned, `claimed_at` cleared. The mark is
+  `ritual_attestations.claimed_unapproved_at`, so it cannot outlive the
+  attestation it is about.
 
 If a budget number surprises you, reconcile it against *"points from tickets
 closed while this sprint was active (unestimated = 1)"* before suspecting a bug.

@@ -71,6 +71,10 @@ def _forget_self_heal_failure(project_id: str, sprint_id: str | None) -> None:
         del _self_heal_failure_logged_at[project_id]
 
 
+class PersonRequiredError(Exception):
+    """Only a person signed in to the web app may do this (CHT-1379)."""
+
+
 class RitualAlreadyResolvedError(Exception):
     """A gate or review was already decided (CHT-1606): approved, or
     rejected and not tried again since. The API answers 409 with who
@@ -421,8 +425,29 @@ class RitualService:
                     f"{trigger.value} cannot join it."
                 )
 
-    async def create(self, ritual_in: RitualCreate, project_id: str) -> OxydeRitual:
-        """Create a new ritual for a project."""
+    @staticmethod
+    def _check_claim_before_approval(trigger: RitualTrigger, mode: ApprovalMode, by_person: bool) -> None:
+        """May ``claim_before_approval`` be turned on (CHT-1379)? It loosens
+        a gate someone set, so it takes a signed-in person."""
+        if trigger != RitualTrigger.TICKET_CLAIM or mode != ApprovalMode.REVIEW:
+            raise ValueError(
+                "claim_before_approval applies only to a ticket_claim ritual in review mode: "
+                "it lets the ticket be claimed once attested, with the review still to come."
+            )
+        if not by_person:
+            raise PersonRequiredError(
+                "Only a person signed in to the web app can let tickets be claimed before approval. "
+                "Ask a team admin to turn it on in the project's ritual settings."
+            )
+
+    async def create(
+        self, ritual_in: RitualCreate, project_id: str, *, by_person: bool = False,
+    ) -> OxydeRitual:
+        """Create a new ritual for a project. ``by_person``: whoever asks
+        is a person signed in to the web app, which turning on
+        ``claim_before_approval`` needs."""
+        if ritual_in.claim_before_approval:
+            self._check_claim_before_approval(ritual_in.trigger, ritual_in.approval_mode, by_person)
         # Check for duplicate name
         existing = await self.get_by_name(project_id, ritual_in.name)
         if existing:
@@ -470,6 +495,7 @@ class RitualService:
                 approval_mode=ritual_in.approval_mode,
                 note_required=ritual_in.note_required,
                 artifact=ritual_in.artifact,
+                claim_before_approval=ritual_in.claim_before_approval,
                 conditions=conditions_json,
                 group_id=ritual_in.group_id,
                 weight=ritual_in.weight,
@@ -493,9 +519,25 @@ class RitualService:
         ritual = await query.first()
         return ritual
 
-    async def update(self, ritual: OxydeRitual, ritual_in: RitualUpdate) -> OxydeRitual:
-        """Update a ritual."""
+    async def update(
+        self, ritual: OxydeRitual, ritual_in: RitualUpdate, *, by_person: bool = False,
+    ) -> OxydeRitual:
+        """Update a ritual. ``by_person`` as in ``create``; anyone who may
+        update a ritual may turn ``claim_before_approval`` off."""
         update_data = ritual_in.model_dump(exclude_unset=True)
+
+        if update_data.get("claim_before_approval") is None:
+            update_data.pop("claim_before_approval", None)
+        trigger = update_data.get("trigger") or ritual.trigger
+        mode = update_data.get("approval_mode") or ritual.approval_mode
+        if update_data.get("claim_before_approval") and not ritual.claim_before_approval:
+            self._check_claim_before_approval(trigger, mode, by_person)
+        elif ritual.claim_before_approval and (
+            trigger != RitualTrigger.TICKET_CLAIM or mode != ApprovalMode.REVIEW
+        ):
+            # It means nothing there, and must not come back by itself if
+            # the ritual does.
+            update_data["claim_before_approval"] = False
 
         # Check for duplicate name if renaming
         if "name" in update_data and update_data["name"] != ritual.name:
@@ -1194,6 +1236,50 @@ class RitualService:
         """Get TICKET_CLAIM rituals that haven't been completed for an issue."""
         return await self._pending_ticket_rituals(project_id, issue_id, RitualTrigger.TICKET_CLAIM)
 
+    async def attestations_to_claim_on(
+        self, pending: list[OxydeRitual], issue_id: str,
+    ) -> list[OxydeRitualAttestation] | None:
+        """The attestations that let a ticket be claimed ahead of its
+        review (CHT-1379): one for every pending claim ritual, each of
+        which allows it. None when any of them does not."""
+        found = []
+        for ritual in pending:
+            if not ritual.claim_before_approval or ritual.approval_mode != ApprovalMode.REVIEW:
+                return None
+            attestation = await self.get_issue_attestation(ritual.id, issue_id)
+            if attestation is None:
+                return None
+            found.append(attestation)
+        return found or None
+
+    async def mark_claimed_unapproved(self, attestations: list[OxydeRitualAttestation]) -> bool:
+        """Record that a ticket was claimed on these attestations. False
+        if one was rejected since it was read, and so is gone. Runs inside
+        the claim's transaction. A claim taken up again after its lease
+        ran out keeps the time of the first: the work began then."""
+        now = datetime.now(timezone.utc)
+        for attestation in attestations:
+            await OxydeRitualAttestation.objects.filter(
+                id=attestation.id, approved_at=None, claimed_unapproved_at=None,
+            ).update(claimed_unapproved_at=now)
+            if not await OxydeRitualAttestation.objects.filter(id=attestation.id).exists():
+                return False
+        return True
+
+    async def _claim_review_answered(self, attestation: OxydeRitualAttestation) -> None:
+        """A person approved the attestation a ticket was claimed on: tell
+        open pages, whose ticket says it waits for review. Best effort."""
+        if attestation.claimed_unapproved_at is None:
+            return
+        try:
+            from app.services.issue_service import IssueService
+
+            issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id)
+            if issue is not None:
+                await IssueService()._broadcast_issue_updated(issue)
+        except Exception:
+            logger.exception("Failed to broadcast the answered claim of issue=%s", attestation.issue_id)
+
     async def get_issue_attestation(
         self, ritual_id: str, issue_id: str
     ) -> OxydeRitualAttestation | None:
@@ -1768,6 +1854,7 @@ class RitualService:
                 ritual_id, issue_id,
             )
 
+        await self._claim_review_answered(attestation)
         return attestation
 
     async def _validate_approve_mode_and_pending(
@@ -1965,6 +2052,7 @@ class RitualService:
             )
 
         await self._tell_attester_of_note(ritual, attestation)
+        await self._claim_review_answered(attestation)
 
         return attestation
 
@@ -2036,7 +2124,9 @@ class RitualService:
         with a reason (CHT-1606).
 
         The gate stays pending ("keep"): the ticket does not move and no
-        intent is cleared.
+        intent is cleared. The one exception is a ticket claimed on the
+        attestation ahead of its review (CHT-1379): the claim is undone
+        with it (``IssueService.undo_claim``), in this transaction.
 
           * REVIEW: the unapproved attestation is deleted, so the ritual
             reads as unattested again and the agent attests anew (the
@@ -2048,10 +2138,6 @@ class RitualService:
             the approvers (IssueService._open_intent_with_limbo). An
             unapproved attestation left from REVIEW mode is deleted, as
             for REVIEW, and what it said is copied onto the rejection.
-
-        A "bounce" variant (the ticket also returns to todo) would add a
-        step after the record is written, in `_after_reject`; nothing
-        before it needs to change.
 
         Raises RitualAlreadyResolvedError when the gate/review was already
         approved, or was already rejected and not tried again since;
@@ -2073,6 +2159,9 @@ class RitualService:
         if not note:
             raise ValueError("A rejection needs a reason.")
 
+        from app.services.issue_service import IssueService
+
+        undone = None
         try:
             async with atomic():
                 # Take SQLite's writer lock before reading (CHT-1617). A
@@ -2133,15 +2222,22 @@ class RitualService:
                             "rejected", outstanding.rejected_by_id, outstanding.rejected_at,
                         )
                     intent = await self._open_gate_request(ritual.id, issue_id)
-                    if intent is None:
+                    if intent is not None:
+                        record = dict(
+                            attested_by_id=intent.requested_by_id,
+                            attested_at=intent.requested_at,
+                        )
+                    elif attestation is not None and attestation.claimed_unapproved_at is not None:
+                        # Claimed ahead of its review, before the ritual
+                        # became a GATE: the claim is what waits on it.
+                        record = dict(
+                            attested_by_id=attestation.attested_by, attested_at=attestation.attested_at,
+                        )
+                    else:
                         raise NothingToRejectError(
                             f"Nobody is waiting on gate '{ritual.name}' for this ticket; "
                             "there is no request to reject."
                         )
-                    record = dict(
-                        attested_by_id=intent.requested_by_id,
-                        attested_at=intent.requested_at,
-                    )
                     if attestation is not None:
                         # Evidence attested in REVIEW mode before the ritual
                         # became a GATE: rejected, it goes, as a REVIEW
@@ -2191,6 +2287,8 @@ class RitualService:
                     field_name=ritual.name,
                     new_value=note,
                 )
+                if attestation is not None and attestation.claimed_unapproved_at is not None:
+                    undone = await IssueService().undo_claim(issue_id, rejecter_id)
         except IntegrityError:
             # uq_ritual_rejection_outstanding: a concurrent reject of the
             # same (ritual, issue) committed first (PR #353 review finding
@@ -2204,18 +2302,20 @@ class RitualService:
                 "rejected", winner.rejected_by_id, winner.rejected_at,
             ) from None
 
-        await self._after_reject(ritual, issue_id, rejection)
+        if undone is not None:
+            await IssueService().after_claim_undone(undone, rejecter_id)
+        await self._after_reject(ritual, issue_id, rejection, undone)
         return rejection
 
     async def _after_reject(
-        self, ritual: OxydeRitual, issue_id: str, rejection: "OxydeRitualRejection",
+        self, ritual: OxydeRitual, issue_id: str, rejection: "OxydeRitualRejection", undone=None,
     ) -> None:
         """Side effects of a committed reject, each best-effort: the
         approvers' inbox entries are resolved (a review's all of them, a
         gate's only the rejecter's), the attester (and its owner,
         for an agent) is told why, and the team sees a ritual_rejected
-        event. "Keep" leaves the ticket where it is; a "bounce" policy
-        would move it back to todo here.
+        event. ``undone`` is the claim the reject undid, if any: whoever
+        held it is told too.
         """
         from app.services.inbox_service import InboxService
 
@@ -2254,7 +2354,7 @@ class RitualService:
             fresh = await OxydeRitualRejection.objects.get_or_none(id=rejection.id)
             if fresh is not None and fresh.superseded_at is None:
                 await inbox.notify_gate_rejected(
-                    ritual=ritual, issue=issue, project=project, rejection=rejection,
+                    ritual=ritual, issue=issue, project=project, rejection=rejection, undone=undone,
                 )
                 # Superseded while the entry was being written: settle it.
                 # One landing after this read finds the entry and settles it

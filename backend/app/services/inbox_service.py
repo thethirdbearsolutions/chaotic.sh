@@ -28,6 +28,7 @@ from oxyde import IntegrityError, execute_raw
 from app.db.transactions import atomic, on_commit, on_commit_collect
 from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueType, TeamRole
 from app.oxyde_models.inbox import OxydeInboxEntry
+from app.services.claim_review import INBOX_RANK
 from app.services.email_service import EmailService, fire_and_forget
 from app.services.mention_handles import MentionDirectory, legacy_first_word_handle, normalize_token
 from app.services.team_service import TeamService
@@ -447,18 +448,28 @@ class InboxService:
             filters["ritual_id"] = ritual_id
         return await self._resolve(filters)
 
-    async def notify_gate_rejected(self, *, ritual, issue, project, rejection) -> None:
+    async def notify_gate_rejected(self, *, ritual, issue, project, rejection, undone=None) -> None:
         """A human rejected a gate request or review attestation (CHT-1606).
         Tell whoever it was addressed to, and that agent's owner, why: the
         reason is the entry's body. Nobody is told about their own reject,
-        and an owner who is also the attester gets one entry.
+        and an owner who is also the attester gets one entry. ``undone``
+        is the claim the reject undid, if any (CHT-1379): the entry says
+        so, and whoever held the ticket is told when that was not them.
         """
+        on = f"{ritual.name} on {issue.identifier}"
+        back = f" ({issue.identifier} is back in todo, unassigned)" if undone is not None else ""
         what = "review" if ritual.approval_mode == ApprovalMode.REVIEW else "gate request"
         await self._answer_attester(
             kind=InboxEntryKind.GATE_REJECTED, verb="rejected", what=what,
-            subject=f"{ritual.name} on {issue.identifier}", ritual=ritual, project=project, issue=issue,
+            subject=on + back, ritual=ritual, project=project, issue=issue,
             attester_id=rejection.attested_by_id, decider_id=rejection.rejected_by_id, note=rejection.note,
         )
+        if undone is not None and undone.holder_id != rejection.attested_by_id:
+            await self._answer_attester(
+                kind=InboxEntryKind.GATE_REJECTED, verb="undid", what="claim",
+                subject=on + back, ritual=ritual, project=project, issue=issue,
+                attester_id=undone.holder_id, decider_id=rejection.rejected_by_id, note=rejection.note,
+            )
 
     async def notify_review_approved(
         self, *, ritual, project, attestation, issue=None, sprint=None,
@@ -1333,7 +1344,9 @@ class InboxService:
         include_archived: bool = False, skip: int = 0, limit: int = 50,
         before: OxydeInboxEntry | None = None,
     ) -> list[OxydeInboxEntry]:
-        """The user's open entries, newest first, ``id`` breaking ties.
+        """The user's open entries, newest first, ``id`` breaking ties;
+        before them, the decisions that work is already under way on
+        (CHT-1379), since saying no to those costs more every hour.
 
         ``before`` (an entry of this user) keeps the entries strictly
         after it in that order: the last entry of a page is the cursor
@@ -1379,11 +1392,14 @@ class InboxService:
             # route loaded it still marks the place (PR #654 review M2).
             # Its created_at was read from the column and binds back as
             # the same text, so the text comparison is in time order.
-            where.append("(created_at, id) < (?, ?)")
-            params += [before.created_at, before.id]
+            # An entry whose work was claimed or decided between two pages
+            # moves across the first ones; a reload shows it in place.
+            rank = await execute_raw(f"SELECT {INBOX_RANK} AS rank FROM inbox_entries WHERE id = ?", [before.id])
+            where.append(f"({INBOX_RANK}, created_at, id) < (?, ?, ?)")
+            params += [rank[0]["rank"] if rank else 0, before.created_at, before.id]
         rows = await execute_raw(
             f"SELECT id FROM inbox_entries WHERE {' AND '.join(where)} "
-            "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            f"ORDER BY {INBOX_RANK} DESC, created_at DESC, id DESC LIMIT ? OFFSET ?",
             [*params, limit, skip],
         )
         if not rows:

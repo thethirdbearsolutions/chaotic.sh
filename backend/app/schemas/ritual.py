@@ -174,6 +174,10 @@ class RitualCreate(BaseModel):
     approval_mode: ApprovalMode = ApprovalMode.AUTO
     note_required: bool = True
     artifact: RitualArtifact | None = None  # What an attestation must point at (CHT-1359)
+    # Once attested, let the ticket be claimed before a person approves
+    # (CHT-1379). ticket_claim rituals in review mode only, and only a
+    # person signed in to the web app can turn it on.
+    claim_before_approval: bool = False
     conditions: dict | None = None  # Django-style conditions e.g. {"estimate__gte": 3}
     group_id: str | None = None  # Optional group membership
     weight: float = Field(default=1.0, ge=0)  # Weight for random selection
@@ -214,6 +218,8 @@ class RitualUpdate(BaseModel):
     approval_mode: ApprovalMode | None = None
     note_required: bool | None = None
     artifact: RitualArtifact | None = None  # CHT-1359; an explicit null unsets it
+    # See RitualCreate. Moving the ritual off ticket_claim or review turns it off.
+    claim_before_approval: bool | None = None
     conditions: dict | None = None  # Django-style conditions e.g. {"estimate__gte": 3}
     group_id: str | None = None  # Optional group membership (use "" to remove from group)
     weight: float | None = Field(default=None, ge=0)  # Weight for random selection
@@ -258,6 +264,7 @@ class RitualResponse(BaseModel):
     approval_mode: ApprovalMode
     note_required: bool
     artifact: RitualArtifact | None = None
+    claim_before_approval: bool = False  # Attested is enough to claim; the review comes after (CHT-1379)
     conditions: dict | None = None  # Django-style conditions
     group_id: str | None = None
     group_name: str | None = None  # Populated from relationship
@@ -385,6 +392,8 @@ class RitualAttestationResponse(HasPrincipals, BaseModel):
     approved_by_name: str | None = None  # Approver's display name
     approved_at: DateTimeUTC | None
     approval_note: str | None = None  # What the approver said, if anything (CHT-2359)
+    # When the ticket was claimed on this attestation, ahead of its approval (CHT-1379).
+    claimed_unapproved_at: DateTimeUTC | None = None
     # Who, as a person or an agent (CHT-1500); see app.schemas.principal.
     attester: PrincipalSummary | None = None
     approver: PrincipalSummary | None = None
@@ -402,6 +411,7 @@ class PendingRitualResponse(BaseModel):
     approval_mode: ApprovalMode
     note_required: bool
     artifact: RitualArtifact | None = None  # What the attestation must carry (CHT-1359)
+    claim_before_approval: bool = False  # Attested is enough to claim; the review comes after (CHT-1379)
     conditions: dict | None = None  # Django-style conditions
     # If attested but pending approval
     attestation: RitualAttestationResponse | None = None

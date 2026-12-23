@@ -120,7 +120,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/inbox
         * List Inbox
-        * List the current user&#39;s inbox entries, newest first.  Paged with &#x60;&#x60;before&#x60;&#x60; (the last entry&#39;s id) or &#x60;&#x60;skip&#x60;&#x60;/&#x60;&#x60;limit&#x60;&#x60;. A &#x60;&#x60;before&#x60;&#x60; that names no entry of the caller&#39;s is a 404; the entry itself may since have been read, archived or settled.
+        * List the current user&#39;s inbox entries, newest first, after the decisions that work is already under way on (&#x60;&#x60;claimed_work&#x60;&#x60;).  Paged with &#x60;&#x60;before&#x60;&#x60; (the last entry&#39;s id) or &#x60;&#x60;skip&#x60;&#x60;/&#x60;&#x60;limit&#x60;&#x60;. A &#x60;&#x60;before&#x60;&#x60; that names no entry of the caller&#39;s is a 404; the entry itself may since have been read, archived or settled.
          * @param teamId  (optional)
          * @param unread  (optional, default to false)
          * @param kind Only entries of these kinds (repeat the parameter for several). (optional)

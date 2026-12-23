@@ -69,6 +69,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param assignee 
  * @param leaseExpiresAt 
  * @param statusPinned 
+ * @param claimPendingReview 
  * @param labels 
  */
 @Serializable
@@ -158,6 +159,9 @@ data class IssueResponse (
 
     @SerialName(value = "status_pinned")
     val statusPinned: kotlin.Boolean? = false,
+
+    @SerialName(value = "claim_pending_review")
+    val claimPendingReview: kotlin.Boolean? = false,
 
     @SerialName(value = "labels")
     val labels: kotlin.collections.List<LabelResponse>? = null

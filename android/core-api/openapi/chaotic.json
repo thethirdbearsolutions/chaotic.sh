@@ -8130,7 +8130,7 @@
           "inbox"
         ],
         "summary": "List Inbox",
-        "description": "List the current user's inbox entries, newest first.\n\nPaged with ``before`` (the last entry's id) or ``skip``/``limit``. A\n``before`` that names no entry of the caller's is a 404; the entry\nitself may since have been read, archived or settled.",
+        "description": "List the current user's inbox entries, newest first, after the\ndecisions that work is already under way on (``claimed_work``).\n\nPaged with ``before`` (the last entry's id) or ``skip``/``limit``. A\n``before`` that names no entry of the caller's is a 404; the entry\nitself may since have been read, archived or settled.",
         "operationId": "list_inbox_api_inbox_get",
         "security": [
           {
@@ -12358,6 +12358,64 @@
         "title": "ChildCounts",
         "description": "An epic's tickets by status: every issue whose nearest epic\nancestor it is, nested sub-issues included."
       },
+      "ClaimedWork": {
+        "properties": {
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Since"
+          },
+          "status": {
+            "$ref": "#/components/schemas/IssueStatus"
+          },
+          "claimed_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claimed By Name"
+          },
+          "comments": {
+            "type": "integer",
+            "title": "Comments",
+            "default": 0
+          },
+          "last_comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Comment"
+          },
+          "last_comment_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Comment At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "since",
+          "status"
+        ],
+        "title": "ClaimedWork",
+        "description": "Work that went ahead of the review an entry asks for (CHT-1379):\nrejecting it costs whoever is doing it what they have done since."
+      },
       "CommentRecipient": {
         "properties": {
           "id": {
@@ -14102,6 +14160,16 @@
             "$ref": "#/components/schemas/InboxEntryState",
             "default": "open"
           },
+          "claimed_work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClaimedWork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "actions": {
             "items": {
               "$ref": "#/components/schemas/InboxEntryAction"
@@ -15290,6 +15358,11 @@
             "title": "Status Pinned",
             "default": false
           },
+          "claim_pending_review": {
+            "type": "boolean",
+            "title": "Claim Pending Review",
+            "default": false
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -16082,6 +16155,11 @@
             "title": "Status Pinned",
             "default": false
           },
+          "claim_pending_review": {
+            "type": "boolean",
+            "title": "Claim Pending Review",
+            "default": false
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -16531,6 +16609,11 @@
           "status_pinned": {
             "type": "boolean",
             "title": "Status Pinned",
+            "default": false
+          },
+          "claim_pending_review": {
+            "type": "boolean",
+            "title": "Claim Pending Review",
             "default": false
           },
           "created_at": {
@@ -17752,6 +17835,11 @@
                 "type": "null"
               }
             ]
+          },
+          "claim_before_approval": {
+            "type": "boolean",
+            "title": "Claim Before Approval",
+            "default": false
           },
           "conditions": {
             "anyOf": [
@@ -19874,6 +19962,18 @@
             ],
             "title": "Approval Note"
           },
+          "claimed_unapproved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claimed Unapproved At"
+          },
           "attester": {
             "anyOf": [
               {
@@ -19971,6 +20071,11 @@
                 "type": "null"
               }
             ]
+          },
+          "claim_before_approval": {
+            "type": "boolean",
+            "title": "Claim Before Approval",
+            "default": false
           },
           "conditions": {
             "anyOf": [
@@ -20329,6 +20434,11 @@
               }
             ]
           },
+          "claim_before_approval": {
+            "type": "boolean",
+            "title": "Claim Before Approval",
+            "default": false
+          },
           "conditions": {
             "anyOf": [
               {
@@ -20486,6 +20596,17 @@
                 "type": "null"
               }
             ]
+          },
+          "claim_before_approval": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Before Approval"
           },
           "conditions": {
             "anyOf": [

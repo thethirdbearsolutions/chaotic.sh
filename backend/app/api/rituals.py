@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
 from app.api.paging import LimitParam, SkipParam
 from app.api.idempotency import IdempotentRoute, idempotent
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, PersonSignedIn
 from app.api.visibility import (
     visible_issue, visible_project, visible_ritual, visible_ritual_group,
 )
@@ -35,6 +35,7 @@ from app.schemas.ritual import (
 )
 from app.oxyde_models.ritual import OxydeRitualRejection
 from app.services.ritual_service import (
+    PersonRequiredError,
     NothingToRejectError,
     RitualAlreadyResolvedError,
     RitualNotApplicableError,
@@ -66,6 +67,7 @@ def _attestation_response(att) -> RitualAttestationResponse:
         approved_by=att.approved_by,
         approved_at=att.approved_at,
         approval_note=att.approval_note,
+        claimed_unapproved_at=att.claimed_unapproved_at,
     )
 
 
@@ -95,6 +97,7 @@ async def pending_ritual_responses(issue_id: str | None, rituals) -> list[Pendin
             approval_mode=ritual.approval_mode,
             note_required=ritual.note_required,
             artifact=ritual.artifact,
+            claim_before_approval=ritual.claim_before_approval,
             conditions=ritual.conditions,
             attestation=_attestation_response(att) if att else None,
             last_rejection=_rejection_response(rejection, ritual) if rejection else None,
@@ -134,6 +137,7 @@ async def create_ritual(
     project_id: str,
     ritual_in: RitualCreate,
     current_user: CurrentUser,
+    by_person: PersonSignedIn,
 ) -> RitualResponse:
     """Create a new ritual for a project.
 
@@ -152,8 +156,13 @@ async def create_ritual(
         )
 
     try:
-        ritual = await ritual_service.create(ritual_in, project_id)
+        ritual = await ritual_service.create(ritual_in, project_id, by_person=by_person)
         return RitualResponse.model_validate(ritual)
+    except PersonRequiredError as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "human_session_required", "message": str(e)},
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -812,7 +821,7 @@ def _rejection_response(rejection, ritual) -> RitualRejectionResponse:
 
 
 @router.post("/{ritual_id}/reject-issue/{issue_id}", response_model=RitualRejectionResponse)
-@writes("ritual.approve")
+@writes("ritual.approve", "issue.update_status", "issue.assign")
 @idempotent
 async def reject_issue_attestation(
     ritual_id: str,
@@ -995,6 +1004,7 @@ async def update_ritual(
     ritual_id: str,
     ritual_in: RitualUpdate,
     current_user: CurrentUser,
+    by_person: PersonSignedIn,
 ):
     """Update a ritual."""
     ritual_service = RitualService()
@@ -1010,7 +1020,12 @@ async def update_ritual(
         )
 
     try:
-        ritual = await ritual_service.update(ritual, ritual_in)
+        ritual = await ritual_service.update(ritual, ritual_in, by_person=by_person)
+    except PersonRequiredError as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "human_session_required", "message": str(e)},
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
