@@ -172,24 +172,26 @@ async def epic_progress(
     # Sprint windows: each project's most recent started sprints.
     sprint_rows = await OxydeSprint.objects.filter(
         project_id__in=project_ids, status__in=[SprintStatus.ACTIVE, SprintStatus.COMPLETED],
-    ).order_by("-activated_at", "-created_at").all()
-    window: dict[str, list[OxydeSprint]] = defaultdict(list)
+    ).order_by("-activated_at", "-created_at").values(
+        "id", "project_id", "name", "status", "activated_at", "closed_at", "created_at",
+    ).all()
+    window: dict[str, list[dict]] = defaultdict(list)
     active: dict[str, str] = {}
     for s in sprint_rows:
-        is_active = s.status == SprintStatus.ACTIVE
+        is_active = s["status"] == SprintStatus.ACTIVE.name
         if is_active:
-            active[s.project_id] = s.id
-        if len(window[s.project_id]) < sprint_window or is_active:
-            window[s.project_id].append(s)
+            active[s["project_id"]] = s["id"]
+        if len(window[s["project_id"]]) < sprint_window or is_active:
+            window[s["project_id"]].append(s)
     for pid in window:
         # Oldest first; an active sprint is always last.
         # Migration 0016 nulled activated_at on sprints that ran before
         # it; those fall back to when they were made.
         window[pid].sort(key=lambda s: (
-            s.id == active.get(pid), _when(s.activated_at or s.created_at), _when(s.created_at),
+            s["id"] == active.get(pid), _when(s["activated_at"] or s["created_at"]), _when(s["created_at"]),
         ))
         window[pid] = window[pid][-sprint_window:]
-    sprint_ids = [s.id for ss in window.values() for s in ss]
+    sprint_ids = [s["id"] for ss in window.values() for s in ss]
 
     # bucket -> sprint_id -> {issue_id: points}; bucket is an epic id, or
     # ("untracked", project_id). Keyed by issue, so a ticket closed,
@@ -227,9 +229,9 @@ async def epic_progress(
         cells = ticks.get(bucket, {})
         return [
             SprintTick(
-                sprint_id=s.id, name=s.name, status=s.status,
-                activated_at=s.activated_at, closed_at=s.closed_at,
-                closed=cells.get(s.id, [0, 0])[0], points=cells.get(s.id, [0, 0])[1],
+                sprint_id=s["id"], name=s["name"], status=s["status"],
+                activated_at=s["activated_at"], closed_at=s["closed_at"],
+                closed=cells.get(s["id"], [0, 0])[0], points=cells.get(s["id"], [0, 0])[1],
             )
             for s in window.get(project_id, [])
         ]

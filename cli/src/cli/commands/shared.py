@@ -9,6 +9,7 @@ import re
 import sys
 
 import click
+from chaotic_mcp_tools import lookup
 from chaotic_mcp_tools.estimates import off_scale_warning
 from ..markup import LineConsole, esc
 
@@ -159,54 +160,25 @@ def parse_attest_specs(attest_specs):
     return parsed
 
 
-def apply_ritual_attestations(issue, attest_specs):
-    """Attest the named pending ticket rituals with per-ritual notes
-    before a status-changing update (CHT-1326).
+def attestations(attest_specs):
+    """``--attest`` values as the ``attest`` argument of
+    ``client.update_issue``, which sends them with the update as one write
+    (CHT-1472). A ritual named twice keeps its first note."""
+    notes = {}
+    for name, note in parse_attest_specs(attest_specs):
+        notes.setdefault(name, note)
+    return {"attest": notes} if notes else {}
 
-    This is the non-interactive close/claim path: supply every
-    note-required ritual up front (``--attest close-gate:"…" --attest
-    doc-refresh:"…"``) so the transition never opens a blocked intent
-    it cannot attest.
 
-    * AUTO / REVIEW rituals go through the standard attest endpoint.
-    * GATE rituals go through the gate-completion endpoint (the server
-      enforces that only humans may complete gates).
-    * A ritual that is already attested is skipped with a notice.
-
-    Attesting the last pending ritual may fire the one-step intent
-    auto-transition server-side, in which case the subsequent status
-    update is a no-op — either way the ticket ends up where the caller
-    asked.
-    """
-    parsed = parse_attest_specs(attest_specs)
-    if not parsed:
-        return
-    ritual_status = _client().get_pending_issue_rituals(issue["id"])
-    pending = {r["name"]: r for r in ritual_status.get("pending_rituals", [])}
-    completed = {r["name"] for r in ritual_status.get("completed_rituals", [])}
-    for name, note in parsed:
-        rit = pending.get(name)
-        if rit is None:
-            if name in completed:
-                console.print(f"[dim]Ritual '{esc(name)}' already attested; skipping.[/dim]")
-                continue
-            known = ", ".join(sorted(pending)) or "none"
-            raise click.ClickException(
-                f"Ritual '{name}' is not a pending ticket ritual for "
-                f"{issue.get('identifier', issue['id'])}. Pending: {known}."
-            )
-        if rit.get("attestation"):
-            console.print(f"[dim]Ritual '{esc(name)}' already attested; skipping.[/dim]")
-            continue
-        if rit.get("approval_mode") == "gate":
-            _client().complete_gate_ritual_for_issue(rit["id"], issue["id"], note)
-            console.print(f"  [green]✓[/green] {esc(name)} [dim](gate completed)[/dim]")
+def report_attested(updated):
+    """Name the rituals an update recorded, and which wait for a person."""
+    updated = updated or {}
+    awaiting = updated.get("awaiting_approval") or []
+    for name in updated.get("attested") or []:
+        if name in awaiting:
+            console.print(f"  [yellow]⏳[/yellow] {esc(name)} attested, pending approval")
         else:
-            result = _client().attest_ritual_for_issue(rit["id"], issue["id"], note)
-            if result and result.get("approved_at"):
-                console.print(f"  [green]✓[/green] {esc(name)}")
-            else:
-                console.print(f"  [yellow]⏳[/yellow] {esc(name)} attested, pending approval")
+            console.print(f"  [green]✓[/green] {esc(name)} attested")
 
 
 # ── Display helpers ──────────────────────────────────────────────────────────
@@ -351,20 +323,25 @@ def print_sprint_panel(result: dict, title: str = "Sprint"):
 
 # ── Resolvers (parameter-explicit, no config lookups) ────────────────────────
 
+def _found(find, rows, value):
+    """``find(rows, value)``, its refusal as a CLI error."""
+    try:
+        return find(rows, value)
+    except lookup.LookupFailed as e:
+        raise click.ClickException(str(e)) from e
+
+
 def resolve_sprint_id(sprint_value: str, project_id: str) -> str:
     """Resolve a sprint value to a sprint ID.
 
     Resolution order (first match wins):
     1. "current" → active sprint ID
     2. "next" → planned sprint ID
-    3. Full UUID → passed through
-    4. Sprint number → bare number matches sprint name containing that number
-    5. Sprint name → exact match, case-insensitive
-    6. Sprint name → substring match, case-insensitive
-    7. UUID prefix → matched against project sprints
+    3. Whatever ``lookup.find_sprint`` makes of it
 
     Raises ClickException on ambiguity or not found.
     """
+    sprint_value = sprint_value.strip()
     if sprint_value.lower() == "current":
         current = _client().get_current_sprint(project_id)
         return current["id"]
@@ -379,55 +356,8 @@ def resolve_sprint_id(sprint_value: str, project_id: str) -> str:
         return min(sprints, key=lambda s: s.get("created_at") or "")["id"]
 
     # Fetch all sprints for resolution
-    sprints = _client().get_sprints(project_id)
-    if not sprints:
-        raise click.ClickException("No sprints exist for this project. Use 'chaotic sprint current' to create the initial sprint.")
-
-    # Try exact ID match first
-    exact = [s for s in sprints if s["id"] == sprint_value]
-    if exact:
-        return exact[0]["id"]
-
-    # Try sprint number match — bare "44" matches "Sprint 44" etc. (CHT-892)
-    if sprint_value.isdigit():
-        pattern = r'\b' + re.escape(sprint_value) + r'\b'
-        num_matches = [
-            s for s in sprints
-            if re.search(pattern, s.get("name") or "")
-        ]
-        if len(num_matches) == 1:
-            return num_matches[0]["id"]
-        if len(num_matches) > 1:
-            names = "\n".join(f"  {s['id']}  ({s['name']})" for s in num_matches)
-            raise click.ClickException(f"Ambiguous sprint number '{sprint_value}'. Matches:\n{names}")
-
-    # Try matching by name (case-insensitive, with null-safety)
-    # Note: (s.get("name") or "") handles both missing keys AND None values
-    name_matches = [s for s in sprints if (s.get("name") or "").lower() == sprint_value.lower()]
-    if len(name_matches) == 1:
-        return name_matches[0]["id"]
-    if len(name_matches) > 1:
-        names = "\n".join(f"  {s['id']}  ({s['name']})" for s in name_matches)
-        raise click.ClickException(f"Ambiguous sprint name '{sprint_value}'. Matches:\n{names}")
-
-    # Try substring match on name (case-insensitive)
-    substr_matches = [s for s in sprints if sprint_value.lower() in (s.get("name") or "").lower()]
-    if len(substr_matches) == 1:
-        return substr_matches[0]["id"]
-    if len(substr_matches) > 1:
-        names = "\n".join(f"  {s['id']}  ({s['name']})" for s in substr_matches)
-        raise click.ClickException(f"Ambiguous sprint name substring '{sprint_value}'. Matches:\n{names}")
-
-    # Try UUID prefix match
-    prefix_matches = [s for s in sprints if s["id"].startswith(sprint_value)]
-    if len(prefix_matches) == 1:
-        return prefix_matches[0]["id"]
-    if len(prefix_matches) > 1:
-        names = "\n".join(f"  {s['id']}  ({s['name']})" for s in prefix_matches)
-        raise click.ClickException(f"Ambiguous sprint ID prefix '{sprint_value}'. Matches:\n{names}")
-
-    # No match found
-    raise click.ClickException(f"Sprint '{sprint_value}' not found. Use 'chaotic sprint list' to see available sprints.")
+    sprints = _client().get_sprints(project_id, limit=1000)
+    return _found(lookup.find_sprint, sprints, sprint_value)["id"]
 
 
 def team_wide_or_agent_project(team_id: str, fetch):
@@ -484,12 +414,10 @@ def list_documents_or_own_project(team_id: str, **filters) -> list:
 def resolve_document_id(doc_value: str, team_id: str) -> str:
     """Resolve a document value to a document ID.
 
-    Resolution order (first match wins), against every document the
-    caller can see in the team (``list_documents_or_own_project``; high
-    limit to avoid pagination cutoff):
-    1. Exact id
-    2. Document title → matched case-insensitively
-    3. UUID prefix
+    ``lookup.find_document`` says what a value means; the candidates are
+    every document the caller can see in the team
+    (``list_documents_or_own_project``; high limit to avoid pagination
+    cutoff).
 
     Raises ClickException on ambiguity or not found.
     """
@@ -502,29 +430,7 @@ def resolve_document_id(doc_value: str, team_id: str) -> str:
             "Create one with 'chaotic doc create'."
         )
 
-    # Try exact ID match first
-    exact = [d for d in documents if d["id"] == doc_value]
-    if exact:
-        return exact[0]["id"]
-
-    # Try matching by title (case-insensitive, with null-safety)
-    title_matches = [d for d in documents if (d.get("title") or "").lower() == doc_value.lower()]
-    if len(title_matches) == 1:
-        return title_matches[0]["id"]
-    if len(title_matches) > 1:
-        titles = "\n".join(f"  {d['id']}  ({d['title']})" for d in title_matches)
-        raise click.ClickException(f"Ambiguous document title '{doc_value}'. Matches:\n{titles}")
-
-    # Try UUID prefix match
-    prefix_matches = [d for d in documents if d["id"].startswith(doc_value)]
-    if len(prefix_matches) == 1:
-        return prefix_matches[0]["id"]
-    if len(prefix_matches) > 1:
-        titles = "\n".join(f"  {d['id']}  ({d.get('title', 'Untitled')})" for d in prefix_matches)
-        raise click.ClickException(f"Ambiguous document ID prefix '{doc_value}'. Matches:\n{titles}")
-
-    # No match found
-    raise click.ClickException(f"Document '{doc_value}' not found. Use 'chaotic doc list' to see available documents.")
+    return _found(lookup.find_document, documents, doc_value)["id"]
 
 
 # The labels route takes any `limit` (no server cap), so a page shorter
@@ -698,9 +604,10 @@ def _warn_off_scale_estimate(project_id, estimate):
         click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
 
 
-def _warn_unreached_mentions(result) -> None:
-    """Print, to stderr so --json stays clean, each warning about an
-    @handle in the description that reached nobody (CHT-2270)."""
+def print_warnings(result) -> None:
+    """Print, to stderr so --json stays clean, each of the server's
+    ``warnings``: an @handle that reached nobody (CHT-2270), a ticket that
+    did not move when its last ritual was answered (CHT-2425)."""
     for warning in (result or {}).get("warnings") or []:
         click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
 

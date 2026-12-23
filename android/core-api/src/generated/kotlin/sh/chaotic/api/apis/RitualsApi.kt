@@ -28,10 +28,10 @@ import sh.chaotic.api.models.LimboClearedResponse
 import sh.chaotic.api.models.LimboStatusResponse
 import sh.chaotic.api.models.PendingApprovalIssueResponse
 import sh.chaotic.api.models.PendingGateIssueResponse
+import sh.chaotic.api.models.RitualAnsweredResponse
 import sh.chaotic.api.models.RitualApproveCreate
 import sh.chaotic.api.models.RitualAttestationCreate
 import sh.chaotic.api.models.RitualAttestationHistoryItem
-import sh.chaotic.api.models.RitualAttestationResponse
 import sh.chaotic.api.models.RitualGroupCreate
 import sh.chaotic.api.models.RitualGroupResponse
 import sh.chaotic.api.models.RitualGroupUpdate
@@ -65,10 +65,10 @@ import io.ktor.http.ParametersBuilder
          * @param ritualId  
          * @param projectId  (optional)
          * @param ritualApproveCreate  (optional)
-         * @return RitualAttestationResponse
+         * @return RitualAnsweredResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun approveAttestationApiRitualsRitualIdApprovePost(ritualId: kotlin.String, projectId: kotlin.String? = null, ritualApproveCreate: RitualApproveCreate? = null): HttpResponse<RitualAttestationResponse> {
+        open suspend fun approveAttestationApiRitualsRitualIdApprovePost(ritualId: kotlin.String, projectId: kotlin.String? = null, ritualApproveCreate: RitualApproveCreate? = null): HttpResponse<RitualAnsweredResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -101,10 +101,10 @@ import io.ktor.http.ParametersBuilder
          * @param ritualId  
          * @param issueId  
          * @param ritualApproveCreate  (optional)
-         * @return RitualAttestationResponse
+         * @return RitualAnsweredResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun approveIssueAttestationApiRitualsRitualIdApproveIssueIssueIdPost(ritualId: kotlin.String, issueId: kotlin.String, ritualApproveCreate: RitualApproveCreate? = null): HttpResponse<RitualAttestationResponse> {
+        open suspend fun approveIssueAttestationApiRitualsRitualIdApproveIssueIssueIdPost(ritualId: kotlin.String, issueId: kotlin.String, ritualApproveCreate: RitualApproveCreate? = null): HttpResponse<RitualAnsweredResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -136,10 +136,10 @@ import io.ktor.http.ParametersBuilder
          * @param ritualId  
          * @param ritualAttestationCreate  
          * @param projectId  (optional)
-         * @return RitualAttestationResponse
+         * @return RitualAnsweredResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun attestRitualApiRitualsRitualIdAttestPost(ritualId: kotlin.String, ritualAttestationCreate: RitualAttestationCreate, projectId: kotlin.String? = null): HttpResponse<RitualAttestationResponse> {
+        open suspend fun attestRitualApiRitualsRitualIdAttestPost(ritualId: kotlin.String, ritualAttestationCreate: RitualAttestationCreate, projectId: kotlin.String? = null): HttpResponse<RitualAnsweredResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -172,10 +172,10 @@ import io.ktor.http.ParametersBuilder
          * @param ritualId  
          * @param issueId  
          * @param ritualAttestationCreate  
-         * @return RitualAttestationResponse
+         * @return RitualAnsweredResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun attestRitualForIssueApiRitualsRitualIdAttestIssueIssueIdPost(ritualId: kotlin.String, issueId: kotlin.String, ritualAttestationCreate: RitualAttestationCreate): HttpResponse<RitualAttestationResponse> {
+        open suspend fun attestRitualForIssueApiRitualsRitualIdAttestIssueIssueIdPost(ritualId: kotlin.String, issueId: kotlin.String, ritualAttestationCreate: RitualAttestationCreate): HttpResponse<RitualAnsweredResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -207,10 +207,10 @@ import io.ktor.http.ParametersBuilder
          * @param ritualId  
          * @param ritualAttestationCreate  
          * @param projectId  (optional)
-         * @return RitualAttestationResponse
+         * @return RitualAnsweredResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun completeGateRitualApiRitualsRitualIdCompletePost(ritualId: kotlin.String, ritualAttestationCreate: RitualAttestationCreate, projectId: kotlin.String? = null): HttpResponse<RitualAttestationResponse> {
+        open suspend fun completeGateRitualApiRitualsRitualIdCompletePost(ritualId: kotlin.String, ritualAttestationCreate: RitualAttestationCreate, projectId: kotlin.String? = null): HttpResponse<RitualAnsweredResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -243,10 +243,10 @@ import io.ktor.http.ParametersBuilder
          * @param ritualId  
          * @param issueId  
          * @param ritualAttestationCreate  
-         * @return RitualAttestationResponse
+         * @return RitualAnsweredResponse
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun completeGateRitualForIssueApiRitualsRitualIdCompleteIssueIssueIdPost(ritualId: kotlin.String, issueId: kotlin.String, ritualAttestationCreate: RitualAttestationCreate): HttpResponse<RitualAttestationResponse> {
+        open suspend fun completeGateRitualForIssueApiRitualsRitualIdCompleteIssueIssueIdPost(ritualId: kotlin.String, issueId: kotlin.String, ritualAttestationCreate: RitualAttestationCreate): HttpResponse<RitualAnsweredResponse> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 

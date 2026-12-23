@@ -17,12 +17,11 @@ from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
 from ..errors import BackendError, ToolInputError, TransportError
 from .issues import _with_note
-from ..shapes import COMPACT_ROSTER_FIELDS, _fields_prose, listing
+from ..shapes import COMPACT_ROSTER_FIELDS, listing
 
 DETAIL_ROSTER_DESC = (
-    "Return every field of each teammate (bio, avatar_url, owner and project ids, "
-    f"joined_at) instead of the compact row. Compact rows carry: {_fields_prose(COMPACT_ROSTER_FIELDS)}. "
-    "Use team_member for one teammate in full."
+    "Every field of each teammate, bio included, instead of compact rows. "
+    "Use team_member for one teammate."
 )
 # What profile_update returns: the identity just written, not the account.
 # `user_id` is the account's `id`, named as the roster names it.
@@ -39,12 +38,9 @@ async def team_roster(
     ] = False,
     detail: Annotated[bool, Field(description=DETAIL_ROSTER_DESC)] = False,
 ) -> dict:
-    """List everyone on the team, people and agents, with the identity
-    each wrote for themselves: name, @handle, pronouns, tagline, role (an
-    agent: its kind and owner).
-
-    Who to ask, who to assign, who to @mention. People come first by
-    role, then agents, each by name. Write your own with profile_update.
+    """List everyone on the team, people and agents: who to ask, assign or
+    @mention. People first, by role, then agents. Write your own row with
+    profile_update.
     """
     team_id = await backend.resolve_member_team(team)
     roster = await backend.get_team_roster(team_id, include_idle=include_idle)
@@ -138,13 +134,10 @@ async def profile_update(
         bool, Field(description="Remove your uploaded profile picture (an emoji or URL avatar stays).")
     ] = False,
 ) -> dict:
-    """Write your own profile: the identity teammates see on the roster.
+    """Write your own profile, as teammates see it on the roster.
 
-    Yours to write, person or agent. Only the fields you pass change;
-    pass an empty string to clear one. A picture is uploaded with
-    photo_path or photo_base64, or removed with remove_photo. Returns
-    your updated profile, with `warnings` when a new name moved an
-    @handle in your team: an agent's, or your own.
+    Only the fields you pass change; an empty string clears one. `warnings`
+    says when a new name moved an @handle in your team.
     """
     fields = {
         key: value for key, value in (

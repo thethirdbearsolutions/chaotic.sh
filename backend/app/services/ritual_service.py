@@ -1,6 +1,7 @@
 """Ritual service for managing rituals and attestations."""
 import json
 import logging
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
@@ -34,6 +35,19 @@ from app.oxyde_models.issue import OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.oxyde_models.user import OxydeUser
 
 logger = logging.getLogger(__name__)
+
+# Set (to a list) while a PATCH that carries both `attest` and a status
+# attests: the claims and closes those attestations complete are put here
+# instead of fired, since that PATCH moves the ticket itself (CHT-1472).
+# While it does, a group stays on the member each of them was gated on.
+held_intents: ContextVar[list | None] = ContextVar("held_intents", default=None)
+
+
+def _say(warnings: list[str] | None, said: str | None) -> None:
+    """Add a sentence for whoever answered a ritual, if there is one and
+    the caller takes them."""
+    if said and warnings is not None:
+        warnings.append(said)
 
 
 class PersonRequiredError(Exception):
@@ -915,6 +929,7 @@ class RitualService:
         }
         if intent_id:
             intent_ids.add(intent_id)
+        intent_ids.update(i.id for i in held_intents.get() or [] if i.limbo_type == limbo_type)
         pins: dict[str, str] = {}
         if trigger == RitualTrigger.TICKET_CLAIM:
             # A claim that went ahead of its review opened no intent; what
@@ -1231,6 +1246,7 @@ class RitualService:
         *,
         document_id: str | None = None,
         url: str | None = None,
+        warnings: list[str] | None = None,
     ) -> OxydeRitualAttestation:
         """Attest to a ritual for a sprint."""
         if ritual.trigger != RitualTrigger.EVERY_SPRINT:
@@ -1253,6 +1269,9 @@ class RitualService:
 
         existing = await self.get_attestation(ritual_id, sprint_id)
         if existing:
+            # Answered before: if the sprint could not move on then, this
+            # tries again (CHT-2426).
+            _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
             return existing
 
         data = dict(
@@ -1282,17 +1301,12 @@ class RitualService:
             # Race condition — check if another request created it
             existing = await self.get_attestation(ritual_id, sprint_id)
             if existing:
+                _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
                 return existing
             raise
 
         # Check if this clears limbo
-        try:
-            await sprint_rotation.finish_limbo_if_done(sprint_id)
-        except Exception:
-            logger.exception(
-                "Failed to check/clear limbo for sprint=%s after attestation",
-                sprint_id,
-            )
+        _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
 
         # Broadcast sprint attest. Sprint-level events were silent before;
         # without this, frontends and the agent await primitive can't see
@@ -1335,6 +1349,7 @@ class RitualService:
         *,
         document_id: str | None = None,
         url: str | None = None,
+        warnings: list[str] | None = None,
     ) -> OxydeRitualAttestation:
         """Attest to a ticket ritual for an issue."""
         allowed_triggers = {RitualTrigger.TICKET_CLOSE, RitualTrigger.TICKET_CLAIM}
@@ -1455,7 +1470,7 @@ class RitualService:
         # ticket moves now. A step of its own, after the block above (which
         # is a savepoint when a keyed request holds the transaction): what
         # refuses the move (arrears, say) does not undo the attestation.
-        await self._fire_cleared_intents(issue_id, cleared, user_id)
+        await self._fire_cleared_intents(issue_id, cleared, user_id, warnings)
 
         return attestation
 
@@ -1544,6 +1559,7 @@ class RitualService:
         *,
         document_id: str | None = None,
         url: str | None = None,
+        warnings: list[str] | None = None,
     ) -> OxydeRitualAttestation:
         """Complete a GATE mode ticket ritual — human-only."""
         allowed_triggers = {RitualTrigger.TICKET_CLOSE, RitualTrigger.TICKET_CLAIM}
@@ -1593,7 +1609,7 @@ class RitualService:
         if cleared is None:
             return attestation  # someone had completed or approved it already
 
-        await self._fire_cleared_intents(issue_id, cleared, user_id)
+        await self._fire_cleared_intents(issue_id, cleared, user_id, warnings)
 
         # CHT-1250: the gate just got completed -- no one is "awaiting" it
         # anymore, so resolve every admin's gate_pending inbox entry for it.
@@ -1763,6 +1779,7 @@ class RitualService:
 
     async def approve(
         self, attestation: OxydeRitualAttestation, approver_id: str, *, note: str | None = None,
+        warnings: list[str] | None = None,
     ) -> OxydeRitualAttestation:
         """Approve a sprint-level REVIEW ritual attestation, with the
         approver's optional note (CHT-2359)."""
@@ -1775,7 +1792,7 @@ class RitualService:
 
         await sprint_rotation.settle_ritual_entries(ritual.project_id, ritual.id)
 
-        await sprint_rotation.finish_limbo_if_done(attestation.sprint_id)
+        _say(warnings, await sprint_rotation.finish_after_answer(attestation.sprint_id))
 
         await self._broadcast_sprint_event(
             ritual, attestation.sprint_id, "ritual_approved",
@@ -1793,6 +1810,7 @@ class RitualService:
 
     async def approve_for_issue(
         self, attestation: OxydeRitualAttestation, approver_id: str, *, note: str | None = None,
+        warnings: list[str] | None = None,
     ) -> OxydeRitualAttestation:
         """Approve a ticket-level REVIEW ritual attestation, with the
         approver's optional note (CHT-2359). The note changes nothing
@@ -1854,7 +1872,7 @@ class RitualService:
                 "Failed to broadcast ritual_approved for issue=%s", issue_id,
             )
 
-        await self._fire_cleared_intents(issue_id, cleared, approver_id)
+        await self._fire_cleared_intents(issue_id, cleared, approver_id, warnings)
 
         # CHT-1250: the review just got approved -- resolve every admin's
         # review_requested inbox entry for it.
@@ -2276,22 +2294,20 @@ class RitualService:
 
     async def _fire_cleared_intents(
         self, issue_id: str, intents: list[OxydeTicketLimbo], cleared_by_id: str,
+        warnings: list[str] | None,
     ) -> None:
         """The one-step auto-transition of each intent just cleared.
-        Called after the atomic() block that cleared them."""
+        Called after the atomic() block that cleared them. A ticket that
+        did not move is said in ``warnings`` (CHT-2425)."""
+        held = held_intents.get()
+        if held is not None:
+            held.extend(intents)
+            return
         # Lazy import to avoid circular IssueService <-> RitualService.
         from app.services.issue_service import IssueService
 
         for intent in intents:
-            try:
-                await IssueService().apply_intent_transition(
-                    issue_id, intent.limbo_type, cleared_by_id, intent_id=intent.id,
-                )
-            except Exception:
-                logger.exception(
-                    "Auto-transition failed for issue=%s limbo_type=%s",
-                    issue_id, intent.limbo_type,
-                )
+            _say(warnings, await IssueService().finish_intent(issue_id, intent, cleared_by_id))
 
     async def _cleanup_orphaned_ticket_limbo(self, project_id: str) -> int:
         """Resolve orphaned blockers whose ritual is already attested
@@ -2376,6 +2392,7 @@ class RitualService:
         *,
         document_id: str | None = None,
         url: str | None = None,
+        warnings: list[str] | None = None,
     ) -> OxydeRitualAttestation:
         """Complete a GATE mode ritual (human-only)."""
         if ritual.trigger != RitualTrigger.EVERY_SPRINT:
@@ -2397,6 +2414,7 @@ class RitualService:
 
         existing = await self.get_attestation(ritual_id, sprint_id)
         if existing and existing.approved_at is not None:
+            _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))  # as in attest
             return existing
 
         now = datetime.now(timezone.utc)
@@ -2426,18 +2444,13 @@ class RitualService:
         except IntegrityError:
             existing = await self.get_attestation(ritual_id, sprint_id)
             if existing:
+                _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
                 return existing
             raise
 
         await sprint_rotation.settle_ritual_entries(ritual.project_id, ritual_id)
 
-        try:
-            await sprint_rotation.finish_limbo_if_done(sprint_id)
-        except Exception:
-            logger.exception(
-                "Failed to check/clear limbo for sprint=%s after gate completion",
-                sprint_id,
-            )
+        _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
 
         await self._broadcast_sprint_event(
             ritual, sprint_id, "ritual_completed",

@@ -1576,6 +1576,46 @@ class TestReviewRegressions:
         assert result["scope"] == "sprint"
         assert result["still_in_limbo"] is False
 
+    async def test_an_answer_says_the_ticket_did_not_move(self, test_project, monkeypatch):
+        """`warnings` is at the top of the result, once (CHT-2425)."""
+        from app.enums import RitualTrigger
+        from app.services.issue_service import IssueService
+
+        async def fails(*args, **kwargs):
+            raise RuntimeError("down")
+
+        await self._ritual(test_project.id, "close-gate", trigger=RitualTrigger.TICKET_CLOSE)
+        iss = await tools.issue_create(title="Held")
+        assert "error" in await tools.issue_update(iss["identifier"], status="done")
+        monkeypatch.setattr(IssueService, "apply_intent_transition", fails)
+        result = await tools.ritual_attest(ritual="close-gate", note="Done.", identifier=iss["identifier"])
+        assert f"{iss['identifier']} was not closed" in result["warnings"][0]
+        assert "warnings" not in result["attestation"]
+
+    @pytest.mark.parametrize("failures, held", [(1, False), (99, True)])
+    async def test_an_answer_says_the_sprint_is_held_only_while_it_is(
+        self, test_project, monkeypatch, failures, held,
+    ):
+        """Reading the limbo status after the answer tries again (CHT-2426)."""
+        from app.services import sprint_rotation
+
+        await self._ritual(test_project.id, "retro")
+        await tools.sprint_current()
+        await tools.sprint_close()
+        finish, calls = sprint_rotation.finish_limbo, []
+
+        async def fails_at_first(sprint):
+            calls.append(sprint.id)
+            if len(calls) <= failures:
+                raise RuntimeError("down")
+            return await finish(sprint)
+
+        monkeypatch.setattr(sprint_rotation, "finish_limbo", fails_at_first)
+        result = await tools.ritual_attest(ritual="retro", note="Written.")
+        assert result["still_in_limbo"] is held
+        assert ("warnings" in result) is held
+        assert "warnings" not in result["attestation"]
+
     async def test_ritual_complete_dispatches_to_the_ticket_branch(self, test_project):
         """The _trigger_of dispatch, whose own docstring warns the failure
         is silent and surfaces as an unrelated 'not in limbo' error."""
@@ -1952,7 +1992,7 @@ class TestDocViewFuzzyMatch:
         await tools.doc_create(title="Dup Title Doc", is_global=True)
         result = await tools.doc_view("Dup Title Doc")
         assert "error" in result
-        assert "Multiple documents" in result["error"]["message"]
+        assert "Ambiguous document title" in result["error"]["message"]
 
 
 class TestIssueTypeAliases:

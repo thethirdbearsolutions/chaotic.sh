@@ -117,7 +117,9 @@ Limbo resolves via `finish_limbo(sprint)`, the actual transition to
 deleting a sprint ritual, or changing its trigger, calls
 `finish_limbo_if_done(sprint_id)`, the one place that asks whether the
 sprint still waits on anything; reading the limbo (`check_limbo`) asks
-too. An admin's force-clear calls `finish_limbo` even if it does. An atomic
+too. An admin's force-clear calls `finish_limbo` even if it does. An answer is
+kept even if finishing fails; its response then says so in `warnings`
+(CHT-2426), and reading the limbo tries again. An atomic
 `UPDATE ... WHERE limbo = 1` guards against two racing callers both
 trying to activate the next sprint (CHT-1278). Both guards are for a
 caller whose copy went stale, since the pre-checks run outside the
@@ -222,7 +224,7 @@ starts at 0 points spent.
 | Attest a pending ritual to clear limbo | `chaotic ritual attest RITUAL_NAME` |
 | Admin override to force-clear a stuck limbo | `chaotic ritual force-clear` |
 
-There is no `chaotic sprint start` or `chaotic sprint complete` — both
+There are no `sprint start` or `sprint complete` commands — both
 would be no-ops/nonexistent given the above. `chaotic sprint create`
 exists only as a friendly alias that returns the current sprint (see
 "Sprints are auto-created" above); it never creates a second concurrent

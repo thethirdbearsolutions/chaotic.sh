@@ -50,8 +50,18 @@ class TestScope:
         # A person's key, not a project-scoped agent's (CHT-1690).
         monkeypatch.setattr(client, "get_me", MagicMock(return_value={"id": "u-1", "is_agent": False}))
         monkeypatch.setattr("cli.main.get_current_project", lambda: None)
-        with pytest.raises(ToolInputError, match="No project selected"):
+        projects = [{"id": "p-1", "name": "App", "key": "APP"}, {"id": "p-2", "name": "Ops", "key": "OPS"}]
+        monkeypatch.setattr(client, "get_projects", MagicMock(return_value=projects))
+        with pytest.raises(ToolInputError, match=r"multiple projects \(App \(APP\), Ops \(OPS\)\)"):
             await backend.resolve_project(None, None)
+
+    async def test_the_only_project_is_the_default(self, backend, monkeypatch):
+        """As on the hosted server (CHT-2486)."""
+        from cli.main import client
+        monkeypatch.setattr(client, "get_me", MagicMock(return_value={"id": "u-1", "is_agent": False}))
+        monkeypatch.setattr("cli.main.get_current_project", lambda: None)
+        monkeypatch.setattr(client, "get_projects", MagicMock(return_value=[{"id": "p-1", "name": "App", "key": "APP"}]))
+        assert await backend.resolve_project(None, None) == ("p-1", "test-team-123")
 
     async def test_optional_project_without_a_default_means_team_wide(self, backend, monkeypatch):
         """The stdio-specific answer: a profile with no current project
@@ -249,9 +259,10 @@ class TestProjectScopedKey:
         assert await backend.optional_project(None, None) == ("p-conf", "t-1")
         self.me.assert_not_called()
 
-    async def test_a_team_scoped_agent_keeps_the_no_project_message(self, backend):
+    async def test_a_team_scoped_agent_keeps_the_no_project_message(self, backend, monkeypatch):
         self.me.return_value = {"id": "a-2", "is_agent": True, "agent_team_id": "t-1", "agent_project_id": None}
-        with pytest.raises(ToolInputError, match="No project selected"):
+        monkeypatch.setattr("cli.main.client.get_projects", MagicMock(return_value=[]))
+        with pytest.raises(ToolInputError, match="no projects yet"):
             await backend.resolve_project(None, None)
         assert await backend.optional_project(None, None) == (None, "t-1")
         self.project.assert_not_called()

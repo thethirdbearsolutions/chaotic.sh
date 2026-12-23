@@ -549,25 +549,25 @@ class TestInteractiveHeader:
     backend can require BOTH a human account AND an interactive caller for the
     ritual/estimate exemption. Verify the client computes the header value."""
 
-    @patch("cli.client.sys")
+    @patch("cli.output.sys")
     def test_interactive_when_both_tty(self, mock_sys):
         mock_sys.stdin.isatty.return_value = True
         mock_sys.stdout.isatty.return_value = True
         assert Client()._headers()["X-Chaotic-Interactive"] == "1"
 
-    @patch("cli.client.sys")
+    @patch("cli.output.sys")
     def test_non_interactive_when_stdout_piped(self, mock_sys):
         mock_sys.stdin.isatty.return_value = True
         mock_sys.stdout.isatty.return_value = False
         assert Client()._headers()["X-Chaotic-Interactive"] == "0"
 
-    @patch("cli.client.sys")
+    @patch("cli.output.sys")
     def test_non_interactive_when_stdin_piped(self, mock_sys):
         mock_sys.stdin.isatty.return_value = False
         mock_sys.stdout.isatty.return_value = True
         assert Client()._headers()["X-Chaotic-Interactive"] == "0"
 
-    @patch("cli.client.sys")
+    @patch("cli.output.sys")
     def test_non_interactive_when_both_piped(self, mock_sys):
         mock_sys.stdin.isatty.return_value = False
         mock_sys.stdout.isatty.return_value = False
@@ -842,7 +842,8 @@ class TestIssueNotFoundHint:
     def test_json_carries_the_code(self):
         from cli.main import error_fields
         assert error_fields(self._get(404, "Issue not found"))["error_code"] == "issue_not_found"
-        assert "error_code" not in error_fields(self._get(404, "Project not found"))
+        # Always a code to switch on, the server's own or the status's (CHT-2470).
+        assert error_fields(self._get(404, "Project not found"))["error_code"] == "not_found"
 
     def test_real_request_path(self, mock_client_request):
         """Through _request itself, not a mocked lookup (review m4)."""

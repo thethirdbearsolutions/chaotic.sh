@@ -73,30 +73,19 @@ async def sprint_close(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Close a sprint and rotate to the next planned one.
+    """Close a sprint and rotate to the next planned one. This changes
+    everyone's budget accounting: look at sprint_current first.
 
-    This is the remedy for `sprint_in_arrears`: budget is only released
-    by closing, not by editing tickets. Pass the refusal's `project_id`
-    as `project`, its `team_id` as `team` and its `sprint_id` as
-    `sprint`: closing another project's sprint releases nothing, one
-    close of the right one is enough, and naming the sprint makes a
-    repeated close fail instead of closing the fresh sprint (CHT-1270).
+    It is the remedy for `sprint_in_arrears`. Pass the refusal's
+    `project_id` as `project`, its `team_id` as `team` and its `sprint_id` as
+    `sprint`: closing another project's sprint releases nothing, and naming
+    the sprint makes a repeated close fail instead of closing the fresh one.
 
-    If the project has per-sprint rituals, closing enters LIMBO instead
-    of rotating -- the result has `entered_limbo: true`, `now_active`
-    is null, and `limbo_pending` lists the rituals the rotation is
-    waiting on (the same rows ritual_pending returns: name, prompt,
-    approval_mode, any attestation) with the not-yet-attested names in
-    `unattested`, so the next step -- ritual_attest / ritual_complete --
-    needs no second lookup. Check `entered_limbo` rather than assuming
-    the rotation happened. The close itself is the write; the follow-up
-    lookups (`now_active`, `limbo_pending`) are advisory, so if one fails
-    after a successful close the result still reports the close, with
-    those fields null and the failure under `lookup_error`.
-
-    Rotating sprints is a project-wide state change that affects
-    everyone's budget accounting, so prefer sprint_current first and
-    close deliberately.
+    If the project has per-sprint rituals, the sprint enters LIMBO instead of
+    rotating: `entered_limbo` is true, `now_active` null, `limbo_pending`
+    lists the rituals and `unattested` the ones to attest next. Check
+    `entered_limbo` rather than assume it rotated. With `lookup_error`, the
+    close went through and only the report after it failed.
     """
     project_id, _ = await backend.resolve_project(project, team)
     sprint_id = await backend.resolve_sprint(sprint or "current", project_id)
@@ -207,11 +196,8 @@ async def sprint_add(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Add issues to a sprint.
-
-    Sprint membership does not by itself charge budget -- only closing a
-    ticket does, and it charges whichever sprint is active at that
-    moment.
+    """Add issues to a sprint. This charges no budget: closing a ticket does,
+    to whichever sprint is active then.
     """
     if not identifiers:
         raise ToolInputError("Pass at least one issue identifier.")

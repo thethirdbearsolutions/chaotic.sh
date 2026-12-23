@@ -16,17 +16,13 @@ async def project_list(
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
     detail: Annotated[bool, Field(description=DETAIL_PROJECT_DESC)] = False,
 ) -> dict:
-    """List the projects in your team: key, name, issue count, and the
-    budget/ritual settings that govern work in each. `ready_statuses` is
-    what issue_ready lists there: `backlog_and_todo` or only `todo`, where
-    a backlog ticket can't be started until it is moved to todo. A ticket
-    with one of the `never_ready_labels` is never listed, and can't be
-    started until the label is taken off.
+    """List the projects in your team, with the budget and ritual settings that
+    govern work in each.
 
-    The one call that answers "what projects exist" -- every other tool
-    takes a `project` filter but none enumerate them. Scoped to the
-    current team (`chaotic status`); the HTTP transport adds a `team`
-    parameter for API keys that can see more than one.
+    `ready_statuses` is what issue_ready lists there: `backlog_and_todo` or
+    only `todo`, where a backlog ticket can't be started until it is moved
+    to todo. A ticket with one of the `never_ready_labels` is never
+    listed, and can't be started until the label is taken off.
     """
     team_id = await backend.resolve_member_team(team)
     # limit=1001 (page of 1000 + the truncation probe): the API default of
@@ -36,31 +32,21 @@ async def project_list(
 
 
 async def server_info(backend: Backend) -> dict:
-    """Which server this surface is talking to: git commit, app version,
-    MCP toolset fingerprint and tool count, beside this client's own.
+    """Which server this is, and whether your tools match it.
 
-    Call it when a field looks stale or a tool is missing. The check
-    that needs no checkout: compare `mcp_tool_count` with
-    `client_tool_count` (the tools this client was built with) and with
-    the number of Chaotic tools you were actually given; a mismatch
-    means a client cached an older toolset and must reconnect
-    (CHT-1364). With a checkout, compare `git_sha` against the branch
-    you deploy from (`git rev-parse origin/main` by default); `git_dirty`
-    true means the deployed tree has uncommitted edits. The fingerprint
-    changes whenever the toolset's shape does, so it also catches
-    same-count schema changes. A null field means the server predates it
-    or could not compute it (CHT-1401).
+    Call it when a field looks stale or a tool is missing. Compare
+    `mcp_tool_count` with `client_tool_count` and with the number of Chaotic
+    tools you were given: a mismatch means a client cached an older toolset
+    and must reconnect. The fingerprint changes when any tool's shape does.
+    `git_sha` is what is deployed; `git_dirty` true means with uncommitted
+    edits. A null field: the server predates it or could not compute it.
 
-    `web_base_url` is where people open the web app. Issues, documents
-    and most rows about them already carry their own `url`. When
-    `web_base_url_is_local` is true, nobody set the server's public
-    address: those links open only on its own machine, so don't send
-    them to people elsewhere.
+    When `web_base_url_is_local` is true, links to issues and documents open
+    only on the server's own machine: don't send them to people elsewhere.
 
-    `last_auto_upgrade` is how the server's own unattended upgrade last
-    went (null when it has none): `outcome` (waiting, running, upgraded,
-    nothing_new, held, skipped or failed), `at` (UTC), `from_commit`,
-    `to_commit` and, unless all went well, `reason`.
+    `last_auto_upgrade` is where the server's own latest upgrade stands
+    (null: it has made none): `outcome` is waiting, running, upgraded,
+    nothing_new, held, skipped or failed, with a `reason` unless all is well.
     """
     from importlib.metadata import PackageNotFoundError, version
 
@@ -104,18 +90,18 @@ async def pace_set(
     clear: Annotated[bool, Field(description="Take back the one for `project`, or for everything.")] = False,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Pass on how fast your owner wants work to go, for one project or
-    for everything, until a time. Only when they said so: use their words,
-    not yours, and never set one on your own judgement.
+    """Pass on how fast your owner wants work to go, for one project or for
+    everything, until a time. Only when they said so: use their words, not
+    yours, and never set one on your own judgement.
 
-    All of their agents then read it in `quota` when they call issue_ready
-    or issue_start there; nobody else does. It informs and blocks nothing,
-    and nothing measures whether it is kept. It is gone when it ends.
+    All of their agents then read it in `quota` from issue_ready and
+    issue_start; nobody else does. It blocks nothing, and nothing measures
+    whether it is kept.
 
-    Saying it again replaces it. The last one said counts: one for
-    everything covers a project's earlier one while it lasts, and one for
-    a project said later is an exception. Tell your owner what `note`
-    says, when present, and when it ends.
+    Saying it again replaces it. One for everything covers a project's
+    earlier one while it lasts; one for a project said later is an
+    exception. Tell your owner what `note` says, when present, and when it
+    ends.
     """
     if words is None and not clear:
         if project or all_projects or until is not None:
@@ -177,11 +163,10 @@ async def activity_recent(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Show recent team activity: comments, status changes, assignments, etc.
+    """Show recent activity: comments, status changes, assignments, etc.
 
-    `old_value`/`new_value` are cut to a 200-char preview (an edited
-    description would otherwise ship two full bodies per row); use
-    issue_view for the current text. Includes `count` and `truncated`.
+    `old_value`/`new_value` are 200-char previews; issue_view has the
+    current text.
     """
     project_id = None
     if project:

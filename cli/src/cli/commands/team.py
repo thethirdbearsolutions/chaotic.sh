@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import click
 from chaotic_mcp_tools import names
 
+from ..output import Fail, yes_option
 from .. import config as cfg
 from ..local_host import is_local_host
 from ..web_links import reachable_link
@@ -338,7 +339,6 @@ def register(cli):
         pass
 
     @team.command("list")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def team_list():
@@ -369,7 +369,6 @@ def register(cli):
     @click.argument("name")
     @click.argument("key")
     @click.option("--description", default="", callback=resolve_content_value)
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def team_create(name, key, description):
@@ -463,7 +462,6 @@ def register(cli):
         m.warn_env_override("team")
 
     @team.command("show")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def team_show():
@@ -481,7 +479,6 @@ def register(cli):
         ))
 
     @team.command("members")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def team_members():
@@ -506,7 +503,6 @@ def register(cli):
 
     @team.command("roster")
     @click.option("--all", "show_all", is_flag=True, help="Also list idle session identities.")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def team_roster(show_all):
@@ -537,7 +533,6 @@ def register(cli):
 
     @team.command("whois")
     @click.argument("who")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def team_whois(who):
@@ -575,7 +570,6 @@ def register(cli):
     @team.command("invite")
     @click.argument("email")
     @click.option("--role", default="member", type=click.Choice(["member", "admin"]))
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def team_invite(email, role):
@@ -592,13 +586,7 @@ def register(cli):
             if pending is None:
                 raise
             inv_id, hint = pending
-            if m.is_json_output():
-                m.output_json({"error": str(e), "error_code": "invitation_pending",
-                               "invitation_id": inv_id, "hint": hint})
-            else:
-                console.print(f"[red]Error: {esc(str(e))}[/red]", soft_wrap=True)
-                console.print(f"[yellow]{esc(hint)}[/yellow]")
-            raise SystemExit(1)
+            raise Fail(str(e), "invitation_pending", hint=hint, invitation_id=inv_id) from e
         invitation = invitation if isinstance(invitation, dict) else {}
         accept_url = invitation.get("accept_url")
         link = invite_link_for_display(accept_url, m.get_web_url()) if accept_url else None
@@ -634,7 +622,6 @@ def register(cli):
     @click.option("--code", default=None,
                   help="A code a team admin gave you for this invitation, or one emailed to you "
                        "(when the server needs a verified address).")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def team_accept_invite(invitation, code):
@@ -684,11 +671,7 @@ def register(cli):
                 raise
             hint = ("Verify your email address first: run `chaotic auth verify-email`, then accept again. "
                     "If the email never arrives, ask the team's admin for a code and pass it with --code.")
-            if m.is_json_output():
-                m.output_json({"error": str(e), "error_code": "email_unverified", "hint": hint})
-            else:
-                console.print(f"[yellow]{esc(hint)}[/yellow]")
-            raise SystemExit(1)
+            raise Fail(str(e), "email_unverified", hint=hint) from e
         if m.is_json_output():
             m.output_json(member)
             return
@@ -696,6 +679,7 @@ def register(cli):
 
     @team.command("remove-member")
     @click.argument("user")
+    @yes_option
     @_main().require_team
     @_main().handle_error
     def team_remove_member(user):
@@ -711,8 +695,10 @@ def register(cli):
             raise SystemExit(0)
         _client().remove_member(team_id, user_id)
         console.print(f"[green]Member removed from team.[/green]")
+        return {"removed": True, "user_id": user_id}
 
     @team.command("leave")
+    @yes_option
     @_main().require_team
     @_main().handle_error
     def team_leave():
@@ -728,10 +714,11 @@ def register(cli):
             raise SystemExit(0)
         _client().remove_member(team_id, me["id"])
         console.print("[green]You left the team.[/green] Pick another with `chaotic team use`.")
+        return {"left": True, "team_id": team_id}
 
     @team.command("transfer-ownership")
     @click.argument("user")
-    @_main().json_option
+    @yes_option
     @_main().require_team
     @_main().handle_error
     def team_transfer_ownership(user):
@@ -773,11 +760,11 @@ def register(cli):
         m = _main()
         team_id = m.get_current_team()
         who = m.resolve_teammate(user)
-        _client().update_member_role(team_id, who.id, role)
+        member = _client().update_member_role(team_id, who.id, role)
         console.print(f"[green]{esc(who.name or who.email or who.id)}: member role updated to {esc(role)}.[/green]")
+        return member
 
     @team.command("invitations")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def team_invitations():
@@ -813,7 +800,6 @@ def register(cli):
                   help="Skip this many of the newest entries first.")
     @click.option("--before", default=None, metavar="ID",
                   help="Only entries older than this one: pass the last entry's id to see the next page.")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def team_activity(action, limit, skip, before):
@@ -875,7 +861,6 @@ def register(cli):
 
     @team.command("invitation-code")
     @click.argument("invitation_id")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def team_invitation_code(invitation_id):
