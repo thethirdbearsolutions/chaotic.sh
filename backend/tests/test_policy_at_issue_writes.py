@@ -30,7 +30,8 @@ def send(client, auth_headers, test_user, test_team, monkeypatch):
                              scopes=frozenset({"chaotic:write"}), policy_name="p", policy_team_id=test_team.id)
         with monkeypatch.context() as m:
             m.setattr(deps.rest_resolver, "resolve", resolve)
-            response = await client.request(method, f"/api{path}", json=body, headers=auth_headers)
+            sent = {"content": body} if isinstance(body, bytes) or hasattr(body, "__aiter__") else {"json": body}
+            response = await client.request(method, f"/api{path}", headers=auth_headers, **sent)
         await policy.delete()
         return response
     return send

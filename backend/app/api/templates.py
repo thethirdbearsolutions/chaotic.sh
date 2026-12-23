@@ -12,6 +12,8 @@ is admin-only everywhere else.
 from fastapi import APIRouter, HTTPException, status
 
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize
+from app.auth.field_actions import Need
 from app.api.deps import CurrentUser, can_read_team_data
 from app.api.visibility import can_see_project, visible_project_in_team, visible_template, team_data_refused
 from app.schemas.template import (
@@ -61,6 +63,7 @@ async def create_template(
 ):
     """Create a template from an explicit body (the import path)."""
     await _require_team_admin(team_id, current_user)
+    await authorize("template.manage")
     try:
         return await TemplateService().create(template_in, team_id)
     except ValueError as e:
@@ -83,6 +86,7 @@ async def create_template_from_project(
 ):
     """Create a template by snapshotting a project's rituals + settings."""
     await _require_team_admin(team_id, current_user)
+    await authorize("template.manage")
 
     project = await visible_project_in_team(
         current_user, snapshot_in.project_id, team_id,
@@ -129,6 +133,7 @@ async def delete_template(template_id: str, current_user: CurrentUser):
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
     template = await visible_template(current_user, template_id)
     await _require_team_admin(template.team_id, current_user)
+    await authorize("template.manage")
     await TemplateService().delete(template)
 
 
@@ -154,6 +159,7 @@ async def apply_template(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Project belongs to a different team",
         )
+    await authorize([Need("project.configure"), Need("ritual.configure")], project)
 
     try:
         return await TemplateService().apply(

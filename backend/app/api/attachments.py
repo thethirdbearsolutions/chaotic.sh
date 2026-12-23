@@ -19,6 +19,7 @@ from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.paging import SkipParam
 from app.api.visibility import visible_attachment, visible_issue, visible_project
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize
 from app.auth.actor import is_human_request
 from app.config import get_settings
 from app.enums import IssueStatus
@@ -150,6 +151,7 @@ async def attach_file(
     async def allowed():
         nonlocal project
         issue, project = await visible_issue(current_user, issue_id)
+        await authorize("attachment.create", issue)
         if comment_id is not None:
             comment = await issue_comments.get_comment_by_id(comment_id)
             if comment is None or comment.issue_id != issue.id:
@@ -233,6 +235,7 @@ async def clear_project_attachments(
     needs). A file that something else still links to is kept. Nothing
     ever does this by itself."""
     project = await visible_project(current_user, project_id)
+    await authorize("attachment.delete", project)
     if current_user.is_agent:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -315,6 +318,7 @@ async def delete_attachment(attachment_id: str, current_user: CurrentUser) -> No
     """Delete an attachment: its uploader or a team admin may. Comments
     that link to it then show a broken image."""
     attachment, _issue, project = await visible_attachment(current_user, attachment_id)
+    await authorize("attachment.delete", attachment, project_id=project.id)
     if attachment.uploader_id != current_user.id and not await TeamService().is_team_admin(
         project.team_id, current_user.id,
     ):
