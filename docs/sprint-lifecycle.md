@@ -60,9 +60,10 @@ route (`backend/app/api/sprints.py`) and from the no-op `POST .../sprints`
 create route, so simply asking "what's the current sprint?" (which
 `chaotic sprint create`, `chaotic sprint current`, and `chaotic sprint
 status` all do under the hood) is enough to lazily provision both
-sprints for a brand-new project. So is closing a ticket, which charges it (CHT-2348). There's no separate provisioning step
-and no button/command that means "start the sprint" — a project always
-has exactly one `ACTIVE` and one `PLANNED` sprint once anything has
+sprints for a brand-new project. A ticket closed before anyone has asked
+provisions them too, and is charged to the new sprint (CHT-2348).
+There's no separate provisioning step and no button/command that means
+"start the sprint" — a project always has exactly one `ACTIVE` and one `PLANNED` sprint once anything has
 touched it.
 
 This is why `chaotic sprint create` says "Sprints are created

@@ -2058,11 +2058,17 @@ class TestAFirstCloseBeforeAnySprint:
 
     @pytest.fixture
     def announced(self, monkeypatch):
+        """Each sprint message sent: its points, and that it went out after
+        the commit."""
+        from oxyde.db.transaction import get_active_transaction
         seen = []
 
-        async def broadcast(team_id, event_type, data, *, project_id):
-            seen.append((event_type, data["name"], project_id))
-        monkeypatch.setattr("app.websocket.broadcast_sprint_event", broadcast)
+        async def send(team_id, message):
+            if message["entity"] == "sprint":
+                data = message["data"]
+                seen.append((message["type"], data["name"], data["points_spent"], get_active_transaction() is None))
+        # Below the layer that holds a message until the commit.
+        monkeypatch.setattr("app.websocket.manager._send_to_team", send)
         return seen
 
     @pytest.mark.parametrize("filed_as", ["todo", "done"])
@@ -2080,7 +2086,7 @@ class TestAFirstCloseBeforeAnySprint:
         assert (charge.issue_id, charge.points) == (r.json()["id"], 3)
         rows = await OxydeSprint.objects.filter(project_id=new_project.id).all()
         assert sorted(s.status.value for s in rows) == ["active", "planned"]
-        assert announced == [("created", "Sprint 1", new_project.id)]
+        assert announced == [("created", "Sprint 1", 3, True)]
 
     async def test_a_refused_close_leaves_no_sprint(self, client, auth_headers, new_project, announced):
         from app.oxyde_models.project import OxydeProject
@@ -2090,6 +2096,7 @@ class TestAFirstCloseBeforeAnySprint:
         r = await client.patch(f"/api/issues/{r.json()['id']}", headers=auth_headers, json={"status": "done"})
         assert r.status_code == 400, r.text
         assert not await OxydeSprint.objects.filter(project_id=new_project.id).exists()
+        assert announced == []
 
     async def test_two_first_closes_at_once_share_it(self, client, auth_headers, new_project):
         import asyncio
