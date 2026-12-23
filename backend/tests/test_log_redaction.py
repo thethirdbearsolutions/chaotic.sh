@@ -74,6 +74,9 @@ class TestSecretFormat:
             "and a POST body, never a URL or a header, and short-lived; typed by hand, so a "
             "mint_secret prefix would make it untypeable"
         ),
+        ("app/services/sign_in_limits.py", "token_hex"): (
+            "device id in the sign-in cookie (CHT-2349): names a counter, grants nothing without the password"
+        ),
         ("app/services/push_sender.py", "urandom"): "RFC 8188 per-message salt for Web Push encryption, sent in clear",
     }
     _TOKEN_CALLS = {"token_hex", "token_urlsafe", "token_bytes", "urandom", "uuid4", "randbits", "SystemRandom"}
