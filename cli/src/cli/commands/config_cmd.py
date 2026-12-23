@@ -122,5 +122,6 @@ def register(cli):
             url = f"{url}/api"
         _main().set_api_url(url)
         console.print(f"[green]API URL set to: {esc(url)}[/green]")
+        _main().warn_setting_overridden("CHAOTIC_API_URL", "api_url", url)
 
     return config

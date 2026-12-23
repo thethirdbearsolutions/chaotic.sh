@@ -70,6 +70,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import click
 import httpx
 
 from cli import config as _config
@@ -117,7 +118,7 @@ class SessionIdentityError(Exception):
 # One thread lock per process: the stdio MCP server runs tool calls on
 # worker threads that share this module. flock does not exclude threads
 # of one process from each other when they open the lock file separately.
-_thread_lock = threading.Lock()
+_thread_lock = threading.RLock()  # `wake` and `sleep` hold two of these locks at once
 
 
 def mode() -> str:
@@ -412,15 +413,16 @@ def wake(ref: str, *, take_over: bool = False, name: str | None = None) -> dict:
         raise SessionIdentityError(f"{ref} is one session's own identity, not a lasting owner.")
     if os.environ.get(MODE_ENV) is not None and mode() == "off":
         raise SessionIdentityError(f"{MODE_ENV} is off here, so this session cannot wake as an owner.")
-    try:
-        before = _saved()
-    except SessionIdentityError:
-        before = None  # unreadable: waking is how it is put right
     credential, api_url = registrar_settings()
-    session_key(ref, credential, api_url, wake="take_over" if take_over else "if_asleep", name=name)
-    record = _owner_record(ref, api_url, credential)
-    awake = _scope(record)
-    left = _let_all_go([s for s in _scopes(before) if s != awake], awake)
+    with _changing_owner() as trusted:
+        try:
+            before = _saved() if trusted else None
+        except SessionIdentityError:
+            before = None  # unreadable: waking is how it is put right
+        session_key(ref, credential, api_url, wake="take_over" if take_over else "if_asleep", name=name)
+        record = _owner_record(ref, api_url, credential)
+        awake = _scope(record)
+        left = _let_all_go([s for s in _scopes(before) if s != awake], awake)
     return {**record, "still_awake": [scope["external_ref"] for scope, _ in left]}
 
 
@@ -434,7 +436,20 @@ def sleep() -> str | None:
     subagent) would otherwise find its key revoked and wake the owner
     again. A key that cannot be revoked is remembered, so running it again
     tries again."""
+    if not owner_path().parent.is_dir():
+        return None  # nothing here ever woke
+    awake = os.path.lexists(owner_path())
+    with _changing_owner() as trusted:
+        # Looked at again with the lock: a wake may just have finished.
+        if not os.path.lexists(owner_path()) and (trusted or not awake):
+            return None
+        return _sleep(trusted)
+
+
+def _sleep(trusted: bool) -> str | None:
     try:
+        if not trusted:
+            raise SessionIdentityError(f"{sessions_dir()} was open to others.")
         scopes = _scopes(_saved())
     except SessionIdentityError as exc:
         owner_path().unlink(missing_ok=True)
@@ -452,6 +467,19 @@ def sleep() -> str | None:
             "run `chaotic sleep` again to retry.", status_code=left[0][1].status_code,
         )
     return scopes[0]["external_ref"]
+
+
+@contextmanager
+def _changing_owner():
+    """Held for the whole of a `wake` or a `sleep`, so one that starts
+    during the other (a subagent's) waits for it rather than losing its
+    choice. Yields whether what is already saved may be trusted."""
+    try:
+        trusted = _ensure_dir()
+        with _locked(owner_path()):
+            yield trusted
+    except OSError as exc:
+        raise SessionIdentityError(f"Session identity: cannot use {sessions_dir()} ({exc}). {NO_FALLBACK}") from exc
 
 
 def _scopes(saved: dict | None) -> list[dict]:
@@ -567,6 +595,8 @@ def _hinted_team(ref: str, api_url: str, registrar_fp: str) -> str | None:
     if not record or (record.get("external_ref"), record.get("api_url"), record.get("registrar")) != (
             ref, api_url, registrar_fp):
         return None
+    if _config.env_project() and record.get("project") != _config.env_project():
+        return None  # another project may mean another team
     team_id = record.get("team_id")
     return team_id if isinstance(team_id, str) and team_id else None
 
@@ -727,8 +757,9 @@ def usable(record: dict | None, ref: str, api_url: str, registrar_fp: str, team_
 
 @contextmanager
 def _locked(path: Path):
-    """This session's registration lock: the thread lock, then an
-    exclusive flock on `<cache>.lock`."""
+    """A lock on one of this session's files (a slot's registrations, or
+    the choice of owner): the thread lock, then an exclusive flock on
+    `<cache>.lock`. The choice's is taken before a slot's, never after."""
     with _thread_lock:
         lock_path = path.with_suffix(".lock")
         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -886,6 +917,13 @@ def _registrar_team(credential: str, api_url: str) -> str:
     if len(teams) == 1:
         return teams[0]["id"]
     if teams:
+        if credential == _config.lookup_credential():
+            try:
+                chosen = _config.project_team()  # CHAOTIC_PROJECT's (CHT-2214)
+            except click.ClickException as exc:
+                raise SessionIdentityError(f"{exc.format_message()} {NO_FALLBACK}") from exc
+            if chosen:
+                return chosen
         options = ", ".join(f"{t.get('name')} ({t.get('key')})" for t in teams)
         raise SessionIdentityError(
             f"session_identity is auto but no team is selected, and the registrar is in several "
@@ -1132,6 +1170,7 @@ def session_key(
                 # refused registration removes it again below.
                 write_cache(hint_path, {
                     "external_ref": ref, "api_url": api_url, "registrar": fp, "team_id": team_id,
+                    "project": _config.env_project(),  # what may have chosen it (CHT-2214)
                 })
                 key = cached(trusted)
                 if key:

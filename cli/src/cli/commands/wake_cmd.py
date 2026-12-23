@@ -38,14 +38,21 @@ def register(cli):
         """
         record = _said(lambda: session_identity.wake(ref, take_over=take_over, name=name))
         life = owner_life.read(m.client, record.get("asleep_since"), record.get("agent_name"))
+        namesakes = owner_life.same_name(m.client, life["me"]) if record.get("created") else []
         if m.is_json_output():
             m.output_json({
                 "external_ref": ref.strip(), "created": record.get("created", False),
                 "one_session": record.get("one_session", False),
-                "still_awake": record["still_awake"], **owner_life.summary(life),
+                "still_awake": record["still_awake"], "same_name": namesakes, **owner_life.summary(life),
             })
             return
         click.echo(f"You are {life['me']['name'] or ref}.")
+        if namesakes:
+            handles = ", ".join(f"@{n['handle']}" for n in namesakes if n["handle"])
+            click.echo(
+                f"Another agent here has that name too{f' ({handles})' if handles else ''}, so people can't tell you apart. "
+                "Rename yourself: `chaotic auth rename <name>`."
+            )
         for line in owner_life.lines(life):
             click.echo(line)
         if not record.get("one_session"):

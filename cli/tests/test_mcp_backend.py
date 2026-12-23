@@ -382,6 +382,18 @@ class TestDefaultTeam:
         assert await backend.resolve_team(None) == "t1"
         assert teams.call_count == 2
 
+    async def test_chaotic_project_chooses_among_several_teams(self, backend, teams, monkeypatch):
+        """CHT-2214."""
+        from cli.main import client
+        teams.return_value = [
+            {"id": "t1", "name": "Alpha", "key": "ALP"},
+            {"id": "t2", "name": "Beta", "key": "BET"},
+        ]
+        monkeypatch.setenv("CHAOTIC_PROJECT", "OPS")
+        monkeypatch.setattr(client, "get_projects", lambda team, **kw: (
+            [{"id": "p-2", "key": "OPS", "name": "Ops"}] if team == "t2" else []))
+        assert await backend.resolve_team(None) == "t2"
+
     async def test_several_teams_are_named(self, backend, teams):
         teams.return_value = [
             {"id": "t1", "name": "Alpha", "key": "ALP"},
