@@ -614,3 +614,120 @@ class TestCommentAssignNoAnswer:
         assert result.exit_code != 0 and "Traceback" not in out
         assert "The comment was not posted" in out and "removed again" in out
         client.delete_attachment.assert_called_once_with("att-1")
+
+
+FULL = "This project's attachment space is 93% full."
+
+
+class TestNearlyFull:
+    """CHT-2409: an upload's answer warns once the space is 90% full."""
+
+    def test_attach_says_it_once(self, cli_runner, client, files):
+        from cli.main import cli
+
+        uploads = iter([{**_row(1), "warnings": ["91%"]}, {**_row(2, "run.log", "text/plain"), "warnings": [FULL]}])
+        client.upload_attachment = MagicMock(side_effect=lambda *a, **k: next(uploads))
+        result = cli_runner.invoke(cli, ["issue", "attach", "CHT-7", *map(str, files)])
+        assert result.exit_code == 0, result.output
+        assert "Warning: " + FULL in " ".join(result.output.split()) and "91%" not in result.output
+
+    def test_a_comment_carries_it(self, cli_runner, client, files):
+        from cli.main import cli
+
+        client.upload_attachment = MagicMock(return_value={**_row(1), "warnings": [FULL]})
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "done", "--attach", str(files[0]), "--json"])
+        assert result.exit_code == 0, result.output
+        body = json.loads(result.stdout)
+        assert body["warnings"] == [FULL] and "warnings" not in body["attachments"][0]
+
+
+USAGE = {"used_bytes": 950 << 20, "limit_bytes": 1 << 30, "nearly_full": True, "count": 41,
+         "closed_count": 30, "closed_bytes": 700 << 20}
+FILE = {**_row(1), "size": 5 << 20, "issue_identifier": "ENG-4", "issue_title": "Fix [login]", "issue_status": "done",
+        "issue_closed": True, "created_at": "2026-03-01T09:30:00Z", "uploader_name": "Alice"}
+PLAN = {"dry_run": True, "count": 3, "bytes": 5 << 20, "issue_count": 2, "kept_count": 1,
+        "used_bytes": 950 << 20, "limit_bytes": 1 << 30}
+
+
+@pytest.fixture
+def space(monkeypatch):
+    from cli.main import client
+
+    for name, value in {
+        "get_project": {"id": "test-project-123", "key": "ENG", "name": "Engine", "issue_count": 4},
+        "get_project_attachments": {**USAGE, "attachments": [FILE]},
+    }.items():
+        monkeypatch.setattr(client, name, MagicMock(return_value=value), raising=False)
+    monkeypatch.setattr(client, "clear_project_attachments", MagicMock(
+        side_effect=lambda project_id, before, dry_run: {**PLAN, "dry_run": dry_run}), raising=False)
+    return client
+
+
+class TestProjectSpace:
+    def run(self, runner, *args, **kw):
+        from cli.main import cli
+
+        result = runner.invoke(cli, ["project", *args], **kw)
+        return result, " ".join(result.output.split())
+
+    def test_lists_what_takes_the_space(self, cli_runner, space):
+        result, said = self.run(cli_runner, "attachments", "--sort", "oldest", "--closed", "--limit", "5")
+        assert result.exit_code == 0, result.output
+        space.get_project_attachments.assert_called_once_with("test-project-123", sort="oldest", closed=True, limit=5)
+        assert "950.0 MiB of 1.0 GiB (92%) in 41 file(s)" in said
+        assert "Nearly full" in said and "On closed tickets: 700.0 MiB in 30 file(s)" in said
+        assert "ENG-4" in said and "5.0 MiB" in said
+
+    def test_json_is_what_the_server_said(self, cli_runner, space):
+        result, _ = self.run(cli_runner, "attachments", "--json")
+        assert json.loads(result.stdout) == {**USAGE, "attachments": [FILE]}
+
+    def test_show_has_the_usage(self, cli_runner, space):
+        result, said = self.run(cli_runner, "show")
+        assert "Attachments: 950.0 MiB of 1.0 GiB (92%), nearly full" in said, result.output
+        result, _ = self.run(cli_runner, "show", "--json")
+        assert json.loads(result.stdout)["attachment_space"] == USAGE
+
+    @pytest.mark.parametrize("status", [404, 200])  # 200: it answered with the web app
+    def test_show_works_with_an_older_server(self, cli_runner, space, status):
+        space.get_project_attachments.side_effect = _error("no such route", status)
+        result, said = self.run(cli_runner, "show")
+        assert result.exit_code == 0 and "Attachments" not in said
+
+    @pytest.mark.parametrize(("status", "detail"), [(404, "Not Found"), (200, {"error_code": "not_the_api"})])
+    def test_an_older_server_is_named_as_the_trouble(self, cli_runner, space, status, detail):
+        from cli.main import APIError
+
+        for args, method in (
+            (("attachments",), "get_project_attachments"),
+            (("clear-attachments", "--closed-for", "90d"), "clear_project_attachments"),
+        ):
+            getattr(space, method).side_effect = APIError("no", status_code=status, detail=detail)
+            result, said = self.run(cli_runner, *args)
+            assert result.exit_code != 0 and "too old" in said
+
+    def test_clear_says_what_goes_and_asks(self, cli_runner, space):
+        result, said = self.run(cli_runner, "clear-attachments", "--closed-for", "90d", input="n\n")
+        assert "3 file(s) on 2 closed ticket(s) in Engine, 5.0 MiB. 1 more stay" in said
+        assert result.exit_code != 0
+        assert [c.kwargs["dry_run"] for c in space.clear_project_attachments.call_args_list] == [True]
+
+    def test_clear_deletes_what_it_showed(self, cli_runner, space):
+        result, said = self.run(cli_runner, "clear-attachments", "--closed-for", "90d", input="y\n")
+        assert result.exit_code == 0 and "Deleted 3 file(s)" in said
+        first, second = space.clear_project_attachments.call_args_list
+        assert first.args == second.args and second.kwargs == {"dry_run": False}
+
+    def test_a_dry_run_never_deletes(self, cli_runner, space):
+        result, _ = self.run(cli_runner, "clear-attachments", "--closed-for", "90d", "--dry-run", "--yes", "--json")
+        assert json.loads(result.stdout) == PLAN
+        assert space.clear_project_attachments.call_count == 1
+
+    @pytest.mark.parametrize("args", [
+        ("--closed-for", "90d", "--json"), ("--closed-for", ""), ("--closed-for", "soon"),
+        ("--closed-for", "9999999999d"), (),
+    ])
+    def test_unclear_asks_touch_nothing(self, cli_runner, space, args):
+        result, _ = self.run(cli_runner, "clear-attachments", *args)
+        assert result.exit_code != 0
+        space.clear_project_attachments.assert_not_called()

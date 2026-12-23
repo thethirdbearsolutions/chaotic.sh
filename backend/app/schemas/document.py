@@ -3,6 +3,7 @@ from typing import ClassVar
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.authorship import name_deleted_author
 from app.schemas.principal import HasPrincipals, PrincipalSummary
+from app.schemas.web_link import HasWebLink
 from app.schemas.issue import LabelResponse
 from app.utils import DateTimeUTC
 
@@ -27,12 +28,15 @@ class DocumentUpdate(BaseModel):
     sprint_id: str | None = None
 
 
-class DocumentResponse(HasPrincipals, BaseModel):
+class DocumentResponse(HasPrincipals, HasWebLink, BaseModel):
     """Schema for document response."""
 
+    web_link_issue: ClassVar[str | None] = None
+    web_link_document: ClassVar[str | None] = "id"
     principal_fields: ClassVar[dict[str, str]] = {"author": "author_id"}
 
     id: str
+    url: str | None = None  # its page in the web app (CHT-1871)
     team_id: str
     author_id: str | None  # None: author deleted (CHT-1427)
     author_name: str | None = None

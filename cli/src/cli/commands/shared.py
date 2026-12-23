@@ -55,6 +55,16 @@ def parse_duration(spec: str | None, flag_name: str = "--timeout") -> float | No
     return float(total)
 
 
+def size_text(n) -> str:
+    """A file size as people read one: 245.3 KiB, 10 MiB, 1.5 GiB."""
+    if not isinstance(n, int):
+        return "?"
+    for unit, name in ((1 << 30, "GiB"), (1 << 20, "MiB"), (1 << 10, "KiB")):
+        if n >= unit:
+            return f"{n / unit:.1f} {name}"
+    return f"{n} B"
+
+
 class _JsonAwareConsole:
     """Proxy that redirects Rich output to stderr while --json mode is
     active (CHT-1222), so no command's status lines/tables/panels can leak
@@ -685,6 +695,13 @@ def _warn_off_scale_estimate(project_id, estimate):
         return
     warning = off_scale_warning(estimate, scale)
     if warning:
+        click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
+
+
+def _warn_unreached_mentions(result) -> None:
+    """Print, to stderr so --json stays clean, each warning about an
+    @handle in the description that reached nobody (CHT-2270)."""
+    for warning in (result or {}).get("warnings") or []:
         click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
 
 

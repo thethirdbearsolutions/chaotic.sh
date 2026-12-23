@@ -1364,3 +1364,28 @@ class TestIssueCommentJsonOutput:
             "deleted": True, "id": "comment-1",
             "issue_id": "issue-uuid-123", "identifier": "CHT-100",
         }
+
+
+class TestWebLink:
+    """CHT-1871: what a person can open, printed whole however long."""
+
+    URL = "https://chaotic.a-rather-long-host-name.example.com/with/a/prefix/that/goes/on/issue/CHT-42"
+
+    def test_show_and_create_print_it(self, cli_runner, mock_issue):
+        from cli.main import cli, client
+
+        client.get_issue_by_identifier = MagicMock(return_value={**mock_issue, "url": self.URL})
+        client.create_issue = MagicMock(return_value={**mock_issue, "url": self.URL})
+        for name in ("get_comments", "get_sub_issues", "get_relations", "list_attachments"):
+            setattr(client, name, MagicMock(return_value=[]))
+        for args in (["issue", "show", "CHT-42"], ["issue", "create", "--title", "T"]):
+            result = cli_runner.invoke(cli, args)
+            assert result.exit_code == 0, result.output
+            assert self.URL in result.output.splitlines()
+
+    def test_an_older_server_sends_none(self, cli_runner, mock_issue):
+        from cli.main import cli, client
+
+        client.create_issue = MagicMock(return_value=mock_issue)
+        result = cli_runner.invoke(cli, ["issue", "create", "--title", "T"])
+        assert result.exit_code == 0 and "http" not in result.output

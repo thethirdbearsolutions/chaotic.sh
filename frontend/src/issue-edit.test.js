@@ -23,6 +23,7 @@ vi.mock('./ui.js', () => ({
     closeModal: vi.fn(),
     showToast: vi.fn(),
     showApiError: vi.fn(),
+    showMentionWarnings: vi.fn(),
 }));
 
 vi.mock('./utils.js', () => ({
@@ -58,7 +59,7 @@ vi.mock('./event-delegation.js', () => ({
 }));
 
 import { api } from './api.js';
-import { showModal, closeModal, showToast, showApiError } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
 import { loadProjects } from './projects.js';
 import { viewIssue, syncDescriptionDraftBadge } from './issue-detail-view.js';
 import { navigateTo } from './router.js';
@@ -324,6 +325,14 @@ describe('issue-edit', () => {
     describe('handleUpdateIssue', () => {
         beforeEach(async () => {
             await showEditIssueModal('issue-1');
+        });
+
+        it('says which @handles reached nobody (CHT-2270)', async () => {
+            const saved = { id: 'issue-1', warnings: ['@nobody matches nobody'] };
+            api.updateIssue.mockResolvedValue(saved);
+            document.getElementById('edit-issue-title').value = 'T';
+            await handleUpdateIssue({}, 'issue-1');
+            expect(showMentionWarnings).toHaveBeenCalledWith(saved);
         });
 
         it('submits the form fields to api.updateIssue', async () => {

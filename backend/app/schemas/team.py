@@ -1,6 +1,7 @@
 """Team schemas."""
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from app.enums import AgentKind, TeamActivityAction, TeamRole, InvitationStatus
+from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
 
 
@@ -277,7 +278,7 @@ class TeamActivityResponse(BaseModel):
         return _coerce_enum(TeamRole, v)
 
 
-class PresenceEntry(BaseModel):
+class PresenceEntry(HasWebLink, BaseModel):
     """Where one principal was last polling `chaotic await` (CHT-2252).
 
     ``kind`` says what was polled: ``issue`` (`await issue X`),
@@ -293,6 +294,7 @@ class PresenceEntry(BaseModel):
     issue_id: str | None = None
     issue_identifier: str | None = None
     issue_title: str | None = None
+    url: str | None = None  # that issue's or document's page in the web app (CHT-1871)
     project_id: str | None = None
     project_key: str | None = None
     seen_at: DateTimeUTC

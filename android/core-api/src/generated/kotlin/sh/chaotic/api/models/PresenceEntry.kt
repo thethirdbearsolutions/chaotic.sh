@@ -44,6 +44,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param issueId 
  * @param issueIdentifier 
  * @param issueTitle 
+ * @param url 
  * @param projectId 
  * @param projectKey 
  */
@@ -74,6 +75,9 @@ data class PresenceEntry (
 
     @SerialName(value = "issue_title")
     val issueTitle: kotlin.String? = null,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null,
 
     @SerialName(value = "project_id")
     val projectId: kotlin.String? = null,

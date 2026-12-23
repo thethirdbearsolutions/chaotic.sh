@@ -13,6 +13,7 @@ import { registerActions } from './event-delegation.js';
 import { navigateTo, saveScrollPosition, syncAllNavHrefs } from './router.js';
 import { renderMarkdown } from './gate-approvals.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
+import { loadProjectAttachments } from './project-attachments.js';
 import { renderConditionBuilder, collectConditions } from './rituals.js';
 import { loadNeverReadyLabels, renderNeverReadyLabels } from './never-ready-labels.js';
 
@@ -1080,6 +1081,8 @@ export function switchProjectSettingsTab(tabName) {
   if (tabContent) {
     tabContent.classList.remove('hidden');
   }
+
+  if (tabName === 'general' && id) loadProjectAttachments(id);
 
   // Load rituals when switching to a ritual tab
   if (tabName.endsWith('-rituals') && (!projectRituals || projectRituals.length === 0)) {

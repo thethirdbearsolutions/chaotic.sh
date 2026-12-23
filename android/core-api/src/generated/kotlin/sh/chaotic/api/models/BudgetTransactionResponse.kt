@@ -46,6 +46,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param issueIdentifier 
  * @param issueTitle 
  * @param sprintName 
+ * @param url 
  */
 @Serializable
 
@@ -79,7 +80,10 @@ data class BudgetTransactionResponse (
     val issueTitle: kotlin.String,
 
     @SerialName(value = "sprint_name")
-    val sprintName: kotlin.String
+    val sprintName: kotlin.String,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null
 
 ) {
 

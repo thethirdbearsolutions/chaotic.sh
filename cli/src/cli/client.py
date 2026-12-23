@@ -9,6 +9,7 @@ from urllib.parse import quote, unquote, urlencode
 from cli.config import get_api_url, get_token, get_api_key
 from cli import session_identity
 from cli.principals import principal_label
+from cli.web_links import reachable_answer
 from chaotic_mcp_tools.errors import ISSUE_NOT_FOUND_DETAIL
 
 logger = logging.getLogger(__name__)
@@ -581,7 +582,7 @@ class Client:
                     detail=detail,
                 )
 
-            return result
+            return reachable_answer(result, api_url)
 
     def _format_error(self, detail) -> str:
         """Format an API error detail into a user-friendly message."""
@@ -1278,6 +1279,24 @@ class Client:
 
     def delete_attachment(self, attachment_id: str):
         return self._request("DELETE", f"/attachments/{attachment_id}")
+
+    def get_project_attachments(
+        self, project_id: str, *, sort: str | None = None, closed: bool | None = None,
+        skip: int | None = None, limit: int | None = None,
+    ) -> dict:
+        """What a project's attachments take, and a page of them with the
+        ticket each is on (CHT-2409)."""
+        return self._request("GET", self._with_query(
+            f"/projects/{project_id}/attachments", sort=sort, closed=closed, skip=skip, limit=limit,
+        ))
+
+    def clear_project_attachments(self, project_id: str, closed_before: str, dry_run: bool = True) -> dict:
+        """Delete the files on tickets closed before ``closed_before`` (an
+        ISO time), or with ``dry_run`` say what would go (CHT-2409)."""
+        return self._request(
+            "POST", f"/projects/{project_id}/attachments/clear",
+            {"closed_before": closed_before, "dry_run": dry_run},
+        )
 
     def get_comments(
         self, issue_id: str, limit: int | None = None, skip: int | None = None,

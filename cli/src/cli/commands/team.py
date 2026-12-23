@@ -10,6 +10,7 @@ from chaotic_mcp_tools import names
 
 from .. import config as cfg
 from ..local_host import is_local_host
+from ..web_links import reachable_link
 from ..markup import Table, esc
 from rich.panel import Panel
 
@@ -125,22 +126,7 @@ def invite_link_for_display(accept_url: str, web_url: str | None) -> str:
     talks to is not on one, rebuild the link on that server's URL. Only
     the path (/invite/<token>) is kept from the server's link. Anything
     else is printed as the server sent it."""
-    try:
-        link = urlsplit(accept_url)
-        here = urlsplit(web_url or "")
-        link_host, here_host, here_port = link.hostname, here.hostname, here.port
-    except ValueError:
-        return accept_url
-    if here.scheme not in ("http", "https") or not here_host:
-        return accept_url
-    if not is_local_host(link_host) or is_local_host(here_host):
-        return accept_url
-    # Only the profile's scheme, host and port, rebuilt from their parsed
-    # values (no credentials, no path); the web UI and /invite/ are served
-    # at the root.
-    host = f"[{here_host}]" if ":" in here_host else here_host
-    port = f":{here_port}" if here_port is not None else ""
-    return f"{here.scheme}://{host}{port}{link.path}"
+    return reachable_link(accept_url, web_url)
 
 
 # The server's tokens are secrets.token_urlsafe(32): 43 characters of

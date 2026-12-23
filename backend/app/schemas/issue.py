@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType, IssueRelationType
 from app.schemas.authorship import name_deleted_author
 from app.schemas.principal import HasPrincipals, PrincipalSummary
+from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
 
 
@@ -70,14 +71,17 @@ class IssueUpdate(BaseModel):
         return self
 
 
-class IssueResponse(HasPrincipals, BaseModel):
+class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     """Schema for issue response."""
 
+    web_link_issue: ClassVar[str | None] = "identifier"
+    web_link_document: ClassVar[str | None] = None
     principal_fields: ClassVar[dict[str, str]] = {"creator": "creator_id", "assignee": "assignee_id"}
 
     id: str
     project_id: str
     identifier: str
+    url: str | None = None  # its page in the web app (CHT-1871)
     number: int
     title: str
     description: str | None
@@ -133,13 +137,17 @@ class IssueResponse(HasPrincipals, BaseModel):
         return name_deleted_author(self, "creator_id", "creator_name")
 
 
-class ParentPrompt(BaseModel):
+class ParentPrompt(HasWebLink, BaseModel):
     """The open parent whose last open child this update closed
     (CHT-1901). Epics never close themselves, so whoever closed the last
     child is asked what happens next."""
 
+    web_link_issue: ClassVar[str | None] = "identifier"
+    web_link_document: ClassVar[str | None] = None
+
     id: str
     identifier: str
+    url: str | None = None  # its page in the web app (CHT-1871)
     title: str
     issue_type: IssueType
     message: str
@@ -154,9 +162,20 @@ class OpenChildrenWarning(BaseModel):
     message: str
 
 
+class IssueCreateResponse(IssueResponse):
+    """A new issue, as its author sees it: with `warnings` about
+    @handles in the description that reached nobody (CHT-2270)."""
+
+    warnings: list[str] = Field(default_factory=list)
+
+
 class IssueUpdateResponse(IssueResponse):
     """PATCH /issues/{id}: the issue, plus what closing it leaves for
-    the caller to decide. Both are null unless this update closed it."""
+    the caller to decide. Both are null unless this update closed it.
+    `warnings` names each @handle this update added to the description
+    that reached nobody (CHT-2270)."""
+
+    warnings: list[str] = Field(default_factory=list)
 
     parent_prompt: ParentPrompt | None = None
     open_children: OpenChildrenWarning | None = None
@@ -312,7 +331,7 @@ class IssueActivityResponse(HasPrincipals, BaseModel):
         return name_deleted_author(self, "user_id", "user_name")
 
 
-class IssueActivityFeedResponse(HasPrincipals, BaseModel):
+class IssueActivityFeedResponse(HasPrincipals, HasWebLink, BaseModel):
     """Schema for team activity feed response.
 
     Supports both issue activities and document activities (CHT-639).
@@ -331,6 +350,7 @@ class IssueActivityFeedResponse(HasPrincipals, BaseModel):
     document_id: str | None = None
     document_title: str | None = None
     document_icon: str | None = None
+    url: str | None = None  # that issue's or document's page in the web app (CHT-1871)
     # Common fields
     user_id: str | None  # None: author deleted (CHT-1427)
     user_name: str | None = None
@@ -359,7 +379,7 @@ class IssueActivityFeedResponse(HasPrincipals, BaseModel):
         return name_deleted_author(self, "user_id", "user_name")
 
 
-class TeamCommentResponse(HasPrincipals, BaseModel):
+class TeamCommentResponse(HasPrincipals, HasWebLink, BaseModel):
     """Unified schema for team-wide comments (both issue and document comments)."""
 
     principal_fields: ClassVar[dict[str, str]] = {"author": "author_id"}
@@ -375,6 +395,7 @@ class TeamCommentResponse(HasPrincipals, BaseModel):
     document_id: str | None = None
     document_title: str | None = None
     document_icon: str | None = None
+    url: str | None = None  # that issue's or document's page in the web app (CHT-1871)
     # Common fields
     author_id: str | None  # None: author deleted (CHT-1427)
     author_name: str | None = None
@@ -398,7 +419,7 @@ class IssueRelationCreate(BaseModel):
     relation_type: IssueRelationType = IssueRelationType.BLOCKS
 
 
-class IssueRelationResponse(BaseModel):
+class IssueRelationResponse(HasWebLink, BaseModel):
     """Schema for issue relation response.
 
     ``relation_type`` is typed ``str`` (not ``IssueRelationType``) on
@@ -409,6 +430,9 @@ class IssueRelationResponse(BaseModel):
     labels through unchanged.
     """
 
+    web_link_issue: ClassVar[str | None] = "related_issue_identifier"
+    web_link_document: ClassVar[str | None] = None
+
     id: str
     issue_id: str
     related_issue_id: str
@@ -417,6 +441,7 @@ class IssueRelationResponse(BaseModel):
     # Include basic info about the related issue
     related_issue_identifier: str | None = None
     related_issue_title: str | None = None
+    url: str | None = None  # the related issue's page in the web app (CHT-1871)
     related_issue_status: IssueStatus | None = None
     # "outgoing" | "incoming" | None (unset on some construction paths)
     direction: str | None = None

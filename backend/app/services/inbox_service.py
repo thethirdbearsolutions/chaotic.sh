@@ -19,6 +19,7 @@ fan out one entry per team admin, mirroring the authorization check.
 """
 import logging
 import re
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
@@ -71,8 +72,48 @@ MAX_MENTION_WARNINGS = 10
 MAX_MENTION_CANDIDATES = 10
 
 
+def _mention_tokens(text: str | None) -> list[str]:
+    """The @handles in `text`, normalized, once each, in order."""
+    found = (normalize_token(m) for m in _MENTION_RE.findall(_strip_code_spans(text or "")))
+    return [t for t in dict.fromkeys(found) if t]
+
+
+def adds_mentions(content: str | None, before: str | None) -> bool:
+    """Whether `content` has an @handle `before` did not have."""
+    return bool(set(_mention_tokens(content)) - set(_mention_tokens(before)))
+
+
+def from_first_added_mention(content: str, before: str | None) -> str:
+    """`content` from the paragraph with the first @handle `before` did not
+    have: what an edited text's mention entry carries, so that it shows the
+    mention and what follows it and not the text's old beginning."""
+    already = set(_mention_tokens(before))
+
+    def starting_at(gaps: str, text: str) -> tuple[str, int]:
+        """`text` from its first part, between `gaps`, with an added
+        handle, and that part's length."""
+        start = 0
+        for gap in [*re.finditer(gaps, text), None]:
+            end = gap.start() if gap else len(text)
+            if any(t not in already for t in _mention_tokens(text[start:end])):
+                return text[start:].strip("\n"), end - start
+            start = gap.end() if gap else end
+        return text, 0
+
+    said, paragraph = starting_at(r"\n[ \t]*\n", content)
+    # A paragraph too long to be carried whole could lose the mention: its line, then.
+    return starting_at(r"\n", said)[0] if paragraph > MENTION_BODY_LIMIT else said
+
+
 def _unknown_mention_warning(token: str) -> str:
     return f"@{token} matches nobody who can be mentioned here; nobody was notified."
+
+
+def _already_mentioned_warning(token: str, what: str) -> str:
+    return (
+        f"@{token} was mentioned in an earlier version of this {what}, so they were not notified again. "
+        "To reach them, mention them in a comment."
+    )
 
 
 def _ambiguous_mention_warning(token: str, handles: list[str]) -> str:
@@ -875,6 +916,7 @@ class InboxService:
 
     async def resolve_mentions(
         self, *, content: str, team_id: str, author, project_id: str | None,
+        before: Sequence[str | None] = (), what: str = "comment",
     ) -> tuple[list[str], list[str]]:
         """Who the @handles in `content` reach, and the author's warnings.
         Reads only: an issue comment records the result with itself
@@ -900,24 +942,37 @@ class InboxService:
         here (never a principal they could not mention), and one when the
         recipient cap cut the list. A word with an '@' inside it (an
         email) is no mention, so it never warns.
+
+        `before` is an edited text's earlier versions, newest first
+        (CHT-2270). Whoever any of them mentions, under whatever handle, is
+        left out: rewriting one text tells nobody twice, also not when a
+        mention is dropped and comes back. An earlier version may name
+        someone it never reached (they joined later, say), so the author is
+        told when an added handle is skipped. Handles the newest of them has
+        are not warned about again. `what` names the text in the warnings.
         """
         # In order of appearance, so the cap below keeps the first ones;
         # "@ada" and "@Ada." are one token.
-        tokens = list(dict.fromkeys(
-            normalize_token(m) for m in _MENTION_RE.findall(_strip_code_spans(content or ""))
-        ))
-        tokens = [t for t in tokens if t]
+        said = set(_mention_tokens(before[0])) if before else set()
+        tokens = [t for t in _mention_tokens(content) if t not in said]
         if not tokens:
             return [], []
 
         directory = await MentionDirectory.for_team(team_id)
+        told = {
+            ids[0] for token in dict.fromkeys(t for text in before for t in _mention_tokens(text))
+            if len(ids := list(directory.claimants(token))) == 1
+        }
         matched: dict[str, None] = {}
         unreached: list[str] = []
         for token in tokens:
             ids = directory.claimants(token)
             reachable = [i for i in ids if directory.can_reach(i, project_id)]
             if len(ids) == 1 and reachable:
-                matched[reachable[0]] = None
+                if reachable[0] not in told:
+                    matched[reachable[0]] = None
+                elif reachable[0] != author.id:
+                    unreached.append(_already_mentioned_warning(token, what))
                 continue
             if len(ids) > 1:
                 logger.info("@%s is ambiguous in team %s; nobody was notified", token, team_id)
@@ -936,12 +991,13 @@ class InboxService:
             # One comment pasting a long `agent list` must not write
             # hundreds of entries, broadcasts and pushes (CHT-1731 review).
             logger.warning(
-                "Comment by %s mentions %d principals; notifying the first %d",
-                author.id, len(others), MAX_MENTION_RECIPIENTS,
+                "The %s by %s mentions %d principals; notifying the first %d",
+                what, author.id, len(others), MAX_MENTION_RECIPIENTS,
             )
             warnings.append(
-                f"This comment mentions {len(others)} members; only the first "
+                f"This {what} mentions {len(others)} members; only the first "
                 f"{MAX_MENTION_RECIPIENTS} were notified."
+                + (" Mention the others in a comment." if what == "description" else "")
             )
         return list(matched), warnings
 

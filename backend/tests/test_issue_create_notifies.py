@@ -1,14 +1,17 @@
 """Creating an issue notifies like a later edit would (CHT-2201): its
 assignee gets an ASSIGNMENT inbox entry and @mentions in its description
 get MENTION entries, on the service, REST and MCP create paths."""
+import asyncio
+
 import pytest
 
 from app.enums import InboxEntryKind
 from app.mcp_server import context, tools
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.schemas.issue import IssueCreate
+from app.schemas.issue import IssueCreate, IssueUpdate
 from app.services.inbox_service import InboxService, _member_handle
 from app.services.issue_service import IssueService
+from app.services.mention_handles import MentionDirectory
 
 from .mcp_principal import api_key_principal
 from .test_inbox import _add_distinct_member
@@ -154,3 +157,138 @@ class TestMcpCreate:
         assert "error" not in created, created
         assert [e.issue_id for e in await _entries(bob.id, InboxEntryKind.ASSIGNMENT)] == [created["id"]]
         assert [e.issue_id for e in await _entries(zara.id, InboxEntryKind.MENTION)] == [created["id"]]
+
+
+class TestDescriptionEdit:
+    """CHT-2270: an @handle added by editing reaches its person, and the
+    author hears about one that reached nobody, on create and on edit."""
+
+    @pytest.fixture
+    async def zara(self, db, test_team):
+        user = await _add_distinct_member(test_team.id, "Zara")
+        return user, _member_handle(user.name, user.email)
+
+    async def _edit(self, client, headers, issue, text, **more):
+        resp = await client.patch(f"/api/issues/{issue.id}", headers=headers, json={"description": text, **more})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    async def test_only_the_added_handle_is_told(self, client, db, zara, test_issue, test_user, auth_headers):
+        user, handle = zara
+        assert (await self._edit(client, auth_headers, test_issue, f"cc @{handle}"))["warnings"] == []
+        [entry] = await _entries(user.id, InboxEntryKind.MENTION)
+        assert (entry.issue_id, entry.source_user_id) == (test_issue.id, test_user.id)
+        await self._edit(client, auth_headers, test_issue, f"cc @{handle}. More words, and again @{handle.upper()}")
+        await self._edit(client, auth_headers, test_issue, f"cc @{handle}. More words, and again @{handle.upper()}")
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_a_handle_taken_out_of_code_is_added(self, client, db, zara, test_issue, auth_headers):
+        user, handle = zara
+        await self._edit(client, auth_headers, test_issue, f"`@{handle}`")
+        assert await _entries(user.id, InboxEntryKind.MENTION) == []
+        await self._edit(client, auth_headers, test_issue, f"@{handle}")
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_a_new_assignee_mentioned_too_is_told_once(self, client, db, zara, test_issue, auth_headers):
+        user, handle = zara
+        await self._edit(client, auth_headers, test_issue, f"@{handle} please", assignee_id=user.id)
+        assert len(await _entries(user.id, InboxEntryKind.ASSIGNMENT)) == 1
+        assert await _entries(user.id, InboxEntryKind.MENTION) == []
+
+    async def test_an_edit_warns_once_about_a_handle_that_reached_nobody(
+        self, client, db, test_issue, auth_headers,
+    ):
+        said = (await self._edit(client, auth_headers, test_issue, "ask @nobody"))["warnings"]
+        assert said == ["@nobody matches nobody who can be mentioned here; nobody was notified."]
+        assert (await self._edit(client, auth_headers, test_issue, "do ask @nobody"))["warnings"] == []
+        renamed = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"title": "T"})
+        assert renamed.json()["warnings"] == []
+
+    async def test_create_warns_the_author_only(self, client, db, test_project, auth_headers, monkeypatch):
+        from app.api import issues as issues_api
+        sent = []
+
+        async def record(team_id, event, data, **kwargs):
+            sent.append(data)
+        monkeypatch.setattr(issues_api, "broadcast_issue_event", record)
+        resp = await client.post(
+            f"/api/projects/{test_project.id}/issues", headers=auth_headers,
+            json={"title": "T", "description": "ask @nobody"},
+        )
+        assert resp.status_code == 201, resp.text
+        assert len(resp.json()["warnings"]) == 1
+        assert sent and all("warnings" not in data for data in sent)
+
+    async def test_a_dropped_mention_that_comes_back_tells_nobody_again(
+        self, client, db, zara, test_issue, auth_headers,
+    ):
+        user, handle = zara
+        said = [
+            (await self._edit(client, auth_headers, test_issue, text))["warnings"]
+            for text in (f"cc @{handle}", "gone", f"cc @{handle} again", None, f"@{handle}")
+        ]
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+        # Each time it is added and skipped, the author hears so: an
+        # earlier version may have named them before they could be reached.
+        again = [
+            f"@{handle} was mentioned in an earlier version of this description, so they were not "
+            "notified again. To reach them, mention them in a comment."
+        ]
+        assert said == [[], [], again, [], again]
+
+    async def test_another_handle_for_the_same_person_tells_them_nothing_new(
+        self, client, db, zara, test_team, test_issue, auth_headers,
+    ):
+        user, handle = zara
+        await self._edit(client, auth_headers, test_issue, f"cc @{handle}")
+        other = (await MentionDirectory.for_team(test_team.id))._id_handle[user.id]
+        assert other != handle
+        await self._edit(client, auth_headers, test_issue, f"cc @{other}")
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_edits_at_once_tell_the_person_once(self, db, zara, test_issue, test_user):
+        user, handle = zara
+        service = IssueService()
+        rows = [await service.get_by_id(test_issue.id) for _ in range(4)]
+        await asyncio.gather(*(
+            service.update(row, IssueUpdate(description=f"{n} @{handle}"), test_user.id) for n, row in enumerate(rows)
+        ))
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_the_entry_starts_at_the_paragraph_that_was_added(
+        self, client, db, zara, test_issue, auth_headers,
+    ):
+        user, handle = zara
+        old = "Long story. " * 500
+        await self._edit(client, auth_headers, test_issue, old)
+        await self._edit(client, auth_headers, test_issue, f"{old}\n\n@{handle} please check\n\n- the totals")
+        [entry] = await _entries(user.id, InboxEntryKind.MENTION)
+        assert entry.body == f"@{handle} please check\n\n- the totals"
+
+    async def test_a_mention_late_in_one_long_paragraph_is_in_its_entry(
+        self, client, db, zara, test_issue, auth_headers,
+    ):
+        user, handle = zara
+        old = "- one more line\n" * 400
+        await self._edit(client, auth_headers, test_issue, old)
+        await self._edit(client, auth_headers, test_issue, f"{old}- @{handle} the last one")
+        [entry] = await _entries(user.id, InboxEntryKind.MENTION)
+        assert entry.body == f"- @{handle} the last one"
+
+    async def test_an_assignment_that_failed_leaves_the_mention(
+        self, client, db, zara, test_issue, auth_headers, monkeypatch,
+    ):
+        async def boom(*a, **k):
+            raise RuntimeError("inbox down")
+        monkeypatch.setattr(InboxService, "notify_assignment", boom)
+        user, handle = zara
+        await self._edit(client, auth_headers, test_issue, f"@{handle} please", assignee_id=user.id)
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_a_failing_inbox_leaves_the_edit(
+        self, client, db, zara, test_issue, auth_headers, monkeypatch,
+    ):
+        async def boom(*a, **k):
+            raise RuntimeError("inbox down")
+        monkeypatch.setattr(InboxService, "resolve_mentions", boom)
+        assert (await self._edit(client, auth_headers, test_issue, f"@{zara[1]}"))["description"] == f"@{zara[1]}"

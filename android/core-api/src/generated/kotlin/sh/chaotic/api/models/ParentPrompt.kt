@@ -42,6 +42,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param title 
  * @param issueType 
  * @param message 
+ * @param url 
  */
 @Serializable
 
@@ -60,7 +61,10 @@ data class ParentPrompt (
     val issueType: IssueType,
 
     @SerialName(value = "message")
-    val message: kotlin.String
+    val message: kotlin.String,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null
 
 ) {
 

@@ -12,6 +12,7 @@ api_router.include_router(projects.router, prefix="/projects", tags=["projects"]
 api_router.include_router(issues.router, prefix="/issues", tags=["issues"])
 # Files attached to issues (CHT-1996).
 api_router.include_router(attachments.issue_router, prefix="/issues", tags=["attachments"])
+api_router.include_router(attachments.project_router, prefix="/projects", tags=["attachments"])
 api_router.include_router(attachments.router, prefix="/attachments", tags=["attachments"])
 api_router.include_router(sprints.router, prefix="/sprints", tags=["sprints"])
 api_router.include_router(rituals.router, prefix="/rituals", tags=["rituals"])
