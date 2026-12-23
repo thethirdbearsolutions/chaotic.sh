@@ -195,8 +195,9 @@ def reset_process_limits():
     would otherwise carry from one test to the next. The e2e server runs
     in this process, so this resets its state."""
     from app import ws_auth
-    from app.services import signup_claim_service
+    from app.services import sign_in_limits, signup_claim_service
 
+    sign_in_limits.reset()
     ws_auth.reset_refusal_limits()
     for limiter in (signup_claim_service.signups_by_ip, signup_claim_service.signup_mails,
                     signup_claim_service.signup_mails_by_ip):
