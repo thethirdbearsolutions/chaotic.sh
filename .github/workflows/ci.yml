@@ -170,6 +170,9 @@ jobs:
       - name: Android release script
         run: bash scripts/android-release.test.sh
 
+      - name: Generated client's defaults check
+        run: bash scripts/check-generated-defaults.test.sh
+
   # The Android app's generated API client must match the backend's current
   # OpenAPI schema (CHT-1609). A PR that changes a route or schema fails here
   # until it also commits the output of `just android-client`.

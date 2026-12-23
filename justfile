@@ -72,6 +72,7 @@ ci: sync lint
     cd e2e && uv run pytest -q
     bash scripts/sqlite-backup.test.sh
     bash scripts/android-release.test.sh
+    bash scripts/check-generated-defaults.test.sh
     android/scripts/generate-api-client.sh --check
     cd frontend && npx playwright install chromium && npx vite build && cd .. && frontend/speed/run.sh
 

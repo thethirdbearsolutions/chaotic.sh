@@ -25,6 +25,7 @@ package sh.chaotic.api.apis
 
 import sh.chaotic.api.models.AttachmentCreated
 import sh.chaotic.api.models.AttachmentResponse
+import sh.chaotic.api.models.AttachmentSort
 import sh.chaotic.api.models.AttachmentsClear
 import sh.chaotic.api.models.AttachmentsCleared
 import sh.chaotic.api.models.HTTPValidationError
@@ -187,14 +188,14 @@ import io.ktor.http.ParametersBuilder
         * List Project Attachments
         * How much of its attachment space a project uses, and its files with the ticket each is on (CHT-2409). The totals cover the whole project, whatever the filter.
          * @param projectId  
-         * @param sort Largest first, or oldest first. (optional, default to Sort.size)
+         * @param sort Largest first, or oldest first. (optional)
          * @param closed Only files on done or canceled tickets (true), or only on open ones (false). (optional)
          * @param skip How many rows to skip before the page. (optional, default to 0)
          * @param limit The most files to return. (optional, default to 50)
          * @return ProjectAttachments
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listProjectAttachmentsApiProjectsProjectIdAttachmentsGet(projectId: kotlin.String, sort: kotlin.String? = Sort.size, closed: kotlin.Boolean? = null, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50): HttpResponse<ProjectAttachments> {
+        open suspend fun listProjectAttachmentsApiProjectsProjectIdAttachmentsGet(projectId: kotlin.String, sort: AttachmentSort? = null, closed: kotlin.Boolean? = null, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50): HttpResponse<ProjectAttachments> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 

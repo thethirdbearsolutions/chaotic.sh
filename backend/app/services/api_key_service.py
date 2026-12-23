@@ -73,13 +73,10 @@ def _rolled_back(written: bool, exc: BaseException) -> bool:
     """Whether a ``revoking()`` block that raised ``exc`` rolled back, so
     the caller's object must get its old ``is_active`` back (PR #359
     review, 5). A body that did not finish rolled back. A cancellation
-    once it had finished almost always lands while the hooks run, after
-    the commit (the hooks can take up to 15 s, the commit a moment;
-    CHT-1632): the write stands, and is kept. Anything else raised by the
-    exit is the commit failing."""
-    if not written:
-        return True
-    return not isinstance(exc, asyncio.CancelledError)
+    that came during the commit, or after it while the hooks ran, says
+    when the write stands (``committed``: app.db.transactions, CHT-1632,
+    CHT-2389). Anything else raised by the exit is the commit failing."""
+    return not (written and getattr(exc, "committed", False))
 
 class APIKeyService:
     """Service for API key operations."""
