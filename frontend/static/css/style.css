@@ -8724,17 +8724,15 @@ button.stat-card-link:hover .stat-note {
 .epic-page-open-ticket {
     margin-left: auto;
 }
-.epic-page-facts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-xs);
-    margin: calc(var(--space-sm) * -1) 0 var(--space-lg);
-    color: var(--text-secondary);
+.epic-page-updated {
+    padding-left: var(--space-sm);
+    color: var(--text-muted);
     font-size: var(--font-sm);
 }
-.epic-page-dot {
-    color: var(--text-muted);
+@media (max-width: 900px) {
+    #epic-detail-view .detail-main { padding: 20px 16px; }
+    #epic-detail-view .detail-sidebar { padding: 24px 16px; }
+    .epic-page-updated { flex-basis: 100%; }
 }
 .epic-page-pinned {
     display: flex;
@@ -8844,6 +8842,15 @@ button.stat-card-link:hover .stat-note {
 }
 .epic-page-goal summary h4 {
     display: inline;
+}
+/* Edit sits on the heading's line, clear of the text in this narrow column. */
+#epic-detail-view .epic-page-goal .issue-detail-description > .description-edit-row { top: -20px; }
+.epic-page-goal .description-edit-btn { background: none; }
+/* Room to write: the side column widens while its description is edited. */
+@media (min-width: 1101px) {
+    #epic-detail-view .detail-layout:has(.description-inline-editor) {
+        grid-template-columns: minmax(0, 1fr) 400px;
+    }
 }
 @media (max-width: 768px) {
     .epic-page-subepic-meter {
@@ -10736,8 +10743,8 @@ body.theme-light {
 
 /* Description: no header. Clicking it edits; a quiet Edit shows on hover or
    keyboard focus (and stays while there is an unsaved draft). */
-#issue-detail-view .issue-detail-description { position: relative; margin-bottom: var(--space-xl); }
-#issue-detail-view .issue-detail-description > .description-edit-row {
+:is(#issue-detail-view, #epic-detail-view) .issue-detail-description { position: relative; margin-bottom: var(--space-xl); }
+:is(#issue-detail-view, #epic-detail-view) .issue-detail-description > .description-edit-row {
     position: absolute;
     top: -4px;
     right: 0;
@@ -10755,11 +10762,11 @@ body.theme-light {
     cursor: pointer;
     opacity: 0;
 }
-#issue-detail-view .issue-detail-description:hover .description-edit-btn,
+:is(#issue-detail-view, #epic-detail-view) .issue-detail-description:hover .description-edit-btn,
 .description-edit-btn:focus,
 .description-edit-btn.has-draft { opacity: 1; }
 .description-edit-btn:hover { color: var(--text-primary); }
-#issue-detail-view .description-content { cursor: text; }
+:is(#issue-detail-view, #epic-detail-view) .description-content { cursor: text; }
 
 /* Related work: one list, kind on the right, one Add. */
 .related-work { margin-bottom: var(--space-xl); }
@@ -11073,7 +11080,7 @@ body.theme-light {
     /* Edit stays hidden here (tapping the description edits it) unless
        there is a draft, which then gets its own line rather than covering
        the text. */
-    #issue-detail-view .issue-detail-description > .description-edit-row:has(.has-draft) {
+    :is(#issue-detail-view, #epic-detail-view) .issue-detail-description > .description-edit-row:has(.has-draft) {
         position: static;
         display: flex;
         justify-content: flex-end;
@@ -11506,29 +11513,29 @@ body.theme-light {
 }
 
 /* State under the title: the sidebar's own rows, laid out as one line. */
-#issue-detail-view .issue-state {
+:is(#issue-detail-view, #epic-detail-view) .issue-state {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 2px var(--space-md);
     margin: 0 0 32px -8px;
 }
-#issue-detail-view .issue-state .property-row { border: 0; margin: 0; padding: 0; }
-#issue-detail-view .issue-state .property-row + .property-row::before {
+:is(#issue-detail-view, #epic-detail-view) .issue-state .property-row { border: 0; margin: 0; padding: 0; }
+:is(#issue-detail-view, #epic-detail-view) .issue-state .property-row + .property-row::before {
     content: "·";
     color: var(--text-muted);
     margin-right: var(--space-md);
 }
-#issue-detail-view .issue-state .property-row { display: inline-flex; align-items: center; }
-#issue-detail-view .issue-state .property-value {
+:is(#issue-detail-view, #epic-detail-view) .issue-state .property-row { display: inline-flex; align-items: center; }
+:is(#issue-detail-view, #epic-detail-view) .issue-state .property-value {
     font-size: var(--font-md);
     color: var(--text-secondary);
     padding: 4px 8px;
 }
 /* Set off from the facts: it is something you do (CHT-2145). */
-#issue-detail-view .issue-state .reassign-back-btn { margin: 4px 0 4px 8px; max-width: calc(100% - 8px); }
+:is(#issue-detail-view, #epic-detail-view) .issue-state .reassign-back-btn { margin: 4px 0 4px 8px; max-width: calc(100% - 8px); }
 #issue-detail-view .reassign-back-btn { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#issue-detail-view .issue-state .property-row:first-child .property-value { color: var(--text-primary); font-weight: 500; }
+:is(#issue-detail-view, #epic-detail-view) .issue-state .property-row:first-child .property-value { color: var(--text-primary); font-weight: 500; }
 
 /* Waiting on you: one flat callout; the evidence is a quote, not a box. */
 #issue-detail-view .ticket-gate { margin-bottom: 40px; }
@@ -11561,7 +11568,7 @@ body.theme-light {
 /* Reading text. */
 #issue-detail-view .description-content,
 #issue-detail-view .comment-content { font-size: var(--font-read); line-height: 1.65; }
-#issue-detail-view .issue-detail-description { margin-bottom: 40px; }
+:is(#issue-detail-view, #epic-detail-view) .issue-detail-description { margin-bottom: 40px; }
 #issue-detail-view .related-work { margin-bottom: 40px; }
 #issue-detail-view .related-head { border: 0; }
 #issue-detail-view .related-head h3,

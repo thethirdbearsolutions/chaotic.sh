@@ -947,6 +947,19 @@ describe('issue-detail-view', () => {
             });
         });
 
+        // The epic page stays in the document, hidden, with the same rows.
+        it('sends a field shortcut to this ticket only, never to a hidden epic', async () => {
+            await viewIssue('issue-1');
+            document.querySelector('#issue-detail-view [data-field="status"]').remove();
+            const epicRow = document.createElement('div');
+            epicRow.innerHTML = '<div class="view hidden" id="epic-detail-view"><div class="property-row" data-field="status"></div></div>';
+            document.body.append(epicRow);
+            const clicked = vi.fn();
+            epicRow.addEventListener('click', clicked);
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
+            expect(clicked).not.toHaveBeenCalled();
+        });
+
         it('fetches issue data from API', async () => {
             await viewIssue('issue-1');
 
@@ -2770,7 +2783,7 @@ describe('issue-detail-view', () => {
             // Matches production markup closely enough to be focusable
             // (real <button data-action="edit-description">), unlike a bare
             // div — needed for the focus-restoration assertions (CHT-1214).
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header">
                         <h3>Description</h3>
@@ -3384,7 +3397,7 @@ describe('issue-detail-view', () => {
         let globalEscapeBlur;
 
         beforeEach(() => {
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header">
                         <h3>Description</h3>
@@ -3440,7 +3453,7 @@ describe('issue-detail-view', () => {
 
     describe('setDescriptionEditorMode', () => {
         beforeEach(async () => {
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Test</div>
@@ -3474,7 +3487,7 @@ describe('issue-detail-view', () => {
         it('replaces description content with inline editor', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Old desc' });
             // Set up the description section in DOM
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Old desc</div>
@@ -3493,7 +3506,7 @@ describe('issue-detail-view', () => {
 
         it('cancel restores original content', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Original' });
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Original</div>
@@ -3509,7 +3522,7 @@ describe('issue-detail-view', () => {
 
         it('save calls updateIssue and shows toast', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Old' });
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Old</div>

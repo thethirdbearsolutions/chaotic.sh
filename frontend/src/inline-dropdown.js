@@ -12,6 +12,7 @@ import { getGroupByValue } from './issues-filter.js';
 import { closeAllDropdowns, registerDropdownClickOutside, setDropdownKeyHandler, showToast, showApiError, markModalDirty } from './ui.js';
 import { getStatusIcon, getPriorityIcon, renderIssueRow, renderIssues } from './issue-list.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar } from './utils.js';
+import { renderLabelChips } from './issue-fields.js';
 import { registerActions } from './event-delegation.js';
 import { formatEstimate, getEstimateOptions, ZERO_ESTIMATE_HINT } from './projects.js';
 import { formatAssigneeName, formatAssigneeOptionLabel, getAssigneeOptionList, getAssigneeById } from './assignees.js';
@@ -243,7 +244,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
     } else if (type === 'estimate') {
         // Get project_id from issue row or detail view
         const issueRow = document.querySelector(`.issue-row[data-issue-id="${issueId}"]`);
-        const projectId = issueRow?.dataset.projectId || getCurrentDetailIssue()?.project_id;
+        const projectId = issueRow?.dataset.projectId || extraIssue(issueId)?.project_id || getCurrentDetailIssue()?.project_id;
         const estimateOptions = getEstimateOptions(projectId);
         dropdown.innerHTML = `
             <div class="dropdown-header">Set estimate...</div>
@@ -434,7 +435,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
             // project, else the open issue's. Reading only the open issue
             // mapped keys on a list row to another scale's values.
             const row = document.querySelector(`.issue-row[data-issue-id="${issueId}"]`);
-            const estimateOptions = getEstimateOptions(row?.dataset.projectId || getCurrentDetailIssue()?.project_id);
+            const estimateOptions = getEstimateOptions(row?.dataset.projectId || extraIssue(issueId)?.project_id || getCurrentDetailIssue()?.project_id);
             // The zero option has no number key (CHT-1421): it sits last, so
             // a key would land on a different value per scale.
             if (num >= 0 && num < estimateOptions.length && estimateOptions[num].value !== 0) {
@@ -593,6 +594,9 @@ async function _doToggleIssueLabel(issueId, labelId, buttonEl) {
             setCurrentDetailIssue(withLabels(detailNow));
         }
 
+        const extraNow = extraIssue(issueId);
+        if (extraNow) extraHolder.set(withLabels(extraNow));
+
         // Re-render the row if visible
         const row = visibleIssueRow(issueId);
         if (row && row.parentNode) {
@@ -601,13 +605,10 @@ async function _doToggleIssueLabel(issueId, labelId, buttonEl) {
         }
 
         // Update detail view labels display inline (don't re-render whole detail view to preserve dropdown)
-        const detailLabelsBtn = document.querySelector('.property-labels-btn');
+        const detailLabelsBtn = detailNow?.id === issueId
+            && document.querySelector('#issue-detail-view .property-labels-btn');
         if (detailLabelsBtn) {
-            detailLabelsBtn.innerHTML = updatedLabels.length > 0
-                ? updatedLabels.map(label => `
-                    <span class="issue-label" style="background: ${sanitizeColor(label.color)}20; color: ${sanitizeColor(label.color)}">${escapeHtml(label.name)}</span>
-                `).join('')
-                : '<span class="text-muted">No Labels</span>';
+            detailLabelsBtn.innerHTML = renderLabelChips(updatedLabels);
         }
     } catch (e) {
         showApiError('update labels', e);

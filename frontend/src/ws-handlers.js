@@ -42,7 +42,7 @@ import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordI
  * silently overwriting it (PR #209 review finding 3).
  */
 function hasOpenDescriptionEditor() {
-    return !!document.querySelector('.description-inline-editor');
+    return !!document.querySelector('#issue-detail-view .description-inline-editor');
 }
 
 function isViewVisible(id) {
