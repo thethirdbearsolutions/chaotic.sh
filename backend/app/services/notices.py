@@ -24,6 +24,9 @@ What holds for every notice:
   the entry and the live event only.
 - **Nobody is asked twice at once.** ``Again`` says what happens when the
   same thing happens while an earlier entry about it still stands.
+- **An @handle that changed hands** is the one kind of news written
+  elsewhere: ``InboxService.write_handle_notice`` keeps one standing entry
+  per handle and rewrites it, for ``handle_changes``.
 - **A question that is answered is settled** for everyone it was put to:
   ``Event.settles`` names the entries that no longer ask anything, and
   their notifications are withdrawn.
@@ -88,10 +91,10 @@ RULES: dict[InboxEntryKind, Rule] = {
     InboxEntryKind.MENTION: Rule("everyone the text @mentions, up to a limit, never its author", Wakes.YES),
     InboxEntryKind.ASSIGNMENT: Rule("the new assignee, unless they took it themselves", Wakes.YES),
     # Something of theirs changed.
-    # (Of an @handle, InboxService.write_handle_notice keeps one open notice.)
     InboxEntryKind.CHILDREN_CLOSED: Rule(
         "the parent's assignee, else its creator, and that agent's owner", Wakes.YES, Again.SKIP,
     ),
+    # (Of an @handle, InboxService.write_handle_notice keeps one open notice.)
     InboxEntryKind.AGENT_STATUS: Rule(
         "whoever answers for the agent, connection or @handle", Wakes.IF_ASKED,
     ),
@@ -196,7 +199,10 @@ def _ids(event: Event) -> str:
     """What ``event`` is about, for the log: ids only, never a row, which
     may hold a password hash, or what somebody wrote."""
     about = {f.name: getattr(event, f.name) for f in fields(event)}
-    ids = {name: v if name.endswith("_id") else getattr(v, "id", None) for name, v in about.items()}
+    ids = {
+        name: v if name == "to" or name.endswith(("_id", "_ids")) else getattr(v, "id", None)
+        for name, v in about.items()
+    }
     return ", ".join(f"{name}={i}" for name, i in ids.items() if i is not None)
 
 
@@ -838,4 +844,184 @@ class ProjectDeleted(Event):
         return [*found, *(
             {"project_id": self.project_id, "issue_id": None, "kind": kind}
             for kind in (InboxEntryKind.SPRINT_RITUAL, InboxEntryKind.REVIEW_APPROVED)
+        )]
+
+
+# --- agents, connections and devices -----------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class AgentSwitched(Event):
+    """``by`` deactivated or reactivated ``agent`` (CHT-1494). Its creator
+    hears who, so a bot that starts failing auth has an explanation;
+    unless they did it themselves, or have left the agent's team, on whose
+    channel the news is (CHT-1508)."""
+
+    agent: object
+    by: object
+    on: bool
+
+    async def notices(self) -> Sequence[Notice]:
+        from app.services.team_service import TeamService
+
+        agent, creator_id = self.agent, self.agent.parent_user_id
+        if not creator_id or creator_id == self.by.id:
+            return ()
+        if await TeamService().get_member(agent.agent_team_id, creator_id) is None:
+            return ()
+        body = (
+            "It can sign in again once it has a key; its old keys stay "
+            "revoked. Mint one with `chaotic agent keys create`."
+        ) if self.on else (
+            "Its API keys were revoked and it can no longer sign in. "
+            "Its authored work is kept. It can be reactivated with "
+            "`chaotic agent reactivate`."
+        )
+        return [Notice(
+            kind=InboxEntryKind.AGENT_STATUS, to=[creator_id],
+            title=f"{self.by.name} {'reactivated' if self.on else 'deactivated'} your agent {agent.name}", body=body,
+            team_id=agent.agent_team_id, project_id=agent.agent_project_id, source_id=self.by.id,
+        )]
+
+
+@dataclass(frozen=True, kw_only=True)
+class AgentsReleased(Event):
+    """A member's departure took keys, a connection or ownership from
+    agents of the team (CHT-1510). The admins hear of each, other than
+    whoever did it, so someone mints a new key; and so does the creator of
+    one, a plain member whose bot has just stopped.
+
+    ``released`` is (agent, keys revoked, whether ``new_owner`` got it).
+    ``what`` replaces "left the team" when a demotion (CHT-2352) or a
+    deleted account (CHT-2353, no ``by``) ended them."""
+
+    team_id: str
+    released: Sequence[tuple[object, int, bool]]
+    removed: object | None
+    by: object | None
+    new_owner: object | None
+    what: str | None = None
+
+    async def notices(self) -> Sequence[Notice]:
+        from app.oxyde_models.team import OxydeTeamMember
+
+        members = await OxydeTeamMember.objects.filter(team_id=self.team_id).all()
+        by_id = self.by.id if self.by else None
+        admin_ids = [m.user_id for m in members if m.role in (TeamRole.OWNER, TeamRole.ADMIN) and m.user_id != by_id]
+        who = self.removed.name if self.removed else "A member"
+        left = self.removed is not None and self.removed.id == by_id
+        verb = self.what or ("left the team" if left else "was removed from the team")
+        notices = []
+        for agent, revoked, reassigned in self.released:
+            to = list(admin_ids)
+            creator_id = agent.parent_user_id if agent.parent_inherited_at is None else None
+            if creator_id != by_id and creator_id in {m.user_id for m in members}:
+                to.append(creator_id)
+            new_owner = self.new_owner if reassigned else None
+            notices += [
+                Notice(
+                    kind=InboxEntryKind.AGENT_STATUS, to=[user_id],
+                    title=f"{who} {verb}: agent {agent.name} needs attention",
+                    body=_released(revoked, new_owner, to_them=new_owner is not None and new_owner.id == user_id),
+                    team_id=agent.agent_team_id, project_id=agent.agent_project_id, source_id=by_id,
+                )
+                for user_id in dict.fromkeys(to)
+            ]
+        return notices
+
+
+def _released(revoked: int, new_owner, *, to_them: bool) -> str:
+    parts = []
+    if revoked:
+        parts.append(
+            f"{revoked} API key{'s' if revoked != 1 else ''} they held for it "
+            f"{'were' if revoked != 1 else 'was'} revoked, so anything running on "
+            f"{'them' if revoked != 1 else 'it'} has stopped."
+        )
+    elif new_owner is None:
+        parts.append("A connection they had approved to act as it was ended. "
+                     "Someone who manages the agent can connect the app again.")
+    if new_owner is not None:
+        # Inherited, so only while an owner or admin (CHT-2200).
+        parts.append(
+            "You now own the agent, for as long as you are an owner or admin of this team." if to_them
+            else f"{new_owner.name} now owns the agent, for as long as they are an owner or admin of this team."
+        )
+    if revoked or new_owner is not None:
+        parts.append("Mint a replacement key with `chaotic agent keys create` if it is still in use.")
+    return " ".join(parts)
+
+
+async def _first_team_of(user_id: str) -> str | None:
+    """Where to put news about a person's own account: an entry needs a
+    team. A person in none has no inbox."""
+    from app.services.inbox_service import InboxService
+
+    return next(iter(await InboxService().current_team_ids(user_id)), None)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ConnectionCutOff(Event):
+    """A refresh token of holder ``session`` was used a second time and the
+    connection was revoked (CHT-1516, design §2.4). The human who answers
+    for it hears why the app stopped: it misbehaved, or someone else has a
+    copy of the token."""
+
+    session: object
+
+    async def notices(self) -> Sequence[Notice]:
+        from app.enums import HolderVia
+        from app.oxyde_models.user import OxydeUser
+
+        session, team_id = self.session, self.session.team_id
+        if session.via == HolderVia.APP:
+            # A built-in app signed in as the person (CHT-1602): no team.
+            title = "An app signed in as you was signed out"
+            team_id = await _first_team_of(session.holder_user_id)
+            if team_id is None:
+                return ()
+        else:
+            principal = await OxydeUser.objects.get_or_none(id=session.principal_user_id)
+            title = f"A connection acting as {principal.name if principal else 'an agent'} was revoked"
+        return [Notice(
+            kind=InboxEntryKind.AGENT_STATUS, to=[session.holder_user_id], title=title, team_id=team_id,
+            body=(
+                "One of its refresh tokens was used twice, which happens when a token "
+                "has been copied. Every token of the connection was revoked. If you still "
+                "use the app, reconnect it; if you don't recognise this, check who has access."
+            ),
+        )]
+
+
+@dataclass(frozen=True, kw_only=True)
+class PushDeviceRegistered(Event):
+    """``device`` was registered for ``user_id``'s notifications, or an
+    existing one now has another endpoint (CHT-1604). Whoever holds any of
+    their credentials can do that, so they are always told, on all their
+    devices. ``using`` names the credential."""
+
+    user_id: str
+    device: object
+    created: bool
+    using: str
+
+    async def notices(self) -> Sequence[Notice]:
+        from urllib.parse import urlsplit
+
+        team_id = await _first_team_of(self.user_id)
+        if team_id is None:
+            return ()
+        name = self.device.label or self.device.platform or "a device"
+        host = urlsplit(self.device.endpoint).hostname or "an unknown host"
+        return [Notice(
+            kind=InboxEntryKind.PUSH_DEVICE_ADDED, to=[self.user_id], team_id=team_id, source_id=self.user_id,
+            # Quoted: the label is the registrant's own text.
+            title=f'New device for push notifications: "{name}"' if self.created else (
+                f'Push notifications for "{name}" now go to a new address'
+            ),
+            body=(
+                f"Registered with {self.using}; notifications are delivered through {host}. "
+                "If this wasn't you, remove the device under Settings > Push Devices, "
+                "and revoke the API key or session it was registered with."
+            ),
         )]

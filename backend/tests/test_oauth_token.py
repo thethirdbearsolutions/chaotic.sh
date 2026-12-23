@@ -370,10 +370,10 @@ class TestRefresh:
         stays alive and nobody is told their token was stolen."""
         notices = []
 
-        async def notice(self, session):
-            notices.append(session.id)
+        async def notice(event):
+            notices.append(event.session.id)
 
-        monkeypatch.setattr(TokenService, "_notify_reuse", notice)
+        monkeypatch.setattr("app.services.token_service.try_to_tell", notice)
         response = await _token(client, _refresh(public_client, tokens["refresh_token"], scope="chaotic:write"))
         assert response.status_code == 200, response.text
         body = response.json()

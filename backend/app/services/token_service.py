@@ -70,6 +70,7 @@ from app.enums import HolderVia, RevocationTarget, TokenKind
 from app.oauth.builtin import is_builtin
 from app.oxyde_models.oauth import OxydeAuthToken, OxydeHolderSession, OxydeRevocationEvent
 from app.services import credential_events
+from app.services.notices import ConnectionCutOff, try_to_tell
 from app.services.credential_events import CredentialsEnded, require_revoking, revoking
 
 logger = logging.getLogger(__name__)
@@ -643,7 +644,8 @@ class TokenService:
             # other refresh in the server.
             if not await self.revoke_session(reuse.session.id, actor_id=None, reason=REASON_REFRESH_REUSE):
                 raise TokenError("invalid_grant", "this connection has been revoked") from None
-            await self._notify_reuse(reuse.session)
+            # Best-effort: the revocation stands whatever happens to it.
+            await try_to_tell(ConnectionCutOff(session=reuse.session))
             raise TokenError(
                 "invalid_grant", "this refresh token was already used; the connection has been revoked",
             ) from None
@@ -760,16 +762,6 @@ class TokenService:
         if cached is None:
             raise refusal
         return cached[0]
-
-    async def _notify_reuse(self, session: OxydeHolderSession) -> None:
-        from app.oxyde_models.user import OxydeUser
-        from app.services.inbox_service import InboxService
-
-        try:
-            principal = await OxydeUser.objects.get_or_none(id=session.principal_user_id)
-            await InboxService().notify_connection_revoked_for_reuse(session=session, principal=principal)
-        except Exception:  # the revocation stands whatever happens to the notice
-            logger.exception("could not post the refresh-reuse notice for holder session %s", session.id)
 
     # --- validation ----------------------------------------------------------
 
