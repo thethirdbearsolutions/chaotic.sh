@@ -155,7 +155,7 @@ closed while this sprint was active (unestimated = 1)"* before suspecting a bug.
 
 An open epic's status is **derived from its children** (CHT-1901):
 `in_progress` once any child is in progress, in review or done; `todo` when
-any child is todo; else `backlog`. `IssueService.rederive_parents` runs
+any child is todo; else `backlog`. `epics.rederive_parents` runs
 after every child create, status or parent change, delete and lease expiry.
 It **never closes an epic**: when a close leaves an open parent with no open
 children, the PATCH response carries `parent_prompt` and the CLI, MCP and

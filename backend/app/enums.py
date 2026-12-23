@@ -18,6 +18,10 @@ class IssueStatus(str, Enum):
     CANCELED = "canceled"
 
 
+# Statuses after which a ticket is closed (done or abandoned).
+CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
+
+
 class IssuePriority(str, Enum):
     """Issue priority."""
     NO_PRIORITY = "no_priority"
