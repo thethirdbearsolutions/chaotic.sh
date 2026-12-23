@@ -7629,6 +7629,7 @@ body.theme-light .segmented-btn.active {
     min-width: 0;
 }
 .inbox-expanded-markdown { white-space: normal; }
+.inbox-ask { max-height: 50vh; overflow-y: auto; }
 .inbox-expanded-markdown .markdown-body > :first-child { margin-top: 0; }
 .inbox-expanded-markdown .markdown-body > :last-child { margin-bottom: 0; }
 .inbox-expanded-markdown .ticket-gate-artifact { margin-top: var(--space-sm); }

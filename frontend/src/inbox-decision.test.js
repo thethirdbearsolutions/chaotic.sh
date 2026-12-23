@@ -21,6 +21,7 @@ vi.mock('./api.js', () => ({
         approveAttestation: vi.fn(() => Promise.resolve({})),
         completeGateRitual: vi.fn(() => Promise.resolve({})),
         getIssue: vi.fn(() => Promise.resolve({ id: 'issue' })),
+        getActivities: vi.fn(() => Promise.resolve([])),
         getDocument: vi.fn(() => Promise.resolve({ id: 'doc' })),
     },
 }));
@@ -54,6 +55,7 @@ vi.mock('./state.js', () => {
     let unread = 0;
     return {
         getCurrentTeam: vi.fn(() => ({ id: 'team-1' })),
+        getCurrentUser: vi.fn(() => ({ id: 'me' })),
         getInboxEntries: vi.fn(() => entries),
         setInboxEntries: vi.fn(e => { entries = e; }),
         getInboxUnreadCount: vi.fn(() => unread),

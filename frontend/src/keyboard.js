@@ -594,6 +594,9 @@ export function createInboxNavigationHandler(actions) {
         // hidden cursor. Same check as the issues-list handler (CHT-1215).
         if (actions.isDetailViewActive?.()) return;
         if (isTextEntry(e.target)) return;
+        // The arrows scroll a long question that has focus, and Enter does
+        // not close it (CHT-2398).
+        if (['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key) && e.target.classList?.contains('inbox-ask')) return;
         // Yield to the sidebar's own roving-focus handler while a nav link is
         // focused — these list handlers register earlier and would otherwise
         // ALSO move the list cursor on the same arrow press (CHT-1289 review).
