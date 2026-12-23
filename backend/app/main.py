@@ -14,6 +14,7 @@ import os
 
 from app.auth.actor import ActorScopeMiddleware
 from app.config import Settings, get_settings
+from app.db import write_queue
 from app.oxyde_db import init_oxyde, close_oxyde, bootstrap_if_empty, verify_migrations_current
 from app.api import api_router
 from app.websocket import SocketOwner, manager
@@ -280,6 +281,21 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         request.method, log_redaction.redact_request_target(request.url.path),
     )
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
+
+@app.exception_handler(write_queue.WriterBusy)
+async def busy_exception_handler(request: Request, exc: write_queue.WriterBusy):
+    """503 ``server_busy`` for a write that could not get its turn
+    (CHT-1411): the wait in app.db.write_queue ran out, or another process
+    held SQLite's lock past the busy timeout."""
+    logger.warning(
+        "Busy: %s %s: %s", request.method, log_redaction.redact_request_target(request.url.path), exc,
+    )
+    return JSONResponse(
+        status_code=503, content={"detail": write_queue.BUSY_DETAIL},
+        headers={"Retry-After": str(write_queue.RETRY_AFTER_SECONDS)},
+    )
+
 
 # API routes
 app.include_router(api_router, prefix="/api")

@@ -70,8 +70,9 @@ logger = logging.getLogger(__name__)
 
 async def take_writer_lock() -> None:
     """SQLite's writer lock, as the first statement of the transaction a
-    watched write runs in (the idiom other writers use, CHT-1411): a
-    concurrent rename waits rather than landing between our snapshots."""
+    watched write runs in: a concurrent rename waits rather than landing
+    between our snapshots. ``atomic()`` itself takes it since CHT-1411;
+    this says at the call that the reads below depend on it."""
     await execute_raw("UPDATE inbox_entries SET title = title WHERE 0")
 
 

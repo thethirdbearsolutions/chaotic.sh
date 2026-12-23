@@ -34,11 +34,14 @@ router = APIRouter(route_class=IdempotentRoute)
 # still after the cursor. Rows newer than the lag are sent anyway; they
 # come again on the next sync, and the client upserts by id.
 #
-# 30 s, well clear of how long a write can sit between its stamp and its
-# commit: SQLite's busy_timeout is 5000 ms, so a writer can wait that long
-# for the lock alone after stamping (PR #355 re-review, R2). The cost of a
-# longer lag is only that recent rows are sent twice.
-SYNC_SAFETY_LAG = timedelta(seconds=30)
+# 60 s, clear of how long a write can sit between its stamp and its commit
+# (PR #355 re-review, R2; CHT-1411): a single statement can wait 15 s for
+# its turn (app.db.write_queue.MAX_WAIT_SECONDS), 30 s for a connection
+# (the pool's timeout) and 5 s for another process (SQLite's
+# busy_timeout). In a transaction all three come before the stamp, and only
+# the rest of the transaction follows it. The cost of a longer lag is only
+# that recent rows are sent twice.
+SYNC_SAFETY_LAG = timedelta(seconds=60)
 
 
 def _may_write(principal) -> bool:
