@@ -1,0 +1,118 @@
+"""What a lasting owner reads on waking (CHT-2358): who it is and what
+happened while it slept. It is the same owner after a night's sleep, not
+someone taking over, so this is its own life read back to it.
+
+Only reads, all through endpoints an older server has too.
+"""
+from __future__ import annotations
+
+from .client import APIError
+from .session_identity import _parse_time
+
+CLOSED = "done,canceled"
+#: More than this of anything is counted, not listed.
+SHOWN = 20
+FILED_UNDER_AT_MOST = 100
+
+
+def read(client, asleep_since: str | None) -> dict:
+    """The owner's life, as `client` (already awake as it) sees it:
+
+    - `me`: its name, tagline and bio;
+    - `inbox`: its unread entries, newest first;
+    - `epics` and `tickets`: what it has open, assigned to it;
+    - `filed`: tickets filed under those epics since `asleep_since`,
+      by anyone else (empty when that is not known);
+    - `documents`: what it wrote, last changed first;
+    - `unread_parts`: what could not be read, and why. It is awake either
+      way, so a failed read never undoes that.
+    """
+    me = client.get_me()
+    scope = (
+        {"project_id": me["agent_project_id"]} if me.get("agent_project_id") else {"team_id": me.get("agent_team_id")}
+    )
+    team_id, failed = me.get("agent_team_id"), {}
+
+    def part(name, load):
+        try:
+            return load()
+        except APIError as exc:
+            failed[name] = str(exc)
+            return []
+
+    mine = part("tickets", lambda: client.get_issues(
+        **scope, assignee_id=me["id"], exclude_status=CLOSED, sort_by="updated", order="desc", limit=200))
+    epics = [i for i in mine if i.get("issue_type") == "epic"]
+
+    def filed():
+        found, since = [], _parse_time(asleep_since)
+        for epic in epics if since else ():
+            children = client.get_issues(
+                parent_id=epic["id"], sort_by="created", order="desc", limit=FILED_UNDER_AT_MOST)
+            found += [
+                {**c, "parent_identifier": epic["identifier"]} for c in children
+                if _parse_time(c["created_at"]) > since and c.get("creator_id") != me["id"]
+            ]
+        return found
+
+    documents = part("documents", lambda: client.get_documents(
+        team_id, project_id=me.get("agent_project_id"), limit=200))
+    return {
+        "me": {k: me.get(k) for k in ("id", "name", "pronouns", "tagline", "bio")},
+        "asleep_since": asleep_since,
+        "inbox": part("inbox", lambda: client.get_inbox(team_id, unread=True)),
+        "epics": epics,
+        "tickets": [i for i in mine if i.get("issue_type") != "epic"],
+        "filed": part("filed", filed),
+        "documents": sorted(
+            (d for d in documents if d.get("author_id") == me["id"]), key=lambda d: d["updated_at"], reverse=True),
+        "unread_parts": failed,
+    }
+
+
+def summary(life: dict) -> dict:
+    """`life` for --json: the fields worth reading, not whole rows."""
+    def ticket(i):
+        return {k: i.get(k) for k in ("identifier", "title", "status", "priority", "parent_identifier") if i.get(k)}
+
+    return {
+        **life,
+        "inbox": [
+            {k: e.get(k) for k in ("id", "kind", "title", "body", "issue_identifier", "source_user_name", "created_at")}
+            for e in life["inbox"]
+        ],
+        **{part: [ticket(i) for i in life[part]] for part in ("epics", "tickets", "filed")},
+        "documents": [{k: d.get(k) for k in ("id", "title", "updated_at")} for d in life["documents"]],
+    }
+
+
+def lines(life: dict) -> list[str]:
+    """`life` as plain text, sections with nothing in them left out."""
+    me, out = life["me"], []
+    if me.get("tagline"):
+        out.append(me["tagline"])
+    if me.get("bio"):
+        out += ["", me["bio"].strip()]
+    elif not me.get("tagline"):
+        out.append("You have not written a bio yet: `chaotic auth profile --bio ...` tells the next waking who you are.")
+
+    def section(title, rows, line, more):
+        if rows:
+            out.extend(["", f"{title} ({len(rows)}):", *(f"  {line(r)}" for r in rows[:SHOWN])])
+            if len(rows) > SHOWN:
+                out.append(f"  and {len(rows) - SHOWN} more: `{more}`")
+
+    def ticket(i):
+        return f"{i['identifier']}  {i['title']}  [{i['status']}]"
+
+    section("Unread in your inbox", life["inbox"], lambda e: e["title"], "chaotic inbox --unread")
+    section("Your epics", life["epics"], ticket, "chaotic issue mine")
+    section(
+        "Filed under them while you slept", life["filed"],
+        lambda i: f"{i['identifier']}  {i['title']}  (under {i['parent_identifier']})", "chaotic issue list --parent <epic>",
+    )
+    section("Your open tickets", life["tickets"], ticket, "chaotic issue mine")
+    section("Documents you wrote", life["documents"], lambda d: f"{d['title']}  {d['id']}", "chaotic doc list")
+    for part, why in life["unread_parts"].items():
+        out += ["", f"Could not read your {part}: {why}"]
+    return out

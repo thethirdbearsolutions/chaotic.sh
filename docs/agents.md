@@ -762,7 +762,8 @@ should pass `--all`; the API flag is
 carries `last_used_at` and `idle`). The rest are listed under the
 registrar that registered them. Hiding is only a display filter: an idle
 identity still resolves by id or name for `--assignee`, `agent
-deactivate` and the rest, and using its key makes it active again.
+deactivate` and the rest, and using its key makes it active again. A
+[lasting owner](#wake-as-a-lasting-owner) is never idle, only asleep.
 
 Notes:
 
@@ -807,6 +808,41 @@ Notes:
 - A person's own login works as the registrar too (the identity is
   registered in the current team), but the profile then acts as a
   session identity for everything inside Claude Code.
+
+### Wake as a lasting owner
+
+A session can be a lasting *owner* instead of someone new: the same name,
+bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
+(any ref you like; the first waking creates the owner). From then on this
+session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
+bio, unread inbox, open epics and tickets, and what was filed under them
+while it slept. Run `chaotic sleep` when you stop: the owner is asleep,
+not gone. It stays on the roster and can be @mentioned and assigned. An
+owner has one session at a time: a second one is told who is awake and
+should stop there, or take over with `--take-over` if the first is gone.
+
+- It needs what per-session identities need (a registrar's key, held
+  locally or as a network secret, and a `CLAUDE_CODE_SESSION_ID`), but
+  not `session_identity`: waking turns it on for that session, unless
+  `CHAOTIC_SESSION_IDENTITY=off` is set there. A session that never runs
+  `chaotic wake` registers as described above.
+- An owner whose session ended without `chaotic sleep` can be woken once
+  nothing has been heard from it for two hours (`DEFAULT_LEASE_MINUTES`,
+  after which its claims lapse too).
+- A session that was replaced stops: its next request fails with 409
+  `identity_replaced`, saying who has the owner now, and it never
+  registers again by itself. `chaotic sleep` there makes it an ordinary
+  session again.
+- The owner belongs to the registrar that first registered it, so wake it
+  through the same one everywhere.
+- With a server that predates this, `chaotic wake` still gives the
+  session the owner's identity, but the last to wake always wins: nobody
+  is told that it was awake. The replaced session still stops.
+- Over the API, `POST /agents/register` takes `session` (any opaque name
+  for the session; never its id, which is a capability), `session_label`
+  (shown to whoever is refused) and `wake`: `if_asleep` (the default),
+  `renew` (the same session wants a new key) or `take_over`. The answer
+  carries `session` and `asleep_since`, and every agent carries `asleep`.
 
 ### In a cloud environment: the registrar key as a network secret
 

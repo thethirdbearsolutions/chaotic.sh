@@ -10591,6 +10591,42 @@
             ],
             "title": "Default Name"
           },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[!-~]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "session_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Label"
+          },
+          "wake": {
+            "type": "string",
+            "enum": [
+              "if_asleep",
+              "renew",
+              "take_over"
+            ],
+            "title": "Wake",
+            "default": "if_asleep"
+          },
           "kind": {
             "type": "string",
             "const": "session",
@@ -10648,6 +10684,29 @@
             "type": "string",
             "format": "date-time",
             "title": "Expires At"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "asleep_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asleep Since"
           }
         },
         "type": "object",
@@ -10834,6 +10893,11 @@
           "idle": {
             "type": "boolean",
             "title": "Idle",
+            "default": false
+          },
+          "asleep": {
+            "type": "boolean",
+            "title": "Asleep",
             "default": false
           },
           "mention_handle": {
@@ -11115,6 +11179,11 @@
           "idle": {
             "type": "boolean",
             "title": "Idle",
+            "default": false
+          },
+          "asleep": {
+            "type": "boolean",
+            "title": "Asleep",
             "default": false
           },
           "mention_handle": {
@@ -19036,6 +19105,11 @@
           "idle": {
             "type": "boolean",
             "title": "Idle",
+            "default": false
+          },
+          "asleep": {
+            "type": "boolean",
+            "title": "Asleep",
             "default": false
           },
           "joined_at": {
