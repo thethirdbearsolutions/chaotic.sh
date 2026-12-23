@@ -30,6 +30,8 @@ Out of scope on purpose:
 * Parents the server fills in: the project's default epic on create,
   and on a non-human close under ``require_epic_on_close`` (CHT-1900).
   The caller did not send that ``parent_id``.
+* The "relates to" links the server makes for ticket ids mentioned in a
+  description or a comment (CHT-133). Writing the text is what was asked.
 * Single-action writes (``POST /issues/{id}/labels`` is ``label.apply``,
   ``DELETE`` of one ``label.remove``): their ``@writes`` declaration is
   already the answer, so they need no mapping.

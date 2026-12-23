@@ -85,7 +85,7 @@ class MovePlan:
         }
 
 
-async def _subtree(root: OxydeIssue) -> list[OxydeIssue]:
+async def subtree(root: OxydeIssue) -> list[OxydeIssue]:
     """``root`` and every descendant, root first, then breadth-first."""
     ordered = [root]
     seen = {root.id}
@@ -124,7 +124,7 @@ async def move_issue(
         raise IssueMoveError("Issues can only move between projects of the same team.")
 
     if with_children:
-        issues = await _subtree(issue)
+        issues = await subtree(issue)
     else:
         has_children = await OxydeIssue.objects.filter(parent_id=issue.id).exists()
         if has_children:
@@ -263,7 +263,7 @@ async def _unchanged_since_planned(issues, source, old_parent_id, *, with_childr
             f"Part of {root.identifier}'s tree became a project's default epic while it was being moved."
         )
     if with_children:
-        current = {i.id for i in await _subtree(root)}
+        current = {i.id for i in await subtree(root)}
         planned = {i.id for i in issues}
         if current != planned:
             raise IssueMoveError(

@@ -109,3 +109,11 @@ async def remove_label_from_issue(issue, label) -> OxydeIssue:
         issue_id=issue.id, label_id=label.id,
     ).delete()
     return await issue_lookup.get_by_id(issue.id)
+
+
+async def label_ids_by_issue(issue_ids: list[str]) -> dict[str, frozenset[str]]:
+    """The ids of the labels on each of these issues."""
+    found: dict[str, set[str]] = {i: set() for i in issue_ids}
+    for link in await OxydeIssueLabel.objects.filter(issue_id__in=issue_ids).all():
+        found[link.issue_id].add(link.label_id)
+    return {i: frozenset(labels) for i, labels in found.items()}
