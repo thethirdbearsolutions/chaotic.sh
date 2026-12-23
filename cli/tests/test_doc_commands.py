@@ -552,7 +552,7 @@ class TestDocOpen:
 
         with patch('cli.main.resolve_document_id', return_value='doc-uuid-123'), \
              patch('cli.main.get_web_url', return_value='http://localhost:24267'), \
-             patch('cli.main.webbrowser') as mock_wb:
+             patch('cli.commands.init_cmd.webbrowser') as mock_wb:
             result = cli_runner.invoke(cli, ['doc', 'open', 'doc-uuid-123'])
 
         assert result.exit_code == 0
