@@ -111,6 +111,15 @@ async def test_a_second_teamless_row_cannot_shadow_a_builtin(db):
         assert not (await get_policy("read")).allows("issue.delete")
 
 
+async def test_a_builtin_whose_row_is_missing_is_the_one_in_the_code(db, test_team):
+    await OxydeAccessPolicy.objects.filter(team_id=None).delete()
+    await OxydeAccessPolicy.objects.create(team_id=test_team.id, name="read", rules=json.dumps({"allow": {"*": {}}}))
+    assert (await get_policy("write")).allows("issue.delete")
+    assert not (await get_policy("read", team_id=test_team.id)).allows("issue.delete")
+    with pytest.raises(PolicyNotFound):
+        await get_policy("nope", team_id=test_team.id)
+
+
 async def test_team_policy_names_are_unique_per_team(db, test_team, test_user):
     await OxydeAccessPolicy.objects.create(team_id=test_team.id, name="x", rules="{}")
     with pytest.raises(Exception):
