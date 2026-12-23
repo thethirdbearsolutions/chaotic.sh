@@ -4,6 +4,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Mock all dependency modules before importing issue-list
+// Small paints, so filling several is cheap (CHT-2514).
+vi.mock('./page-sizes.js', async (importOriginal) => ({ ...await importOriginal(), FIRST_PAINT_ROWS: 6, CHUNK_ROWS: 15 }));
 vi.mock('./state.js', () => {
     // Stateful stand-in so setSelectedIssueIndex() calls are observable via
     // getSelectedIssueIndex(), same as the real module (CHT-1215).
@@ -74,7 +76,6 @@ import {
     appendPendingRows,
     cancelPendingRows,
     hasPendingRows,
-    FIRST_PAINT_ROWS,
 } from './issue-list.js';
 
 import { getIssues, getSelectedIssueIndex, setSelectedIssueIndex } from './state.js';
@@ -158,9 +159,9 @@ describe('issue-list', () => {
         afterEach(() => setWindow(0, 768));
 
         it('paints a short list in one go', () => {
-            setTestIssues(many(10));
+            setTestIssues(many(6));
             renderIssues();
-            expect(rowCount()).toBe(10);
+            expect(rowCount()).toBe(6);
             expect(hasPendingRows()).toBe(false);
         });
 
@@ -184,59 +185,59 @@ describe('issue-list', () => {
 
         it('paints the first rows at once and the rest in chunks on later ticks', () => {
             useFakeFrames();
-            setTestIssues(many(400));
+            setTestIssues(many(40));
             renderIssues();
             expect(hasPendingRows()).toBe(true);
-            expect(drainFrames()).toEqual([FIRST_PAINT_ROWS, 210, 360, 400]);
+            expect(drainFrames()).toEqual([6, 21, 36, 40]);
             const ids = [...document.querySelectorAll('#issues-list .issue-row')].map(r => r.dataset.issueId);
-            expect(ids).toEqual(many(400).map(i => i.id));
+            expect(ids).toEqual(many(40).map(i => i.id));
         });
 
         it('appends everything at once on demand, for keyboard navigation', () => {
-            setTestIssues(many(400));
+            setTestIssues(many(40));
             renderIssues();
             appendPendingRows();
-            expect(rowCount()).toBe(400);
+            expect(rowCount()).toBe(40);
             expect(hasPendingRows()).toBe(false);
         });
 
         it('drops the queued rows of a superseded paint', () => {
             useFakeFrames();
-            setTestIssues(many(400));
+            setTestIssues(many(40));
             renderIssues();
             // Same ids again, so rows left over from the first queue would
             // show up as duplicates.
-            setTestIssues(many(400, { title: 'Second paint' }));
+            setTestIssues(many(40, { title: 'Second paint' }));
             renderIssues();
             drainFrames();
             const ids = [...document.querySelectorAll('#issues-list .issue-row')].map(r => r.dataset.issueId);
-            expect(ids).toEqual(many(400).map(i => i.id));
+            expect(ids).toEqual(many(40).map(i => i.id));
         });
 
         it('appends queued rows into their own group', () => {
             getGroupByValue.mockReturnValue('status');
-            const issues = [...many(50, { status: 'todo' }), ...many(50, { status: 'done' }).map(i => ({ ...i, id: `d-${i.id}` }))];
+            const issues = [...many(5, { status: 'todo' }), ...many(5, { status: 'done' }).map(i => ({ ...i, id: `d-${i.id}` }))];
             setTestIssues(issues);
             renderIssues();
             appendPendingRows();
             const inGroup = (g) => document.querySelectorAll(`.issue-group[data-group="${g}"] .issue-row`).length;
-            expect(inGroup('todo')).toBe(50);
-            expect(inGroup('done')).toBe(50);
+            expect(inGroup('todo')).toBe(5);
+            expect(inGroup('done')).toBe(5);
         });
 
         // CHT-1897 review C1: a re-paint keeps the rows down to the viewport,
         // so the document keeps its height and the scroll position holds.
         it('renders through the viewport at once when scrolled down', () => {
-            setTestIssues(many(1000));
-            setWindow(3000, 900);
+            setTestIssues(many(100));
+            setWindow(300, 90);
             renderIssues();
-            expect(rowCount()).toBe(Math.ceil((3000 + 1800) / 24));
+            expect(rowCount()).toBe(Math.ceil((300 + 180) / 24));
             expect(hasPendingRows()).toBe(true);
         });
 
         // review I1
         it('drops the queue when something else replaces the list', async () => {
-            setTestIssues(many(400));
+            setTestIssues(many(40));
             renderIssues();
             document.getElementById('issues-list').innerHTML = '<div class="skeleton"></div>';
             appendPendingRows();
@@ -246,22 +247,22 @@ describe('issue-list', () => {
 
         // review I2
         it('appends a queued row as it is now, not as it was when queued', () => {
-            const issues = many(200);
+            const issues = many(20);
             setTestIssues(issues);
             renderIssues();
-            setTestIssues(issues.map(i => (i.id === 'i-150' ? { ...i, title: 'Renamed meanwhile' } : i)));
+            setTestIssues(issues.map(i => (i.id === 'i-15' ? { ...i, title: 'Renamed meanwhile' } : i)));
             appendPendingRows();
-            const row = document.querySelector('#issues-list .issue-row[data-issue-id="i-150"]');
+            const row = document.querySelector('#issues-list .issue-row[data-issue-id="i-15"]');
             expect(row.textContent).toContain('Renamed meanwhile');
         });
 
         // review M1
         it('does not move a selection made while the rows were queued', () => {
-            setTestIssues(many(200));
+            setTestIssues(many(20));
             renderIssues();
             appendPendingRows();
-            document.querySelectorAll('#issues-list .issue-row')[150].classList.add('keyboard-selected');
-            setSelectedIssueIndex(150);
+            document.querySelectorAll('#issues-list .issue-row')[15].classList.add('keyboard-selected');
+            setSelectedIssueIndex(15);
             renderIssues();
             const rows = document.querySelectorAll('#issues-list .issue-row');
             rows[3].classList.add('keyboard-selected');
@@ -272,19 +273,19 @@ describe('issue-list', () => {
         });
 
         it('re-selects a queued row once it lands', () => {
-            const issues = many(200);
+            const issues = many(20);
             setTestIssues(issues);
             renderIssues();
             appendPendingRows();
             const rows = document.querySelectorAll('#issues-list .issue-row');
-            rows[150].classList.add('keyboard-selected');
-            setSelectedIssueIndex(150);
+            rows[15].classList.add('keyboard-selected');
+            setSelectedIssueIndex(15);
             renderIssues();
             expect(document.querySelector('.keyboard-selected')).toBeNull();
             appendPendingRows();
             const selected = document.querySelector('#issues-list .keyboard-selected');
-            expect(selected?.dataset.issueId).toBe('i-150');
-            expect(getSelectedIssueIndex()).toBe(150);
+            expect(selected?.dataset.issueId).toBe('i-15');
+            expect(getSelectedIssueIndex()).toBe(15);
         });
     });
 
