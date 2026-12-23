@@ -428,11 +428,12 @@ class TestCutOffHalfway:
         ("time.monotonic", 2), ("time.monotonic", 5), ("tarfile.add", 1),
         ("os.fsync", 1), ("os.fsync", 2), ("os.replace", 1), ("os.replace", 2),
     ])
-    def test_it_is_not_a_backup_and_the_next_one_clears_it(self, data, function, nth):
+    def test_it_is_not_a_backup_and_the_next_one_clears_it(self, data, monkeypatch, function, nth):
         self._killed_at(data, function, nth)
         assert self._files(data), "precondition: it left something"
         assert system.list_backups() == []
 
+        monkeypatch.setattr(system, "get_backup_path", lambda: data / "chaotic.db.backup-20990101-000000")
         backup = system.create_backup()
 
         assert system.list_backups() == [backup]
@@ -445,17 +446,41 @@ class TestCutOffHalfway:
         assert _count(backup) == 2050
         assert system.attachments_backup_for(backup).exists()
 
-    def test_one_still_being_made_is_left_alone(self, data):
-        other = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
-        try:
-            theirs = data / f"partial.chaotic.db.backup-20260101-000000.{other.pid}"
-            theirs.write_bytes(b"half")
-            system.create_backup()
-            assert theirs.exists()
-        finally:
-            other.communicate(b"\n")
+    def test_a_good_backup_keeps_its_archive(self, data, monkeypatch):
+        """A leftover of its own second is not a reason to delete it."""
+        monkeypatch.setattr(system, "get_backup_path", lambda: data / "chaotic.db.backup-20260101-000000")
+        good = system.create_backup()
+        (data / f"partial.{good.name}").write_bytes(b"half")
+        monkeypatch.setattr(system, "get_backup_path", lambda: data / "chaotic.db.backup-20990101-000000")
         system.create_backup()
-        assert not theirs.exists()
+        assert good.exists() and system.attachments_backup_for(good).exists()
+        assert not list(data.glob("partial.*"))
+
+    @pytest.mark.parametrize("renamed", [False, True])
+    def test_nor_does_it_lose_it_to_an_error(self, data, monkeypatch, renamed):
+        """Ctrl-C just after the last rename; or a second backup in the
+        same second, whose own last rename fails."""
+        monkeypatch.setattr(system, "get_backup_path", lambda: data / "chaotic.db.backup-20260101-000000")
+        good, real = data / "chaotic.db.backup-20260101-000000", os.replace
+        if not renamed:
+            system.create_backup()
+
+        def replace(source, target):
+            if renamed or "attachments" in str(target):
+                real(source, target)
+            if "chaotic.db" in str(target):
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(system.os, "replace", replace)
+        with pytest.raises(KeyboardInterrupt):
+            system.create_backup()
+        assert _count(good) == 2050 and system.attachments_backup_for(good).exists()
+
+    def test_what_an_older_cli_left_of_an_archive_goes_too(self, data):
+        left = data / "attachments.backup-20260101-000000.tar.partial"
+        left.write_bytes(b"half")
+        system.create_backup()
+        assert not left.exists()
 
     def test_a_rename_that_fails_leaves_nothing(self, data, monkeypatch):
         real = os.replace
@@ -473,27 +498,36 @@ class TestCutOffHalfway:
     def test_only_its_own_leftovers_are_cleared(self, data):
         """The archive of a backup whose database is elsewhere, and
         anything that is not named as a leftover is."""
-        kept = {"attachments.backup-20260101-000000.tar", "partial.notes.1", "partial.chaotic.db.backup-old"}
+        kept = {"attachments.backup-20260101-000000.tar", "partial.notes", "partial.chaotic.db.backup-old"}
         for name in kept:
             (data / name).write_bytes(b"mine")
         system.create_backup()
         assert kept <= self._files(data)
 
+    def test_a_name_somebody_gave_is_taken_as_it_is(self, data):
+        named = data / "chaotic.db.backup-before-journal"
+        system.create_backup().rename(named)
+        assert system.list_backups() == [named]
+
     @pytest.mark.parametrize("timestamp", ["20260101-000000", "20260101-000000-journal", "latest"])
-    def test_one_an_older_cli_left_is_not_restored(self, data, monkeypatch, timestamp):
+    @pytest.mark.parametrize("half_copied", [b"half", b""])
+    def test_one_an_older_cli_left_is_not_restored(self, data, monkeypatch, timestamp, half_copied):
         """It wrote straight to the backup's own name; SQLite's journal
         is still beside it, and was listed as a backup too."""
         from click.testing import CliRunner
 
         monkeypatch.setattr(system, "is_server_installed", lambda: True)
         half = data / "chaotic.db.backup-20260101-000000"
-        half.write_bytes(b"half")
-        half.with_name(half.name + "-journal").write_bytes(b"journal")
+        half.write_bytes(half_copied)
+        if half_copied:  # the journal comes with the first page
+            half.with_name(half.name + "-journal").write_bytes(b"journal")
         assert system.list_backups() == []
 
         listed = CliRunner().invoke(system.system, ["backup", "--list"])
         assert "No backups found" in listed.output
-        assert "Left out: 20260101-000000 looks cut off halfway" in " ".join(listed.output.split())
+        said = "looks cut off halfway" if half_copied else "is empty"
+        assert f"Left out: 20260101-000000 {said}" in " ".join(listed.output.split())
+        assert str(half) in listed.output and "*" not in listed.output
 
         restored = CliRunner().invoke(system.system, ["backup", "--restore", timestamp])
         assert restored.exit_code == 1

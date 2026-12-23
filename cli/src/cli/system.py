@@ -1843,9 +1843,9 @@ def _blob_member(name: str) -> tuple[str, str] | None:
 
 
 def backup_attachments(backup_path: Path, store: Path | None = None) -> Path | None:
-    """Archive the blob store for `backup_path`, under the _partial name of
-    its archive (attachments_backup_for): create_backup renames both when
-    both are complete. None when there is no store. Only blobs go in, never the store's
+    """Archive the blob store for `backup_path`; None when there is no
+    store. The archive is left under its _partial name, for create_backup
+    to rename once the whole backup is complete. Only blobs go in, never the store's
     `tmp/` uploads in progress.
 
     Taken after the database backup, so every row in that backup has its
@@ -1937,22 +1937,26 @@ def restore_attachments(archive: Path, store: Path | None = None) -> tuple[int, 
 
 
 def _partial(final: Path) -> Path:
-    """What a file of a backup is called until the backup is complete: not
-    a name list_backups takes, and with the process that writes it."""
-    return final.with_name(f"partial.{final.name}.{os.getpid()}")
+    """What a file of a backup is called until the whole backup is
+    complete: a name list_backups does not take."""
+    return final.with_name(f"partial.{final.name}")
 
 
+_STAMP = r"\d{8}-\d{6}"
 _PARTIAL_NAME = re.compile(
-    r"partial\.(?:(chaotic\.db\.backup-\d{8}-\d{6})|attachments\.backup-\d{8}-\d{6}\.tar)\.(\d+)(?:-journal|-wal|-shm)?"
+    rf"partial\.(?:(chaotic\.db\.backup-{_STAMP})(?:-journal|-wal|-shm)?|attachments\.backup-{_STAMP}\.tar)"
+    rf"|attachments\.backup-{_STAMP}\.tar\.partial"  # as an older CLI called it
 )
+_MADE_BY_US = re.compile(rf"chaotic\.db\.backup-{_STAMP}")
 
 
 def _clear_partial_backups() -> None:
     """Delete what backups that were cut off halfway left behind (CHT-2397),
-    best effort. One whose process still runs may still be being made."""
-    for path in DATA_DIR.glob("partial.*"):
+    best effort. None can still be being made: every command that makes
+    one holds the upgrade lock."""
+    for path in DATA_DIR.iterdir():
         name = _PARTIAL_NAME.fullmatch(path.name)
-        if not name or (int(name[2]) != os.getpid() and _process_exists(int(name[2]))):
+        if not name:
             continue
         try:
             if name[1] and not path.with_name(name[1]).exists():
@@ -1964,22 +1968,26 @@ def _clear_partial_backups() -> None:
             pass
 
 
+def _journal_of(backup: Path) -> Path:
+    return backup.with_name(backup.name + "-journal")
+
+
 def _cut_off_backups() -> list[Path]:
     """Backups an older CLI was killed in the middle of. It wrote straight
-    to the final name, and SQLite's journal is still beside the file; a
-    complete backup has none. Reported, never deleted: opening a good
-    backup by hand can leave a journal too."""
-    return [p for p in DATA_DIR.glob("chaotic.db.backup-*") if p.with_name(p.name + "-journal").exists()]
+    to the final name: the file is empty, or SQLite's journal is still
+    beside it, which a complete backup never has. Reported, not deleted:
+    opening a good backup by hand can leave a journal too."""
+    return [p for p in DATA_DIR.glob("chaotic.db.backup-*") if _MADE_BY_US.fullmatch(p.name)
+            and (p.stat().st_size == 0 or _journal_of(p).exists())]
 
 
 def list_backups() -> list[Path]:
     """List all complete backups, sorted newest first."""
     if not DATA_DIR.exists():
         return []
-    cut_off = _cut_off_backups()
+    left_out = {path for backup in _cut_off_backups() for path in (backup, _journal_of(backup), *_sidecars(backup))}
     return sorted(
-        (p for p in DATA_DIR.glob("chaotic.db.backup-*")
-         if p not in cut_off and not p.name.endswith(("-journal", "-wal", "-shm"))),
+        (p for p in DATA_DIR.glob("chaotic.db.backup-*") if p not in left_out),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
@@ -2066,18 +2074,18 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
         partial.unlink(missing_ok=True)
         raise BackupError("Backup failed verification (PRAGMA quick_check) and was discarded")
     archive = attachments_backup_for(backup_path)
-    unfinished = [partial, _partial(archive)]
     try:
         archived = backup_attachments(backup_path, store) if attachments else None
         with open(partial, "rb") as f:
             os.fsync(f.fileno())
         if archived:
             os.replace(archived, archive)
-            unfinished.append(archive)
         os.replace(partial, backup_path)
     except BaseException as e:
-        for path in unfinished:
+        for path in (partial, _partial(archive)):
             path.unlink(missing_ok=True)
+        if not backup_path.exists():  # else it goes with that one
+            archive.unlink(missing_ok=True)
         if isinstance(e, OSError):
             raise BackupError(f"Backup failed: {e}") from e
         raise
@@ -5534,9 +5542,15 @@ def system_backup(list_mode, restore_timestamp):
     if list_mode:
         backups = list_backups()
         for half in _cut_off_backups():
-            console.print(f"[yellow]Left out: {esc(half.name.removeprefix('chaotic.db.backup-'))} looks cut off "
-                          f"halfway (its -journal file is still there). If you do not need it, delete both: "
-                          f"{esc(half)}*[/yellow]")
+            stamp = esc(half.name.removeprefix("chaotic.db.backup-"))
+            if half.stat().st_size == 0:
+                console.print(f"[yellow]Left out: {stamp} is empty, so it was cut off. You can delete it:[/yellow]")
+            else:
+                console.print(f"[yellow]Left out: {stamp} looks cut off halfway: its -journal file is still there. "
+                              "If you know that it is whole, delete only that file. If not, delete both:[/yellow]")
+            for path in (half, _journal_of(half)):
+                if path.exists():
+                    console.print(f"  {esc(path)}", soft_wrap=True)
         if not backups:
             console.print("[yellow]No backups found.[/yellow]")
             return
