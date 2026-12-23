@@ -917,7 +917,8 @@ The lookups cost a request or two (`GET /teams`, `GET /auth/me`, and
 the scoped project) in every CLI process on a setup with no team in its
 config files, since each command is a new process. Run `chaotic team
 use` / `project use` once on a machine that keeps its config to skip
-them.
+them; a saved project costs one request (whose it is) in the commands
+that use it.
 
 From then on, inside a Claude Code session (which sets
 `CLAUDE_CODE_SESSION_ID`), the CLI and `chaotic mcp` both:

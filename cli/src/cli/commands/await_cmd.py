@@ -822,6 +822,9 @@ def _chosen(choose, what: str) -> str:
     except click.ClickException as exc:
         _stderr(f"await: {exc.format_message()}")
         raise SystemExit(2 if getattr(exc, "error_code", None) in _NOTHING_CHOSEN else 1) from exc
+    except (APIError, httpx.HTTPError) as exc:
+        _stderr(f"await: {m.error_fields(exc)['error']}")
+        raise SystemExit(1) from exc
 
 
 def _require_current_team() -> str:

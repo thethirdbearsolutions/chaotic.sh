@@ -11,6 +11,8 @@ import sys
 import click
 from chaotic_mcp_tools import lookup
 from chaotic_mcp_tools.estimates import off_scale_warning
+from chaotic_mcp_tools.shapes import with_budget_state
+from ..config import require_profile_choice
 from ..markup import LineConsole, esc
 
 
@@ -237,6 +239,7 @@ def resolve_content_value(ctx, param, value):
     if value in (None, ""):
         return value
     if value == "-":
+        require_profile_choice()  # Not after the text is used up.
         return sys.stdin.read()
     if value.startswith("@@"):
         return "@" + value[2:]
@@ -301,10 +304,10 @@ def print_sprint_panel(result: dict, title: str = "Sprint"):
     """Print a sprint details panel."""
     from rich.panel import Panel
 
+    result = with_budget_state(result)
     budget_info_markup = ""
     if result.get("budget") is not None:
-        remaining = result["budget"] - result["points_spent"]
-        status_markup = "[red]IN ARREARS[/red]" if remaining < 0 else f"{esc(remaining)} remaining"
+        status_markup = "[red]IN ARREARS[/red]" if result["in_arrears"] else f"{esc(result['points_remaining'])} remaining"
         budget_info_markup = f"\nBudget: {esc(result['points_spent'])}/{esc(result['budget'])} ({status_markup})"
     source = budget_source(result)
     if source:

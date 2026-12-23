@@ -33,7 +33,7 @@ from .config import (  # noqa: F401 - re-exported for late-binding command modul
 from .scope import get_current_team, get_current_project, default_team, default_project, need_project
 # The command modules' too, through cli.main (see above).
 from .scope import (  # noqa: F401
-    ScopedProjectGone, ScopeError, key_project, resolve_project, resolve_project_id, usable_project,
+    ScopedProjectGone, ScopeError, chosen_project, current_or_keys_project, key_project, resolve_project, resolve_project_id, usable_project,
 )
 from chaotic_mcp_tools import names
 from chaotic_mcp_tools.errors import code_for_status
@@ -605,6 +605,9 @@ def ask_for_profile_first(group):
             if not cmd.invoke_without_command:
                 continue
         cmd.callback = _profile_first(cmd.callback)
+        for param in cmd.params:
+            if getattr(param, "prompt", None):  # asked before the callback runs
+                param.prompt_for_value = _profile_first(param.prompt_for_value)
 
 
 def _profile_first(callback):

@@ -50,10 +50,6 @@ PROJECT_ENV = "CHAOTIC_PROJECT"
 LOOKUP_TTL = 60.0
 _clock = time.monotonic
 
-# How long need_project waits to find a better answer than "no project":
-# it should not wait out READ_TIMEOUT (CHT-1986).
-SCOPE_PROBE_TIMEOUT = 2.0
-
 PROJECT_SCOPE_GONE = "This API key's scoped project no longer exists."
 
 
@@ -379,6 +375,15 @@ def get_current_project() -> str | None:
 
     While CHAOTIC_TEAM names another team than the saved one, the saved
     project is not used: it was saved with that team."""
+    project_id = chosen_project()
+    if project_id and project_id == config.load_config().get("current_project") and not env_project():
+        _refuse_if_stale(project_id)
+    return project_id
+
+
+def chosen_project() -> str | None:
+    """get_current_project, but a saved one is given as it is saved, with
+    nothing asked: `config show` shows what is set, usable or not."""
     if env_project():
         return _env_resolved("project", _env_projects, _main().get_current_team(), env_project())
     saved = config.load_config()
@@ -386,7 +391,6 @@ def get_current_project() -> str | None:
     if project_id and env_team() and saved.get("current_team") != get_current_team():
         project_id = None
     if project_id:
-        _refuse_if_stale(project_id)
         return project_id
     slot = _process_team_slot() if _process_projects else None
     return _process_projects.get(slot) if slot else None
@@ -398,14 +402,23 @@ def usable_project() -> str | None:
     that right, so they must not fail on it."""
     try:
         return _main().get_current_project()
-    except ScopeError:
+    except (ScopeError, _main().APIError, httpx.HTTPError):
         return None
+
+
+def _is_project_not_found(exc: Exception) -> bool:
+    """The server's own 404 for a project, not a proxy's, or another
+    route's."""
+    if getattr(exc, "status_code", None) != 404:
+        return False
+    detail = getattr(exc, "detail", None)
+    return (detail if isinstance(detail, str) else str(exc)) == "Project not found"
 
 
 def _refuse_if_stale(project_id: str) -> None:
     """Refuse a saved project that is not one of the current team's, or is
-    gone. A lookup that fails any other way refuses nothing: the command
-    then says what is wrong with the server itself."""
+    gone. A lookup that fails any other way raises as it is: whose project
+    it is isn't known, so nothing may be read or written there."""
     team_id = get_current_team()
     slot = _process_team_slot()
     if not team_id or not slot or "cli.main" not in sys.modules:
@@ -415,11 +428,11 @@ def _refuse_if_stale(project_id: str) -> None:
         try:
             row = _main().client.get_project(project_id)
         except _main().APIError as exc:
-            if getattr(exc, "status_code", None) != 404:
-                return
+            if not _is_project_not_found(exc):
+                raise
+            if _may_be_scoped_agent():
+                _key_project()  # Says so when it is the key's own that is gone.
             row = None
-        except httpx.HTTPError:
-            return
         _saved_projects[(slot, project_id)] = (row, _clock())
     if row is None:
         raise ScopeError(
@@ -467,15 +480,23 @@ def default_project() -> str | None:
 def need_project(message: str) -> str:
     """The project of a command that can't do without one, or an error:
     `message`, unless something more exact is wrong."""
+    project_id = current_or_keys_project()
+    if not project_id:
+        raise ScopeError(message, "no_project", "project")
+    return project_id
+
+
+def current_or_keys_project() -> str | None:
+    """The current project, else a project-scoped key's own. The server is
+    asked only when the key may be such a one, and a failure to answer is
+    the error: "no project selected" would be a guess."""
     m = _main()
     project_id = m.get_current_project()
     if not project_id and _may_be_scoped_agent():
-        project = _key_project(SCOPE_PROBE_TIMEOUT)
+        project = m.key_project()
         if project and project.get("team_id") == m.get_current_team():
             set_process_project(project["id"])
             project_id = project["id"]
-    if not project_id:
-        raise ScopeError(message, "no_project", "project")
     return project_id
 
 
@@ -544,25 +565,24 @@ def _elsewhere(identifier: str, team_id: str) -> str:
     return ""
 
 
-def key_project(timeout: float | None = None) -> dict | None:
+def key_project() -> dict | None:
     """The project the key is confined to when it is a project-scoped
     agent's (a session identity registered by one inherits it), else
     None; asked once per process (CHT-1690, CHT-1950). One that no longer
     exists raises; other failures raise too, and are asked again next
-    time. `timeout`, when given, bounds each request."""
+    time."""
     m = _main()
     slot = _team_slot(m.get_api_url(), lookup_credential() or "")
     if slot in _key_projects:
         return _key_projects[slot]
     if slot in _key_projects_gone and _fresh(_key_projects_gone[slot]):
         raise ScopedProjectGone()
-    limit = {"timeout": timeout} if timeout is not None else {}
     # The /auth/me `status` already made for the same identity (CHT-1954).
-    me = _known_me.get(slot) or m.client.get_me(as_configured=_as_configured(), **limit) or {}
+    me = _known_me.get(slot) or m.client.get_me(as_configured=_as_configured()) or {}
     project = None
     if me.get("is_agent") and me.get("agent_project_id"):
         try:
-            project = m.client.get_project(me["agent_project_id"], **limit)
+            project = m.client.get_project(me["agent_project_id"])
         except m.APIError as exc:
             if getattr(exc, "status_code", None) == 404:
                 _key_projects_gone[slot] = _clock()
@@ -572,11 +592,11 @@ def key_project(timeout: float | None = None) -> dict | None:
     return project
 
 
-def _key_project(timeout: float | None = None) -> dict | None:
+def _key_project() -> dict | None:
     """key_project, with a failed lookup (5xx, network) counted as "not
     project-scoped" for this call. A deleted project still says so."""
     try:
-        return _main().key_project(timeout)
+        return _main().key_project()
     except (_main().APIError, httpx.HTTPError):
         return None
 
