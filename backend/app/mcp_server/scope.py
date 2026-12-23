@@ -5,21 +5,22 @@ profile (CHAOTIC_PROFILE config.json: current team, current project) to
 fill in what a tool call didn't say explicitly. This server has no
 profile -- only an API key. CHT-1266's scoping call: an API key belongs to
 a user, and tools resolve context from *that user's* memberships,
-mirroring the exact access rules ``app.api.deps`` already enforces for
-every other authenticated endpoint:
+by the access rules every other endpoint uses. They are asked here, never
+written out again (``app.auth.reach``, CHT-2460); this module only picks
+one team or project from what they allow, by id, key or name:
 
 * Team-wide tools (``activity_recent`` without a project, and
   ``issue_list``/``doc_list`` with ``all_projects=true``) resolve through
-  ``resolve_team``, which mirrors ``can_read_team_data``: a human
+  ``resolve_team``, among ``teams_with_data``: a human
   must be a team member; an agent must be team-scoped. A *project*-scoped
   agent carries its project's team in ``agent_team_id`` too, but that is
   not team-wide access, via REST or here (CHT-1780).
 * Team *directory* tools (``label_list``, ``project_list``, the inbox's
-  team filter) resolve through ``resolve_member_team``, which mirrors
-  ``is_in_team_directory``: a project-scoped agent gets its own team, and
+  team filter) resolve through ``resolve_member_team``, among
+  ``teams_in_directory``: a project-scoped agent gets its own team, and
   the API confines what it reads there (``project_list`` lists only its
   project).
-* Project-scoped tools mirror ``check_user_project_access``: a
+* Project-scoped tools resolve among ``projects_in_reach``: a
   project-scoped agent defaults to (and is confined to) its own project;
   everyone else resolves within an accessible team.
 * Defaults: exactly one accessible team/project -> use it silently (the
@@ -37,11 +38,14 @@ from typing import Literal
 
 from chaotic_mcp_tools import ToolInputError
 
+from app.auth.reach import (
+    can_see_project, confined_project_id, is_project_scoped_agent, projects_in_reach, teams_in_directory, teams_with_data,
+)
 from app.oxyde_models.user import OxydeUser as User
 from app.services.issue_query import filter_principals
 from app.services.mention_handles import team_users
 from app.services.project_service import ProjectService
-from app.services.team_service import TeamService, eligible_on_project_work
+from app.services.team_service import eligible_on_project_work
 from app.services.teammates import TeammateLookup
 
 
@@ -78,35 +82,31 @@ def _match(items, value: str, *, key_attr: str = "key"):
 
 async def resolve_team(user: User, team: str | None) -> str:
     """Resolve a team-wide scope. See module docstring for the rules."""
+    teams = await teams_with_data(user)
     if user.is_agent:
-        if user.agent_project_id or not user.agent_team_id:
+        if not teams:
             raise ToolContextError(
                 "This API key is scoped to a single project, not a team -- "
                 "team-wide reads (activity_recent without `project`, "
                 "all_projects=true) aren't available for it. Pass `project` "
                 "instead, or use a team-scoped or human API key."
             )
-        if team:
-            this_team = await TeamService().get_by_id(user.agent_team_id)
-            if not this_team or not _match([this_team], team):
-                raise ToolContextError(
-                    f"This API key is scoped to team '{this_team.name if this_team else user.agent_team_id}'; "
-                    f"'{team}' is not accessible to it."
-                )
-        return user.agent_team_id
+        if team and not _match(teams, team):
+            raise ToolContextError(
+                f"This API key is scoped to team '{teams[0].name}'; '{team}' is not accessible to it."
+            )
+        return teams[0].id
 
-    teams = await TeamService().get_user_teams(user.id)
     if not teams:
         raise ToolContextError("This API key's user has no accessible team.")
+    options = ", ".join(f"{t.name} ({t.key})" for t in teams)
     if team:
         match = _match(teams, team)
         if not match:
-            options = ", ".join(f"{t.name} ({t.key})" for t in teams)
             raise ToolContextError(f"Team '{team}' not found or not accessible. Accessible teams: {options}.")
         return match.id
     if len(teams) == 1:
         return teams[0].id
-    options = ", ".join(f"{t.name} ({t.key})" for t in teams)
     raise ToolContextError(
         f"This API key's user belongs to multiple teams ({options}); pass `team` to disambiguate."
     )
@@ -116,30 +116,28 @@ async def resolve_member_team(user: User, team: str | None) -> str:
     """Resolve the team whose directory (labels, project list, inbox
     filter) a tool reads. As ``resolve_team``, except that a
     project-scoped agent resolves to its own project's team."""
-    if user.is_agent and user.agent_project_id:
-        team_id = user.agent_team_id
-        if not team_id:
-            # An agent with no team: one migration 0036 could not place
-            # (its project or that project's team was already gone,
-            # CHT-1837), or one retired when its project or team was
-            # deleted (CHT-1844). Its keys are dead anyway; fail closed.
-            raise ToolContextError("This API key's scoped project no longer exists.", error_code="scoped_project_gone")
-        if team:
-            this_team = await TeamService().get_by_id(team_id)
-            if not this_team or not _match([this_team], team):
-                raise ToolContextError(
-                    f"This API key is scoped to a project in team "
-                    f"'{this_team.name if this_team else team_id}'; '{team}' is not accessible to it."
-                )
-        return team_id
-    return await resolve_team(user, team)
+    if not is_project_scoped_agent(user):
+        return await resolve_team(user, team)
+    teams = await teams_in_directory(user)
+    if not teams:
+        # An agent with no team: one migration 0036 could not place
+        # (its project or that project's team was already gone,
+        # CHT-1837), or one retired when its project or team was
+        # deleted (CHT-1844). Its keys are dead anyway; fail closed.
+        raise ToolContextError("This API key's scoped project no longer exists.", error_code="scoped_project_gone")
+    if team and not _match(teams, team):
+        raise ToolContextError(
+            f"This API key is scoped to a project in team '{teams[0].name}'; '{team}' is not accessible to it."
+        )
+    return teams[0].id
 
 
 async def resolve_project(user: User, project: str | None, team: str | None = None) -> tuple[str, str]:
     """Resolve a project-scoped scope. Returns (project_id, team_id)."""
-    if user.is_agent and user.agent_project_id:
-        this_project = await ProjectService().get_by_id(user.agent_project_id)
-        if not this_project:
+    confined_to = confined_project_id(user)
+    if confined_to:
+        this_project = await ProjectService().get_by_id(confined_to)
+        if not await can_see_project(user, this_project):
             raise ToolContextError("This API key's scoped project no longer exists.", error_code="scoped_project_gone")
         if project and not _match([this_project], project):
             raise ToolContextError(
@@ -149,18 +147,17 @@ async def resolve_project(user: User, project: str | None, team: str | None = No
         return this_project.id, this_project.team_id
 
     team_id = await resolve_team(user, team)
-    projects = await ProjectService().list_by_team(team_id, limit=1000)
+    projects = await projects_in_reach(user, team_id, limit=1000)
     if not projects:
         raise ToolContextError("This team has no projects yet.")
+    options = ", ".join(f"{p.name} ({p.key})" for p in projects)
     if project:
         match = _match(projects, project)
         if not match:
-            options = ", ".join(f"{p.name} ({p.key})" for p in projects)
             raise ToolContextError(f"Project '{project}' not found in this team. Available: {options}.")
         return match.id, team_id
     if len(projects) == 1:
         return projects[0].id, team_id
-    options = ", ".join(f"{p.name} ({p.key})" for p in projects)
     raise ToolContextError(
         f"This team has multiple projects ({options}); pass `project` to disambiguate."
     )
@@ -281,15 +278,14 @@ async def resolve_assignee(
         return None
 
     if purpose == "filter":
-        confined_to = user.agent_project_id if user.is_agent and user.agent_project_id else None
-        candidates = await filter_principals(team_id, confined_to)
+        candidates = await filter_principals(team_id, confined_project_id(user))
     else:
         # The members come from team_members, so a person among them is a
         # member; the rule is applied to the rows already loaded.
         candidates = [
             u for u in await team_users(team_id)
             if eligible_on_project_work(
-                u, team_id, project_id if project_id is not None else u.agent_project_id,
+                u, team_id, project_id if project_id is not None else confined_project_id(u),
                 is_member=not u.is_agent,
             )
         ]
