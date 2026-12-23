@@ -10,6 +10,7 @@ import os
 from urllib.parse import quote
 
 import pytest
+from oxyde import execute_raw
 import pytest_asyncio
 
 from app.config import get_settings
@@ -982,3 +983,19 @@ class TestMcpTools:
         assert "removed again" in result["error"]["message"]
         assert await OxydeAttachment.objects.count() == 0
         assert await OxydeIssueComment.objects.filter(issue_id=test_issue.id).count() == 0
+
+
+async def test_one_unreadable_account_does_not_hide_the_others(db, test_team, test_issue, test_user, test_user2):
+    """Who a comment reached and who owns a team are asked for by id and
+    name, so an address nobody can read stays out of it (CHT-2526)."""
+    from app.oxyde_models.issue import OxydeIssueComment, OxydeIssueCommentRecipient
+    from app.services.issue_service import IssueService
+    from app.services.team_service import TeamService
+
+    comment = await OxydeIssueComment.objects.create(issue_id=test_issue.id, author_id=test_user.id, content="x")
+    for user in (test_user, test_user2):
+        await OxydeIssueCommentRecipient.objects.create(comment_id=comment.id, user_id=user.id)
+    await execute_raw("UPDATE users SET email = CAST(x'ff' AS BLOB) WHERE id = ?", [test_user.id])
+    reached = await IssueService().comment_recipients([comment.id])
+    assert {user_id for user_id, _ in reached[comment.id]} == {test_user.id, test_user2.id}
+    assert test_user.id in await TeamService().acting_owner_ids(test_team.id)
