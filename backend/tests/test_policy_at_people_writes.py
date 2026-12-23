@@ -111,6 +111,9 @@ async def test_joining_with_a_mailed_code_verifies_the_account_too(send, monkeyp
         path, body = f"/teams/invitations/{token}/accept", {"code": "123456"}
         for action in ("team.join", "account.manage"):
             _refused(await send(_without(action), "POST", path, body), action)
+        # Only a mailed code verifies anything: with none, that isn't asked.
+        none = await send(_without("account.manage"), "POST", path, {})
+        assert none.json()["detail"]["error_code"] == "email_unverified", none.text
         # Allowed both, it is only the wrong code.
         wrong = await send(_without("issue.delete"), "POST", path, body)
         assert wrong.json()["detail"]["error_code"] == "invalid_verification_code", wrong.text

@@ -134,7 +134,7 @@ REGISTERED_MESSAGE = (
     "sign up again with the code to take the address (that account is deleted). "
     "Otherwise the email says what to do: sign in, or ask this server's admin to release the address."
 )
-NOT_RELEASABLE = VerificationRefused(
+NOT_RELEASABLE = (
     409, "address_not_releasable",
     "The account holding this email address has verified it or now holds data, so it cannot be "
     "replaced. Ask this server's admin to release the address.",
@@ -552,7 +552,7 @@ class SignupClaimService:
             # another address since is not in the way, and stays.
             if current is not None and fold_email(current.email) == fold_email(user_in.email):
                 if not await is_replaceable(current):
-                    raise NOT_RELEASABLE
+                    raise VerificationRefused(*NOT_RELEASABLE)
                 # Nothing refers to it, so nothing cascades; this ends any
                 # socket or cached validation still acting as it.
                 await RevocationService().revoke_for_principals(

@@ -159,7 +159,7 @@ class TestMaskEmail:
 class TestAccept:
     async def test_the_emailed_link_previews_and_accepts(self, client, auth_headers, auth_headers2, test_team, test_user2):
         """The whole path the page drives: invite, open the link, accept."""
-        with patch("app.api.teams.EmailService.send_invitation_email") as send:
+        with patch("app.services.invitations.EmailService.send_invitation_email") as send:
             created = await client.post(
                 f"/api/teams/{test_team.id}/invitations",
                 json={"email": test_user2.email, "role": "member"},
@@ -297,7 +297,7 @@ class TestOneLiveInvitationPerAddress:
     role; a second one is now refused while the first can be accepted."""
 
     async def _create(self, client, headers, team, email="newhire@example.com", role="member"):
-        with patch("app.api.teams.EmailService.send_invitation_email"):
+        with patch("app.services.invitations.EmailService.send_invitation_email"):
             return await client.post(
                 f"/api/teams/{team.id}/invitations", json={"email": email, "role": role}, headers=headers,
             )
