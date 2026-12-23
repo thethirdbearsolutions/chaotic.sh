@@ -90,7 +90,7 @@ fun StalledList(
 }
 
 /** The writes whose value is something the person typed, so may want to copy before discarding. */
-private val TYPED_KINDS = setOf(WriteKind.COMMENT, WriteKind.APPROVE, WriteKind.REJECT)
+private val TYPED_KINDS = setOf(WriteKind.COMMENT, WriteKind.APPROVE, WriteKind.REJECT, WriteKind.REPLY)
 
 @Composable
 private fun Notice(text: String, style: TextStyle) {
@@ -102,6 +102,7 @@ private fun couldNot(kind: WriteKind, label: String): String = stringResource(
     when (kind) {
         WriteKind.APPROVE -> R.string.refusal_approve
         WriteKind.REJECT -> R.string.refusal_reject
+        WriteKind.REPLY -> R.string.refusal_reply
         WriteKind.MARK_READ -> R.string.refusal_mark_read
         WriteKind.ARCHIVE -> R.string.refusal_archive
         WriteKind.COMMENT -> R.string.refusal_comment

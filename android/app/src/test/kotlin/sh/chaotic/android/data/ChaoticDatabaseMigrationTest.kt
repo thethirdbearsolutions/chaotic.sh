@@ -58,6 +58,28 @@ class ChaoticDatabaseMigrationTest {
         }
     }
 
+    /** CHT-2394: the rows stay on screen, and the next sync starts over to fill in what version 3 added. */
+    @Test
+    fun theInboxStaysAndIsFetchedAgainAfterVersion2() = runBlocking {
+        val name = createAt(2) { db ->
+            db.execSQL(
+                "INSERT INTO inbox_entry (id, teamId, kind, title, createdAtMillis, updatedAtMicros, `read`, " +
+                    "actions) VALUES ('e1', 't1', 'mention', 'Ada mentioned you', 1000, 1, 0, '[]')",
+            )
+            db.execSQL("INSERT INTO sync_state (`key`, value) VALUES ('inbox_cursor', 'c9')")
+        }
+
+        val database = ChaoticDatabase.builder(context, name).allowMainThreadQueries().build()
+        try {
+            val entry = database.cache().allInbox().single()
+            assertEquals("e1", entry.id)
+            assertEquals(null, entry.issueTitle)
+            assertEquals("start-over", database.cache().syncValue("inbox_cursor"))
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun aCacheOnlyVersionStartsOverEmpty() = runBlocking {
         val name = createAt(1) { db ->

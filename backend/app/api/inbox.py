@@ -472,7 +472,11 @@ async def reply_to_inbox_entry(
     if entry.archived_at is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="This was already answered or archived. Look at its comments before you answer again there.",
+            detail={
+                "error_code": "inbox_entry_archived",
+                "message": "This was already answered or archived. "
+                           "Look at its comments before you answer again there.",
+            },
         )
 
     content = await inbox_service.reply_text(entry, reply_in.note.strip())

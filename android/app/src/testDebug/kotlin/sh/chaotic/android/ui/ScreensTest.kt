@@ -80,7 +80,7 @@ class ScreensTest {
         compose.onNodeWithText("Claude (agent of ethan)").assertIsDisplayed()
         compose.onNodeWithText("CHT-1611  Gate: human review").assertIsDisplayed()
         compose.onNodeWithText("5m").assertIsDisplayed()
-        compose.onNodeWithText("Scoping  Mentioned you").assertIsDisplayed()
+        compose.onNodeWithText("Scoping").assertIsDisplayed()
         compose.onNodeWithText("3h").assertIsDisplayed()
         // One unread: the badge and the row's dot.
         compose.onNodeWithText("1").assertIsDisplayed()
@@ -93,7 +93,7 @@ class ScreensTest {
         home(HomeState(inbox = InboxSections.of(listOf(gate, mention))), onOpen = { opened += it.id })
 
         compose.onNodeWithText("CHT-1611  Gate: human review").performClick()
-        compose.onNodeWithText("Scoping  Mentioned you").performClick()
+        compose.onNodeWithText("Scoping").performClick()
 
         assertEquals(listOf("g1"), opened)
     }

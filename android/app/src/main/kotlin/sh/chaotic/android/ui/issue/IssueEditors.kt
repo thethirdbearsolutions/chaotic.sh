@@ -72,7 +72,7 @@ private fun assigneeChoices(state: IssueState, onAssign: (Principal?) -> Unit): 
     )
     val rest = when (val members = state.members) {
         is Members.Loaded -> members.people.filter { it.id != me?.id }.map { person ->
-            Choice(person.name) { onAssign(person) }
+            Choice(choiceLabel(person)) { onAssign(person) }
         }
 
         Members.Unavailable -> listOf(Choice(stringResource(R.string.issue_members_unavailable), pick = null))
@@ -80,6 +80,12 @@ private fun assigneeChoices(state: IssueState, onAssign: (Principal?) -> Unit): 
         Members.NotLoaded, Members.Loading -> listOf(Choice(stringResource(R.string.issue_loading), pick = null))
     }
     return fixed + rest
+}
+
+/** A person by name, an agent with its owner, and whether it is asleep (CHT-2379): it can be assigned all the same. */
+@Composable
+private fun choiceLabel(person: Principal): String = whoLabel(person).let {
+    if (person.asleep) stringResource(R.string.who_asleep, it) else it
 }
 
 /** A field whose value opens a menu of [choices]; [onOpen] runs as it opens. */

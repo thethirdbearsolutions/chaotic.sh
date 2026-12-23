@@ -37,10 +37,13 @@ import javax.inject.Singleton
  * the write in the cache and has it sent ([onQueued]). The keys returned
  * are for an undo.
  */
+@Suppress("TooManyFunctions") // one per write
 class WriteActions(private val queue: WriteQueue, private val onQueued: () -> Unit) {
     suspend fun approve(entry: InboxEntry, note: String? = null): String? = queued(queue.approve(entry, note))
 
     suspend fun reject(entry: InboxEntry, note: String): String? = queued(queue.reject(entry, note))
+
+    suspend fun reply(entry: InboxEntry, text: String): String? = queued(queue.reply(entry, text))
 
     suspend fun archive(entry: InboxEntry): String? = queued(queue.archive(entry))
 
