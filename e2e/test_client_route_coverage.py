@@ -192,7 +192,9 @@ def client_calls():
 
     def recorder(self, method, path, data=None, **_options):
         calls.append((current["name"], method.upper(), path))
-        return _Permissive()
+        # `attested`: the mark of a server that takes `attest` on an
+        # update (CHT-1472); without it the client asks the old way.
+        return _Permissive(attested=[])
 
     original = Client._request
     Client._request = recorder
