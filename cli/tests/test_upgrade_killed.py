@@ -408,7 +408,7 @@ class TestWhatAFailedRollbackSays:
         assert "Next, run 'chaotic system upgrade --yes'" in out
         steps = ["system stop", "git reset --hard", "just sync", "backup --restore 1", "system start"]
         by_hand = out[out.index("Or by hand, losing what was written since the backup:"):]
-        assert ("or keeps the new one if that works by then" in out) == (not checked_out)
+        assert ("unless the new one has been used by then" in out) == (not checked_out)
         found = [by_hand.find(step) for step in steps]
         if checked_out:
             assert found[1] == found[2] == -1
@@ -484,14 +484,64 @@ class TestNoWriteIsLost:
         def start(**_):
             upgrade_journal.not_served_file().unlink(missing_ok=True)
             return True
-        result, m = _upgrade(args=(), create_backup=dict(side_effect=[backup, _FRESH]),
+        result, m = _upgrade(args=(), create_backup=dict(return_value=backup), keep_database=dict(return_value=_FRESH),
                              cleanup_old_backups=dict(return_value=None), start_service=dict(side_effect=start),
                              health_check=dict(return_value=False), **_STOPPED)
         assert m["restore_backup"].call_args.args[0] == backup
-        assert str(_FRESH) in _flat(result.output)
+        output = _flat(result.output)
+        assert str(_FRESH) in output
+        assert "Your data is back as it was before the upgrade. There is nothing to restore." in output
+
+    @pytest.mark.parametrize("trouble", ["no room", "no checkout", "interrupted"])
+    def test_if_it_cannot_the_way_back_is_by_hand(self, database, backup, trouble):
+        """The next `upgrade` would go on to the version that failed."""
+        def start(**_):
+            upgrade_journal.not_served_file().unlink(missing_ok=True)
+            return True
+
+        def migrations(**_):
+            database("0001", "0002")
+            return True, "ok"
+        result, m = _upgrade(args=(), create_backup=dict(return_value=backup),
+                             keep_database=dict(side_effect=KeyboardInterrupt if trouble == "interrupted" else OSError("No space")),
+                             checkout_version=dict(side_effect=lambda commit, **_: (
+                                 trouble != "no checkout" or commit != OLD, "")),
+                             run_migrations=dict(side_effect=migrations),
+                             cleanup_old_backups=dict(return_value=None), start_service=dict(side_effect=start),
+                             health_check=dict(return_value=False), **_STOPPED)
+        m["restore_backup"].assert_not_called()
+        output = _flat(result.output)
+        assert ("No space" in output) is (trouble == "no room") and "Next, run 'chaotic system upgrade" not in output
+        assert f"'chaotic system backup --restore {system._backup_stamp(backup)}'" in output
+
+    def test_without_a_backup_it_does_not_say_the_data_is_back(self, database):
+        def migrations(**_):
+            database("0001", "0002")
+            return True, "ok"
+        result, _ = _upgrade(args=("--no-backup",), run_migrations=dict(side_effect=migrations),
+                             health_check=dict(return_value=False), **_STOPPED)
+        output = _flat(result.output)
+        assert "nothing to restore" not in output and "Rolled back" not in output
+        assert "this upgrade took no backup" in output
+
+    def test_and_does_not_say_the_data_is_back_when_it_is_not(self, database, backup):
+        result, _ = _upgrade(args=(), create_backup=dict(return_value=backup), restore_backup=dict(return_value=False),
+                             cleanup_old_backups=dict(return_value=None), run_migrations=dict(return_value=(False, "no")),
+                             **_STOPPED)
+        output = _flat(result.output)
+        assert "nothing to restore" not in output and "Rolled back" not in output
+        assert "code is back, but its database is not" in output
+
+    def test_what_it_keeps_is_not_a_backup(self, database, monkeypatch, tmp_path):
+        """CHT-2555: `latest` meant it, and the old version cannot start on it."""
+        monkeypatch.setattr(system, "DATA_DIR", tmp_path)
+        _killed(ROLLING_BACK, served=True)
+        database("0001", "0002")
+        assert upgrade._keep_what_is_replaced(ServerOps.real()) is True
+        assert system.list_backups() == [] and len(system.list_replaced()) == 1
 
     def test_and_does_not_replace_it_if_it_cannot(self, database):
-        with patch.object(system, "create_backup", side_effect=system.BackupError("No space")):
+        with patch.object(system, "_keep_database", side_effect=OSError("No space")):
             assert upgrade._keep_what_is_replaced(ServerOps.real()) is False
 
     def test_the_one_that_must_say_so_is_the_new_version(self, database, backup, monkeypatch):
@@ -506,13 +556,13 @@ class TestNoWriteIsLost:
     def test_once_a_copy_is_kept_the_restore_is_decided(self, database):
         """So a kill between the two does not leave it undone."""
         _killed(ROLLING_BACK, served=True)
-        with patch.object(system, "create_backup", return_value=_FRESH):
+        with patch.object(system, "_keep_database", return_value=_FRESH):
             assert upgrade._keep_what_is_replaced(ServerOps.real()) is True
         assert not upgrade_journal.may_have_served(ServerOps.real(), NEW)
 
     def test_one_never_served_needs_no_copy(self, database):
         _killed(ROLLING_BACK)
-        with patch.object(system, "create_backup") as copy:
+        with patch.object(system, "_keep_database") as copy:
             assert upgrade._keep_what_is_replaced(ServerOps.real()) is True
         copy.assert_not_called()
 
