@@ -942,7 +942,10 @@ async def issue_start(
 
     Refused while the issue has one of its project's `never_ready_labels`
     (see project_list). Leave the label to whoever decides: don't take it
-    off yourself to get past this.
+    off yourself to get past this. Also refused, where the project's
+    `ready_statuses` is `todo`, while the issue is still in the backlog:
+    nobody has chosen it. Moving it to todo chooses it, so do that only
+    for a ticket you were asked to work on.
 
     Equivalent to `chaotic issue start` (itself an alias for `issue
     claim`). Re-claiming a ticket you already hold extends the lease.
@@ -1012,8 +1015,8 @@ async def issue_ready(
     whose `ready_statuses` is `todo` (see project_list). There the backlog
     is a memory, not a queue: with nothing chosen the list is empty and
     `message` says so with `backlog_count`. Report that rather than
-    picking from the backlog yourself; a ticket you were asked for by name
-    can still be started with issue_start. Excludes anything already
+    picking from the backlog yourself: issue_start refuses a backlog
+    ticket there until someone moves it to todo. Excludes anything already
     in_progress/in_review/done/canceled, issues with an unresolved
     blocking relation, and issues with one of their project's
     `never_ready_labels`, which issue_start refuses too: leave those to
