@@ -29,7 +29,7 @@ import { viewDocument } from './documents.js';
 import { formatRelativeTime, renderMarkdown } from './gate-approvals.js';
 import { renderArtifact, earlierRejection, isAwaitingApproval } from './ticket-gate.js';
 import { renderApprovalActions } from './components/approval-actions.js';
-import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
+import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual, warnIfStillInLimbo } from './rituals-view.js';
 import { loadLimboStatus } from './sprints.js';
 import { stripMarkdown } from './plain-text.js';
 import { getCommentDraft, setCommentDraft } from './storage.js';
@@ -1346,7 +1346,7 @@ function orderForFilter(entries) {
 
 /** The limbo banner follows a sprint decision made from the Inbox. */
 function refreshLimboAfterSprintDecision(projectId) {
-    if (projectId && getCurrentProject() === projectId) loadLimboStatus();
+    return projectId && getCurrentProject() === projectId ? loadLimboStatus() : null;
 }
 
 /** A row that waits on a decision and can load the ritual it is about. */
@@ -1664,9 +1664,11 @@ export async function decideInboxEntry(entryId, { comment = null } = {}) {
     settleAfterOwnAction.delete(entryId); // archived just below
     decisionDetails.delete(entryId);
     const ref = entry.issue_identifier ? ` on ${entry.issue_identifier}` : '';
-    if (isSprint) refreshLimboAfterSprintDecision(entry.project_id);
+    const refreshed = isSprint ? refreshLimboAfterSprintDecision(entry.project_id) : null;
     showToast(`${isReview ? 'Approved' : 'Signed off on'} ${r.name}${ref}.`, 'success');
-    showMentionWarnings(answered); // the ticket or sprint it should have moved
+    // What the answer should have moved and did not (CHT-2425, CHT-2426).
+    if (isSprint) Promise.resolve(refreshed).then(() => warnIfStillInLimbo(answered, entry.project_id));
+    else showMentionWarnings(answered);
     archiveInboxEntry(entryId);
     return true;
 }

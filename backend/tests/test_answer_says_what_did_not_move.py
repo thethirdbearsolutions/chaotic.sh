@@ -9,7 +9,9 @@ from app.oxyde_models.ritual import OxydeRitual
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueUpdate
 from app.services import sprint_rotation
-from app.services.issue_service import IssueService, TicketRitualsError
+from app.services.issue_service import (
+    AssigneeChangedError, ClaimUndoneError, ClaimUnreviewedError, IssueAlreadyClaimedError, IssueService, TicketRitualsError,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -77,7 +79,7 @@ class TestTheTicket:
         ).all()
         assert (row.new_value, row.field_name) == ("close", "the sprint is over its budget")
 
-        # "once that is settled, it can be closed"
+        # "Once that is settled, ask for the close again."
         await OxydeSprint.objects.filter(id=sprint.id).update(points_spent=0)
         await IssueService().update(
             await OxydeIssue.objects.get(id=test_issue.id), IssueUpdate(status=IssueStatus.DONE),
@@ -94,6 +96,113 @@ async def test_a_ticket_that_needs_an_estimate(client, auth_headers, test_projec
     await OxydeIssue.objects.filter(id=test_issue.id).update(estimate=None)
     [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
     assert "must be estimated before it can be completed" in said
+
+
+async def _ask_to_start(issue, user):
+    from app.services.issue_service import ClaimRitualsError
+
+    with pytest.raises(ClaimRitualsError):
+        await IssueService().update(
+            issue, IssueUpdate(status=IssueStatus.IN_PROGRESS), user_id=user.id, is_human_request=False,
+        )
+
+
+async def _intent_rows(issue):
+    rows = await OxydeIssueActivity.objects.filter(issue_id=issue.id).all()
+    return [(r.activity_type, r.field_name) for r in rows
+            if r.activity_type in (ActivityType.INTENT_CLEARED, ActivityType.INTENT_CANCELED)]
+
+
+async def test_a_start_that_a_label_holds(
+    client, auth_headers, test_project, test_issue, test_user, test_label,
+):
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    await _ask_to_start(test_issue, test_user)
+    response = await client.post(f"/api/issues/{test_issue.id}/labels", json={"label_id": test_label.id}, headers=auth_headers)
+    assert response.status_code < 300, response.text
+    response = await client.patch(
+        f"/api/projects/{test_project.id}", json={"never_ready_labels": [test_label.name]}, headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
+    assert "was not started. A label keeps it from being started." in said
+    assert said.endswith("If it was being closed, ask for the close again.")
+
+
+async def test_a_start_that_a_waiting_sprint_holds(client, auth_headers, test_project, test_issue, test_user):
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    await _ask_to_start(test_issue, test_user)
+    await _sprint(test_project, limbo=True)
+    await OxydeRitual.objects.create(
+        project_id=test_project.id, name="retro", prompt="p", trigger=RitualTrigger.EVERY_SPRINT,
+        approval_mode=ApprovalMode.AUTO,
+    )
+    [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
+    assert "was not started. Sprint is in limbo" in said and "retro" in said
+
+
+async def test_a_ticket_someone_else_started_ends_the_wait(
+    client, auth_headers, test_project, test_issue, test_user,
+):
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    await _ask_to_start(test_issue, test_user)
+    await OxydeIssue.objects.filter(id=test_issue.id).update(status=IssueStatus.IN_PROGRESS)
+    assert (await _answer(client, auth_headers, ritual, test_issue))["warnings"] == []
+    assert await _intent_rows(test_issue) == [(ActivityType.INTENT_CLEARED, None)]
+
+
+@pytest.mark.parametrize("error, reason", [
+    (lambda i: ClaimUnreviewedError(i.identifier), "its claim is still waiting for review"),
+    (lambda i: ClaimUndoneError(i.id, i.identifier, None), "its claim was rejected"),
+    (lambda i: IssueAlreadyClaimedError(i.id, i.identifier, "u1"), "someone else has it"),
+    (lambda i: AssigneeChangedError(i.id, i.identifier, None), "it changed at the same moment"),
+])
+async def test_a_lost_race_is_not_a_server_fault(
+    client, auth_headers, test_project, test_issue, test_user, monkeypatch, error, reason,
+):
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLOSE, ApprovalMode.AUTO)
+    await _ask_to_close(test_issue, test_user)
+
+    async def loses(*args, **kwargs):
+        raise error(test_issue)
+
+    monkeypatch.setattr(IssueService, "update", loses)
+    [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
+    assert reason in said.lower() and "server" not in said
+    assert await _intent_rows(test_issue) == [(ActivityType.INTENT_CANCELED, reason)]
+
+
+async def test_attesting_through_an_update_says_so_too(client, auth_headers, test_project, test_issue, test_user):
+    """PATCH with `attest` and no status may close the ticket as well."""
+    sprint = await _sprint(test_project, budget=1)
+    await _ritual(test_project, RitualTrigger.TICKET_CLOSE, ApprovalMode.AUTO)
+    await _ask_to_close(test_issue, test_user)
+    await OxydeSprint.objects.filter(id=sprint.id).update(points_spent=5)
+    response = await client.patch(
+        f"/api/issues/{test_issue.id}", headers=auth_headers, json={"attest": {"look-back": "Yes."}, "priority": "high"},
+    )
+    assert response.status_code == 200, response.text
+    [said] = response.json()["warnings"]
+    assert "was not closed. Sprint is in arrears" in said
+    assert response.json()["priority"] == "high"
+
+
+async def test_an_answer_with_an_idempotency_key(client, auth_headers, test_project, test_issue, test_user):
+    """Kept with its warning, and a repeat answers the same."""
+    sprint = await _sprint(test_project, budget=1)
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLOSE, ApprovalMode.REVIEW)
+    await _ask_to_close(test_issue, test_user)
+    await OxydeSprint.objects.filter(id=sprint.id).update(points_spent=5)
+    await client.post(f"/api/rituals/{ritual.id}/attest-issue/{test_issue.id}", json={}, headers=auth_headers)
+    answers = [
+        await client.post(
+            f"/api/rituals/{ritual.id}/approve-issue/{test_issue.id}", json={},
+            headers={**auth_headers, "Idempotency-Key": "answer-1"},
+        ) for _ in range(2)
+    ]
+    assert answers[0].json() == answers[1].json()
+    assert len(answers[0].json()["warnings"]) == 1
+    assert len(await _intent_rows(test_issue)) == 1
 
 
 async def test_a_ticket_canceled_meanwhile(client, auth_headers, test_project, test_issue, test_user):
@@ -117,6 +226,7 @@ async def test_a_failure_after_the_ticket_moved_is_not_a_ticket_that_did_not(
     monkeypatch.setattr(IssueService, "notify_children_closed", fails)
     assert (await _answer(client, auth_headers, ritual, test_issue))["warnings"] == []
     assert (await OxydeIssue.objects.get(id=test_issue.id)).status == IssueStatus.DONE
+    assert await _intent_rows(test_issue) == [(ActivityType.INTENT_CLEARED, None)]
 
 
 @pytest.mark.parametrize("mode", list(ApprovalMode))

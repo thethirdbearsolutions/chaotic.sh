@@ -179,8 +179,16 @@ describe('rituals-view', () => {
 
             showMentionWarnings.mockClear();
             getLimboStatus.mockReturnValue({ in_limbo: false });
+            const { setState } = await import('./state.js');
+            setState('currentProject', 'proj-1');
             await approveRitual('ritual-1', 'proj-1');
             expect(showMentionWarnings).not.toHaveBeenCalled();
+
+            // The status is the current project's, so it hides nothing about another.
+            setState('currentProject', 'proj-2');
+            await approveRitual('ritual-1', 'proj-1');
+            expect(showMentionWarnings).toHaveBeenCalledWith(answered);
+            setState('currentProject', null);
         });
 
         it('shows error toast on failure', async () => {

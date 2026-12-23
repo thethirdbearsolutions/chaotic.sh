@@ -60,11 +60,13 @@ export async function loadRitualsView() {
 // ========================================
 
 /**
- * Say why the sprint did not move on when its last ritual was answered
- * (CHT-2426), unless loading its status just now has moved it on.
+ * Say why a sprint did not move on when its last ritual was answered
+ * (CHT-2426), unless loading its status just now has moved it on. That
+ * status is the current project's: another's says nothing about it.
  */
-function warnIfStillInLimbo(answered) {
-    if (getLimboStatus()?.in_limbo !== false) showMentionWarnings(answered);
+export function warnIfStillInLimbo(answered, projectId) {
+    if (projectId === getCurrentProject() && getLimboStatus()?.in_limbo === false) return;
+    showMentionWarnings(answered);
 }
 
 export async function approveRitual(ritualId, projectId, note = null) {
@@ -72,7 +74,7 @@ export async function approveRitual(ritualId, projectId, note = null) {
         const answered = await api.approveAttestation(ritualId, projectId, note);
         showToast('Ritual approved!', 'success');
         await loadLimboStatus();
-        warnIfStillInLimbo(answered);
+        warnIfStillInLimbo(answered, projectId);
         showLimboDetailsModal();
     } catch (e) {
         showApiError('approve ritual', e);
@@ -231,7 +233,7 @@ async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '
     try {
         showToast(ritualName ? `Signed off on ${ritualName}.` : 'Signed off.', 'success');
         await loadLimboStatus();
-        warnIfStillInLimbo(answered);
+        warnIfStillInLimbo(answered, projectId);
         if (onCompleted) {
             closeModal();
             await onCompleted();

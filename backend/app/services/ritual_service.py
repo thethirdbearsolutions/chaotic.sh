@@ -1301,6 +1301,7 @@ class RitualService:
             # Race condition — check if another request created it
             existing = await self.get_attestation(ritual_id, sprint_id)
             if existing:
+                _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
                 return existing
             raise
 
@@ -2443,6 +2444,7 @@ class RitualService:
         except IntegrityError:
             existing = await self.get_attestation(ritual_id, sprint_id)
             if existing:
+                _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
                 return existing
             raise
 
