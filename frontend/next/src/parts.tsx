@@ -158,15 +158,25 @@ export function Field({ value, onChange, onSend, onClose, placeholder, signs, on
   const found = open && signs ? signs(open.sign, open.q).slice(0, 7) : [], on = Math.min(at, found.length - 1);
   useLayoutEffect(() => { const el = ref.current!; el.style.height = '0'; el.style.height = `${el.scrollHeight}px`; }, [value]);
   useLayoutEffect(() => { if (auto) { ref.current!.focus(); ref.current!.setSelectionRange(value.length, value.length); } }, []);
+  const sendNow = useRef(onSend), caret = useRef<number | null>(null); sendNow.current = onSend;
+  // All of this happens inside the keystroke: the next one must land after it, never in the middle.
+  useLayoutEffect(() => { if (caret.current !== null) { ref.current!.setSelectionRange(caret.current, caret.current); caret.current = null; } }, [value]);
+  /** A sign you picked leaves the text and becomes a fact, except in prose, where @someone stays as a mention. */
+  const pick = (i: Item, from = open!.from) => {
+    const el = ref.current!, keep = plain ? `@${i.key} ` : '';
+    caret.current = from + keep.length;
+    onChange(el.value.slice(0, from) + keep + el.value.slice(el.selectionStart)); setOpen(null); i.run();
+  };
   const look = () => {
     const el = ref.current!, before = el.value.slice(0, el.selectionStart), m = /(?:^|\s)([@!#^])([^\s@!#^]*)$/.exec(before);
     setOpen(m && only.includes(m[1] as Sign) ? { sign: m[1] as Sign, q: m[2], from: before.length - m[2].length - 1 } : null); setAt(0);
   };
-  /** A sign you picked leaves the text (and becomes a fact), except @ in prose, which stays as a mention. */
-  const pick = (i: Item) => {
-    const el = ref.current!, rest = value.slice(el.selectionStart), keep = plain ? `@${i.key} ` : '';
-    onChange(value.slice(0, open!.from) + keep + rest); setOpen(null); i.run();
-    const caret = open!.from + keep.length; requestAnimationFrame(() => el.setSelectionRange(caret, caret));
+  const typed = () => {
+    const el = ref.current!, before = el.value.slice(0, el.selectionStart), made = signs && /(?:^|\s)([@!#^])([^\s@!#^]+)\s$/.exec(before);
+    // "#bug " is a choice made: a space takes it when what you typed starts a name.
+    const hit = made && only.includes(made[1] as Sign) && signs(made[1] as Sign, made[2]).find((i) => [i.key, i.label].some((x) => x.toLowerCase().startsWith(made[2].toLowerCase())));
+    if (hit) return pick(hit, before.length - made[2].length - 2);
+    onChange(line ? el.value.replace(/\n/g, ' ') : el.value); look();
   };
   useLayoutEffect(() => { const el = ref.current!; fields.set(el, heard); return () => { fields.delete(el); }; });
   const heard = (e: KeyboardEvent) => {
@@ -177,7 +187,8 @@ export function Field({ value, onChange, onSend, onClose, placeholder, signs, on
       if (e.key === 'Enter' || e.key === 'Tab') { pick(found[on]); return true; }
       if (e.key === 'Escape') { setOpen(null); return true; }
     }
-    if (send) onSend?.(e);
+    if (send && found.length && open?.q) { pick(found[on]); setTimeout(() => sendNow.current?.(e)); }
+    else if (send) onSend?.(e);
     else if (e.key === 'Escape') { if (onClose) onClose(); else ref.current!.blur(); }
     else if (line && e.key === 'Enter') { (onNext ?? onSend)?.(e); }
     else return false;
@@ -186,7 +197,7 @@ export function Field({ value, onChange, onSend, onClose, placeholder, signs, on
   return (
     <div className={`field ${className}`}>
       <textarea ref={ref} rows={1} value={value} placeholder={placeholder} aria-label={placeholder} onBlur={() => setOpen(null)}
-        onChange={(e) => { onChange(line ? e.target.value.replace(/\n/g, ' ') : e.target.value); requestAnimationFrame(look); }} onClick={look} spellCheck={!line} />
+        onChange={typed} onClick={look} spellCheck={!line} />
       {found.length > 0 && <div className="menu signs"><div className="items">{found.map((i, n) => (
         <div key={i.key} className={`item ${n === on ? 'on' : ''}`} onMouseDown={(e) => { e.preventDefault(); pick(i); }}><span className="icon">{i.icon}</span><span className="label">{i.label}</span>{i.hint && <span className="hint">{i.hint}</span>}</div>
       ))}</div></div>}

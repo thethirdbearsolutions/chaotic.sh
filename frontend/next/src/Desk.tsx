@@ -79,7 +79,7 @@ function Matter({ a }: { a: Ask }) {
         <section><h3>What was asked for</h3>{asked || <p className="quiet">Only the title.</p>}</section>
         <section className="theirs"><h3><Face id={a.who} />{nameOf(a.who)} says, {ago(a.at)} ago</h3><Prose>{a.text}</Prose></section>
       </div>
-      <Thread issue={issue} title="On the way here" /></>
+      <Thread issue={issue} title="On the way here" skip={a.text} /></>
   );
   return (
     <>{head}

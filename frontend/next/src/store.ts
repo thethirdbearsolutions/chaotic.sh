@@ -64,7 +64,7 @@ function put(list: Issue[]) {
 const page = (q: string) => get<Issue[]>(`/issues?team_id=${state.team}&fields=list&limit=2000&${q}`);
 export const loadInbox = async () => set({ inbox: await get<Entry[]>(`/inbox?team_id=${state.team}&limit=200`) });
 const loadActivity = async () => set({ activity: await get<Activity[]>(`/issues/activities?team_id=${state.team}&limit=200`) });
-async function loadSprints() {
+export async function loadSprints() {
   const list = await Promise.all(state.projects.map((p) => get<Sprint>(`/sprints/current?project_id=${p.id}`).catch(() => null)));
   set({ sprints: new Map(list.flatMap((s) => (s ? [[s.project_id, s] as const] : []))) });
   const held = await Promise.all(state.projects.map((p) =>
@@ -90,12 +90,12 @@ export async function boot() {
   set({ ready: true });
   page('status=done&status=canceled').then((l) => { put(l); set({ loadedAll: true }); });
   let soon = 0;
-  const later = () => { clearTimeout(soon); soon = window.setTimeout(() => { loadInbox(); loadActivity(); loadSprints(); loadMine(); }, 400); };
+  const later = () => { soon ||= window.setTimeout(() => { soon = 0; loadInbox(); loadActivity(); loadSprints(); loadMine(); }, 800); };
   listen(team.id, ({ type, entity, data }) => {
     if (entity === 'issue' && type === 'deleted') forget(data.id);
     else if (entity === 'issue' && !busy.has(data.id)) put([data]);
     else if (entity === 'comment' && state.comments.has(data.issue_id)) loadThread(data.issue_id);
-    if (entity !== 'issue') later(); else if (type === 'created' || data.status) later();
+    later();
   }, () => { page('').then(put); later(); });
 }
 function forget(id: string) { const issues = new Map(state.issues); issues.delete(id); set({ issues }); }
@@ -181,6 +181,7 @@ export function hold(asks: string[], text: string, deliver: (keepalive: boolean)
 }
 addEventListener('pagehide', () => waiting.forEach((f) => (f as (k: boolean) => void)(true)));
 
+export const lastChange = () => history_.at(-1)?.text;
 export function undo() {
   const d = history_.pop();
   if (!d) return say('Nothing to undo');

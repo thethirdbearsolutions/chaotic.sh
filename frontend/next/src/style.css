@@ -160,3 +160,9 @@ main > * { flex: 1; min-width: 0; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 .small { font-size: var(--t2); margin-top: 8px; }
 .menu.wide { width: 460px; }
+/* What you just did, in the rail: never over what you are doing next. */
+.toast { position: static; flex: none; max-width: none; margin-bottom: 8px; padding: 10px; flex-wrap: wrap; align-items: flex-start; font-size: var(--t2); box-shadow: none; } .toast > span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .toast .button { width: 100%; height: 28px; border-color: var(--line2); justify-content: space-between; }
+.views kbd { border: 1px solid var(--line2); min-width: 18px; }
+.row:has(.pick) { padding-left: 34px; } .list .scroll .group { padding-left: 34px; } .pick { width: 30px; } .pick i { margin-left: 4px; width: 14px; height: 14px; display: grid; place-items: center; }
+.picked .pick i::after { content: ''; width: 7px; height: 4px; border: solid #fff; border-width: 0 0 1.6px 1.6px; transform: translateY(-1px) rotate(-45deg); }
+.help .cols { margin-bottom: 12px; } .read h1 + .link { margin-top: 12px; display: block; } .row .epic { max-width: 240px; } .row .by { display: flex; align-items: center; gap: 6px; color: var(--ink2); } .event > span { flex: 0 1 auto; }

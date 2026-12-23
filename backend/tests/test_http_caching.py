@@ -298,3 +298,20 @@ class TestApiNoStoreMiddleware:
     def test_non_api_prefix_is_untouched(self):
         with TestClient(self._app()) as tc:
             assert "cache-control" not in tc.get("/apiary").headers
+
+
+async def test_next_app_page(client, tmp_path, monkeypatch):
+    """/next serves its own page, unframeable and revalidated, on every path
+    under it, and says so when it has not been built (CHT-2482)."""
+    from app import main
+
+    monkeypatch.setattr(main, "FRONTEND_DIR", str(tmp_path))
+    assert (await client.get("/next")).status_code == 404
+    page = tmp_path / "static" / "next" / "index.html"
+    page.parent.mkdir(parents=True)
+    page.write_text("<title>next</title>")
+    for path in ("/next", "/next/issue/ENG-1"):
+        response = await client.get(path)
+        assert response.status_code == 200 and "<title>next</title>" in response.text
+        assert response.headers["cache-control"] == main.REVALIDATE
+        assert "frame-ancestors" in response.headers["content-security-policy"]

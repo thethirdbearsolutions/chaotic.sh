@@ -5,7 +5,7 @@ import { call, type Issue, type Kind, type Label, type Priority, type Status } f
 import { doing, type Ask } from './desk';
 import type { KeyId } from './keys';
 import { Face, Icon, KIND, PRIORITY, PriorityMark, STATUS, StatusMark, ago, count, nameOf, type Item, type MenuProps, type Sign, score } from './parts';
-import { change, comment, go, hold, loadThread, now, putAway, save, set, type Fields } from './store';
+import { change, comment, go, hold, loadSprints, loadThread, now, putAway, save, set, type Fields } from './store';
 
 // ── What is open over the screen, and what the screen is about ──
 export type Over = { menu: Omit<MenuProps, 'close'> } | { command: true } | { compose: string } | { help: true } | null;
@@ -145,7 +145,7 @@ export function answer(a: Ask, verb: Verb, words = '') {
     return;
   }
   if (a.kind === 'sprint') {
-    if (!a.limbo) hold([a.key], `Closed the sprint in ${a.project.name}`, (ka) => call('POST', `/sprints/${s.sprints.get(a.project.id)!.id}/close`, undefined, ka).then(() => location.reload()));
+    if (!a.limbo) hold([a.key], `Closed the sprint in ${a.project.name}`, (ka) => call('POST', `/sprints/${s.sprints.get(a.project.id)!.id}/close`, undefined, ka).then(() => loadSprints()));
     else { const act = a.entry!.actions.find((x) => x.kind === 'approve')!; hold([a.key], 'Signed off', (ka) => call('POST', act.path, { note: words }, ka)); }
     return;
   }
@@ -153,7 +153,11 @@ export function answer(a: Ask, verb: Verb, words = '') {
   const id = a.issue.id, key = a.issue.identifier, who = 'who' in a ? a.who : '';
   if (a.kind === 'approve' && verb !== 'reply') {
     const act = a.entry.actions.find((x) => x.kind === (verb === 'no' ? 'reject' : 'approve'))!;
-    hold([a.key], verb === 'no' ? `Turned down ${key}` : `Approved ${key}${nameOf(a.who) !== 'You' ? `. ${nameOf(a.who)} can finish it` : ''}`, (ka) => call('POST', act.path, words ? { note: words } : {}, ka).then(() => { if (!ka) loadThread(id); }));
+    hold([a.key], verb === 'no' ? `Turned down ${key}. Back to ${nameOf(a.who)}` : `Approved ${key}${nameOf(a.who) !== 'You' ? `. ${nameOf(a.who)} can finish it` : ''}`, (ka) => call('POST', act.path, words ? { note: words } : {}, ka).then(async () => {
+      // Turned down is work to do again, so it goes back to being work to do.
+      if (verb === 'no' && a.issue.status === 'in_review') await call('PATCH', `/issues/${id}`, { status: 'todo' }, ka).catch(() => {});
+      if (!ka) loadThread(id);
+    }));
     return;
   }
   const said = verb === 'yes' ? 'Agreed. Go with what you recommend.' : verb === 'decide' ? "You decide. I'm happy either way." : verb === 'no' ? `No. ${words}` : words;

@@ -13,19 +13,19 @@ export const mentions = (_: Sign, q: string): Item[] => people(() => {}, undefin
 
 const WORDS: Record<string, (a: Activity) => string | null> = {
   status_changed: (a) => `moved it to ${STATUS[(a.new_value ?? '').toLowerCase() as keyof typeof STATUS] ?? a.new_value}`, created: () => 'filed it', ritual_attested: () => 'handed it in for approval',
-  ritual_approved: () => 'approved it', ritual_rejected: (a) => `turned it down: ${a.new_value ?? ''}`, lease_expired: () => 'lost their claim on it: nothing heard for too long',
+  ritual_approved: () => 'approved it', ritual_rejected: () => 'turned it down', lease_expired: () => 'lost their claim on it: nothing heard for too long',
 };
 export function Thread({ issue, title, skip }: { issue: IssueT; title?: string; skip?: string }) {
   const comments = use((s) => s.comments.get(issue.id)), log = use((s) => s.log.get(issue.id));
   const all = useMemo(() => [
-    ...(comments ?? []).filter((c) => c.content !== skip).map((c) => ({ at: c.created_at, who: c.author_id, c, line: '' })),
-    ...(log ?? []).flatMap((a) => { const line = WORDS[a.activity_type]?.(a); return line ? [{ at: a.created_at, who: a.user_id, c: null, line }] : []; }),
+    ...(comments ?? []).filter((c) => c.content !== skip).map((c) => ({ at: c.created_at, who: c.author_id, words: c.content, line: '' })),
+    ...(log ?? []).flatMap((a) => { const line = WORDS[a.activity_type]?.(a); return line ? [{ at: a.created_at, who: a.user_id, words: a.activity_type.startsWith('ritual') && a.field_name && a.new_value && a.new_value !== skip ? a.new_value : '', line }] : []; }),
   ].sort((a, b) => a.at.localeCompare(b.at)), [comments, log, skip]);
   if (!all.length) return null;
   return (
     <section className="thread">{title && <h3>{title}</h3>}
-      {all.map((x, i) => x.c
-        ? <article key={x.c.id}><Face id={x.who} /><div><header><b>{nameOf(x.who)}</b><time>{ago(x.at)}</time></header><Prose>{x.c.content}</Prose></div></article>
+      {all.map((x, i) => x.words
+        ? <article key={`${x.at}${i}`}><Face id={x.who} /><div><header><b>{nameOf(x.who)}</b>{x.line && <span className="quiet">{x.line}</span>}<time>{ago(x.at)}</time></header><Prose>{x.words}</Prose></div></article>
         : <p className="event" key={`${x.at}${i}`}><i /><span>{nameOf(x.who)} {x.line}</span><time>{ago(x.at)}</time></p>)}
     </section>
   );
@@ -68,7 +68,7 @@ function Open({ issue }: { issue: IssueT }) {
           <div className="reply"><Field box={reply} plain signs={mentions} value={text} onChange={setText} placeholder="Reply…" onSend={send} />{text.trim() ? <div className="buttons"><Button main k="mod+Enter" onClick={send}>Send</Button></div> : <Key k="reply" />}</div>
         </div></div>
         <aside className="facts">{FACETS.map((f) => <button key={f.k} onClick={(e) => choose(f.k, [id], e.currentTarget)}>{FACT[f.k][0]}<span className={FACT[f.k][1] ? '' : 'quiet'}>{FACT[f.k][1] || `No ${f.name.toLowerCase()}`}</span><Key k={f.k} /></button>)}
-          <p className="quiet">Filed by {nameOf(issue.creator_id)}, {ago(issue.created_at)}</p></aside>
+          <p className="quiet">Filed by {nameOf(issue.creator_id).replace('You', 'you')}, {ago(issue.created_at)}</p></aside>
       </div>
       {ask && <Answer a={ask} writing={writing} setWriting={setWriting} />}
     </div>

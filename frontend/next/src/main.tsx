@@ -29,6 +29,7 @@ function Rail() {
         return <button key={a.user_id} className="place" title={t ? `On ${t.identifier}: ${t.title}` : w ? 'Waiting for you' : 'Free'} onClick={(e) => t ? openIssue(t.id) : over({ menu: { title: `${a.name} is free`, anchor: e.currentTarget.getBoundingClientRect(), placeholder: 'Give them something', items: [...s.issues.values()].filter((i) => i.status === 'todo' && !i.assignee_id).slice(0, 50).map((i) => ({ key: i.id, label: i.title, hint: i.identifier, run: () => first(i.id) })) } })}>
           <Face id={a.user_id} /><span>{a.name}</span><span className={`doing ${quiet || (w && !t) ? 'warn' : ''}`}>{t ? (quiet ? 'quiet' : t.identifier) : w ? 'waiting' : 'free'}</span></button>; })}</div>
       <span className="gap" />
+      <Toast />
       <button className="place" onClick={() => over({ compose: '' })}><Icon is="plus" /><span>New ticket</span><Key k="create" /></button>
       <button className="place" onClick={() => over({ command: true })}><Icon is="find" /><span>Do or find</span><Key k="command" /></button>
       <button className="place" onClick={() => over({ help: true })}><Icon is="words" /><span>Keys</span><Key k="help" /></button>
@@ -65,7 +66,6 @@ function App() {
       <Rail />
       <main>{m[2] ? <Issue name={m[2]} /> : project ? (m[4] ? <GoingPage key={project.id} /> : <List key={project.id} project={project} />) : m[3] === 'new' ? <List key="new" project={null} /> : <Desk />}</main>
       {stack.map((o, i) => o && ('menu' in o ? <Menu key={i} {...o.menu} close={close} /> : 'command' in o ? <Command key={i} close={close} /> : 'compose' in o ? <Compose key={i} title={o.compose} close={close} /> : <Help key={i} close={close} />))}
-      <Toast />
     </>
   );
 }
