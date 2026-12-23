@@ -81,6 +81,7 @@ import {
     loadRitualsView,
 } from './rituals-view.js';
 import { loadApiKeys, showCreateApiKeyModal } from './api-keys.js';
+import { loadPace } from './pace.js';
 import { loadConnections } from './connected-apps.js';
 import { loadPushDevices } from './push-devices.js';
 import {
@@ -255,6 +256,7 @@ configureRouter({
 
 registerViews({
     'my-issues': () => {
+        loadPace();
         loadSprintStatus();
         loadMyIssues();
         loadDashboardActivity();

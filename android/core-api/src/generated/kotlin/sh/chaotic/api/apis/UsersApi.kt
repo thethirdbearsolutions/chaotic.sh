@@ -24,6 +24,8 @@
 package sh.chaotic.api.apis
 
 import sh.chaotic.api.models.HTTPValidationError
+import sh.chaotic.api.models.PaceList
+import sh.chaotic.api.models.PaceSet
 import sh.chaotic.api.models.ProfileUpdated
 import sh.chaotic.api.models.QuotaReport
 import sh.chaotic.api.models.QuotaStatus
@@ -46,6 +48,41 @@ import io.ktor.http.ParametersBuilder
         httpClientEngine,
         httpClientConfig,
     ) {
+
+        /**
+        * DELETE /api/users/me/pace
+        * Clear My Pace
+        * Take back what you said about one project&#39;s pace, or about everything&#39;s. Fine when there is none.
+         * @param projectId Left out: the one for everything. (optional)
+         * @return PaceList
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun clearMyPaceApiUsersMePaceDelete(projectId: kotlin.String? = null): HttpResponse<PaceList> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = 
+                    io.ktor.client.utils.EmptyContent
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+            projectId?.apply { localVariableQuery["project_id"] = listOf("$projectId") }
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.DELETE,
+            "/api/users/me/pace",
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
 
         /**
         * DELETE /api/users/me
@@ -146,13 +183,13 @@ import io.ktor.http.ParametersBuilder
             }
 
         /**
-        * GET /api/users/me/quota
-        * Get My Quota
-        * How your weekly AI quota stands, from the readings you and your agents reported (CHT-2371). An agent gets its owner&#39;s: the quota is the person&#39;s account&#39;s. &#x60;line&#x60; is null when nobody has reported a reading in the last two weeks.
-         * @return QuotaStatus
+        * GET /api/users/me/pace
+        * Get My Pace
+        * How fast you asked for work to go, in your own words (CHT-2372). Only you and your agents see it; an agent gets its owner&#39;s, for the projects it can see. One that has ended is gone.
+         * @return PaceList
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun getMyQuotaApiUsersMeQuotaGet(): HttpResponse<QuotaStatus> {
+        open suspend fun getMyPaceApiUsersMePaceGet(): HttpResponse<PaceList> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -160,6 +197,41 @@ import io.ktor.http.ParametersBuilder
                     io.ktor.client.utils.EmptyContent
 
             val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.GET,
+            "/api/users/me/pace",
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * GET /api/users/me/quota
+        * Get My Quota
+        * How your weekly AI quota stands, from the readings you and your agents reported (CHT-2371). An agent gets its owner&#39;s: the quota is the person&#39;s account&#39;s. &#x60;line&#x60; starts with the pace the person asked for, if any (CHT-2372): the one that counts for &#x60;project_id&#x60;, or without it every one that counts somewhere. It is null with neither a pace nor a reading in the last two weeks.
+         * @param projectId The project work is about to start in. (optional)
+         * @return QuotaStatus
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun getMyQuotaApiUsersMeQuotaGet(projectId: kotlin.String? = null): HttpResponse<QuotaStatus> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = 
+                    io.ktor.client.utils.EmptyContent
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+            projectId?.apply { localVariableQuery["project_id"] = listOf("$projectId") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
 
@@ -233,6 +305,39 @@ import io.ktor.http.ParametersBuilder
             val localVariableConfig = RequestConfig<kotlin.Any?>(
             RequestMethod.POST,
             "/api/users/me/quota",
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return jsonRequest(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * PUT /api/users/me/pace
+        * Set My Pace
+        * Say how fast you want work to go, for one project or for everything, until a time. Replaces what you last said about the same. Whoever of your agents picks up a ticket there reads it; it blocks nothing, and nothing measures it. An agent passes on its owner&#39;s words.
+         * @param paceSet  
+         * @return PaceList
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun setMyPaceApiUsersMePacePut(paceSet: PaceSet): HttpResponse<PaceList> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = paceSet
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.PUT,
+            "/api/users/me/pace",
             query = localVariableQuery,
             headers = localVariableHeaders,
             requiresAuthentication = true,

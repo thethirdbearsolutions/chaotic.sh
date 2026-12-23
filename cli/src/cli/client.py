@@ -877,10 +877,29 @@ class Client:
     def update_me(self, **kwargs) -> dict:
         return self._request("PATCH", "/users/me", kwargs)
 
-    def get_quota(self) -> dict:
-        """How your weekly AI quota stands (CHT-2371). A short wait: it
+    def get_quota(self, project_id: str | None = None) -> dict:
+        """The pace you asked for, in this project or everywhere, and how
+        your weekly AI quota stands (CHT-2371, CHT-2372). A short wait: it
         follows commands whose work is already done."""
-        return self._request("GET", "/users/me/quota", timeout=3)
+        query = f"?{urlencode({'project_id': project_id})}" if project_id else ""
+        return self._request("GET", f"/users/me/quota{query}", timeout=3)
+
+    def get_pace(self) -> dict:
+        """How fast you asked for work to go (CHT-2372)."""
+        return self._request("GET", "/users/me/pace")
+
+    def set_pace(self, words: str, project_id: str | None = None, until: str | int | None = None) -> dict:
+        """For one project, or for everything; ``until`` None is the week's reset."""
+        body = {"words": words}
+        if project_id is not None:
+            body["project_id"] = project_id
+        if until is not None:
+            body["until"] = until
+        return self._request("PUT", "/users/me/pace", body)
+
+    def clear_pace(self, project_id: str | None = None) -> dict:
+        query = f"?{urlencode({'project_id': project_id})}" if project_id else ""
+        return self._request("DELETE", f"/users/me/pace{query}")
 
     def report_quota(
         self, used_percent: float, resets_at: str | int | None = None, free_reset_until: str | int | None = None,

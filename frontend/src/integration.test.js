@@ -84,7 +84,7 @@ describe('Integration smoke test', () => {
         const testImports = [
             './api.js', './ui.js', './auth.js', './documents.js', './agents.js',
             './teams.js', './projects.js', './rituals.js', './gate-approvals.js',
-            './api-keys.js', './change-password.js', './connected-apps.js', './push-devices.js', './command-palette.js', './dashboard.js',
+            './api-keys.js', './change-password.js', './connected-apps.js', './push-devices.js', './command-palette.js', './dashboard.js', './pace.js',
             './onboarding.js',
             './quote-comment.js', './app.js',
         ];
@@ -97,7 +97,7 @@ describe('Integration smoke test', () => {
         const modules = [
             './api.js', './ui.js', './auth.js', './documents.js', './agents.js',
             './teams.js', './projects.js', './rituals.js', './gate-approvals.js',
-            './api-keys.js', './change-password.js', './connected-apps.js', './push-devices.js', './command-palette.js', './dashboard.js',
+            './api-keys.js', './change-password.js', './connected-apps.js', './push-devices.js', './command-palette.js', './dashboard.js', './pace.js',
             './app.js',
         ];
 

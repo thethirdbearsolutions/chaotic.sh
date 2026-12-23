@@ -29,6 +29,7 @@ import './connected-apps.js';
 import './push-devices.js';
 import './command-palette.js';
 import './dashboard.js';
+import './pace.js';
 import './onboarding.js';
 import './quote-comment.js';
 

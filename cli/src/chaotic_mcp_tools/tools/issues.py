@@ -920,9 +920,11 @@ async def issue_start(
     Equivalent to `chaotic issue start` (itself an alias for `issue
     claim`). Re-claiming a ticket you already hold extends the lease.
 
-    `quota`, when present, says how your owner's weekly AI quota stands.
-    It never blocks: carry on with this ticket and let it decide what you
-    start after it.
+    `quota`, when present, says how fast your owner wants work here to go,
+    in their words, and how their weekly AI quota stands. It never blocks:
+    carry on with this ticket and let it decide what you start after it.
+    The wish comes before the quota's numbers. Nothing measures whether it
+    is kept, so don't report that it is.
     """
     iss = await backend.get_issue(identifier)
 
@@ -933,15 +935,16 @@ async def issue_start(
     if lease_seconds is not None:
         fields["lease_seconds"] = int(lease_seconds)
     started = await backend.update_issue(iss["id"], **fields)
-    return {**started, **await _quota(backend)}
+    return {**started, **await _quota(backend, iss.get("project_id"))}
 
 
-async def _quota(backend: Backend) -> dict:
-    """The ``quota`` key issue_start and issue_ready add (CHT-2371).
-    Nothing when no reading is known or it cannot be had: it only informs,
-    so it must not fail the call it rides on."""
+async def _quota(backend: Backend, project_id: str | None) -> dict:
+    """The ``quota`` key issue_start and issue_ready add (CHT-2371,
+    CHT-2372). Nothing when nobody has said a pace or a reading, or it
+    cannot be had: it only informs, so it must not fail the call it rides
+    on."""
     try:
-        line = quota_line(await backend.get_quota(), ASK_AGENT)
+        line = quota_line(await backend.get_quota(project_id), ASK_AGENT)
     except (BackendError, TransportError):  # an older server, or a lost answer
         return {}
     except Exception:  # noqa: BLE001 - the ticket is already claimed, or the list already made
@@ -994,9 +997,10 @@ async def issue_ready(
     project this refuses and says so, rather than answering with the
     whole team's work. Pass `all_projects=true` to ask for that.
 
-    `quota`, when present, says how your owner's weekly AI quota stands:
-    weigh it before you pick up more. When it asks for a fresh reading,
-    see quota_report.
+    `quota`, when present, says how fast your owner wants work here to go,
+    in their words, and how their weekly AI quota stands: weigh it before
+    you pick up more, the wish before the numbers. When it asks for a
+    fresh reading, see quota_report; to pass on a new wish, pace_set.
     """
     if mine and include_assigned:
         raise ToolInputError("Pass either `mine` or `include_assigned`, not both.")
@@ -1024,7 +1028,7 @@ async def issue_ready(
         result.update(await _nothing_ready(
             backend, project_id, team_id, mine=mine, include_assigned=include_assigned,
         ))
-    result.update(await _quota(backend))
+    result.update(await _quota(backend, project_id))
     return result
 
 

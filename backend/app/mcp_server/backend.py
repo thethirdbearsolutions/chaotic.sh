@@ -53,6 +53,7 @@ from app.schemas.document import DocumentCreate, DocumentUpdate
 from app.schemas.issue import (
     AddLabelRequest, IssueCommentCreate, IssueCreate, IssueMoveRequest, IssueRelationCreate, IssueUpdate,
 )
+from app.schemas.pace import PaceSet
 from app.schemas.quota import QuotaReport
 from app.schemas.ritual import RitualAttestationCreate, RitualRejectCreate
 from app.schemas.user import UserUpdate
@@ -661,8 +662,21 @@ class InProcessBackend:
         return _dump(await users_api.update_me(UserUpdate(**fields), self._user, None))
 
     @_translated(users_api.get_my_quota)
-    async def get_quota(self) -> dict:
-        return _dump(await users_api.get_my_quota(self._user))
+    async def get_quota(self, project_id: str | None = None) -> dict:
+        return _dump(await users_api.get_my_quota(self._user, project_id))
+
+    @_translated(users_api.get_my_pace)
+    async def get_pace(self) -> dict:
+        return _dump(await users_api.get_my_pace(self._user))
+
+    @_translated(users_api.set_my_pace)
+    async def set_pace(self, words: str, project_id: str | None, until) -> dict:
+        pace = PaceSet(words=words, project_id=project_id, until=until)
+        return _dump(await users_api.set_my_pace(pace, self._user))
+
+    @_translated(users_api.clear_my_pace)
+    async def clear_pace(self, project_id: str | None) -> dict:
+        return _dump(await users_api.clear_my_pace(self._user, project_id))
 
     @_translated(users_api.report_my_quota)
     async def report_quota(self, used_percent: float, resets_at, free_reset_until) -> dict:
