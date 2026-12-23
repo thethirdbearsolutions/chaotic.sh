@@ -4,20 +4,16 @@ Uses Oxyde ORM (Phase 2 migration from SQLAlchemy).
 """
 import json
 import logging
-import re
-import random
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from oxyde import execute_raw, IntegrityError, Q
 from app.db.transactions import atomic, take_writer_lock
-from oxyde.db.transaction import get_active_transaction
 
 logger = logging.getLogger(__name__)
 
 
 from app.config import get_settings
-from app.utils.markdown import strip_code_spans
 from app.oxyde_models.issue import (
     OxydeIssue,
     OxydeIssueComment,
@@ -33,11 +29,16 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.user import OxydeUser
-from app.enums import IssueStatus, IssueType, ActivityType, IssueRelationType, activity_value
+from app.enums import IssueStatus, IssueType, ActivityType
 from app.enums import UnestimatedHandling
 from app.enums import LimboType
-from app.enums import ReadyStatuses, RitualTrigger
-from app.services import claim_review, sprint_gate, waiting_move
+from app.enums import RitualTrigger
+from app.services import claim_review, issue_history, ready_rules, sprint_gate, waiting_move
+from app.services.issue_errors import (
+    AssigneeRequiredError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError, NotChosenError,
+    RequirementMissingError,
+)
+from app.services.issue_history import activity_value
 from app.services.issue_numbers import take_number
 from app.services.mention_handles import MentionDirectory
 from app.services.notices import (
@@ -60,7 +61,6 @@ from app.schemas.issue import (
     IssueUpdate,
     IssueCommentCreate,
     IssueCommentUpdate,
-    IssueRelationCreate,
 )
 
 
@@ -71,69 +71,6 @@ IssueActivity = OxydeIssueActivity
 IssueRelation = OxydeIssueRelation
 IssueDescriptionRevision = OxydeIssueDescriptionRevision
 Label = OxydeLabel
-
-
-def _issue_has_label_in(label_ids: list[str]) -> str:
-    """SQL for "the issue carries one of these labels"; the caller adds
-    the ids as params. No ids matches nothing."""
-    if not label_ids:
-        return "0"
-    placeholders = ",".join("?" for _ in label_ids)
-    return f"i.id IN (SELECT il.issue_id FROM issue_labels il WHERE il.label_id IN ({placeholders}))"
-
-
-class RelationCycleError(Exception):
-    """Creating the relation would close a BLOCKS cycle (CHT-298), or the
-    BLOCKS graph is too large to check (possible pre-existing cycle)."""
-
-
-class RelationConflictError(Exception):
-    """The pair already has a different specific relation (BLOCKS vs
-    DUPLICATES) than the one asked for. Answered as a 409 naming the
-    existing relation, never as the unchanged row (CHT-2013)."""
-
-    def __init__(self, relation_id: str, existing: IssueRelationType, requested: IssueRelationType):
-        self.relation_id = relation_id
-        self.existing = existing
-        self.requested = requested
-        super().__init__(
-            f"These issues already have a '{existing.value}' relation "
-            f"(id {relation_id}); remove it before relating them as "
-            f"'{requested.value}'"
-        )
-
-
-class RequirementMissingError(Exception):
-    """A per-project requirement refused a claim or close: the ticket
-    lacks something the project says it must have first (an estimate,
-    an assignee, an epic). Answered as a 400 with the message."""
-
-    def __init__(self, message: str):
-        super().__init__(message)
-
-
-class EstimateRequiredError(RequirementMissingError):
-    """Raised when estimate is required but missing."""
-
-
-class AssigneeRequiredError(RequirementMissingError):
-    """require_assignee_on_claim: an agent claimed a ticket and left it
-    unassigned (CHT-1900)."""
-
-
-class LabelNotReadyError(RequirementMissingError):
-    """never_ready_labels: a ticket with a label its project keeps out of
-    the ready list was started (CHT-2150)."""
-
-
-class NotChosenError(RequirementMissingError):
-    """ready_statuses is todo, and a ticket nobody moved out of the
-    backlog was started (CHT-2452)."""
-
-
-class EpicRequiredError(RequirementMissingError):
-    """require_epic_on_close: an agent closed a non-epic ticket that has
-    no parent, and the project has no usable default epic (CHT-1900)."""
 
 
 _EPIC_REQUIRED_MESSAGE = (
@@ -155,25 +92,6 @@ _PARENT_WALK_LIMIT = 1000
 
 # Statuses after which a ticket is closed (done or abandoned).
 CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
-
-# SQL: nothing has happened to issue ``i``'s status or assignee since a
-# lapsed lease released it.
-_LEASE_LAPSED = """(
-    SELECT a.activity_type FROM issue_activities a
-    WHERE a.issue_id = i.id
-      AND a.activity_type IN ('LEASE_EXPIRED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED')
-    ORDER BY a.created_at DESC LIMIT 1
-) = 'LEASE_EXPIRED'"""
-
-# SQL, of a lapsed ticket ``i``: its holder had claimed it. What put it in
-# progress and in their hands was their own doing; someone else assigning
-# and starting it for them (CHT-2011) is an assignment, whatever its lease did.
-_HOLDER_CLAIMED = """i.assignee_id = (
-    SELECT b.user_id FROM issue_activities b
-    WHERE b.issue_id = i.id
-      AND b.activity_type IN ('CREATED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED')
-    ORDER BY b.created_at DESC LIMIT 1
-)"""
 
 NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 NOT_CHOSEN_REASON = "nobody has chosen it from the backlog"  # CHT-2452
@@ -282,47 +200,6 @@ async def _refuse_undone_claim(issue) -> None:
     """A request to close must not outlive the claim it rests on."""
     if await _claim_was_undone(issue):
         raise ClaimUndoneError(issue.id, issue.identifier, None)
-
-
-# Semantic ordering maps for Python-side sorting
-# Keys include both enum names (DB storage) and values (API/Pydantic) for robustness
-_PRIORITY_ORDER = {
-    "URGENT": 0, "urgent": 0, "HIGH": 1, "high": 1, "MEDIUM": 2, "medium": 2,
-    "LOW": 3, "low": 3, "NO_PRIORITY": 4, "no_priority": 4,
-}
-_STATUS_ORDER = {
-    "IN_PROGRESS": 0, "in_progress": 0, "IN_REVIEW": 1, "in_review": 1,
-    "TODO": 2, "todo": 2, "BACKLOG": 3, "backlog": 3,
-    "DONE": 4, "done": 4, "CANCELED": 5, "canceled": 5,
-}
-
-# Fields that can be sorted in SQL (simple column references only)
-_SORT_SQL_FIELDS = {
-    "created": "i.created_at",
-    "updated": "i.updated_at",
-    "title": "i.title",
-    "estimate": "i.estimate",
-}
-
-def _get_order(order_map, value):
-    """Get sort order for a value, handling enum members and raw strings."""
-    # Try direct lookup first
-    result = order_map.get(value)
-    if result is not None:
-        return result
-    # Try .name for enum members, .value for enum values
-    for attr in ('name', 'value'):
-        if hasattr(value, attr):
-            result = order_map.get(getattr(value, attr))
-            if result is not None:
-                return result
-    return 99
-
-# Fields that require Python-side sorting (semantic ordering)
-_SORT_PYTHON_KEYS = {
-    "priority": lambda i: (_get_order(_PRIORITY_ORDER, i.priority), i.created_at),
-    "status": lambda i: (_get_order(_STATUS_ORDER, i.status), i.created_at),
-}
 
 
 def _without_status_conditions(ritual):
@@ -525,13 +402,13 @@ class IssueService:
 
     async def keeps_from_starting(self, issue, intent_id: str | None) -> str | None:
         """What keeps a cleared claim intent from starting the ticket: the
-        same two rules ``_refuse_not_ready`` holds a start to."""
+        same two rules ``refuse_not_ready`` holds a start to."""
         intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id) if intent_id else None
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         try:
             if project:
-                await self._refuse_not_ready(
-                    issue, project, intent.requested_by_id if intent else None, await self._label_ids_of(issue.id))
+                await ready_rules.refuse_not_ready(
+                    issue, project, intent.requested_by_id if intent else None, await ready_rules.label_ids_of(issue.id))
         except LabelNotReadyError:
             return NEVER_READY_REASON
         except NotChosenError:
@@ -808,84 +685,6 @@ class IssueService:
         except Exception:
             logger.exception("Failed to settle children-closed entries for issue=%s", issue_id)
 
-    @staticmethod
-    async def _label_ids_of(issue_id: str) -> list[str]:
-        return await OxydeIssueLabel.objects.filter(issue_id=issue_id).values_list("label_id", flat=True).all()
-
-    @staticmethod
-    async def _never_ready_among(project, label_ids: list[str]) -> list[str]:
-        """The project's never-ready labels (CHT-2150) among these, by name."""
-        never = json.loads(project.never_ready_labels or "[]")
-        if not never or not label_ids:
-            return []
-        labels = await OxydeLabel.objects.filter(id__in=list(label_ids)).all()
-        return [label.name for label in labels if label.name in never]
-
-    @staticmethod
-    async def _may_resume(issue, user_id: str | None) -> bool:
-        """Whether moving this ticket to in progress goes on with work
-        already under way, which a never-ready label does not stop: it
-        went from in progress to review and comes back, or its holder,
-        whose claim just lapsed, takes it up again. Read off its history:
-        ``claimed_at`` outlives the claim, so it would let anyone restart a
-        ticket that was started once and put back."""
-        if issue.status == IssueStatus.IN_REVIEW:
-            last_move = await OxydeIssueActivity.objects.filter(
-                issue_id=issue.id, activity_type=ActivityType.STATUS_CHANGED,
-            ).order_by("-created_at").first()
-            return last_move is not None and last_move.old_value == activity_value(IssueStatus.IN_PROGRESS)
-        if user_id is None or issue.assignee_id != user_id:
-            return False
-        # raw: the lapsed-claim rule is a subquery on the ticket's history
-        return bool(await execute_raw(
-            f"SELECT 1 FROM issues i WHERE i.id = ? AND i.status = 'TODO' AND {_LEASE_LAPSED}", [issue.id],
-        ))
-
-    async def _refuse_not_ready(self, issue, project, user_id: str | None, label_ids: list[str]) -> None:
-        """Refuse to start a ticket its project's rules keep out of the
-        ready list, unless it goes on with work already under way."""
-        if await self._may_resume(issue, user_id):
-            return
-        await self._refuse_never_ready(issue.identifier, project, label_ids)
-        if project.ready_statuses == ReadyStatuses.TODO and not await self._was_chosen(issue):
-            self._refuse_not_chosen(issue.identifier, project)
-
-    @staticmethod
-    async def _was_chosen(issue) -> bool:
-        """Whether someone moved the ticket out of the backlog to work on
-        (CHT-2452). Review, done and canceled are no way round: what counts
-        is the last of backlog, todo and in progress it was in, and a ticket
-        filed straight into one of them was in none."""
-        if issue.status in (IssueStatus.TODO, IssueStatus.IN_PROGRESS):
-            return True
-        if issue.status == IssueStatus.BACKLOG:
-            return False
-        last_move = await OxydeIssueActivity.objects.filter(
-            issue_id=issue.id, activity_type=ActivityType.STATUS_CHANGED,
-            old_value__in=[activity_value(s) for s in (IssueStatus.BACKLOG, IssueStatus.TODO, IssueStatus.IN_PROGRESS)],
-        ).order_by("-created_at").first()
-        return last_move is not None and last_move.old_value != activity_value(IssueStatus.BACKLOG)
-
-    @staticmethod
-    def _refuse_not_chosen(what: str, project, choose: str = "move it to todo") -> None:
-        """Refuse to start a ticket nobody moved to todo, where only todo
-        is ready (CHT-2452)."""
-        if project.ready_statuses == ReadyStatuses.TODO:
-            raise NotChosenError(
-                f"{what} hasn't been chosen yet: {project.key} starts only tickets in todo. "
-                f"To choose it, {choose} first."
-            )
-
-    async def _refuse_never_ready(self, what: str, project, label_ids: list[str]) -> None:
-        """Refuse to start a ticket that has one of its project's
-        never-ready labels (CHT-2150)."""
-        held = [f"'{name}'" for name in await self._never_ready_among(project, label_ids)]
-        if held:
-            raise LabelNotReadyError(
-                f"{what} has the label {', '.join(held)}, which {project.key} keeps from being started. "
-                "Whoever decides it is ready removes the label first."
-            )
-
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
         is_human_request: bool = True, warnings: list[str] | None = None,
@@ -907,8 +706,8 @@ class IssueService:
             await sprint_gate.refuse_if_stopped(project_id)
 
         if issue_in.status == IssueStatus.IN_PROGRESS:
-            await self._refuse_never_ready("This ticket", project, issue_in.label_ids or [])
-            self._refuse_not_chosen("This ticket", project, choose="file it in todo")
+            await ready_rules.refuse_never_ready("This ticket", project, issue_in.label_ids or [])
+            ready_rules.refuse_not_chosen("This ticket", project, choose="file it in todo")
             if project.require_estimate_on_claim and not is_human_request:
                 if issue_in.estimate is None:
                     raise EstimateRequiredError(
@@ -1021,7 +820,7 @@ class IssueService:
                         activity_type=ActivityType.CREATED,
                     )
 
-                    await self._snapshot_description_revision(issue, creator_id)
+                    await issue_history.snapshot_description_revision(issue, creator_id)
 
                     # Deduct from sprint budget if creating as DONE
                     if issue_in.status == IssueStatus.DONE:
@@ -1122,7 +921,7 @@ class IssueService:
         # concurrent edit had already moved away from would otherwise
         # put the row back without a revision saying so. An issue with
         # no history (created outside the service) falls back to the row.
-        description_before = await self._recorded_description(issue) if "description" in update_data else None
+        description_before = await issue_history.recorded_description(issue) if "description" in update_data else None
         description_changed = (
             "description" in update_data
             and update_data["description"] != description_before
@@ -1177,7 +976,7 @@ class IssueService:
             if (
                 kept and kept == issue.assignee_id and issue.status == IssueStatus.TODO
                 and update_data.get("status", issue.status) == IssueStatus.TODO
-                and await execute_raw(f"SELECT 1 FROM issues i WHERE i.id = ? AND {_LEASE_LAPSED}", [issue.id])
+                and await execute_raw(f"SELECT 1 FROM issues i WHERE i.id = ? AND {ready_rules.LEASE_LAPSED}", [issue.id])
             ):
                 activities.append({
                     "issue_id": issue.id, "user_id": user_id, "activity_type": ActivityType.ASSIGNED,
@@ -1220,10 +1019,10 @@ class IssueService:
                 # first. Under skip_ritual_check waiting_move.apply
                 # has asked already.
                 if project and not skip_ritual_check:
-                    await self._refuse_not_ready(
+                    await ready_rules.refuse_not_ready(
                         issue, project, user_id,
                         issue_in.label_ids if issue_in.label_ids is not None
-                        else await self._label_ids_of(issue.id),
+                        else await ready_rules.label_ids_of(issue.id),
                     )
                 if project and project.require_estimate_on_claim and not is_human_request:
                     estimate_value = update_data.get("estimate", issue.estimate)
@@ -1529,7 +1328,7 @@ class IssueService:
                 await OxydeIssueActivity.objects.create(**act_data)
 
             if description_changed:
-                revision = await self._snapshot_description_revision(issue, user_id)
+                revision = await issue_history.snapshot_description_revision(issue, user_id)
                 if mentions is not None:
                     # Those saved since the others were read, so of several
                     # edits at once that add the same person, one tells them.
@@ -1663,162 +1462,6 @@ class IssueService:
         ))
         return warnings
 
-    async def _recorded_description(self, issue: OxydeIssue) -> str | None:
-        """The description the newest revision recorded, which the
-        revision invariant says is the stored one; the row's own value
-        when it has no revisions."""
-        newest = await OxydeIssueDescriptionRevision.objects.filter(
-            issue_id=issue.id,
-        ).order_by("-version").first()
-        return newest.description if newest is not None else issue.description
-
-    async def _next_description_revision_version(self, issue_id: str) -> int:
-        """Compute the next description-revision number for an issue.
-
-        Revision numbers are dense and monotonic per-issue. The UNIQUE
-        (issue_id, version) index serializes concurrent appends — a
-        duplicate-key error means two writers raced, and the loser
-        retries in _snapshot_description_revision.
-        """
-        latest = await OxydeIssueDescriptionRevision.objects.filter(
-            issue_id=issue_id
-        ).max("version")
-        return (latest or 0) + 1
-
-    async def _snapshot_description_revision(
-        self,
-        issue: OxydeIssue,
-        author_id: str | None,
-    ) -> OxydeIssueDescriptionRevision:
-        """Append a description-revision snapshot for the issue.
-
-        Fail-loud inside the caller's atomic() block, same rationale as
-        DocumentService._snapshot_revision: no silent history gaps.
-
-        Retries on UNIQUE-constraint races (two writers both reading
-        MAX(version)=N). The IssueService.create path is already
-        wrapped in its own retry loop on a separate identifier-race,
-        so this snapshot also benefits from that outer loop on create —
-        the retry here covers the update path where there is no outer
-        loop.
-
-        Retrying inside the caller's still-open atomic() relies on
-        SQLite not poisoning a transaction on statement failure: the
-        failed INSERT is discarded and the transaction stays usable.
-        Revisit if we ever move to Postgres, where an errored statement
-        aborts the transaction until rollback (each attempt would need
-        a savepoint).
-
-        Revisions are uncapped and unpruned by conscious decision:
-        bodies are kilobyte-scale and edits are human-paced at current
-        scale, so the table stays small. Revisit if either changes.
-        """
-        last_error = None
-        for _ in range(5):
-            try:
-                version = await self._next_description_revision_version(issue.id)
-                return await OxydeIssueDescriptionRevision.objects.create(
-                    issue_id=issue.id,
-                    version=version,
-                    description=issue.description,
-                    author_id=author_id,
-                )
-            except IntegrityError as e:
-                last_error = e
-        raise last_error
-
-    async def list_description_revisions(
-        self, issue_id: str, skip: int = 0, limit: int = 100
-    ) -> list[OxydeIssueDescriptionRevision]:
-        """List description revisions for an issue, newest first."""
-        return await OxydeIssueDescriptionRevision.objects.filter(
-            issue_id=issue_id
-        ).join("author").order_by("-version").offset(skip).limit(limit).all()
-
-    async def get_description_revision(
-        self, issue_id: str, version: int
-    ) -> OxydeIssueDescriptionRevision | None:
-        """Get a single description revision."""
-        return await OxydeIssueDescriptionRevision.objects.filter(
-            issue_id=issue_id, version=version
-        ).join("author").first()
-
-    async def list_activities(
-        self, issue_id: str, skip: int = 0, limit: int = 50
-    ) -> list[OxydeIssueActivity]:
-        """List activities for an issue."""
-        return await OxydeIssueActivity.objects.filter(
-            issue_id=issue_id,
-        ).join("user").order_by("-created_at").offset(skip).limit(limit).all()
-
-    async def list_team_activities(
-        self, team_id: str, skip: int = 0, limit: int = 50, project_id: str | None = None,
-        *, issue_id: str | None = None, since: datetime | None = None,
-        addressed_to: str | None = None, user_id: str | None = None,
-    ) -> list:
-        """List recent activities for a team, newest first.
-
-        ``user_id`` keeps one principal's rows (an agent's logbook,
-        CHT-2252; backed by ix_issue_activities_user_created).
-
-        Optionally narrowed to a project, to one issue, and to rows
-        created at or after ``since`` (what a `chaotic await` poll asks
-        for, CHT-2244). Ordered by (created_at, id), newest first, so equal
-        timestamps page deterministically. Backed by the issue_activities
-        indexes of CHT-2240.
-
-        ``addressed_to`` keeps only comments that reached that principal
-        or reached nobody (CHT-2248): no recipient rows, or a row older
-        than recipients (comment_id NULL), is a broadcast. A deleted
-        comment is neither (its recipients went with it). Filtered in
-        SQL, so LIMIT/OFFSET page the filtered rows.
-        """
-        # Raw SQL for multi-join: issue_activities → issues → projects (CHT-1166 tracks ORM migration)
-        where = "p.team_id = ?"
-        params: list = [team_id]
-        if project_id:
-            where += " AND i.project_id = ?"
-            params.append(project_id)
-        if issue_id:
-            where += " AND ia.issue_id = ?"
-            params.append(issue_id)
-        if since is not None:
-            where += " AND ia.created_at >= ?"
-            params.append(since)
-        if user_id:
-            where += " AND ia.user_id = ?"
-            params.append(user_id)
-        if addressed_to is not None:
-            where += (
-                " AND ia.activity_type = ? AND ("
-                "ia.comment_id IS NULL"
-                " OR (NOT EXISTS (SELECT 1 FROM issue_comment_recipients r WHERE r.comment_id = ia.comment_id)"
-                " AND EXISTS (SELECT 1 FROM issue_comments c WHERE c.id = ia.comment_id))"
-                " OR EXISTS (SELECT 1 FROM issue_comment_recipients r"
-                " WHERE r.comment_id = ia.comment_id AND r.user_id = ?))"
-            )
-            params.extend([ActivityType.COMMENTED.name, addressed_to])
-        params.extend([limit, skip])
-        # raw: a join along a plain id column, which the ORM knows no relation for
-        rows = await execute_raw(
-            "SELECT ia.* FROM issue_activities ia "
-            "JOIN issues i ON ia.issue_id = i.id "
-            "JOIN projects p ON i.project_id = p.id "
-            f"WHERE {where} "
-            "ORDER BY ia.created_at DESC, ia.id DESC LIMIT ? OFFSET ?",
-            params,
-        )
-        if not rows:
-            return []
-
-        # Build activity objects with loaded relations
-        activity_ids = [r["id"] for r in rows]
-        activities = await OxydeIssueActivity.objects.filter(
-            id__in=activity_ids,
-        ).join("user", "issue").order_by("-created_at", "-id").all()
-
-        return activities
-
     async def list_team_comments(
         self, team_id: str, skip: int = 0, limit: int = 50, project_id: str | None = None
     ) -> list[tuple]:
@@ -1911,674 +1554,6 @@ class IssueService:
         # The issue's inbox entries point at nothing now: settle them so a
         # syncing client drops them (CHT-1607).
         await try_to_tell(Deleted(issue_id=issue.id))
-
-    async def _label_ids_by_name(
-        self, project_id: str | None, team_id: str | None
-    ) -> dict[str, list[str]]:
-        """Lowercased label name -> ids, for the team the list is in. A
-        team can hold `Bug` and `bug` both; naming either means both."""
-        if project_id:
-            # The project's own team, whatever team_id says: a list
-            # scoped to a project matches that project's labels.
-            project = await OxydeProject.objects.get_or_none(id=project_id)
-            team_id = project.team_id if project else None
-        if not team_id:
-            return {}
-        by_name: dict[str, list[str]] = {}
-        for row in await OxydeLabel.objects.filter(team_id=team_id).values("id", "name").all():
-            by_name.setdefault(row["name"].lower(), []).append(row["id"])
-        return by_name
-
-    async def list_issues(
-        self,
-        project_id: str | None = None,
-        team_id: str | None = None,
-        skip: int = 0,
-        limit: int = 100,
-        statuses: list | None = None,
-        priorities: list | None = None,
-        issue_type=None,
-        sprint_id: str | None = None,
-        parent_id: str | None = None,
-        assignee_id: str | None = None,
-        search: str | None = None,
-        sort_by: str | None = None,
-        order: str | None = None,
-        label_names: list[str] | None = None,
-        label_match: str = "all",
-        exclude_label_names: list[str] | None = None,
-        exclude_statuses: list | None = None,
-        exclude_priorities: list | None = None,
-        exclude_assignee_ids: list[str] | None = None,
-        exclude_issue_types: list | None = None,
-    ) -> list[OxydeIssue]:
-        """Unified issue listing with all filter options.
-
-        ``label_match`` controls multi-``label_names`` semantics:
-        ``"all"`` (default) requires an issue to carry every named label —
-        the CLI's documented ``--label a,b`` contract; ``"any"`` requires
-        at least one — the web UI's multi-select filter semantics
-        (CHT-1212). Both match case-insensitively.
-
-        Exclude filters (``exclude_*``) remove matching issues from the
-        result set. For ``exclude_label_names``, an issue is removed if
-        it carries *any* of the given labels (case-insensitive).
-        """
-        if not project_id and not team_id:
-            raise ValueError("Must provide either project_id or team_id")
-
-        # Build raw SQL for complex filtering
-        conditions = []
-        params = []
-
-        if project_id:
-            conditions.append("i.project_id = ?")
-            params.append(project_id)
-        else:
-            conditions.append("p.team_id = ?")
-            params.append(team_id)
-
-        if statuses:
-            status_vals = [s.name for s in statuses]
-            placeholders = ",".join("?" for _ in status_vals)
-            conditions.append(f"i.status IN ({placeholders})")
-            params.extend(status_vals)
-
-        if priorities:
-            priority_vals = [p.name for p in priorities]
-            placeholders = ",".join("?" for _ in priority_vals)
-            conditions.append(f"i.priority IN ({placeholders})")
-            params.extend(priority_vals)
-
-        if issue_type:
-            type_val = issue_type.name
-            conditions.append("i.issue_type = ?")
-            params.append(type_val)
-
-        if sprint_id:
-            if sprint_id == "no_sprint":
-                conditions.append("i.sprint_id IS NULL")
-            else:
-                conditions.append("i.sprint_id = ?")
-                params.append(sprint_id)
-
-        if parent_id:
-            conditions.append("i.parent_id = ?")
-            params.append(parent_id)
-
-        if assignee_id:
-            if assignee_id == "unassigned":
-                conditions.append("i.assignee_id IS NULL")
-            else:
-                conditions.append("i.assignee_id = ?")
-                params.append(assignee_id)
-
-        if search:
-            conditions.append(
-                "(i.title LIKE ? OR i.description LIKE ? OR i.identifier LIKE ?)"
-            )
-            pattern = f"%{search}%"
-            params.extend([pattern, pattern, pattern])
-
-        # Label names match without case. SQLite's LOWER() folds only
-        # ASCII (LOWER('ÜBER') is 'Über'), so the names are resolved to
-        # ids here, folding both sides in Python (CHT-1920).
-        label_ids_by_name = (
-            await self._label_ids_by_name(project_id=project_id, team_id=team_id)
-            if label_names or exclude_label_names
-            else {}
-        )
-
-        if label_names:
-            if label_match == "any":
-                # OR-of-names: single IN-based subquery — the web UI's
-                # multi-select filter semantics (its pre-CHT-1212
-                # client-side .filter() used .some()), consistent with
-                # exclude_label_names' OR-of-names below.
-                ids = [i for name in label_names for i in label_ids_by_name.get(name.lower(), [])]
-                conditions.append(_issue_has_label_in(ids))
-                params.extend(ids)
-            else:
-                # AND-per-name (default): the CLI documents `--label a,b`
-                # as "issues must have ALL labels" and was the only
-                # server-side consumer of this param before CHT-1212 —
-                # its wire contract stays the default.
-                for label_name in label_names:
-                    ids = label_ids_by_name.get(label_name.lower(), [])
-                    conditions.append(_issue_has_label_in(ids))
-                    params.extend(ids)
-
-        if exclude_statuses:
-            status_vals = [s.name for s in exclude_statuses]
-            placeholders = ",".join("?" for _ in status_vals)
-            conditions.append(f"i.status NOT IN ({placeholders})")
-            params.extend(status_vals)
-
-        if exclude_priorities:
-            priority_vals = [p.name for p in exclude_priorities]
-            placeholders = ",".join("?" for _ in priority_vals)
-            conditions.append(f"i.priority NOT IN ({placeholders})")
-            params.extend(priority_vals)
-
-        if exclude_issue_types:
-            type_vals = [t.name for t in exclude_issue_types]
-            placeholders = ",".join("?" for _ in type_vals)
-            conditions.append(f"i.issue_type NOT IN ({placeholders})")
-            params.extend(type_vals)
-
-        if exclude_assignee_ids:
-            real_ids = [a for a in exclude_assignee_ids if a != "unassigned"]
-            exclude_unassigned = "unassigned" in exclude_assignee_ids
-            if real_ids:
-                placeholders = ",".join("?" for _ in real_ids)
-                # NOT IN treats NULLs as unknown, so unassigned rows survive
-                conditions.append(
-                    f"(i.assignee_id IS NULL OR i.assignee_id NOT IN ({placeholders}))"
-                )
-                params.extend(real_ids)
-            if exclude_unassigned:
-                conditions.append("i.assignee_id IS NOT NULL")
-
-        if exclude_label_names:
-            # Drop issues carrying any of the named labels; a name no label
-            # has excludes nothing
-            ids = [i for name in exclude_label_names for i in label_ids_by_name.get(name.lower(), [])]
-            if ids:
-                conditions.append(f"NOT {_issue_has_label_in(ids)}")
-                params.extend(ids)
-
-        # Build query
-        if team_id and not project_id:
-            from_clause = "FROM issues i JOIN projects p ON i.project_id = p.id"
-        else:
-            from_clause = "FROM issues i"
-
-        where_clause = " AND ".join(conditions) if conditions else "1=1"
-
-        # Sorting: use SQL for simple fields, Python for semantic ordering
-        needs_shuffle = sort_by == "random"
-        python_sort_key = _SORT_PYTHON_KEYS.get(sort_by)
-        if needs_shuffle or python_sort_key:
-            # Fetch with a stable fallback order; re-sort in Python after
-            order_clause = "ORDER BY i.created_at DESC"
-        else:
-            default_sort = "i.updated_at" if team_id else "i.created_at"
-            sort_field = _SORT_SQL_FIELDS.get(sort_by, default_sort)
-            direction = "ASC" if order == "asc" else "DESC"
-            order_clause = f"ORDER BY {sort_field} {direction}"
-
-        sql = f"SELECT i.id {from_clause} WHERE {where_clause} {order_clause} LIMIT ? OFFSET ?"
-        params.extend([limit, skip])
-
-        # raw: built from the caller's filters, with joins and a cursor
-        rows = await execute_raw(sql, params)
-        if not rows:
-            return []
-
-        # Fetch full issue objects with creator and labels
-        issue_ids = [r["id"] for r in rows]
-        issues = await OxydeIssue.objects.filter(
-            id__in=issue_ids,
-        ).join("creator").prefetch("labels").all()
-
-        if needs_shuffle:
-            random.shuffle(issues)
-        elif python_sort_key:
-            reverse = order != "asc"
-            issues.sort(key=python_sort_key, reverse=reverse)
-        else:
-            # Preserve sort order from SQL
-            id_order = {iid: idx for idx, iid in enumerate(issue_ids)}
-            issues.sort(key=lambda i: id_order.get(i.id, 0))
-
-        return issues
-
-    async def release_expired_leases(
-        self, project_id: str | None = None, team_id: str | None = None,
-        scan_limit: int = 50,
-    ) -> list[OxydeIssue]:
-        """Lazily auto-release issues whose claim lease has expired (CHT-1246).
-
-        No cron: this is called inline at the top of every read path that
-        could otherwise surface a stale claim -- list_ready_issues below,
-        plus get_by_id/the identifier lookup/list_issues/team-activity-feed
-        callers in api/issues.py -- same lazy, on-read, loud shape as
-        waiting_move.settle_orphans's orphan cleanup.
-        The activity-feed placement is what lets `chaotic await issue X
-        --type lease_expired` self-trigger (PR #217 review finding 2):
-        await polls that feed, so the poll itself runs the sweep.
-
-        Reverts status to TODO, clears lease_expires_at, and writes one
-        LEASE_EXPIRED activity per released issue. The assignee stays: the
-        lease ends the claim, not the ownership (CHT-2009), so a principal
-        that paused (a rate limit, a restart, the night) still finds its
-        tickets assigned to it. Without a live lease, another principal's
-        `issue start` takes the ticket over (the claim guard protects only
-        a valid lease). An owner that can no longer be assigned work in
-        the project (deactivated, or out of the team or project) is
-        unassigned instead, so its tickets return to the ready queue.
-        Best-effort per issue: one issue's release failing (logged) never
-        blocks the others or the caller's read. ``scan_limit`` bounds the
-        work done on any single read (the partial index from migration
-        0011 keeps the scan itself cheap); a pathological backlog of
-        expired leases drains across successive reads instead of stalling
-        one of them.
-        """
-        if not project_id and not team_id:
-            raise ValueError("Must provide either project_id or team_id")
-
-        now = datetime.now(timezone.utc)
-        if project_id:
-            expired = await OxydeIssue.objects.filter(
-                project_id=project_id, status=IssueStatus.IN_PROGRESS, lease_expires_at__lt=now,
-            ).limit(scan_limit).values_list("id", flat=True).all()
-        else:
-            # raw: a join along a plain id column, which the ORM knows no relation for
-            rows = await execute_raw(
-                "SELECT i.id FROM issues i JOIN projects p ON i.project_id = p.id "
-                "WHERE p.team_id = ? AND i.status = 'IN_PROGRESS' "
-                "AND i.lease_expires_at IS NOT NULL AND i.lease_expires_at < ? LIMIT ?",
-                [team_id, now, scan_limit],
-            )
-            expired = [row["id"] for row in rows]
-
-        released = []
-        for issue_id in expired:
-            # Re-fetch under a fresh read: a heartbeat or reassignment may
-            # have landed between the scan above and here; the CAS inside
-            # _release_expired_lease is the real serializer either way
-            # (a CAS-lost row returns None and is simply not ours to
-            # report -- whoever won already emitted the activity).
-            issue = await self.get_by_id(issue_id)
-            if (
-                issue is None
-                or issue.status != IssueStatus.IN_PROGRESS
-                or issue.lease_expires_at is None
-                or issue.lease_expires_at >= now
-            ):
-                continue
-            try:
-                updated = await self._release_expired_lease(issue, now)
-            except Exception:
-                logger.exception("Failed to release expired lease for issue=%s", issue.id)
-                continue
-            if updated is not None:
-                released.append(updated)
-        return released
-
-    async def release_lease_if_expired(self, issue: OxydeIssue | None) -> OxydeIssue | None:
-        """Single-issue variant of the lazy release check (CHT-1246),
-        for read paths keyed on one issue (GET /issues/{id}, GET by
-        identifier) that don't need a full project/team scan just to
-        check one row. Returns the issue unchanged if its lease (if any)
-        hasn't expired, or the current (released -- by us or by a
-        concurrent winner) issue if it had. Best-effort: a release
-        failure is logged and the original issue is returned rather than
-        failing the caller's read.
-        """
-        if issue is None:
-            return None
-        if issue.status != IssueStatus.IN_PROGRESS or issue.lease_expires_at is None:
-            return issue
-        if issue.lease_expires_at >= datetime.now(timezone.utc):
-            return issue
-        try:
-            released = await self._release_expired_lease(issue, datetime.now(timezone.utc))
-            if released is not None:
-                return released
-            # CAS-lost: another releaser (or a heartbeat) got there first.
-            # Return the current row so the caller's read reflects it.
-            return await self.get_by_id(issue.id)
-        except Exception:
-            logger.exception("Failed to release expired lease for issue=%s", issue.id)
-            return issue
-
-    async def _release_expired_lease(self, issue, now: datetime) -> OxydeIssue | None:
-        """Revert one expired-lease issue to TODO, still assigned, loudly.
-
-        Compare-and-set (PR #217 review finding 3, same shape as
-        RitualService._approve_atomic): the write is guarded by "still
-        IN_PROGRESS with a still-expired lease", so of N concurrent
-        readers hitting the same expired lease exactly one performs the
-        release and emits the one LEASE_EXPIRED activity + broadcast for
-        the one logical expiry event; the rest match zero rows and
-        return None. A concurrent heartbeat also wins against us here
-        (lease_expires_at moves past ``now``), correctly aborting the
-        release. End-state idempotence was already guaranteed; this
-        makes the *side effects* exactly-once too.
-        """
-        # An owner who can no longer be assigned work here (deactivated,
-        # or out of the team or project) would strand the ticket outside
-        # every default ready queue, so that one release still unassigns
-        # (CHT-2009). Anyone else keeps the ticket.
-        keep_owner = issue.assignee_id is None or await self._can_hold(issue.assignee_id, issue.project_id)
-
-        async with atomic():
-            # The expiry comparison must live inside the guarded UPDATE
-            # itself. It is also conditional on the assignee read: the activity is
-            # credited to the holder whose lease lapsed, and keep_owner was
-            # decided for that holder. A reassignment in between makes this
-            # match nothing, and the next read releases it afresh.
-            old_assignee_id = issue.assignee_id
-            won = await OxydeIssue.objects.filter(
-                id=issue.id, status=IssueStatus.IN_PROGRESS, assignee_id=old_assignee_id, lease_expires_at__lt=now,
-            ).update(
-                status=IssueStatus.TODO, lease_expires_at=None, updated_at=now,
-                assignee_id=old_assignee_id if keep_owner else None,
-            )
-            if not won:
-                return None
-            await OxydeIssueActivity.objects.create(
-                issue_id=issue.id,
-                user_id=old_assignee_id,
-                activity_type=ActivityType.LEASE_EXPIRED,
-                field_name="status",
-                old_value=activity_value(IssueStatus.IN_PROGRESS),
-                new_value=activity_value(IssueStatus.TODO),
-            )
-
-        # Its epic may have had this as its only active child (CHT-1901).
-        await self.rederive_parents([issue.parent_id], old_assignee_id)
-        updated = await self.get_by_id(issue.id)
-        logger.info(
-            "Released expired lease for issue=%s (identifier=%s, held by %s, %s)",
-            issue.id, updated.identifier if updated else issue.id, old_assignee_id,
-            "still assigned" if keep_owner else "unassigned: it can no longer hold the ticket",
-        )
-        await self._broadcast_issue_updated(updated)
-        return updated
-
-    async def list_ready_issues(
-        self,
-        project_id: str | None = None,
-        team_id: str | None = None,
-        assignee_id: str | None = None,
-        limit: int = 50,
-        lapsed: bool = False,
-    ) -> list[OxydeIssue]:
-        """'What can I start right now' -- Beads' bd-ready equivalent (CHT-1245).
-
-        Open (BACKLOG/TODO, or TODO alone in a project whose
-        ``ready_statuses`` says so, CHT-2357), unblocked (no unresolved
-        incoming BLOCKS relation), sorted urgent-first then oldest-first within a
-        priority tier. ``assignee_id`` is a plain filter, not a
-        CLI-flag translator: pass ``None`` for "unassigned only" (the
-        default 'ready' semantics -- claimed work isn't ready), a user
-        id to restrict to that principal's own assigned-but-not-started
-        issues (``--mine``), or the sentinel ``"any"`` to widen to all
-        issues regardless of assignee (``--include-assigned``).
-
-        ``lapsed`` narrows any of these to tickets somebody holds only
-        because their claim ran out (CHT-2010): still assigned, and
-        nothing has happened to the status or the assignee since the
-        release; and claimed by them, not started for them. That is read off the ticket's own history, which the
-        release writes, so a ticket assigned on purpose never matches,
-        and one that lapsed before this was asked does.
-
-        Epics are excluded (PR #217 review finding 5): an epic is a
-        container for work, not work -- a fleet agent should never
-        'start' one. Its sub-issues surface individually on their own
-        merits. So are tickets with one of their project's
-        ``never_ready_labels`` (CHT-2150).
-
-        Lazily releases expired leases in this scope first (CHT-1246) so
-        an issue whose lease just expired can appear as ready in this
-        same call, not just the next one.
-
-        Deliberately does not push ``limit`` into the SQL query before
-        sorting (unlike list_issues' pagination-oriented approach): the
-        whole point of 'ready' is a correct global priority ordering
-        within the queried scope, so every matching row is fetched and
-        sorted in Python, then sliced to ``limit``.
-        """
-        if not project_id and not team_id:
-            raise ValueError("Must provide either project_id or team_id")
-
-        await self.release_expired_leases(project_id=project_id, team_id=team_id)
-
-        conditions = [
-            # Each issue follows its own project's setting, team-wide too.
-            "(i.status = 'TODO' OR (i.status = 'BACKLOG' AND p.ready_statuses != 'TODO'))",
-            # Epics are containers, not startable work (finding 5).
-            "i.issue_type != 'EPIC'",
-        ]
-        params: list = []
-        # Nor what a label keeps out, in the projects that say so
-        # (CHT-2150). Read once, from the settings: `issue_labels` has no
-        # index by issue, so asking it per ticket is quadratic.
-        held = """i.id NOT IN (
-            SELECT il.issue_id FROM projects hp
-            JOIN json_each(hp.never_ready_labels) never
-            JOIN labels l ON l.team_id = hp.team_id AND l.name = never.value
-            JOIN issue_labels il ON il.label_id = l.id
-            JOIN issues h ON h.id = il.issue_id AND h.project_id = hp.id
-            WHERE hp.never_ready_labels IS NOT NULL AND """ + ("hp.id = ?" if project_id else "hp.team_id = ?") + ")"
-        params.append(project_id or team_id)
-        if assignee_id and assignee_id != "any":
-            # Its holder may resume what they had started (_may_resume).
-            held = f"({held} OR (i.status = 'TODO' AND {_LEASE_LAPSED}))"
-        conditions.append(held)
-        if project_id:
-            conditions.append("i.project_id = ?")
-            params.append(project_id)
-        else:
-            conditions.append("p.team_id = ?")
-            params.append(team_id)
-        from_clause = "FROM issues i JOIN projects p ON i.project_id = p.id"
-
-        if assignee_id == "any":
-            pass  # --include-assigned: no assignee filter
-        elif assignee_id:
-            conditions.append("i.assignee_id = ?")
-            params.append(assignee_id)
-        else:
-            conditions.append("i.assignee_id IS NULL")
-        if lapsed:
-            conditions.append(f"i.assignee_id IS NOT NULL AND {_LEASE_LAPSED} AND {_HOLDER_CLAIMED}")
-
-        conditions.append("""NOT EXISTS (
-            SELECT 1 FROM issue_relations ir
-            JOIN issues blocker ON ir.issue_id = blocker.id
-            WHERE ir.related_issue_id = i.id
-              AND ir.relation_type = 'BLOCKS'
-              AND blocker.status NOT IN ('DONE', 'CANCELED')
-        )""")
-
-        where_clause = " AND ".join(conditions)
-        sql = f"SELECT i.id {from_clause} WHERE {where_clause}"
-
-        # raw: built from the project's rules, with NOT EXISTS on what blocks a ticket
-        rows = await execute_raw(sql, params)
-        if not rows:
-            return []
-
-        issue_ids = [r["id"] for r in rows]
-        issues = await OxydeIssue.objects.filter(
-            id__in=issue_ids,
-        ).join("creator").prefetch("labels").all()
-
-        issues.sort(key=_SORT_PYTHON_KEYS["priority"])
-        return issues[:limit]
-
-    async def list_by_project(
-        self,
-        project_id: str,
-        skip: int = 0,
-        limit: int = 100,
-        statuses=None,
-        priorities=None,
-        issue_type=None,
-        sprint_id: str | None = None,
-        parent_id: str | None = None,
-        assignee_id: str | None = None,
-        search: str | None = None,
-        sort_by: str | None = None,
-        order: str | None = None,
-    ):
-        """List issues for a project. DEPRECATED: Use list_issues() instead."""
-        return await self.list_issues(
-            project_id=project_id, skip=skip, limit=limit,
-            statuses=statuses, priorities=priorities, issue_type=issue_type,
-            sprint_id=sprint_id, parent_id=parent_id, assignee_id=assignee_id,
-            search=search, sort_by=sort_by, order=order,
-        )
-
-    async def list_by_sprint(
-        self, sprint_id: str, skip: int = 0, limit: int = 100,
-        issue_type=None,
-        sort_by: str | None = None, order: str | None = None,
-    ) -> list[OxydeIssue]:
-        """List issues for a sprint."""
-        query = OxydeIssue.objects.filter(sprint_id=sprint_id)
-        if issue_type:
-            query = query.filter(issue_type=issue_type)
-
-        needs_shuffle = sort_by == "random"
-        python_sort_key = _SORT_PYTHON_KEYS.get(sort_by)
-        if needs_shuffle or python_sort_key:
-            order_by = "-created_at"
-        else:
-            column = _SORT_SQL_FIELDS.get(sort_by, "i.created_at").removeprefix("i.")
-            order_by = column if order == "asc" else f"-{column}"
-        issues = await query.join("creator").prefetch("labels").order_by(order_by, "id").offset(skip).limit(limit).all()
-
-        if needs_shuffle:
-            random.shuffle(issues)
-        elif python_sort_key:
-            reverse = order != "asc"
-            issues.sort(key=python_sort_key, reverse=reverse)
-
-        return issues
-
-    async def list_by_assignee(
-        self, user_id: str, skip: int = 0, limit: int = 100,
-        statuses=None, priorities=None, issue_type=None,
-        team_ids: list[str] | None = None,
-        sort_by: str | None = None, order: str | None = None,
-        project_id: str | None = None,
-    ) -> list[OxydeIssue]:
-        """List issues assigned to a user, optionally scoped to specific
-        teams and/or one project (a project-scoped agent's, CHT-1780)."""
-        conditions = ["i.assignee_id = ?"]
-        params = [user_id]
-
-        if project_id:
-            conditions.append("i.project_id = ?")
-            params.append(project_id)
-
-        if team_ids:
-            placeholders = ",".join("?" for _ in team_ids)
-            conditions.append(f"p.team_id IN ({placeholders})")
-            params.extend(team_ids)
-
-        if statuses:
-            status_vals = [s.name for s in statuses]
-            placeholders = ",".join("?" for _ in status_vals)
-            conditions.append(f"i.status IN ({placeholders})")
-            params.extend(status_vals)
-
-        if priorities:
-            priority_vals = [p.name for p in priorities]
-            placeholders = ",".join("?" for _ in priority_vals)
-            conditions.append(f"i.priority IN ({placeholders})")
-            params.extend(priority_vals)
-
-        if issue_type:
-            type_val = issue_type.name
-            conditions.append("i.issue_type = ?")
-            params.append(type_val)
-
-        where_clause = " AND ".join(conditions)
-        from_clause = "FROM issues i JOIN projects p ON i.project_id = p.id" if team_ids else "FROM issues i"
-
-        needs_shuffle = sort_by == "random"
-        if needs_shuffle:
-            order_clause = "ORDER BY i.created_at DESC"
-        else:
-            sort_field = _SORT_SQL_FIELDS.get(sort_by, "i.created_at")
-            direction = "ASC" if order == "asc" else "DESC"
-            order_clause = f"ORDER BY {sort_field} {direction}"
-
-        # raw: a join along a plain id column, which the ORM knows no relation for
-        rows = await execute_raw(
-            f"SELECT i.id {from_clause} WHERE {where_clause} {order_clause} LIMIT ? OFFSET ?",
-            params + [limit, skip],
-        )
-        if not rows:
-            return []
-
-        issue_ids = [r["id"] for r in rows]
-        issues = await OxydeIssue.objects.filter(id__in=issue_ids).join("creator").prefetch("labels").all()
-        id_order = {iid: idx for idx, iid in enumerate(issue_ids)}
-        issues.sort(key=lambda i: id_order.get(i.id, 0))
-
-        if needs_shuffle:
-            random.shuffle(issues)
-
-        return issues
-
-    async def list_by_team(
-        self,
-        team_id: str,
-        skip: int = 0,
-        limit: int = 100,
-        statuses=None,
-        priorities=None,
-        issue_type=None,
-        assignee_id: str | None = None,
-        sprint_id: str | None = None,
-        search: str | None = None,
-        sort_by: str | None = None,
-        order: str | None = None,
-    ):
-        """List all issues for a team. DEPRECATED: Use list_issues() instead."""
-        return await self.list_issues(
-            team_id=team_id, skip=skip, limit=limit,
-            statuses=statuses, priorities=priorities, issue_type=issue_type,
-            assignee_id=assignee_id, sprint_id=sprint_id, search=search,
-            sort_by=sort_by, order=order,
-        )
-
-    async def search(
-        self,
-        team_id: str,
-        query: str,
-        skip: int = 0,
-        limit: int = 50,
-        project_id: str | None = None,
-        statuses: list[IssueStatus] | None = None,
-    ) -> list[OxydeIssue]:
-        """Search issues by title, description, or identifier."""
-        pattern = f"%{query}%"
-        conditions = [
-            "p.team_id = ?",
-            "(i.title LIKE ? OR i.description LIKE ? OR i.identifier LIKE ?)",
-        ]
-        params = [team_id, pattern, pattern, pattern]
-
-        if project_id:
-            conditions.append("i.project_id = ?")
-            params.append(project_id)
-
-        if statuses:
-            conditions.append(f"i.status IN ({', '.join('?' * len(statuses))})")
-            params.extend(s.name for s in statuses)
-
-        where_clause = " AND ".join(conditions)
-        # raw: a join along a plain id column, which the ORM knows no relation for
-        rows = await execute_raw(
-            f"SELECT i.id FROM issues i JOIN projects p ON i.project_id = p.id "
-            f"WHERE {where_clause} ORDER BY i.updated_at DESC LIMIT ? OFFSET ?",
-            params + [limit, skip],
-        )
-        if not rows:
-            return []
-
-        issue_ids = [r["id"] for r in rows]
-        issues = await OxydeIssue.objects.filter(id__in=issue_ids).join("creator").prefetch("labels").all()
-        id_order = {iid: idx for idx, iid in enumerate(issue_ids)}
-        issues.sort(key=lambda i: id_order.get(i.id, 0))
-        return issues
 
     # Comment operations
     async def create_comment(
@@ -2762,317 +1737,6 @@ class IssueService:
             return []
         ids = [r["id"] for r in rows]
         return await query.filter(id__in=ids).join("author").order_by("created_at", "id").all()
-
-    async def list_sub_issues(
-        self, parent_id: str, skip: int = 0, limit: int = 100
-    ) -> list[OxydeIssue]:
-        """List sub-issues for an issue."""
-        return await OxydeIssue.objects.filter(
-            parent_id=parent_id,
-        ).join("creator").prefetch("labels").order_by("created_at").offset(skip).limit(limit).all()
-
-    # Issue Relations
-    BLOCKS_GRAPH_LIMIT = 5000
-
-    async def _reject_blocking_cycle(self, issue_id: str, related_issue_id: str) -> None:
-        """A new "X blocks Y" edge closes a cycle iff Y already
-        (transitively) blocks X -- and any BLOCKS cycle is a permanent
-        deadlock, because list_ready_issues treats an issue with a
-        non-DONE incoming BLOCKS as never-ready, so no issue in the cycle
-        can ever start (CHT-298). Walk the existing BLOCKS graph forward
-        from Y; if it reaches X, refuse. Visited-guarded and bounded so
-        pre-existing corruption cannot loop forever.
-
-        The edge list is fetched in one query and walked in memory: this
-        runs under the database-wide writer lock (every other writer
-        waits behind it), so the walk must not cost a round trip per
-        node."""
-        edges = await OxydeIssueRelation.objects.filter(
-            relation_type=IssueRelationType.BLOCKS,
-        ).values_list("issue_id", "related_issue_id").all()
-        blocks: dict[str, list[str]] = {}
-        for blocker, blocked in edges:
-            blocks.setdefault(blocker, []).append(blocked)
-        frontier = [related_issue_id]
-        visited: set[str] = set()
-        while frontier:
-            if len(visited) > self.BLOCKS_GRAPH_LIMIT:
-                raise RelationCycleError(
-                    "Blocks graph too large to validate (possible pre-existing cycle)"
-                )
-            node = frontier.pop()
-            if node == issue_id:
-                raise RelationCycleError("Cannot create relation: would close a blocking cycle")
-            if node in visited:
-                continue
-            visited.add(node)
-            frontier.extend(blocks.get(node, ()))
-
-    async def _drop_reverse_relates_to(self, issue_id: str, related_issue_id: str) -> None:
-        """A blocks or duplicates relation from `issue_id` to
-        `related_issue_id` makes a plain relates_to the other way
-        redundant (CHT-2015): usually the auto-link a mention in the other
-        issue's description made, which would otherwise show beside the
-        block as "relates to". Deleted in create_relation's transaction,
-        under its lock. While the stronger relation stands the pair loses
-        nothing (a relates_to is undirected); deleting that relation later
-        leaves the pair unrelated, and the mention link is not re-made."""
-        await OxydeIssueRelation.objects.filter(
-            issue_id=related_issue_id,
-            related_issue_id=issue_id,
-            relation_type=IssueRelationType.RELATES_TO,
-        ).delete()
-
-    async def create_relation(
-        self, issue_id: str, relation_in: IssueRelationCreate
-    ) -> OxydeIssueRelation:
-        """Create a relationship between two issues, idempotently, refusing
-        a BLOCKS edge that would close a cycle.
-
-        The (issue_id, related_issue_id) pair has a UNIQUE constraint, and
-        common CLI flows (e.g. `issue update --blocked-by X` re-run against
-        an issue already blocked by X) call this with duplicates. Treat a
-        pre-existing pair with the same relation (or a request for a plain
-        relates_to on a pair that already has a specific one) as a no-op
-        and return the existing row instead of surfacing an
-        IntegrityError as a 500. A pre-existing relates_to is upgraded in
-        place to a requested blocks/duplicates; a pre-existing blocks or
-        duplicates asked to become the other raises
-        RelationConflictError (CHT-2013). A new or upgraded blocks or
-        duplicates also removes a plain relates_to the other way round on
-        the same pair, which it makes redundant, and a relates_to asked
-        for on a pair already related the other way is a no-op returning
-        that row (CHT-2015).
-
-        The cycle check and the insert are one transaction that takes the
-        writer lock before the check (CHT-1311): two concurrent inverse
-        BLOCKS edges used to both pass a check made against the same
-        snapshot and both land, closing exactly the cycle the check
-        exists to prevent. Now the second waits for the first to commit
-        and then sees its edge.
-        """
-        if get_active_transaction() is not None:
-            # The callers all come without one, and an outer one would keep
-            # every other writer waiting for longer than the walk takes.
-            raise RuntimeError("create_relation must open its own transaction (CHT-1311)")
-        async with atomic():
-            await take_writer_lock()
-            # The duplicate check comes before the walk: a re-run of the
-            # same pair is a no-op without a walk, and without a cycle
-            # error for a pre-existing cycle elsewhere in the graph.
-            existing = await OxydeIssueRelation.objects.filter(
-                issue_id=issue_id,
-                related_issue_id=relation_in.related_issue_id,
-            ).first()
-            requested = IssueRelationType(relation_in.relation_type)
-            if existing is not None:
-                current = IssueRelationType(existing.relation_type)
-                if current == requested or requested == IssueRelationType.RELATES_TO:
-                    # The same relation, or a plain association the
-                    # existing specific one already implies: a no-op.
-                    return existing
-                if current != IssueRelationType.RELATES_TO:
-                    raise RelationConflictError(existing.id, current, requested)
-                # CHT-2013: a plain relates_to (usually the auto-link a
-                # mention in a description made) is upgraded in place to
-                # the specific relation asked for. The pair is UNIQUE, so
-                # the two cannot sit side by side, and returning the old
-                # row unchanged told the caller a block had been set when
-                # it had not.
-                if requested == IssueRelationType.BLOCKS:
-                    await self._reject_blocking_cycle(issue_id, relation_in.related_issue_id)
-                await OxydeIssueRelation.objects.filter(id=existing.id).update(
-                    relation_type=requested,
-                )
-                existing.relation_type = requested
-                await self._drop_reverse_relates_to(issue_id, relation_in.related_issue_id)
-                return existing
-            if requested == IssueRelationType.RELATES_TO:
-                # A relates_to is undirected: any relation the other way on
-                # the pair already says it, so adding one would only list
-                # the pair twice ("relates to" beside "blocked by",
-                # CHT-2015). A no-op, like the same-direction case above.
-                reverse = await OxydeIssueRelation.objects.filter(
-                    issue_id=relation_in.related_issue_id, related_issue_id=issue_id,
-                ).first()
-                if reverse is not None:
-                    return reverse
-            if relation_in.relation_type == IssueRelationType.BLOCKS:
-                await self._reject_blocking_cycle(issue_id, relation_in.related_issue_id)
-            try:
-                created = await OxydeIssueRelation.objects.create(
-                    issue_id=issue_id,
-                    related_issue_id=relation_in.related_issue_id,
-                    relation_type=relation_in.relation_type,
-                )
-                if requested != IssueRelationType.RELATES_TO:
-                    await self._drop_reverse_relates_to(issue_id, relation_in.related_issue_id)
-                return created
-            except IntegrityError:
-                # Under the writer lock, after the check above, the unique
-                # pair cannot fail; Oxyde retries nothing. Any
-                # IntegrityError here is something else (NOT NULL, a
-                # foreign key) and propagates; the re-query is a defensive
-                # no-op kept so a duplicate would still read as one.
-                existing = await OxydeIssueRelation.objects.filter(
-                    issue_id=issue_id,
-                    related_issue_id=relation_in.related_issue_id,
-                ).first()
-                if existing is not None:
-                    return existing
-                raise
-
-    async def get_relation_by_id(self, relation_id: str) -> OxydeIssueRelation | None:
-        """Get relation by ID."""
-        return await OxydeIssueRelation.objects.get_or_none(id=relation_id)
-
-    async def delete_relation(self, relation) -> None:
-        """Delete a relation."""
-        await relation.delete()
-
-    # Cross-reference auto-linking (CHT-133)
-    _IDENTIFIER_RE = re.compile(r'\b([A-Z]{2,10}-\d+)\b')
-
-    async def create_cross_references(
-        self, issue_id: str, text: str, *, project_id: str | None = None,
-    ) -> list[OxydeIssueRelation]:
-        """Extract issue identifiers from text and create relates_to links.
-
-        ``project_id`` confines the targets to one project: the author's,
-        when the author is a project-scoped agent. Otherwise its text could
-        name a sibling issue, link it, and read its title back through
-        the relations list (CHT-1780).
-        """
-        if not text:
-            return []
-
-        # CHT-801: don't auto-link identifiers that appear inside code spans
-        # (```fences``` or `inline`) -- e.g. "run `CHT-123`" in a snippet is
-        # illustrative, not a real reference. Strip code first, mirroring the
-        # mention path (inbox_service), via the shared helper.
-        identifiers = set(self._IDENTIFIER_RE.findall(strip_code_spans(text).upper()))
-        if not identifiers:
-            return []
-
-        # Look up source issue's identifier and team
-        source = await OxydeIssue.objects.get_or_none(id=issue_id)
-        source_project = source and await OxydeProject.objects.get_or_none(id=source.project_id)
-        if not source_project:
-            return []
-
-        identifiers.discard(source.identifier)
-        if not identifiers:
-            return []
-        identifiers = set(list(identifiers)[:50])
-
-        # Batch lookup: resolve identifiers to issues in same team
-        placeholders = ",".join("?" for _ in identifiers)
-        confine = " AND i.project_id = ?" if project_id else ""
-        scope = [source_project.team_id] + ([project_id] if project_id else [])
-        # raw: a UNION of tickets and their old identifiers, with joins
-        target_rows = await execute_raw(
-            f"SELECT i.id, i.identifier FROM issues i "
-            f"JOIN projects p ON i.project_id = p.id "
-            f"WHERE i.identifier IN ({placeholders}) AND p.team_id = ?{confine} "
-            # An identifier an issue had before a move still names it (CHT-2106).
-            f"UNION SELECT i.id, a.identifier FROM issue_aliases a "
-            f"JOIN issues i ON a.issue_id = i.id "
-            f"JOIN projects p ON i.project_id = p.id "
-            f"WHERE a.identifier IN ({placeholders}) AND p.team_id = ?{confine}",
-            list(identifiers) + scope + list(identifiers) + scope,
-        )
-        if not target_rows:
-            return []
-
-        targets = {r["identifier"]: r["id"] for r in target_rows}
-        target_ids = list(targets.values())
-
-        # Batch check existing relations
-        existing_pairs = {
-            frozenset(pair) for pair in await OxydeIssueRelation.objects.filter(
-                Q(issue_id=issue_id, related_issue_id__in=target_ids)
-                | Q(related_issue_id=issue_id, issue_id__in=target_ids)
-            ).values_list("issue_id", "related_issue_id").all()
-        }
-
-        created = []
-        async with atomic():
-            for identifier in identifiers:
-                target_id = targets.get(identifier)
-                if not target_id or target_id == issue_id:
-                    # The second: the issue's own old identifier.
-                    continue
-                if frozenset((issue_id, target_id)) in existing_pairs:
-                    continue
-
-                relation = await OxydeIssueRelation.objects.create(
-                    issue_id=issue_id,
-                    related_issue_id=target_id,
-                    relation_type=IssueRelationType.RELATES_TO,
-                )
-                created.append(relation)
-
-        return created
-
-    async def list_relations(
-        self, issue_id: str, team_id: str | None = None, *, project_id: str | None = None,
-    ) -> list[dict]:
-        """List all relations for an issue (both outgoing and incoming).
-
-        ``project_id`` (with ``team_id``) keeps only relations whose other
-        issue is in that project: the viewer's, when it is a project-scoped
-        agent (CHT-1780)."""
-        async def with_other_issue(ours: str, other: str) -> list[dict]:
-            where, params = f"ir.{ours} = ?", [issue_id]
-            if team_id is not None:
-                where += " AND p.team_id = ?"
-                params.append(team_id)
-                if project_id:
-                    where += " AND i.project_id = ?"
-                    params.append(project_id)
-            # raw: a join along a plain id column, which the ORM knows no relation for
-            return await execute_raw(
-                "SELECT ir.*, i.identifier as rel_identifier, i.title as rel_title, i.status as rel_status "
-                f"FROM issue_relations ir JOIN issues i ON ir.{other} = i.id "
-                f"JOIN projects p ON i.project_id = p.id WHERE {where}",
-                params,
-            )
-
-        outgoing_rows = await with_other_issue("issue_id", "related_issue_id")
-        incoming_rows = await with_other_issue("related_issue_id", "issue_id")
-        relations = []
-
-        for row in outgoing_rows:
-            relations.append({
-                "id": row["id"],
-                "issue_id": row["issue_id"],
-                "related_issue_id": row["related_issue_id"],
-                "relation_type": row["relation_type"].lower(),
-                "direction": "outgoing",
-                "created_at": row["created_at"],
-                "related_issue_identifier": row["rel_identifier"],
-                "related_issue_title": row["rel_title"],
-                "related_issue_status": row["rel_status"],
-            })
-
-        for row in incoming_rows:
-            display_type = row["relation_type"].lower()
-            if display_type == "blocks":
-                display_type = "blocked_by"
-
-            relations.append({
-                "id": row["id"],
-                "issue_id": row["related_issue_id"],
-                "related_issue_id": row["issue_id"],
-                "relation_type": display_type,
-                "direction": "incoming",
-                "created_at": row["created_at"],
-                "related_issue_identifier": row["rel_identifier"],
-                "related_issue_title": row["rel_title"],
-                "related_issue_status": row["rel_status"],
-            })
-
-        return relations
 
     async def batch_update(
         self, issues, update_data: dict,

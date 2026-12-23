@@ -313,20 +313,3 @@ class PushTransport(str, Enum):
     one needs no migration, and `p256dh`/`auth` are nullable in the table
     for a transport that has no per-device keys."""
     WEB_PUSH = "web_push"
-
-
-def activity_value(value) -> str | None:
-    """The string an activity row records for a field's old or new value.
-
-    An enum member is recorded as its ``.value`` (``"high"``), the wire
-    form every client parses, never its ``.name`` or ``str(member)``:
-    ``old_value`` / ``new_value`` are plain ``str`` columns, returned to
-    clients as stored (CHT-1347). Anything else is ``str()``-ed; None
-    and "" are recorded as None, and 0 as "0" (an estimate set to 0 is
-    not a cleared one).
-    """
-    if isinstance(value, Enum):
-        return value.value
-    if value is None or value == "":
-        return None
-    return str(value)

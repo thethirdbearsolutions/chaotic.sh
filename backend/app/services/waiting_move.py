@@ -71,7 +71,7 @@ from oxyde import IntegrityError, execute_raw
 
 from app.config import get_settings
 from app.db.transactions import atomic
-from app.enums import ActivityType, ApprovalMode, IssueStatus, LimboType, RitualTrigger, activity_value
+from app.enums import ActivityType, ApprovalMode, IssueStatus, LimboType, RitualTrigger
 from app.oxyde_models.issue import (
     OxydeIssue,
     OxydeIssueActivity,
@@ -81,6 +81,7 @@ from app.oxyde_models.issue import (
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
 from app.services import claim_review
+from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, RejectionAnswered, tell
 from app.services.user_service import UserService
 

@@ -57,7 +57,7 @@ serve-prod:
     cd backend && uv run --frozen uvicorn app.main:app --host ${HOST:-127.0.0.1} --port ${PORT:-24267} ${LISTEN_FDS:+--fd 3} --timeout-graceful-shutdown 3 --no-proxy-headers
 
 # Run all test suites (backend, frontend, CLI)
-test-all: test-backend test-frontend test-cli
+test-all: test-backend test-frontend test-next test-cli
 
 # Actions CI runs only by hand and at releases (CHT-2140), so this is the
 # gate before every push. Left out: cli/scripts/test-each-file.sh (GNU-only)
@@ -66,6 +66,7 @@ test-all: test-backend test-frontend test-cli
 # The CI workflow's suites, locally: run before every push
 ci: sync lint
     cd frontend && npm ci && npm run lint && npm run test:coverage
+    cd frontend/next && npm ci && npm run check && npm test
     cd backend && uv run pytest --cov=app --cov-report=term-missing -q
     cd cli && uv run --isolated --locked --python 3.10 pytest -q
     cd cli && uv run --isolated --locked --python 3.14 pytest -q
@@ -131,6 +132,10 @@ fe-build:
 # Run frontend tests
 test-frontend:
     cd frontend && npm test
+
+# Run the next web app's tests (frontend/next)
+test-next:
+    cd frontend/next && npm test
 
 # Run frontend tests (alias)
 fe-test: test-frontend

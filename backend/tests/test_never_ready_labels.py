@@ -15,7 +15,10 @@ from app.oxyde_models.project import OxydeProject
 from app.schemas.issue import IssueUpdate, LabelUpdate
 from app.schemas.ritual import RitualCreate
 from app.services import label_service
-from app.services.issue_service import IssueService, LabelNotReadyError
+from app.services import claim_leases
+from app.services import ready_rules
+from app.services.issue_errors import LabelNotReadyError
+from app.services.issue_service import IssueService
 from app.services.ritual_service import RitualService
 from .mcp_principal import api_key_principal
 from .test_ready_and_leases import _make_issue
@@ -166,18 +169,16 @@ class TestReady:
     async def test_the_labels_are_read_once_not_per_ticket(self, configure, held, test_project, monkeypatch):
         """`issue_labels` has no index by issue: a correlated read of it
         took seconds on a big project, the setting used or not."""
-        from app.services import issue_service
-
-        real, plans = issue_service.execute_raw, []
+        real, plans = ready_rules.execute_raw, []
 
         async def _spy(sql, params=None):
             if "never_ready_labels" in sql:
                 plans.append([r["detail"] for r in await real(f"EXPLAIN QUERY PLAN {sql}", params)])
             return await real(sql, params)
-        monkeypatch.setattr(issue_service, "execute_raw", _spy)
+        monkeypatch.setattr(ready_rules, "execute_raw", _spy)
         await configure(["From-Visitors"])
         for assignee in (None, "any", held.creator_id):
-            await IssueService().list_ready_issues(project_id=test_project.id, assignee_id=assignee)
+            await ready_rules.list_ready_issues(project_id=test_project.id, assignee_id=assignee)
         assert len(plans) == 3
         for plan in plans:
             assert any("LIST SUBQUERY" in step and "CORRELATED" not in step for step in plan), plan
@@ -224,7 +225,7 @@ class TestStart:
         assert r.status_code == 200, r.text
         await OxydeIssue.objects.filter(id=held.id).update(
             lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
-        await IssueService().release_expired_leases(project_id=test_project.id)
+        await claim_leases.release_expired_leases(project_id=test_project.id)
 
     async def test_its_holder_can_take_it_up_again_after_a_lapse(
         self, client, auth_headers, test_project, configure, held, ready,
