@@ -639,6 +639,12 @@ class RestBackend:
     async def delete_avatar(self) -> dict:
         return await self._call(self._client().delete_avatar)
 
+    async def get_quota(self) -> dict:
+        return await self._call(self._client().get_quota)
+
+    async def report_quota(self, used_percent: float, resets_at, free_reset_until) -> dict:
+        return await self._call(self._client().report_quota, used_percent, resets_at, free_reset_until)
+
     async def list_activities(self, team_id: str, *, limit: int, project_id) -> list:
         return await self._call(
             self._client().get_team_activities, team_id, limit=limit, project_id=project_id,

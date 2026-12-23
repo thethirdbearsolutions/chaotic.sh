@@ -78,6 +78,44 @@ follow the same setting, and `--all-projects` applies each project's own.
 - **Reading the setting**: `ready_statuses` in `chaotic project show --json`,
   in the MCP `project_list` rows and in `GET /api/projects/{id}`.
 
+## The week's quota
+
+A weekly AI usage limit can run out in the middle of work, or expire with
+work waiting. Once someone has reported a reading, `issue ready` and
+`issue start` say how it stands (CHT-2371):
+
+```bash
+chaotic quota report 36 --resets 2027-03-14T23:00   # the first reading of a week
+chaotic quota report 41                             # later ones
+chaotic quota report 41 --free-reset 2027-03-12     # you have a free reset to use by then
+chaotic quota                                       # how it stands
+```
+
+- **Runs out early**: "it runs out about ...: finish what's in hand before
+  starting more". Finish the ticket you hold; don't pick up the next.
+- **About to expire**: on the last day, "at least 26% goes unused: if chosen
+  work is waiting, go faster".
+- **A free reset in hand**: a session can't see one, so whoever has it says
+  so once, with `--free-reset` or by telling an agent (`free_reset_until`).
+  Then the line says "no need to slow down", counts to the free reset's
+  expiry if that comes before the ordinary reset, and says when to use it.
+  It is forgotten when it expires, or once the reported share has dropped
+  by 20 points or more. If it was used and the line still counts on it,
+  report again with a time already past.
+- Otherwise it says how much is used and what is left per day.
+
+It never blocks. The MCP tools return it as `quota`, the CLI prints it
+last (on stderr with `--json`). When the reading is over half an hour old
+it asks for a fresh one: report it with `quota_report`, whose description
+says where a Claude Code session can read the number. Report only a number
+you read. If you can't see one, carry on without it.
+
+A reading belongs to the reporting agent's owner, and all of that
+person's agents share it, so whoever can use one of those agents' keys
+can see and report it. A session running on someone else's AI account
+should not report. Readings cover the whole account, so they can't say
+how much of the week one project used.
+
 ## Claim leases
 
 `issue start` (alias: `issue claim`) doesn't just set status and
@@ -431,7 +469,8 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   where an agent describes its persona, CHT-1979)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
-  tells you which projects exist), `server_info` (which commit, version
+  tells you which projects exist), `quota_report` (how much of your
+  owner's weekly AI limit is used, CHT-2371), `server_info` (which commit, version
   and toolset the server is running -- the check to make when a field
   looks stale or a tool is missing, CHT-1401)
 
