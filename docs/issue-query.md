@@ -58,7 +58,7 @@ created=-7d..   due=..2026-11-01               date ranges
 | `status` | `=` `!=` | backlog, todo, in_progress, in_review, done, canceled |
 | `priority` | `=` `!=` | no_priority, low, medium, high, urgent |
 | `type` | `=` `!=` | task, bug, feature, chore, docs, tech_debt, refactor, epic |
-| `assignee`, `creator` | `=` `!=` empty | `me`, a name, an email or an id, of someone on the team |
+| `assignee`, `creator` | `=` `!=` empty | `me`, or a name, an @handle, an email or an id of someone on the team |
 | `project` | `=` `!=` | a project key, name or id in the team |
 | `sprint` | `=` `!=` empty | a sprint name, an id, or `current` (each project's active sprint) |
 | `label` | `=` (any) `!=` (none) all, empty | label names, case-insensitive |

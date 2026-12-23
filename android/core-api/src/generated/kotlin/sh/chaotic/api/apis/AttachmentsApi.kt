@@ -49,7 +49,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * POST /api/projects/{project_id}/attachments/clear
         * Clear Project Attachments
-        * Delete the files on tickets closed before &#x60;&#x60;closed_before&#x60;&#x60;, or, unless &#x60;&#x60;dry_run&#x60;&#x60; is false, only say what would go (CHT-2409). For a team admin, and a person: the files are other people&#39;s work, so an agent may not decide it. A file that an open ticket or a document still links to is kept. Nothing ever does this by itself.
+        * Delete the files on tickets closed before &#x60;&#x60;closed_before&#x60;&#x60;, or, unless &#x60;&#x60;dry_run&#x60;&#x60; is false, only say what would go (CHT-2409). For a team admin, and a person: the files are other people&#39;s work, so an agent may not decide it, nor a script or an agent signed in as a person (&#x60;&#x60;X-Chaotic-Interactive&#x60;&#x60;, which only the deleting call needs). A file that something else still links to is kept. Nothing ever does this by itself.
          * @param projectId  
          * @param attachmentsClear  
          * @return AttachmentsCleared
@@ -190,7 +190,7 @@ import io.ktor.http.ParametersBuilder
          * @param sort Largest first, or oldest first. (optional, default to Sort.size)
          * @param closed Only files on done or canceled tickets (true), or only on open ones (false). (optional)
          * @param skip How many rows to skip before the page. (optional, default to 0)
-         * @param limit The most rows to return. (optional, default to 50)
+         * @param limit The most files to return. (optional, default to 50)
          * @return ProjectAttachments
         */
             @Suppress("UNCHECKED_CAST")

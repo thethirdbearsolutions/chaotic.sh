@@ -105,11 +105,12 @@ def test_an_unreadable_profile_does_not_undo_waking():
     assert owner_life.lines(life) == ["", "Could not read your profile: busy"]
 
 
-def test_same_name_lists_other_active_agents():
+def test_same_name_lists_the_other_agents_who_are_here():
     agents = [
         {"id": "me", "name": "Search", "mention_handle": "search.1", "is_active": True},
         {"id": "a", "name": "sear ch", "mention_handle": "search.2", "is_active": True},
         {"id": "b", "name": "Search", "mention_handle": None, "is_active": False},
+        {"id": "d", "name": "Search", "mention_handle": "search.4", "is_active": True, "idle": True},
         {"id": "c", "name": "Billing", "mention_handle": "billing", "is_active": True},
     ]
 

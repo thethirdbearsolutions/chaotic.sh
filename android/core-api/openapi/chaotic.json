@@ -4231,13 +4231,13 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 2147483647,
-              "minimum": 0,
-              "description": "The most rows to return.",
+              "maximum": 500,
+              "minimum": 1,
+              "description": "The most files to return.",
               "default": 50,
               "title": "Limit"
             },
-            "description": "The most rows to return."
+            "description": "The most files to return."
           }
         ],
         "responses": {
@@ -4270,7 +4270,7 @@
           "attachments"
         ],
         "summary": "Clear Project Attachments",
-        "description": "Delete the files on tickets closed before ``closed_before``, or,\nunless ``dry_run`` is false, only say what would go (CHT-2409). For a\nteam admin, and a person: the files are other people's work, so an\nagent may not decide it. A file that an open ticket or a document\nstill links to is kept. Nothing ever does this by itself.",
+        "description": "Delete the files on tickets closed before ``closed_before``, or,\nunless ``dry_run`` is false, only say what would go (CHT-2409). For a\nteam admin, and a person: the files are other people's work, so an\nagent may not decide it, nor a script or an agent signed in as a\nperson (``X-Chaotic-Interactive``, which only the deleting call\nneeds). A file that something else still links to is kept. Nothing\never does this by itself.",
         "operationId": "clear_project_attachments_api_projects__project_id__attachments_clear_post",
         "security": [
           {
@@ -11906,7 +11906,7 @@
           "closed_before"
         ],
         "title": "AttachmentsClear",
-        "description": "Which files to clear: those on tickets closed before a moment."
+        "description": "Which files to clear: those on tickets closed before a moment, at\nleast a day ago."
       },
       "AttachmentsCleared": {
         "properties": {
@@ -20209,6 +20209,18 @@
             ],
             "title": "Project Id"
           },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
           "idle": {
             "type": "boolean",
             "title": "Idle",
@@ -21054,6 +21066,11 @@
               }
             ],
             "title": "User Email"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
           },
           "mention_handle": {
             "anyOf": [

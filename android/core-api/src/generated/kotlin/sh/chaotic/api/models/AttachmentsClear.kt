@@ -34,7 +34,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * Which files to clear: those on tickets closed before a moment.
+ * Which files to clear: those on tickets closed before a moment, at least a day ago.
  *
  * @param closedBefore 
  * @param dryRun 

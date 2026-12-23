@@ -275,7 +275,7 @@ describe('inline-dropdown', () => {
 
             await showInlineDropdown(mockEvent, 'assignee', 'issue-1');
 
-            expect(getAssigneeOptionList).toHaveBeenCalledWith({ keepId: 'idle-1' });
+            expect(getAssigneeOptionList).toHaveBeenCalledWith({ keepId: 'idle-1', toAssign: true });
         });
 
         it('renders estimate options', async () => {
