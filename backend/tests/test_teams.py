@@ -167,7 +167,7 @@ async def test_create_invitation_sends_email_with_accept_link(client, auth_heade
     """
     from unittest.mock import patch
 
-    with patch("app.api.teams.EmailService.send_invitation_email") as mock_send:
+    with patch("app.services.invitations.EmailService.send_invitation_email") as mock_send:
         response = await client.post(
             f"/api/teams/{test_team.id}/invitations",
             headers=auth_headers,
@@ -196,7 +196,7 @@ async def test_create_invitation_without_smtp_returns_accept_url_once(client, au
     from app.services.email_service import drain
 
     caplog.set_level(logging.DEBUG)
-    with patch("app.api.teams.EmailService.is_configured", return_value=False):
+    with patch("app.services.invitations.EmailService.is_configured", return_value=False):
         response = await client.post(
             f"/api/teams/{test_team.id}/invitations",
             headers=auth_headers,
@@ -240,7 +240,7 @@ async def test_create_invitation_with_smtp_also_returns_accept_url(client, auth_
     from app.services.email_service import drain
 
     caplog.set_level(logging.DEBUG)
-    with patch("app.api.teams.EmailService.is_configured", return_value=True), \
+    with patch("app.services.invitations.EmailService.is_configured", return_value=True), \
             patch("app.services.email_service.EmailService.is_configured", return_value=True), \
             patch("app.services.email_service.EmailService._send_sync",
                   side_effect=OSError("connection refused")) as send_sync:
@@ -270,7 +270,7 @@ async def test_create_invitation_without_smtp_is_not_queued(client, auth_headers
     client can say the link is the only way it travels."""
     from unittest.mock import patch
 
-    with patch("app.api.teams.EmailService.is_configured", return_value=False):
+    with patch("app.services.invitations.EmailService.is_configured", return_value=False):
         response = await client.post(
             f"/api/teams/{test_team.id}/invitations",
             headers=auth_headers,
@@ -292,8 +292,8 @@ async def test_create_invitation_succeeds_even_if_email_send_raises(client, auth
 
     # SMTP configured, so email_queued=False below proves the raise path,
     # not merely the missing SMTP (review of #438).
-    with patch("app.api.teams.EmailService.is_configured", return_value=True), patch(
-        "app.api.teams.EmailService.send_invitation_email",
+    with patch("app.services.invitations.EmailService.is_configured", return_value=True), patch(
+        "app.services.invitations.EmailService.send_invitation_email",
         side_effect=RuntimeError("smtp blew up"),
     ):
         response = await client.post(
@@ -644,7 +644,7 @@ async def test_create_invitation_non_admin_with_a_pending_invitation_gets_403(
 
     await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
     body = {"email": "pending@example.com", "role": "member"}
-    with patch("app.api.teams.EmailService.send_invitation_email"):
+    with patch("app.services.invitations.EmailService.send_invitation_email"):
         first = await client.post(f"/api/teams/{test_team.id}/invitations", headers=auth_headers, json=body)
         assert first.status_code == 201, first.text
         again = await client.post(f"/api/teams/{test_team.id}/invitations", headers=auth_headers2, json=body)
