@@ -3225,7 +3225,29 @@ input[type="checkbox"] {
         text-align: right;
     }
 
-    :is(#issues-list, #my-issues-list) .issue-row .issue-label {
+    :is(#issues-list, #my-issues-list) .issue-row /* Project settings: the labels never ready (CHT-2150). */
+.never-ready-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.never-ready-list:empty {
+    display: none;
+}
+
+.never-ready-remove {
+    margin-left: 4px;
+    padding: 2px 6px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.issue-label {
         font-size: 11px;
         padding: 0 6px;
         line-height: 16px;

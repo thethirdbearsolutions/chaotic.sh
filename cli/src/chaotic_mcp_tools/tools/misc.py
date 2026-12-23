@@ -18,7 +18,9 @@ async def project_list(
 ) -> dict:
     """List the projects in your team: key, name, issue count, and the
     budget/ritual settings that govern work in each. `ready_statuses` is
-    what issue_ready lists there: `backlog_and_todo` or only `todo`.
+    what issue_ready lists there: `backlog_and_todo` or only `todo`. A
+    ticket with one of the `never_ready_labels` is never listed, and
+    can't be started until the label is taken off.
 
     The one call that answers "what projects exist" -- every other tool
     takes a `project` filter but none enumerate them. Scoped to the

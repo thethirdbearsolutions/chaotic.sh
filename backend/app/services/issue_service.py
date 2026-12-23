@@ -279,6 +279,11 @@ class AssigneeRequiredError(RequirementMissingError):
     unassigned (CHT-1900)."""
 
 
+class LabelNotReadyError(RequirementMissingError):
+    """never_ready_labels: a ticket with a label its project keeps out of
+    the ready list was started (CHT-2150)."""
+
+
 class EpicRequiredError(RequirementMissingError):
     """require_epic_on_close: an agent closed a non-epic ticket that has
     no parent, and the project has no usable default epic (CHT-1900)."""
@@ -1506,6 +1511,26 @@ class IssueService:
         )
         return rows[0]["issue_count"]
 
+    @staticmethod
+    async def _label_ids_of(issue_id: str) -> list[str]:
+        rows = await execute_raw("SELECT label_id FROM issue_labels WHERE issue_id = ?", [issue_id])
+        return [r["label_id"] for r in rows]
+
+    @staticmethod
+    async def _refuse_never_ready(what: str, project, label_ids: list[str]) -> None:
+        """Refuse to start a ticket that has one of its project's
+        never-ready labels (CHT-2150)."""
+        never = json.loads(project.never_ready_labels or "[]")
+        if not never or not label_ids:
+            return
+        labels = await OxydeLabel.objects.filter(id__in=list(label_ids)).all()
+        held = [f"'{label.name}'" for label in labels if label.name in never]
+        if held:
+            raise LabelNotReadyError(
+                f"{what} has the label {', '.join(held)}, which {project.key} keeps from being started. "
+                "Whoever decides it is ready removes the label first."
+            )
+
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
         is_human_request: bool = True
@@ -1527,6 +1552,7 @@ class IssueService:
             await self._check_sprint_arrears(project_id)
 
         if issue_in.status == IssueStatus.IN_PROGRESS:
+            await self._refuse_never_ready("This ticket", project, issue_in.label_ids or [])
             if project.require_estimate_on_claim and not is_human_request:
                 if issue_in.estimate is None:
                     raise EstimateRequiredError(
@@ -1808,6 +1834,15 @@ class IssueService:
 
             # Then ticket-level rituals (CHT-145)
             if new_status == IssueStatus.IN_PROGRESS and old_status != IssueStatus.IN_PROGRESS:
+                # Whoever asks, a person included: someone has to take the
+                # label off first (CHT-2150). Not under skip_ritual_check,
+                # like the assignee check below.
+                if project and not skip_ritual_check:
+                    await self._refuse_never_ready(
+                        issue.identifier, project,
+                        issue_in.label_ids if issue_in.label_ids is not None
+                        else await self._label_ids_of(issue.id),
+                    )
                 if project and project.require_estimate_on_claim and not is_human_request:
                     estimate_value = update_data.get("estimate", issue.estimate)
                     if estimate_value is None:
@@ -2843,7 +2878,8 @@ class IssueService:
         Epics are excluded (PR #217 review finding 5): an epic is a
         container for work, not work -- a fleet agent should never
         'start' one. Its sub-issues surface individually on their own
-        merits.
+        merits. So are tickets with one of their project's
+        ``never_ready_labels`` (CHT-2150).
 
         Lazily releases expired leases in this scope first (CHT-1246) so
         an issue whose lease just expired can appear as ready in this
@@ -2865,6 +2901,13 @@ class IssueService:
             "(i.status = 'TODO' OR (i.status = 'BACKLOG' AND p.ready_statuses != 'TODO'))",
             # Epics are containers, not startable work (finding 5).
             "i.issue_type != 'EPIC'",
+            # Nor what a label keeps out, in the projects that say so (CHT-2150).
+            """NOT EXISTS (
+                SELECT 1 FROM json_each(p.never_ready_labels) never
+                JOIN labels l ON l.name = never.value
+                JOIN issue_labels il ON il.label_id = l.id
+                WHERE il.issue_id = i.id
+            )""",
         ]
         params: list = []
         if project_id:
@@ -3338,16 +3381,25 @@ class IssueService:
     async def update_label(self, label, label_in: LabelUpdate) -> OxydeLabel:
         """Update a label."""
         update_data = label_in.model_dump(exclude_unset=True)
-        for field, value in update_data.items():
-            setattr(label, field, value)
-        await label.save(update_fields=set(update_data.keys()))
+        old_name = label.name
+        async with atomic():
+            for field, value in update_data.items():
+                setattr(label, field, value)
+            await label.save(update_fields=set(update_data.keys()))
+            if label.name != old_name:
+                from app.services.project_service import ProjectService
+                await ProjectService.rename_never_ready_label(label.team_id, old_name, label.name)
         await label.refresh()
         return label
 
     async def delete_label(self, label) -> None:
         """Delete a label."""
-        await OxydeIssueLabel.objects.filter(label_id=label.id).delete()
-        await label.delete()
+        from app.services.project_service import ProjectService
+
+        async with atomic():
+            await OxydeIssueLabel.objects.filter(label_id=label.id).delete()
+            await label.delete()
+            await ProjectService.rename_never_ready_label(label.team_id, label.name, None)
 
     async def list_labels(
         self, team_id: str, skip: int = 0, limit: int = 100

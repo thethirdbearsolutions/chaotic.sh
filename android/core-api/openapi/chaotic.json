@@ -9411,7 +9411,7 @@
           "nested-aliases"
         ],
         "summary": "List Project Ready Issues",
-        "description": "What can I start right now, project-scoped (CHT-1245): only `todo`\nin a project whose `ready_statuses` is `todo` (CHT-2357). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
+        "description": "What can I start right now, project-scoped (CHT-1245): only `todo`\nin a project whose `ready_statuses` is `todo` (CHT-2357), and nothing\nwith one of its `never_ready_labels` (CHT-2150). New\nendpoint, path-nested from the start per CHT-1223's convention --\nsee module docstring.",
         "operationId": "list_project_ready_issues_api_projects__project_id__issues_ready_get",
         "security": [
           {
@@ -9497,7 +9497,7 @@
           "nested-aliases"
         ],
         "summary": "List Team Ready Issues",
-        "description": "What can I start right now, team-wide -- ``--all-projects``\n(CHT-1245). Each project's own `ready_statuses` applies.",
+        "description": "What can I start right now, team-wide -- ``--all-projects``\n(CHT-1245). Each project's own `ready_statuses` and\n`never_ready_labels` apply.",
         "operationId": "list_team_ready_issues_api_teams__team_id__issues_ready_get",
         "security": [
           {
@@ -17640,6 +17640,14 @@
             "$ref": "#/components/schemas/ReadyStatuses",
             "default": "backlog_and_todo"
           },
+          "never_ready_labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Never Ready Labels",
+            "default": []
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -17828,6 +17836,21 @@
                 "type": "null"
               }
             ]
+          },
+          "never_ready_labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Never Ready Labels"
           }
         },
         "type": "object",

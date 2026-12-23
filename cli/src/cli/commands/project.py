@@ -229,6 +229,7 @@ def register(cli):
             f"Require Assignee on Claim: {esc(_yes_no(p.get('require_assignee_on_claim')))}\n"
             f"Require Epic on Close: {esc(_yes_no(p.get('require_epic_on_close')))}\n"
             f"Ready Statuses: {esc(READY_LABELS.get(p.get('ready_statuses'), 'Backlog and todo'))}\n"
+            f"Labels Never Ready: {esc(', '.join(p.get('never_ready_labels') or []) or 'None')}\n"
             f"Default Epic: {esc(_default_epic_label(p))}",
             title="Project Details"
         ))
@@ -255,6 +256,10 @@ def register(cli):
     @click.option("--ready-statuses", type=click.Choice(list(READY_LABELS), case_sensitive=False),
                   help="What 'issue ready' lists: todo leaves the backlog out until someone "
                        "moves a ticket to todo (default: backlog_and_todo)")
+    @click.option("--never-ready-label", "never_ready_labels", multiple=True, metavar="NAME",
+                  help="Keep tickets with this label out of 'issue ready', and from being started, until "
+                       "someone takes the label off. Repeat for more; replaces the current list")
+    @click.option("--no-never-ready-labels", is_flag=True, help="Let every label's tickets be ready again")
     @click.option("--default-epic", metavar="ISSUE",
                   help="Epic (e.g. CHT-12) that new tickets without a parent are filed under")
     @click.option("--no-default-epic", is_flag=True, help="Stop filing new tickets under a default epic")
@@ -262,11 +267,14 @@ def register(cli):
     @_main().handle_error
     def project_update(name, description, color, estimate_scale, default_sprint_budget, no_default_sprint_budget,
                        unestimated_handling, require_estimate_on_claim, require_assignee_on_claim,
-                       require_epic_on_close, ready_statuses, default_epic, no_default_epic):
+                       require_epic_on_close, ready_statuses, never_ready_labels, no_never_ready_labels,
+                       default_epic, no_default_epic):
         """Update the current project."""
         m = _main()
         if default_epic and no_default_epic:
             raise click.UsageError("Pass either --default-epic or --no-default-epic, not both.")
+        if never_ready_labels and no_never_ready_labels:
+            raise click.UsageError("Pass either --never-ready-label or --no-never-ready-labels, not both.")
         data = {}
         if name:
             data["name"] = name
@@ -291,6 +299,8 @@ def register(cli):
                 data[field] = value
         if ready_statuses:
             data["ready_statuses"] = ready_statuses
+        if never_ready_labels or no_never_ready_labels:
+            data["never_ready_labels"] = list(never_ready_labels)
         if no_default_epic:
             data["default_epic_id"] = None
         elif default_epic:
@@ -301,11 +311,16 @@ def register(cli):
             return
 
         updated = _client().update_project(m.get_current_project(), **data)
+        ignored = []
         if ready_statuses and updated.get("ready_statuses") != ready_statuses:
+            ignored.append("--ready-statuses")
+        if "never_ready_labels" in data and "never_ready_labels" not in updated:
+            ignored.append("--never-ready-label")
+        if ignored:
             # An older server ignores a field it does not know.
-            others = " Other changes were saved." if len(data) > 1 else ""
+            others = " Other changes were saved." if len(data) > len(ignored) else ""
             raise click.ClickException(
-                f"This server is too old to store --ready-statuses; upgrade it first.{others}"
+                f"This server is too old to store {' and '.join(ignored)}; upgrade it first.{others}"
             )
         console.print("[green]Project updated.[/green]")
 

@@ -27,7 +27,7 @@ COMPACT_DOCUMENT_FIELDS = (
 COMPACT_PROJECT_FIELDS = (
     "id", "key", "name", "description", "issue_count", "estimate_scale",
     "unestimated_handling", "default_sprint_budget", "require_estimate_on_claim",
-    "human_rituals_required", "ready_statuses",
+    "human_rituals_required", "ready_statuses", "never_ready_labels",
 )
 COMPACT_INBOX_FIELDS = (
     "id", "kind", "title", "issue_identifier", "document_title", "source_user_name",

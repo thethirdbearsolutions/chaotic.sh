@@ -78,6 +78,27 @@ follow the same setting, and `--all-projects` applies each project's own.
 - **Reading the setting**: `ready_statuses` in `chaotic project show --json`,
   in the MCP `project_list` rows and in `GET /api/projects/{id}`.
 
+### Labels that are never ready
+
+Some tickets should wait for a decision: notes that visitors send in,
+say. Give them a label, and tell the project never to count it as ready
+(CHT-2150):
+
+```bash
+chaotic project update --never-ready-label from-visitors   # repeat for more; replaces the list
+chaotic project update --no-never-ready-labels             # none, the default
+```
+
+A ticket with such a label is in no ready list, `--mine` and
+`--include-assigned` included, and `issue start`, or any other move to in
+progress, is refused for everyone, people too. Taking the label off makes
+it an ordinary ticket. That is the decision, so leave it to whoever makes
+it. Closing or canceling one still works, and work already in progress
+when the label is added goes on. Renaming the label keeps the setting,
+and deleting it drops it. The web app has it under **Estimates & Rules**
+in the project's settings. In JSON it is `never_ready_labels`, a list of
+names.
+
 ## The week's quota
 
 A weekly AI usage limit can run out in the middle of work, or expire with

@@ -21,7 +21,7 @@ from chaotic_mcp_tools.attachments import (
     with_attachment_lines,
 )
 from chaotic_mcp_tools.tools.issues import ALREADY_ASSIGNED
-from chaotic_mcp_tools.ready import count_wheres, nothing_ready_message, todo_only
+from chaotic_mcp_tools.ready import count_wheres, keeps_labels_out, nothing_ready_message, todo_only
 
 from ..principals import principal_markup
 from .quota_cmd import print_quota_line
@@ -413,12 +413,14 @@ def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | Non
     try:
         ids = None
         if project_id:
-            if not todo_only(_client().get_project(project_id)):
-                return None
+            projects = [_client().get_project(project_id)]
         else:
-            ids = [p["id"] for p in _client().get_projects(scope["team_id"], limit=1000) if todo_only(p)]
-            if not ids:
-                return None
+            projects = _client().get_projects(scope["team_id"], limit=1000)
+        projects = [p for p in projects if todo_only(p)]
+        if not projects:
+            return None
+        if not project_id:
+            ids = [p["id"] for p in projects]
         totals = [
             sum(
                 _client().query_issues(**scope, where=where, limit=1)["total"]
@@ -430,6 +432,7 @@ def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | Non
         return None
     return nothing_ready_message(
         *totals, mine=mine, include_assigned=include_assigned, team_wide=not project_id,
+        labels=any(map(keeps_labels_out, projects)),
     )
 
 
@@ -685,7 +688,9 @@ def register(cli):
         empty answer says how big it is (on stderr with --json). 'issue
         start' still takes a backlog issue you name. Excludes
         issues with an unresolved blocking relation (a 'blocks' relation
-        whose blocker isn't done or canceled). Unassigned by default;
+        whose blocker isn't done or canceled), and issues with a label the
+        project never counts as ready ('chaotic project update
+        --never-ready-label'), which 'issue start' refuses too. Unassigned by default;
         --mine restricts to your own assigned-but-not-started issues;
         --include-assigned widens to all issues regardless of assignee.
         A lease that just expired (CHT-1246) is auto-released before this

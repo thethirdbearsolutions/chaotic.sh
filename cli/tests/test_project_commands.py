@@ -325,6 +325,43 @@ class TestProjectEpicKnobs:
         assert "CHT-12 Goal" in result.output
 
 
+class TestNeverReadyLabels:
+    """CHT-2150: labels kept out of the ready list."""
+
+    @pytest.mark.parametrize(("args", "sent"), [
+        (["--never-ready-label", "ideas", "--never-ready-label", "a, b"], ["ideas", "a, b"]),
+        (["--no-never-ready-labels"], []),
+    ])
+    def test_update_replaces_the_list(self, cli_runner, args, sent):
+        from cli.main import cli, client
+
+        client.update_project = MagicMock(return_value={"never_ready_labels": sent})
+        result = cli_runner.invoke(cli, ['project', 'update', *args])
+        assert result.exit_code == 0, result.output
+        client.update_project.assert_called_once_with('test-project-123', never_ready_labels=sent)
+
+    def test_not_both(self, cli_runner):
+        from cli.main import cli
+
+        result = cli_runner.invoke(
+            cli, ['project', 'update', '--never-ready-label', 'x', '--no-never-ready-labels'])
+        assert result.exit_code == 2
+
+    def test_an_older_server_is_an_error(self, cli_runner):
+        from cli.main import cli, client
+
+        client.update_project = MagicMock(return_value={"name": "P"})
+        result = cli_runner.invoke(cli, ['project', 'update', '--never-ready-label', 'ideas'])
+        assert result.exit_code == 1 and "too old to store --never-ready-label" in " ".join(result.output.split())
+
+    @pytest.mark.parametrize(("stored", "shown"), [(["ideas", "[b]"], "ideas, [b]"), (None, "None")])
+    def test_show(self, cli_runner, mock_project, stored, shown):
+        from cli.main import cli, client
+
+        client.get_project = MagicMock(return_value={**mock_project, "never_ready_labels": stored})
+        assert f"Labels Never Ready: {shown}" in cli_runner.invoke(cli, ['project', 'show']).output
+
+
 class TestProjectReadyStatuses:
     """CHT-2357: what counts as ready."""
 

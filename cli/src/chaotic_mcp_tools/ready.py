@@ -17,6 +17,11 @@ def todo_only(project: dict) -> bool:
     return project.get("ready_statuses") == TODO_ONLY
 
 
+def keeps_labels_out(project: dict) -> bool:
+    """Whether some label's tickets are never ready in ``project`` (CHT-2150)."""
+    return bool(project.get("never_ready_labels"))
+
+
 # Projects named in one count: a query takes at most 100 values and 4,000
 # characters, and an id is 36.
 _PROJECTS_PER_COUNT = 50
@@ -40,14 +45,17 @@ def count_wheres(status: str, *, mine: bool, project_ids: list[str] | None = Non
 
 
 def nothing_ready_message(
-    todo: int, backlog: int, *, mine: bool, include_assigned: bool, team_wide: bool,
+    todo: int, backlog: int, *, mine: bool, include_assigned: bool, team_wide: bool, labels: bool = False,
 ) -> str:
     """What an empty answer says where only todo counts. Team-wide it
     speaks only for the projects set that way: others may have todo
-    tickets that are assigned or blocked."""
+    tickets that are assigned or blocked. ``labels``: one of them keeps a
+    label's tickets out (CHT-2150)."""
     of_yours = " of yours" if mine else ""
     if todo:
         why = "blocked" if mine or include_assigned else "assigned or blocked"
+        if labels:
+            why = f"{why.replace(' or ', ', ')} or kept out by a label"
         first = f"Nothing chosen{of_yours} is free to start: {todo} in todo, all {why}."
     else:
         first = f"Nothing{of_yours} is chosen."

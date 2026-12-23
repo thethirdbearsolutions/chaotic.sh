@@ -2,10 +2,12 @@
 
 Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 """
+import json
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from oxyde import F, IntegrityError
 from app.services.credential_events import revoking
+from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.services.sprint_service import SprintService
@@ -36,6 +38,10 @@ GATE_SETTINGS = (
 
 class ProjectChangedError(Exception):
     """A conditional project update found the row changed (CHT-1926)."""
+
+
+class UnknownLabelError(Exception):
+    """A project setting names a label the team does not have (CHT-2150)."""
 
 
 class ProjectService:
@@ -142,6 +148,10 @@ class ProjectService:
         ):
             if field in update_data and update_data[field] is None:
                 del update_data[field]
+        if "never_ready_labels" in update_data:
+            update_data["never_ready_labels"] = await self._never_ready_labels(
+                current, update_data["never_ready_labels"] or [],
+            )
         # Clients may resend settings that did not change (the web Rules
         # save sent default_sprint_budget every time until CHT-1940), so
         # only a real change of default re-reads it into planned sprints.
@@ -167,6 +177,33 @@ class ProjectService:
                 # Planned sprints follow the default until budgeted by
                 # hand (CHT-1495).
                 await SprintService().adopt_default_budget(project.id)
+
+    @staticmethod
+    async def _never_ready_labels(project: OxydeProject, wanted: list[str]) -> str | None:
+        """The names as stored (CHT-2150): each spelled as the team's label
+        is, matched exactly or else whatever its case. A name no label has
+        is refused, since it would guard nothing without saying so."""
+        names = [label.name for label in await OxydeLabel.objects.filter(team_id=project.team_id).all()]
+        found: list[str] = []
+        for name in wanted:
+            matches = [n for n in names if n == name] or [n for n in names if n.lower() == name.strip().lower()]
+            if not matches:
+                raise UnknownLabelError(f"This team has no label named '{name}'")
+            found += matches
+        return json.dumps(list(dict.fromkeys(found)), ensure_ascii=False) if found else None
+
+    @staticmethod
+    async def rename_never_ready_label(team_id: str, old: str, new: str | None) -> None:
+        """Follow a label's rename, or its deletion (``new`` None), in the
+        team's projects that keep it out of their ready lists (CHT-2150)."""
+        for project in await OxydeProject.objects.filter(team_id=team_id).all():
+            names = json.loads(project.never_ready_labels or "[]")
+            if old not in names:
+                continue
+            kept = list(dict.fromkeys(new if n == old else n for n in names if n != old or new))
+            await OxydeProject.objects.filter(id=project.id).update(
+                never_ready_labels=json.dumps(kept, ensure_ascii=False) if kept else None,
+            )
 
     async def _update_conditionally(
         self, project: OxydeProject, update_data: dict, expect: dict, now: datetime,

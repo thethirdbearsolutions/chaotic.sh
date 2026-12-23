@@ -14,6 +14,7 @@ import { navigateTo, saveScrollPosition, syncAllNavHrefs } from './router.js';
 import { renderMarkdown } from './gate-approvals.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { renderConditionBuilder, collectConditions } from './rituals.js';
+import { loadNeverReadyLabels, renderNeverReadyLabels } from './never-ready-labels.js';
 
 // Module state
 let projects = [];
@@ -746,6 +747,10 @@ function readRulesSettings() {
   if (requireEpic) data.require_epic_on_close = requireEpic.checked;
   const ready = document.getElementById('ps-ready-statuses');
   if (ready) data.ready_statuses = ready.value;
+  // As the JSON text the input holds, which compares by value; the save
+  // sends the list (CHT-2150).
+  const neverReady = document.getElementById('ps-never-ready-labels');
+  if (neverReady) data.never_ready_labels = neverReady.value;
   // Disabled until the epics load: then the setting is left alone.
   const defaultEpic = document.getElementById('ps-default-epic');
   if (defaultEpic && !defaultEpic.disabled) data.default_epic_id = defaultEpic.value || null;
@@ -778,6 +783,7 @@ const SETTINGS_CONTROLS = {
   require_assignee_on_claim: 'ps-require-assignee-on-claim',
   require_epic_on_close: 'ps-require-epic-on-close',
   ready_statuses: 'ps-ready-statuses',
+  never_ready_labels: 'ps-never-ready-labels',
 };
 
 /**
@@ -827,6 +833,8 @@ function fillSettingsForms(project, { keepEdits = false, sent = {} } = {}) {
   setCheckedIfPresent('ps-require-epic-on-close', project.require_epic_on_close === true);
   const ready = document.getElementById('ps-ready-statuses');
   if (ready) ready.value = project.ready_statuses || 'backlog_and_todo';
+  const neverReady = document.getElementById('ps-never-ready-labels');
+  if (neverReady) neverReady.value = JSON.stringify(project.never_ready_labels || []);
 
   loadedGeneral = readGeneralSettings();
   loadedRules = readRulesSettings();
@@ -838,6 +846,7 @@ function fillSettingsForms(project, { keepEdits = false, sent = {} } = {}) {
     if (el.type === 'checkbox') el.checked = value;
     else el.value = value;
   }
+  renderNeverReadyLabels();
   populateDefaultEpicSelect(project, 'default_epic_id' in unsaved ? { keep: unsaved.default_epic_id } : {});
 }
 
@@ -974,6 +983,7 @@ export async function viewProjectSettings(projectId, { tab = 'general', replace 
   // that read, so it never measures edits against the list (PR #669 review 2).
   fillSettingsForms(project);
   settingsFreshRead = refreshSettingsFromServer(projectId);
+  loadNeverReadyLabels(project.team_id);
 
   // Show the view
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
@@ -1148,9 +1158,11 @@ export async function saveProjectSettingsRules() {
     return;
   }
 
+  const patch = { ...data };
+  if ('never_ready_labels' in patch) patch.never_ready_labels = JSON.parse(patch.never_ready_labels);
   let updated;
   try {
-    updated = await api.updateProject(projectId, data);
+    updated = await api.updateProject(projectId, patch);
   } catch (e) {
     showApiError('save settings', e);
     // A refused default epic has most likely closed since the list
