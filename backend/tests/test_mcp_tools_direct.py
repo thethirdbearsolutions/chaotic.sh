@@ -1954,7 +1954,7 @@ class TestDocViewFuzzyMatch:
         await tools.doc_create(title="Dup Title Doc", is_global=True)
         result = await tools.doc_view("Dup Title Doc")
         assert "error" in result
-        assert "Multiple documents" in result["error"]["message"]
+        assert "Ambiguous document title" in result["error"]["message"]
 
 
 class TestIssueTypeAliases:

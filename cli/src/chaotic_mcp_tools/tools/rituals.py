@@ -107,21 +107,15 @@ async def ritual_pending(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Show which rituals are currently blocking you, and what each one asks.
+    """Show which rituals are blocking you, and what each one asks.
 
-    Without `identifier`: the project's pending SPRINT rituals -- what a
-    sprint sitting in limbo after sprint_close is waiting on.
-    With `identifier`: the pending close/claim rituals gating that ticket.
+    Without `identifier`: the project's pending sprint rituals. With it: the
+    ones that gate claiming or closing that ticket. Each has its `prompt`
+    (what your note must answer), `approval_mode`, and any `attestation`.
 
-    This is the lookup that makes attestation possible at all: rituals
-    are addressed by name, and nothing else on this surface tells you
-    what those names are or what each one is asking for. Each entry
-    carries its `prompt` (the question your note must answer),
-    `approval_mode`, and any existing `attestation`.
-
-    With `identifier`, `approval_notes` (absent when there are none) is
-    what people said when approving this ticket's rituals, such as which
-    option they picked: read it before you carry on with the ticket.
+    `approval_notes`, when present, is what people said when approving this
+    ticket's rituals, such as which option they picked: read it before you
+    carry on.
     """
     if identifier:
         # Resolved AFTER the branch: a ticket's rituals are found from the
@@ -171,20 +165,19 @@ async def ritual_list(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """List a project's configured rituals: name, trigger, prompt, approval mode and conditions.
+    """List a project's rituals: name, trigger, prompt, approval mode and conditions.
 
-    `trigger` tells you which scope a ritual belongs to -- ticket_close
-    and ticket_claim gate individual tickets, everything else gates the
-    sprint. ritual_attest works that out for you.
+    `ticket_close` and `ticket_claim` rituals gate a ticket; the others gate
+    the sprint.
 
     `conditions` limit a ticket ritual to the tickets that match, e.g.
     {"estimate__gte": 3}. Keys are field__operator (fields estimate,
     priority, issue_type, status, labels; operators eq, in (a list),
-    gte/lte (estimate only, inclusive), contains (labels), isnull) and
-    all must hold: there is no OR. A ticket with no estimate fails
-    estimate__gte/lte, so "big or unestimated" takes a second ritual on
-    {"estimate__isnull": true}. No MCP tool creates or edits a ritual:
-    use the CLI, `chaotic ritual create` / `ritual update --conditions`.
+    gte/lte (estimate only), contains (labels), isnull) and all must hold. A
+    ticket with no estimate fails estimate__gte/lte, so "big or unestimated"
+    takes a second ritual on {"estimate__isnull": true}. No tool creates or
+    edits a ritual: use the CLI, `chaotic ritual create` / `ritual update
+    --conditions`.
     """
     project_id, _ = await backend.resolve_project(project, team)
     rituals = await backend.list_rituals(project_id, include_inactive=include_inactive)
@@ -224,28 +217,20 @@ async def ritual_attest(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Attest a ritual -- confirm you did the thing it asks about.
+    """Attest a ritual: confirm you did the thing it asks about.
 
-    Dispatches on the ritual's own trigger, so you don't have to know
-    whether it's sprint-scoped or ticket-scoped: pass `identifier` when
-    attesting a ticket's close/claim gate, omit it for a sprint ritual.
+    Pass `identifier` for a ticket's close or claim ritual; omit it for a
+    sprint ritual. By approval_mode (see ritual_list):
 
-    If the ritual's approval_mode is `auto` this clears it outright.
-    Under `review` it records the attestation and leaves it pending a
-    human; `approved` in the result says which happened, and `next` what
-    happens then. Attesting a review ritual is the request for sign-off,
-    not a self-approval: attest it with an honest note, and a human
-    approves it (CHT-2133).
+    - `auto`: attesting clears it.
+    - `review`: attesting asks a human to approve it, so don't wait for a
+      sign-off first; write an honest note.
+    - `gate`: refused. Only a human can clear it, with ritual_complete.
 
-    Under `gate` this is REFUSED -- gate rituals are human-completion
-    only and the server rejects an attestation outright rather than
-    recording one. Use ritual_complete for those, and ritual_list to see
-    each ritual's approval_mode before choosing.
+    `approved` says which happened and `next` what comes next.
 
-    A ritual with an `artifact` (see ritual_list) binds the attestation
-    to it: pass `document` (a document you wrote for it) or `url`. The
-    server verifies a document is yours and written for this sprint or
-    ticket; a note alone no longer clears such a ritual (CHT-1359).
+    A ritual with an `artifact` also needs `document` or `url`; a note alone
+    does not clear it.
     """
     project_id, _ = await backend.resolve_project(project, team)
     rit = await _find_ritual(backend, project_id, ritual)
@@ -309,13 +294,10 @@ async def ritual_complete(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Complete a GATE-mode ritual.
+    """Complete a GATE-mode ritual, which only a human may sign off.
 
-    Distinct from ritual_attest: gate rituals are the ones a human is
-    supposed to sign off, and the server enforces that -- expect a
-    permission error rather than success if the calling identity isn't
-    allowed to. Attesting is the normal path; this is for the rare case
-    where you legitimately hold that role.
+    Expect a permission error if you aren't allowed to. Everything else goes
+    through ritual_attest.
     """
     project_id, _ = await backend.resolve_project(project, team)
     rit = await _find_ritual(backend, project_id, ritual)
@@ -356,17 +338,13 @@ async def ritual_reject(
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
     """Reject a ticket's GATE request or REVIEW attestation, with a reason.
+    Only a human team admin may.
 
-    The counterpart of approving: a human team admin sends the ritual back
-    instead. The gate stays pending and the ticket does not move. A REVIEW
-    attestation is withdrawn, so the attester attests again; a GATE
-    request stays open until the requester asks again. The reason reaches
-    the attester (and an agent's owner) in the inbox, the ticket's
-    activity, and ritual_pending's `last_rejection`.
-
-    Like ritual_complete, the server allows this only for a human team
-    admin: expect a permission error otherwise. A ritual already approved
-    or already rejected is a conflict naming who decided it and when.
+    The ticket does not move. A REVIEW attestation is withdrawn, so the
+    attester attests again; a GATE request stays open until they ask again.
+    The reason reaches them in the inbox and in ritual_pending's
+    `last_rejection`. One already decided is a conflict saying who decided
+    it and when.
     """
     if not (note and note.strip()):
         raise ToolInputError("A rejection needs a reason: pass `note` saying what to fix.")

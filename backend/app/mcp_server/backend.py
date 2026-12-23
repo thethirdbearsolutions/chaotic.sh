@@ -30,7 +30,7 @@ import functools
 from fastapi import HTTPException
 from pydantic import ValidationError as PydanticValidationError
 
-from chaotic_mcp_tools import BackendError, Capabilities, ToolInputError, backend_error_payload
+from chaotic_mcp_tools import BackendError, Capabilities, ToolInputError, backend_error_payload, lookup
 
 from app.api import attachments as attachments_api
 from app.api import documents as documents_api
@@ -174,20 +174,14 @@ async def _resolve_document_id(user, document_id: str) -> str:
     # that a title exists in a project it cannot see (CHT-1780).
     confined_to = user.agent_project_id if user.is_agent else None
 
-    candidates = []
-    lowered = document_id.lower()
-    for team_id in team_ids:
-        for doc in await doc_service.list_by_team(team_id, limit=1000):
-            if confined_to and doc.project_id != confined_to:
-                continue
-            if doc.id.startswith(document_id) or doc.title.lower() == lowered:
-                candidates.append(doc)
-
-    if len(candidates) == 1:
-        return candidates[0].id
-    if not candidates:
-        raise ToolInputError(f"No document found matching '{document_id}'.")
-    raise ToolInputError(f"Multiple documents match '{document_id}'; pass the exact document id.")
+    visible = [
+        doc for team_id in team_ids for doc in await doc_service.list_by_team(team_id, limit=1000)
+        if not confined_to or doc.project_id == confined_to
+    ]
+    try:
+        return lookup.find_document(visible, document_id).id
+    except lookup.LookupFailed as e:
+        raise ToolInputError(str(e)) from e
 
 
 class InProcessBackend:

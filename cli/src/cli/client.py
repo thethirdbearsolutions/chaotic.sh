@@ -1215,8 +1215,56 @@ class Client:
             url += f"&skip={skip}"
         return self._request("GET", url)
 
-    def update_issue(self, issue_id: str, **kwargs) -> dict:
-        return self._request("PATCH", f"/issues/{issue_id}", kwargs)
+    def update_issue(self, issue_id: str, *, attest: dict[str, str] | None = None, **kwargs) -> dict:
+        """PATCH an issue. ``attest`` ({ritual name: note}) goes with it as
+        one write: a refusal records neither (CHT-1472). A server from
+        before that ignores the field, and its answer lacks ``attested``;
+        the rituals are then attested one by one, and a refused update sent
+        again, as this client used to do."""
+        if not attest:
+            return self._request("PATCH", f"/issues/{issue_id}", kwargs)
+        updated = None
+        try:
+            updated = self._request("PATCH", f"/issues/{issue_id}", {**kwargs, "attest": attest})
+            if "attested" in updated:
+                return updated
+        except APIError as e:
+            if e.error_code not in ("ticket_rituals_pending", "claim_rituals_pending") or "attested" in (e.detail or {}):
+                raise
+        try:
+            awaiting = self._attest_one_by_one(issue_id, attest)
+        except APIError as e:
+            if updated is None or not kwargs:
+                raise
+            raise APIError(f"{e} The other changes were saved.", status_code=e.status_code,
+                           detail=e.detail, error_code=e.error_code) from e
+        if updated is None or not kwargs:
+            updated = self._request("PATCH", f"/issues/{issue_id}", kwargs)
+        return {**updated, "attested": list(attest), "awaiting_approval": awaiting or None}
+
+    def _attest_one_by_one(self, issue_id: str, attest: dict[str, str]) -> list[str]:
+        """For servers that do not take ``attest`` on an update. Returns
+        the names that wait for a person's approval."""
+        awaiting = []
+        rituals = self.get_pending_issue_rituals(issue_id) or {}
+        pending = {r["name"]: r for r in rituals.get("pending_rituals") or []}
+        completed = {r["name"] for r in rituals.get("completed_rituals") or []}
+        for name, note in attest.items():
+            ritual = pending.get(name)
+            if ritual is None and name not in completed:
+                known = ", ".join(sorted(pending)) or "none"
+                raise APIError(f"Not a pending ticket ritual: {name}. Pending: {known}.", status_code=400)
+            if ritual is None:
+                continue
+            if ritual.get("approval_mode") == "review":
+                awaiting.append(name)
+            if ritual.get("attestation"):
+                continue
+            if ritual.get("approval_mode") == "gate":
+                self.complete_gate_ritual_for_issue(ritual["id"], issue_id, note)
+            else:
+                self.attest_ritual_for_issue(ritual["id"], issue_id, note)
+        return awaiting
 
     def batch_update_issues(self, issue_ids: list[str], **fields) -> list:
         """POST /issues/batch-update: the safe fields (priority, estimate,
