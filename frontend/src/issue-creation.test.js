@@ -438,6 +438,7 @@ describe('issue-creation', () => {
             const sending = handleCreateSubIssue('parent-1', 'proj-1');
             const button = document.querySelector('.create-issue-footer .btn-primary');
             expect(button.disabled).toBe(true);
+            await vi.waitFor(() => expect(api.createIssue).toHaveBeenCalled());
             fail(new Error('down'));
             await sending;
             expect(button.disabled).toBe(false);

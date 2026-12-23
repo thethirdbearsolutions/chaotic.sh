@@ -28,9 +28,19 @@ import { registerActions } from './event-delegation.js';
 import {
     showCreateIssueModal, showCreateSubIssueModal, handleCreateIssueNew, handleCreateIssueAndNew, handleCreateSubIssue,
 } from './issue-creation.js';
+import { holdsNewIssueFiles } from './new-issue-files.js';
 
 const actions = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]));
-const flush = () => new Promise(r => setTimeout(r, 0));
+// jsdom's files can't be read into a buffer.
+File.prototype.arrayBuffer = function () {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(this);
+    });
+};
+const flush = () => new Promise(r => setTimeout(r, 25)); // FileReader needs a few turns
 const png = (name = 'shot.png', body = 'x') => new File([body], name, { type: 'image/png', lastModified: 1 });
 const $ = (id) => document.getElementById(id);
 const listed = () => [...document.querySelectorAll('.create-issue-file-name')].map(e => e.textContent);
@@ -54,13 +64,16 @@ beforeEach(() => {
 });
 
 describe('adding files', () => {
-    it('takes a drop anywhere on the dialog, the dimmed page included', () => {
+    it('takes a drop anywhere on the dialog, the dimmed page and open menus included', async () => {
         expect(drag('dragover', []).defaultPrevented).toBe(true);
         expect(document.querySelector('.create-issue-modal').classList.contains('is-dragover')).toBe(true);
         expect(drag('drop', [png()]).defaultPrevented).toBe(true);
         expect(drag('drop', [png('two.png')], $('modal-overlay')).defaultPrevented).toBe(true);
+        const menu = document.body.appendChild(document.createElement('div'));
+        expect(drag('drop', [png('three.png')], menu).defaultPrevented).toBe(true);
+        await flush();
         expect(document.querySelector('.create-issue-modal').classList.contains('is-dragover')).toBe(false);
-        expect(listed()).toEqual(['shot.png', 'two.png']);
+        expect(listed()).toEqual(['shot.png', 'two.png', 'three.png']);
         expect(isModalDirty()).toBe(true);
     });
 
@@ -71,22 +84,32 @@ describe('adding files', () => {
         expect(drag('drop', [png()], $('modal-overlay')).defaultPrevented).toBe(false);
     });
 
-    it('takes a pasted picture, but not the picture that comes with copied text', () => {
-        const paste = (types) => fire('paste', $('create-issue-description'), { clipboardData: { types, files: [png('image.png')] } });
-        expect(paste(['text/plain', 'Files']).defaultPrevented).toBe(false);
+    it('takes a pasted picture, but not the picture that comes with copied text', async () => {
+        const paste = (text, name) => fire('paste', document.body, {
+            clipboardData: { types: text ? ['text/plain', 'Files'] : ['Files'], files: [png(name)], getData: () => text },
+        });
+        expect(paste('a table of numbers', 'image.png').defaultPrevented).toBe(false);
+        await flush();
         expect(listed()).toEqual([]);
-        expect(paste(['Files']).defaultPrevented).toBe(true);
-        expect(listed()).toEqual(['image.png']);
+        expect(paste('', 'image.png').defaultPrevented).toBe(true);
+        // Copied in a file manager: the text is only the file's name.
+        expect(paste('my shot.png', 'my shot.png').defaultPrevented).toBe(true);
+        expect(paste('file:///home/ada/other%20shot.png\n', 'other shot.png').defaultPrevented).toBe(true);
+        await flush();
+        expect(listed()).toEqual(['image.png', 'my shot.png', 'other shot.png']);
     });
 
-    it('says why a file is refused, and lists the same file once', () => {
+    it('says why a file is refused, and lists the same file once', async () => {
         drag('drop', [png(), png(), new File(['x'], 'film.mp4', { type: 'video/mp4' })]);
+        await flush();
+        expect(showToast).toHaveBeenCalledWith('shot.png is already added', 'info');
         expect(listed()).toEqual(['shot.png']);
         expect(showToast).toHaveBeenCalledWith(expect.stringContaining("film.mp4 can't be attached"), 'error');
     });
 
-    it('removes one, keeping focus in the list, then on Attach', () => {
+    it('removes one, keeping focus in the list, then on Attach', async () => {
         drag('drop', [png('a.png'), png('b.png')]);
+        await flush();
         actions['remove-new-issue-file']({ type: 'click' }, { index: '0' });
         expect(listed()).toEqual(['b.png']);
         expect(document.activeElement.getAttribute('aria-label')).toBe('Remove b.png');
@@ -94,29 +117,93 @@ describe('adding files', () => {
         expect(document.activeElement).toBe($('create-issue-attach-btn'));
     });
 
-    it('starts empty the next time', () => {
+    it('starts empty the next time', async () => {
         drag('drop', [png()]);
+        await flush();
+        expect(holdsNewIssueFiles()).toBe(true);
         closeModal();
+        expect(holdsNewIssueFiles()).toBe(false);
         showCreateIssueModal('p-1');
         expect(listed()).toEqual([]);
+    });
+
+    it('refuses a folder, or a file it cannot read, before there is an issue', async () => {
+        const folder = png('photos');
+        folder.arrayBuffer = () => Promise.reject(new Error('NotReadableError'));
+        drag('drop', [folder, png()]);
+        await flush();
+        expect(listed()).toEqual(['shot.png']);
+        expect(showToast).toHaveBeenCalledWith(expect.stringContaining("photos couldn't be read"), 'error');
+    });
+
+    it('takes files from the picker', async () => {
+        const input = $('create-issue-file-input');
+        Object.defineProperty(input, 'files', { value: [png('picked.png')] });
+        input.dispatchEvent(new Event('change'));
+        await flush();
+        expect(listed()).toEqual(['picked.png']);
     });
 });
 
 describe('sending them', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         drag('drop', [png('a.png'), png('b.png')]);
+        await flush();
         $('create-issue-title').value = 'Title';
     });
 
-    it('sends them to the new issue once its page is up', async () => {
-        let shown;
-        viewIssue.mockReturnValueOnce(new Promise(r => { shown = r; }));
+    it('sends them to the new issue at once, not waiting for its page', async () => {
+        viewIssue.mockReturnValueOnce(new Promise(() => {}));
         await handleCreateIssueNew();
-        expect(api.uploadAttachment).not.toHaveBeenCalled();
-        shown('rendered');
         await flush();
         expect(api.uploadAttachment.mock.calls.map(c => [c[0], c[1].name])).toEqual([['i-9', 'a.png'], ['i-9', 'b.png']]);
+        expect(showToast).toHaveBeenCalledWith('Created ENG-9, attaching 2 files…', 'success');
         expect(showToast).toHaveBeenCalledWith('2 files attached to ENG-9', 'success');
+    });
+
+    it('sends only its own files when another dialog was opened meanwhile, and leaves that one alone', async () => {
+        let created;
+        api.createIssue.mockReturnValueOnce(new Promise(r => { created = r; }));
+        const creating = handleCreateIssueNew();
+        closeModal();
+        showCreateIssueModal('p-1');
+        $('create-issue-title').value = 'Another';
+        drag('drop', [png('private.png')]);
+        await flush();
+        created({ id: 'i-1', identifier: 'ENG-1' });
+        await creating;
+        await flush();
+        expect(api.uploadAttachment.mock.calls.map(c => [c[0], c[1].name])).toEqual([['i-1', 'a.png'], ['i-1', 'b.png']]);
+        expect($('modal-overlay').classList.contains('hidden')).toBe(false);
+        expect($('create-issue-title').value).toBe('Another');
+        expect(listed()).toEqual(['private.png']);
+        expect(viewIssue).not.toHaveBeenCalled();
+    });
+
+    it('waits for a file still being read', async () => {
+        drag('drop', [png('late.png')]);
+        await handleCreateIssueNew();
+        await flush();
+        expect(api.uploadAttachment.mock.calls.map(c => c[1].name)).toEqual(['a.png', 'b.png', 'late.png']);
+    });
+
+    it('asks before the page is left while they are on their way, and not after', async () => {
+        let stored;
+        api.uploadAttachment.mockReturnValueOnce(new Promise(r => { stored = r; }));
+        await handleCreateIssueNew();
+        await flush();
+        const leave = () => fire('beforeunload', window, {}).defaultPrevented;
+        expect(leave()).toBe(true);
+        stored({ id: 'a-1', filename: 'a.png' });
+        await flush();
+        expect(leave()).toBe(false);
+    });
+
+    it('says which issue to look at when a file may not have arrived', async () => {
+        api.uploadAttachment.mockRejectedValue(Object.assign(new Error('gone'), { isNetworkError: true }));
+        await handleCreateIssueNew();
+        await flush();
+        expect(showToast).toHaveBeenCalledWith('a.png may not have been attached to ENG-9; open it to see', 'error');
     });
 
     it('sends them even if the page fails to show', async () => {
@@ -157,6 +244,7 @@ describe('sending them', () => {
     it('sends a sub-issue\'s files to the sub-issue, not its parent', async () => {
         showCreateSubIssueModal('parent-1', 'p-1');
         drag('drop', [png('c.png')]);
+        await flush();
         $('create-issue-title').value = 'Sub';
         await handleCreateSubIssue('parent-1', 'p-1');
         await flush();

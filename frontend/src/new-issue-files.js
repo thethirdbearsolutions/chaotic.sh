@@ -11,8 +11,9 @@ import { showToast, markModalDirty } from './ui.js';
 import { registerActions } from './event-delegation.js';
 import { ATTACHMENT_ICON, formatFileSize, uploadAttachments, uploadRefusal } from './attachments.js';
 
-let files = [];
-let listeners = null;
+// The dialog now open, and its files. Each dialog has its own, so an answer
+// that comes late can only send what was chosen in the dialog that asked.
+let form = null;
 
 /** The chip that opens the file picker, for the dialog's property row. */
 export function renderAttachChip() {
@@ -33,8 +34,8 @@ export function renderNewIssueFiles() {
 
 function render() {
     const list = document.getElementById('create-issue-files');
-    if (!list) return;
-    list.innerHTML = files.map((file, i) => `
+    if (!list || !form) return;
+    list.innerHTML = form.files.map((file, i) => `
         <li>
             ${ATTACHMENT_ICON.clip}
             <span class="create-issue-file-name" title="${escapeAttr(file.name)}">${escapeHtml(file.name)}</span>
@@ -50,22 +51,50 @@ function say(text) {
 
 const same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified && a.type === b.type;
 
-function add(added) {
-    const before = files.length;
-    for (const file of added) {
-        const refusal = uploadRefusal(file);
-        if (refusal) showToast(refusal, 'error');
-        else if (!files.some(f => same(f, file))) files.push(file);
+/**
+ * A copy of the file as it is now, or null if it can't be read. The browser
+ * won't send a file that changed on disk after it was chosen (a log still
+ * being written), and what it calls a file can be a folder: better to find
+ * out now than once the issue exists.
+ */
+async function copyOf(file) {
+    try {
+        return new File([await file.arrayBuffer()], file.name, { type: file.type, lastModified: file.lastModified });
+    } catch {
+        return null;
     }
-    const count = files.length - before;
-    if (!count) return;
+}
+
+async function read(to, added) {
+    const copies = await Promise.all(added.map(copyOf));
+    const fresh = [];
+    copies.forEach((copy, i) => {
+        if (!copy) showToast(`${added[i].name} couldn't be read. If it is a folder, add the files in it instead.`, 'error');
+        else if (to.files.some(f => same(f, copy))) showToast(`${copy.name} is already added`, 'info');
+        else {
+            to.files.push(copy);
+            fresh.push(copy);
+        }
+    });
+    if (!fresh.length || to !== form) return;
     markModalDirty(); // files are not form fields (CHT-1231)
     render();
-    say(count === 1 ? `${files.at(-1).name} added` : `${count} files added`);
+    say(fresh.length === 1 ? `${fresh[0].name} added` : `${fresh.length} files added`);
+}
+
+function add(added) {
+    const to = form;
+    const wanted = added.filter(file => {
+        const refusal = uploadRefusal(file);
+        if (refusal) showToast(refusal, 'error');
+        return !refusal;
+    });
+    // One lot after another, so the same file twice is still seen as one.
+    if (wanted.length) to.reading = to.reading.then(() => read(to, wanted));
 }
 
 function remove(index) {
-    const [gone] = files.splice(index, 1);
+    const [gone] = form?.files.splice(index, 1) || [];
     if (!gone) return;
     render();
     say(`${gone.name} removed`);
@@ -74,63 +103,111 @@ function remove(index) {
     (buttons[Math.min(index, buttons.length - 1)] || document.getElementById('create-issue-attach-btn'))?.focus();
 }
 
+// Text on the clipboard that only names the files beside it, as file
+// managers put there: a name, a path or a file:// address on each line.
+function onlyNames(text, pasted) {
+    const names = pasted.map(f => f.name);
+    const last = (line) => {
+        const name = line.trim().split(/[\\/]/).pop();
+        try { return decodeURIComponent(name); } catch { return name; }
+    };
+    return text.trim().split(/\r?\n/).every(line => names.includes(line.trim()) || names.includes(last(line)));
+}
+
 /**
  * Start with no files, and take them from the dialog now open: the picker,
- * a paste, or a drop anywhere on the page, dimmed part included, where the
- * browser would otherwise open the file in place of the app.
+ * a paste, or a drop anywhere on the page, where the browser would
+ * otherwise open the file in place of the app. Listening on the document
+ * covers the dialog's menus too, which are not inside it.
  */
 export function setupNewIssueFiles() {
-    files = [];
-    listeners?.abort();
-    listeners = new AbortController();
-    const { signal } = listeners;
+    form?.listeners.abort();
     const dialog = document.querySelector('#modal-content .create-issue-modal');
-    const overlay = document.getElementById('modal-overlay') || dialog;
-    if (!dialog) return;
+    if (!dialog) {
+        form = null;
+        return;
+    }
+    const overlay = document.getElementById('modal-overlay');
+    const listeners = new AbortController();
+    form = {
+        files: [], reading: Promise.resolve(), sending: false, listeners,
+        // The overlay outlives this dialog, so another may be in it by now.
+        isOpen: () => dialog.isConnected && !overlay?.classList.contains('hidden'),
+    };
+    const { isOpen } = form;
 
     const input = document.getElementById('create-issue-file-input');
     input?.addEventListener('change', () => {
         add([...input.files]);
         input.value = ''; // so the same file can be picked again
-    }, { signal });
+    }, { signal: listeners.signal });
 
-    dialog.addEventListener('paste', (e) => {
+    // First, before the issue page behind the dialog takes or refuses it.
+    const options = { signal: listeners.signal, capture: true };
+    document.addEventListener('paste', (e) => {
         const data = e.clipboardData;
+        if (!isOpen() || !data?.files?.length) return;
         // Text copied from a document can bring a picture of itself along:
         // that is a text paste.
-        if (!data?.files?.length || Array.from(data.types || []).includes('text/plain')) return;
+        const text = Array.from(data.types || []).includes('text/plain') ? data.getData('text/plain') : '';
+        if (text.trim() && !onlyNames(text, [...data.files])) return;
         e.preventDefault();
         add([...data.files]);
-    }, { signal });
+    }, options);
 
-    // The overlay outlives this dialog, so another may be in it by now.
-    const open = () => dialog.isConnected && !overlay.classList.contains('hidden');
-    const hasFiles = (e) => open() && Array.from(e.dataTransfer?.types || []).includes('Files');
+    const hasFiles = (e) => isOpen() && Array.from(e.dataTransfer?.types || []).includes('Files');
     const mark = (on) => dialog.classList.toggle('is-dragover', on);
-    overlay.addEventListener('dragover', (e) => {
+    document.addEventListener('dragover', (e) => {
         if (!hasFiles(e)) return;
         e.preventDefault();
+        e.stopPropagation();
         e.dataTransfer.dropEffect = 'copy';
         mark(true);
-    }, { signal });
-    overlay.addEventListener('dragleave', (e) => {
-        if (!e.relatedTarget || !overlay.contains(e.relatedTarget)) mark(false);
-    }, { signal });
-    overlay.addEventListener('drop', (e) => {
+    }, options);
+    document.addEventListener('dragleave', (e) => {
+        if (!e.relatedTarget) mark(false); // out of the window
+    }, options);
+    document.addEventListener('drop', (e) => {
         mark(false);
         if (!hasFiles(e)) return;
         e.preventDefault();
+        e.stopPropagation();
         add([...e.dataTransfer.files]);
-    }, { signal });
+    }, options);
 }
 
-/** Hand over the files and empty the list: the issue they were for exists. */
-export function takeNewIssueFiles() {
-    const taken = files;
-    files = [];
-    render();
-    say('');
-    return taken;
+/** Whether closing the dialog now would lose files. */
+export function holdsNewIssueFiles() {
+    return Boolean(form?.isOpen() && !form.sending && form.files.length);
+}
+
+/**
+ * The files of the dialog being submitted. Ask for it before the request:
+ * by the time the issue exists, another dialog may be open.
+ */
+export function submittingNewIssueFiles() {
+    const mine = form;
+    mine.sending = true;
+    return {
+        /** Every file added so far has been read. */
+        ready: () => mine.reading,
+        /** This dialog is still the one on screen. */
+        isOpen: () => mine === form && mine.isOpen(),
+        /** A different dialog has taken its place. */
+        isReplaced: () => !mine.isOpen() && !document.getElementById('modal-overlay')?.classList.contains('hidden'),
+        /** Hand over the files and empty the list: their issue exists. */
+        async take() {
+            await mine.reading;
+            const taken = mine.files;
+            mine.files = [];
+            if (mine === form) {
+                render();
+                say('');
+            }
+            return taken;
+        },
+        done: () => { mine.sending = false; },
+    };
 }
 
 /**
@@ -142,6 +219,12 @@ export function takeNewIssueFiles() {
 export function sendNewIssueFiles(issue, taken) {
     if (!taken.length) return Promise.resolve(0);
     return uploadAttachments(issue.id, taken, { ref: issue.identifier });
+}
+
+/** What to say once the issue exists: its files may still be on their way. */
+export function createdMessage(what, taken) {
+    if (!taken.length) return `Created ${what}`;
+    return `Created ${what}, attaching ${taken.length === 1 ? taken[0].name : `${taken.length} files`}…`;
 }
 
 registerActions({

@@ -5391,8 +5391,12 @@ textarea.field-locked {
     display: flex;
     flex-direction: column;
     gap: var(--space-xs);
-    margin: 0;
-    padding: 0 var(--dialog-inset) var(--space-xl);
+    margin: 0 0 var(--space-xl);
+    padding: 0 var(--dialog-inset);
+    /* A few files, the last one cut in half to say there are more; the
+       buttons below stay in reach. */
+    max-height: 144px;
+    overflow-y: auto;
 }
 .create-issue-files:empty { display: none; }
 .create-issue-files li {
@@ -5403,7 +5407,8 @@ textarea.field-locked {
     color: var(--text-muted);
     font-size: var(--font-sm);
 }
-.create-issue-files svg { flex-shrink: 0; }
+.create-issue-files svg, .create-issue-files li, .create-issue-files .icon-btn { flex-shrink: 0; }
+.create-issue-files .icon-btn { margin-left: auto; }
 .create-issue-file-name {
     overflow: hidden;
     color: var(--text-primary);

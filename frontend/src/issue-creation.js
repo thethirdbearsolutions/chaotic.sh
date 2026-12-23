@@ -19,7 +19,8 @@ import { formatAssigneeName, formatAssigneeOptionLabel, getAssigneeOptionList } 
 import { registerActions } from './event-delegation.js';
 import { BOARD_STATUSES, PRIORITY_OPTIONS } from './constants.js';
 import { enhanceSelect } from './select-picker.js';
-import { renderAttachChip, renderNewIssueFiles, setupNewIssueFiles, takeNewIssueFiles, sendNewIssueFiles } from './new-issue-files.js';
+import { refreshAttachments } from './attachments.js';
+import { renderAttachChip, renderNewIssueFiles, setupNewIssueFiles, submittingNewIssueFiles, sendNewIssueFiles, createdMessage } from './new-issue-files.js';
 
 const ISSUE_TEMPLATES = [
     {
@@ -292,7 +293,10 @@ export async function handleCreateSubIssue(parentId, projectId) {
 
     const submit = document.querySelector('.create-issue-footer .btn-primary');
     if (submit) submit.disabled = true;
+    const dialog = submittingNewIssueFiles();
+    const labelIds = getCreateIssueLabelIds();
     try {
+        await dialog.ready();
         const issue = await api.createIssue(projectId, {
             title,
             description: description || null,
@@ -301,18 +305,21 @@ export async function handleCreateSubIssue(parentId, projectId) {
             issue_type: issueType,
             assignee_id: assigneeId,
             estimate,
-            label_ids: getCreateIssueLabelIds(),
+            label_ids: labelIds,
             parent_id: parentId
         });
 
-        const files = takeNewIssueFiles();
-        closeModal();
-        showToast(`Created sub-issue ${issue.identifier}`, 'success');
+        const files = await dialog.take();
+        showToast(createdMessage(`sub-issue ${issue.identifier}`, files), 'success');
         sendNewIssueFiles(issue, files);
+        // Another dialog opened meanwhile stays, with the page behind it.
+        if (dialog.isReplaced()) return;
+        closeModal();
         viewIssue(parentId);
     } catch (e) {
         showApiError('create sub-issue', e);
     } finally {
+        dialog.done();
         if (submit) submit.disabled = false;
     }
 }
@@ -539,8 +546,11 @@ async function submitCreateIssue({ keepOpen = false } = {}) {
     const btnCreateAndNew = document.getElementById('btn-create-and-new');
     if (btnCreate) btnCreate.disabled = true;
     if (btnCreateAndNew) btnCreateAndNew.disabled = true;
+    const dialog = submittingNewIssueFiles();
+    const labelIds = getCreateIssueLabelIds();
 
     try {
+        await dialog.ready();
         const issue = await api.createIssue(projectId, {
             title,
             description: description || null,
@@ -550,13 +560,13 @@ async function submitCreateIssue({ keepOpen = false } = {}) {
             assignee_id: assigneeId,
             estimate,
             sprint_id: sprintId,
-            label_ids: getCreateIssueLabelIds(),
+            label_ids: labelIds,
             due_date: dueDate
         });
 
-        showToast(`Created ${issue.identifier}`, 'success');
-        clearCreateIssueDraft();
-        const files = takeNewIssueFiles();
+        const files = await dialog.take();
+        showToast(createdMessage(issue.identifier, files), 'success');
+        const sent = sendNewIssueFiles(issue, files);
 
         if (getCurrentView() === 'issues') {
             loadIssues();
@@ -564,23 +574,27 @@ async function submitCreateIssue({ keepOpen = false } = {}) {
             loadMyIssues();
         }
 
-        if (keepOpen) {
+        // Another dialog opened meanwhile stays, with its text and draft.
+        if (dialog.isReplaced()) return;
+        clearCreateIssueDraft();
+        if (keepOpen && dialog.isOpen()) {
             document.getElementById('create-issue-title').value = '';
             document.getElementById('create-issue-description').value = '';
             // The form is reset for the next issue; what it held was just
             // saved, so Escape may close it again (CHT-1231).
             clearModalDirty();
             document.getElementById('create-issue-title').focus();
-            sendNewIssueFiles(issue, files);
-        } else {
+        } else if (!keepOpen) {
             closeModal();
-            // The page first, so its Attachments list shows them arrive.
             const shown = viewIssue(issue.id);
-            if (files.length) Promise.resolve(shown).catch(() => {}).then(() => sendNewIssueFiles(issue, files));
+            // The page may have asked for its list before the last file was
+            // in: ask again once both are done.
+            if (files.length) Promise.allSettled([shown, sent]).then(() => refreshAttachments(issue.id));
         }
     } catch (e) {
         showApiError('create issue', e);
     } finally {
+        dialog.done();
         if (btnCreate) btnCreate.disabled = false;
         if (btnCreateAndNew) btnCreateAndNew.disabled = false;
     }

@@ -433,6 +433,13 @@ async function uploadOne(issueId, file) {
     }
 }
 
+/** Ask for the issue's list again, if its page is the one showing. */
+export async function refreshAttachments(issueId) {
+    if (current?.issueId !== issueId) return;
+    await relist(issueId);
+    refreshList(issueId);
+}
+
 async function relist(issueId) {
     try {
         const list = await api.getAttachments(issueId);
@@ -447,6 +454,10 @@ async function relist(issueId) {
 // Uploads run one batch after another, so two drops never interleave or
 // clear each other's status.
 let uploadChain = Promise.resolve();
+// Batches not finished: leaving the page now would lose their files, so the
+// browser asks first.
+let unsent = 0;
+const askBeforeLeaving = (e) => e.preventDefault();
 
 /**
  * Upload files to an issue one at a time, then show them in the strip.
@@ -458,7 +469,12 @@ let uploadChain = Promise.resolve();
  */
 export function uploadAttachments(issueId, files, { ref = '' } = {}) {
     const queue = [...(files || [])];
-    const run = uploadChain.then(() => uploadBatch(issueId, queue, ref));
+    unsent += 1;
+    if (unsent === 1) window.addEventListener('beforeunload', askBeforeLeaving);
+    const run = uploadChain.then(() => uploadBatch(issueId, queue, ref)).finally(() => {
+        unsent -= 1;
+        if (!unsent) window.removeEventListener('beforeunload', askBeforeLeaving);
+    });
     uploadChain = run.catch(() => 0);
     return run;
 }
