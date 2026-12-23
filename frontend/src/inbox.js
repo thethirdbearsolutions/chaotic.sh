@@ -18,9 +18,12 @@ import {
     getCurrentTeam, getInboxEntries, setInboxEntries,
     getInboxUnreadCount, setInboxUnreadCount,
     setSelectedInboxIndex, getCurrentProject, getCurrentView,
+    getCurrentUser, getCurrentDetailIssue, setCurrentDetailIssue,
 } from './state.js';
 import { getProjects } from './projects.js';
 import { viewIssue } from './issue-detail-view.js';
+import { updateDetailViewField } from './inline-dropdown.js';
+import { clearComposer } from './rich-composer.js';
 import { viewDocument } from './documents.js';
 import { formatRelativeTime, renderMarkdown } from './gate-approvals.js';
 import { renderArtifact, earlierRejection, isAwaitingApproval } from './ticket-gate.js';
@@ -698,7 +701,7 @@ export async function archiveInboxEntry(entryId) {
     const alreadyArchived = !!entry.archived_at;
 
     if (expandedEntryId === entryId) expandedEntryId = null; // it's leaving the list
-    forgetPostedComment(entryId); // review finding 5
+    forgetPostedComment(entry.issue_id, entry.source_user_id); // review finding 5
     decisionDetails.delete(entryId); // PR #532 review
     asksOpen.delete(entryId);
     archivedLocally.set(entryId, null); // until the server confirms (CHT-1514)
@@ -847,7 +850,7 @@ export function openReassignInboxDialog(entryId) {
     const back = entry.source_user_name || 'sender';
     const ref = entry.issue_identifier || 'this ticket';
     openReassignBackDialog({
-        key: entryId, ref, back,
+        issueId: entry.issue_id, userId: entry.source_user_id, since: entry.created_at, ref, back,
         stillThere: () => {
             if (getInboxEntries().some(x => x.id === entryId)) return true;
             // Archived elsewhere or dropped by a refresh (review finding 4).
@@ -902,7 +905,7 @@ export async function reassignInboxEntry(entryId, comment) {
     // server-side (CHT-1316), so archiving first would orphan the entry if
     // the reassign failed. On failure the entry stays, to be retried.
     const ok = await commentAndReassign({
-        key: entryId, issueId: entry.issue_id, ref, userId: entry.source_user_id, back, text,
+        issueId: entry.issue_id, ref, userId: entry.source_user_id, back, text, since: entry.created_at,
     });
     reassignInFlight.delete(entryId);
     if (!ok) {
@@ -918,30 +921,53 @@ export async function reassignInboxEntry(entryId, comment) {
  * "Reassign back to ___" on the issue page (CHT-2145): the Inbox's dialog
  * and request, then the inbox entries saying this ticket was assigned to
  * you are archived, as reassigning from the Inbox does.
- * @param {{issueId: string, ref: string, userId: string, back: string}} target
+ * @param {{issueId: string, ref: string, userId: string, back: string, since: string|undefined}} target
  */
-export function openReassignIssueDialog({ issueId, ref, userId, back }) {
+export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
     if (!issueId || !userId) return;
+    // You may have moved on to another ticket by the time an answer comes.
+    const onScreen = () => getCurrentDetailIssue()?.id === issueId;
     // A comment begun in the page's box is usually the answer: carry it over.
     const draft = getCommentDraft(issueId) || '';
+    let gone = false;
+    let updated = null;
     openReassignBackDialog({
-        key: issueId, ref, back, draft,
-        submit: async (comment) => {
-            if (!await commentAndReassign({ key: issueId, issueId, ref, userId, back, text: comment })) return false;
-            if (draft && getCommentDraft(issueId) === draft) {
-                // Box and draft both, or the refresh below restores one from
-                // the other.
-                setCommentDraft(issueId, null);
-                const box = document.getElementById('new-comment');
-                if (box) box.value = '';
-            }
+        issueId, userId, since, ref, back, draft,
+        submit: async (text) => {
+            updated = await commentAndReassign({
+                issueId, ref, userId, back, text, since,
+                // It can change hands while you write.
+                check: async () => {
+                    const now = await api.getIssue(issueId);
+                    gone = now.assignee_id !== getCurrentUser()?.id || now.status === 'done' || now.status === 'canceled';
+                    if (gone) showToast(`${ref} is no longer waiting on you, so nothing was sent.`, 'warning');
+                    return !gone;
+                },
+                // The draft is on the ticket now: left in the box, it would
+                // be posted twice.
+                onPosted: () => {
+                    if (!draft || getCommentDraft(issueId) !== draft) return;
+                    setCommentDraft(issueId, null);
+                    if (onScreen()) clearComposer('new-comment');
+                },
+            });
+            if (!updated) return false;
             showToast(`${ref} is back with ${back}`, 'success');
             archiveAssignments(issueId);
             return true;
         },
-        done: async (ours) => {
+        moot: () => gone,
+        settled: async () => {
+            if (!(updated || gone) || !onScreen()) return;
+            if (updated) {
+                // Now, not only by the refresh: that waits while something
+                // on the page is open.
+                const shown = { ...getCurrentDetailIssue(), assignee_id: userId };
+                setCurrentDetailIssue(shown);
+                updateDetailViewField('assignee_id', shown);
+            }
             await viewIssue(issueId, false, { refresh: true });
-            if (ours && (!document.activeElement || document.activeElement === document.body)) {
+            if (onScreen() && !isModalOpen() && (!document.activeElement || document.activeElement === document.body)) {
                 document.getElementById('issue-state-assignee')?.focus({ preventScroll: true });
             }
         },
@@ -2013,11 +2039,15 @@ registerActions({
     },
     'reassign-issue-back': (event, data) => {
         if (event.type !== 'click') return;
-        openReassignIssueDialog({ issueId: data.issueId, ref: data.identifier, userId: data.userId, back: data.userName });
+        openReassignIssueDialog({ issueId: data.issueId, ref: data.identifier, userId: data.userId, back: data.userName, since: data.since });
     },
     'close-inbox-reassign': (event) => {
         event.preventDefault();
         closeModal();
+        // The issue page can have been redrawn behind it, and the button
+        // that opened it with it (CHT-2145).
+        const at = document.activeElement;
+        if (at === document.body || at?.closest('#modal-overlay')) document.querySelector('.reassign-back-btn')?.focus({ preventScroll: true });
     },
     'archive-inbox-entry': (event, data) => {
         // event-delegation dispatches to the nearest [data-action]

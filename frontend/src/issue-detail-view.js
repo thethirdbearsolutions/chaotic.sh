@@ -10,7 +10,7 @@ import { api } from './api.js';
 import { showToast, showModal, closeModal, showApiError, showMentionWarnings } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
 import { getProjects, formatEstimate, isOutOfScale, followDetailProject } from './projects.js';
-import { getAssigneeById, formatAssigneeName } from './assignees.js';
+import { getAssigneeById, formatAssigneeName, canBeAssigned } from './assignees.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar, renderPrincipalBadge } from './utils.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
@@ -1177,7 +1177,10 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
         const project = getProjects().find(p => p.id === issue.project_id);
         const assignee = issue.assignee_id ? getAssigneeById(issue.assignee_id) : null;
         const assigneeName = assignee ? formatAssigneeName(assignee) : null;
-        const giver = assignedToMeBy(issue, activities, getCurrentUser()?.id, activities.length >= ACTIVITY_PAGE);
+        // Not to someone who can no longer take it. The list is this team's:
+        // for another team's issue, let the server say.
+        const assigner = assignedToMeBy(issue, activities, getCurrentUser()?.id, activities.length >= ACTIVITY_PAGE);
+        const giver = assigner && (!project || canBeAssigned(assigner.id)) ? assigner : null;
         const currentSprint = issue.sprint_id ? projectSprints.find(s => s.id === issue.sprint_id) : null;
 
         // Compute prev/next navigation from the list the user actually
@@ -1227,7 +1230,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                     </div>
                     ${giver ? `<button type="button" class="btn btn-secondary btn-small reassign-back-btn" data-action="reassign-issue-back"
                         data-issue-id="${escapeAttr(issue.id)}" data-identifier="${escapeAttr(issue.identifier)}"
-                        data-user-id="${escapeAttr(giver.id)}" data-user-name="${escapeAttr(giver.name)}">Reassign back to ${escapeHtml(giver.name)}</button>` : ''}
+                        data-user-id="${escapeAttr(giver.id)}" data-user-name="${escapeAttr(giver.name)}" data-since="${escapeAttr(giver.since || '')}">Reassign back to ${escapeHtml(giver.name)}</button>` : ''}
                     </div>
 
                     ${parentIssue ? `

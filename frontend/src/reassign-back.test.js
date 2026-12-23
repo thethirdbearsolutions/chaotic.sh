@@ -14,11 +14,11 @@ const assigned = (by, to, name = 'Wren') => ({ activity_type: 'assigned', user_i
 describe('assignedToMeBy', () => {
     it('names whoever assigned it to you last', () => {
         const activities = [{ activity_type: 'updated' }, assigned('a-wren', 'u-me'), assigned('u-bob', 'u-me', 'Bob')];
-        expect(assignedToMeBy(ISSUE, activities, 'u-me')).toEqual({ id: 'a-wren', name: 'Wren' });
+        expect(assignedToMeBy(ISSUE, activities, 'u-me')).toEqual({ id: 'a-wren', name: 'Wren', since: undefined });
     });
 
     it('names the creator when it was yours from the start', () => {
-        expect(assignedToMeBy(ISSUE, [{ activity_type: 'created' }], 'u-me')).toEqual({ id: 'u-bob', name: 'Bob' });
+        expect(assignedToMeBy(ISSUE, [{ activity_type: 'created' }], 'u-me')).toEqual({ id: 'u-bob', name: 'Bob', since: undefined });
     });
 
     it.each([

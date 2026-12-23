@@ -11,6 +11,7 @@ vi.mock('./api.js', () => ({
         archiveInbox: vi.fn(() => Promise.resolve({})),
         markAllInboxRead: vi.fn(() => Promise.resolve({ marked_count: 0 })),
         updateIssue: vi.fn(() => Promise.resolve({})),
+        getIssue: vi.fn(),
         createComment: vi.fn(() => Promise.resolve({ id: 'c-1' })),
     },
 }));
@@ -59,7 +60,12 @@ vi.mock('./state.js', () => ({
     setSelectedInboxIndex: vi.fn(),
     getCurrentProject: vi.fn(() => null),
     getCurrentView: vi.fn(() => 'inbox'),
+    getCurrentUser: vi.fn(() => ({ id: 'u-me' })),
+    getCurrentDetailIssue: vi.fn(() => null),
+    setCurrentDetailIssue: vi.fn(),
 }));
+vi.mock('./inline-dropdown.js', () => ({ updateDetailViewField: vi.fn() }));
+vi.mock('./rich-composer.js', () => ({ clearComposer: vi.fn(id => { document.getElementById(id).value = ''; }) }));
 
 import { api } from './api.js';
 import { showApiError, isModalOpen, showModal, closeModal, showMentionWarnings, showToast } from './ui.js';
@@ -68,8 +74,9 @@ import { viewDocument } from './documents.js';
 import { getCommentDraft, setCommentDraft } from './storage.js';
 import {
     getCurrentTeam, getInboxEntries, setInboxEntries, getCurrentView,
-    getInboxUnreadCount, setInboxUnreadCount, setSelectedInboxIndex,
+    getInboxUnreadCount, setInboxUnreadCount, setSelectedInboxIndex, getCurrentDetailIssue,
 } from './state.js';
+import { updateDetailViewField } from './inline-dropdown.js';
 import {
     loadInbox, renderInbox, renderInboxBadge, refreshInboxUnreadCount,
     markAllInboxRead, toggleInboxUnreadFilter,
@@ -855,9 +862,12 @@ describe('reassigning back from the issue page (CHT-2145)', () => {
         getCurrentTeam.mockReturnValue({ id: 'team-1' });
         isModalOpen.mockReturnValue(true);
         viewIssue.mockResolvedValue('rendered');
+        closeModal.mockImplementation(() => isModalOpen.mockReturnValue(false));
+        api.getIssue.mockResolvedValue({ id: 'issue-9', assignee_id: 'u-me', status: 'in_progress' });
+        getCurrentDetailIssue.mockReturnValue({ id: 'issue-9', assignee_id: 'u-me' });
         api.getInbox.mockResolvedValue([{ id: 'e-1', issue_id: 'issue-9' }, { id: 'e-2', issue_id: 'issue-3' }]);
     });
-    afterEach(() => { isModalOpen.mockReturnValue(false); localStorage.clear(); api.getInbox.mockResolvedValue([]); });
+    afterEach(() => { closeModal.mockReset(); isModalOpen.mockReturnValue(false); localStorage.clear(); api.getInbox.mockResolvedValue([]); });
 
     it('comments, reassigns, clears that ticket from the inbox and refreshes the page', async () => {
         open();
@@ -881,12 +891,79 @@ describe('reassigning back from the issue page (CHT-2145)', () => {
         expect(document.getElementById('new-comment').value).toBe('');
     });
 
-    it('a failed reassign keeps the draft and the inbox entry, and a retry posts no second comment', async () => {
+    it('says it is reassigned at once, without waiting for the refresh', async () => {
+        viewIssue.mockResolvedValue('deferred');
+        open();
+        await send('why');
+        expect(updateDetailViewField).toHaveBeenCalledWith('assignee_id', { id: 'issue-9', assignee_id: 'a-wren' });
+    });
+
+    it('sends nothing if the ticket changed hands while you wrote', async () => {
+        open();
+        api.getIssue.mockResolvedValue({ id: 'issue-9', assignee_id: 'u-bob', status: 'in_progress' });
+        await send('why');
+        expect(api.createComment).not.toHaveBeenCalled();
+        expect(api.updateIssue).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith(expect.stringContaining('no longer waiting on you'), 'warning');
+        expect(closeModal).toHaveBeenCalled();
+    });
+
+    it('sends once when dismissed and submitted again meanwhile', async () => {
+        let posted;
+        api.createComment.mockImplementationOnce(() => new Promise(r => { posted = r; }));
+        open();
+        await send('why');
+        open();
+        await send('why');
+        expect(showToast).toHaveBeenCalledWith('ENG-9 is already being reassigned', 'warning');
+        posted({ id: 'c-1' });
+        await flush();
+        expect(api.createComment).toHaveBeenCalledTimes(1);
+        expect(api.updateIssue).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the page alone when you have moved on to another ticket', async () => {
+        setCommentDraft('issue-9', 'Half an answer');
+        open();
+        getCurrentDetailIssue.mockReturnValue({ id: 'issue-3' });
+        document.getElementById('new-comment').value = 'About issue 3';
+        await send();
+        expect(document.getElementById('new-comment').value).toBe('About issue 3');
+        expect(getCommentDraft('issue-9')).toBeFalsy();
+        expect(viewIssue).not.toHaveBeenCalled();
+    });
+
+    it('shows newer words from the page over the comment a failed reassign posted', async () => {
+        api.updateIssue.mockRejectedValueOnce(new Error('nope'));
+        open();
+        await send('First words');
+        setCommentDraft('issue-9', 'A longer answer');
+        open();
+        expect(document.getElementById('inbox-reassign-comment').value).toBe('A longer answer');
+        expect(document.getElementById('inbox-reassign-help').textContent).not.toContain('Already posted');
+        await send();
+        expect(api.createComment.mock.calls.map(c => c[1])).toEqual(['First words', 'A longer answer']);
+    });
+
+    it('forgets a posted comment once the ticket is given to you again', async () => {
+        const at = (since) => inboxActions['reassign-issue-back']({ type: 'click' }, { ...TARGET, since });
+        api.createComment.mockResolvedValueOnce({ id: 'c-1', created_at: '2026-01-02T00:00:00Z' });
+        api.updateIssue.mockRejectedValueOnce(new Error('nope'));
+        at('2026-01-01T00:00:00Z');
+        await send('Round one');
+        at('2026-01-01T00:00:00Z');
+        expect(document.getElementById('inbox-reassign-comment').value).toBe('Round one');
+        at('2026-01-03T00:00:00Z');
+        expect(document.getElementById('inbox-reassign-comment').value).toBe('');
+    });
+
+    it('a failed reassign keeps the inbox entry, and a retry posts no second comment', async () => {
         setCommentDraft('issue-9', 'Half an answer');
         api.updateIssue.mockRejectedValueOnce(new Error('nope'));
         open();
         await send();
-        expect(getCommentDraft('issue-9')).toBe('Half an answer');
+        // It is on the ticket: left in the box, Comment would post it again.
+        expect(getCommentDraft('issue-9')).toBeFalsy();
         expect(api.archiveInbox).not.toHaveBeenCalled();
         await send();
         expect(api.createComment).toHaveBeenCalledTimes(1);
