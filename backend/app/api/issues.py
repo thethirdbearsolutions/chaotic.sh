@@ -978,8 +978,12 @@ async def search_issues(
     issue_status: IssueStatus | None = None,
     skip: SkipParam = 0,
     limit: LimitParam = 50,
+    status_filter: Annotated[IssueStatus | None, Query(alias="status")] = None,
 ):
     """Search issues by title, description, or identifier.
+
+    ``status`` filters by status, as on every list; ``issue_status`` is
+    its older name here (CHT-2483).
 
     If project_id is provided, only search within that project.
     Otherwise, search across all projects in the team.
@@ -996,7 +1000,8 @@ async def search_issues(
     elif not await can_read_team_data(current_user, team_id):
         raise await team_data_refused(current_user, team_id)
 
-    issues = await issue_service.search(team_id, q, skip, limit, project_id=project_id, status=issue_status.name if issue_status else None)
+    wanted = status_filter or issue_status
+    issues = await issue_service.search(team_id, q, skip, limit, project_id=project_id, status=wanted.name if wanted else None)
     return await issues_to_responses(issues)
 
 
