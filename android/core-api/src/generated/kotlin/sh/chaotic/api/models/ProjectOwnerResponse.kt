@@ -46,6 +46,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param updatedAt 
  * @param user 
  * @param rule 
+ * @param alwaysReview 
  * @param asleep 
  * @param setById 
  * @param setBy 
@@ -80,6 +81,9 @@ data class ProjectOwnerResponse (
 
     @SerialName(value = "rule")
     val rule: kotlin.String? = null,
+
+    @SerialName(value = "always_review")
+    val alwaysReview: kotlin.collections.List<kotlin.String>? = null,
 
     @SerialName(value = "asleep")
     val asleep: kotlin.Boolean? = false,

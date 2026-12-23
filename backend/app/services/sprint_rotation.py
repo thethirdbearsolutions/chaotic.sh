@@ -358,12 +358,10 @@ async def request_close(sprint: OxydeSprint) -> OxydeSprint:
             [next_sprint.id, sprint.id] + incomplete_statuses,
         )
 
-        if not has_rituals:
+        if has_rituals:
+            await _ask_admins(sprint)
+        else:
             await _rotate(sprint, next_sprint)
-
-    if has_rituals:
-        # Entered limbo: the admins it waits on hear of it (CHT-2032).
-        await _ask_admins(sprint)
 
     await sprint.refresh()
     return sprint
@@ -605,22 +603,20 @@ async def _activate(next_sprint: OxydeSprint) -> None:
 
 async def _ask_admins(sprint: OxydeSprint) -> None:
     """The sprint just entered limbo: put each pending sprint ritual an
-    admin can act on in the admins' inboxes (CHT-2032). Best-effort,
-    after commit: a failure here must not fail the close.
+    admin can act on in the admins' inboxes (CHT-2032). In the close's
+    transaction, and it lets its errors out: a sprint must not wait on
+    somebody who was never told (CHT-2497). The close can be sent again.
 
     Any entry still open from an earlier limbo of the project is
     settled first: only one sprint is ever in limbo, so it asks about
     nothing, and left open it would stand in for this limbo's entry
     under the earlier sprint's title (PR #549 review)."""
-    await settle_ritual_entries(sprint.project_id)
-    try:
-        project = await OxydeProject.objects.get_or_none(id=sprint.project_id)
-        if project is None:
-            return
-        for ritual in await pending_rituals(sprint.project_id, sprint.id):
-            await ask_admins_about(ritual, sprint, project)
-    except Exception:
-        logger.exception("Failed to write sprint ritual inbox entries for sprint=%s", sprint.id)
+    await tell(SprintRitualsDecided(project_id=sprint.project_id))
+    project = await OxydeProject.objects.get_or_none(id=sprint.project_id)
+    if project is None:
+        return
+    for ritual in await pending_rituals(sprint.project_id, sprint.id):
+        await ask_admins_about(ritual, sprint, project)
 
 
 async def ask_admins_about(ritual: OxydeRitual, sprint: OxydeSprint, project) -> None:

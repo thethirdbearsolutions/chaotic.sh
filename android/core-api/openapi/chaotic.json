@@ -2881,7 +2881,7 @@
           "issues"
         ],
         "summary": "Update Issue",
-        "description": "Update an issue.\n\nClosing one also reports what that leaves open (CHT-1901, CHT-1884):\n``parent_prompt`` when it was the last open child of an open parent,\n``open_children`` when it still has open children.\n\n``attest`` (CHT-1472) attests ticket rituals and updates the issue as\none write: a refusal undoes both. One kind of refusal keeps the\nattestations, naming them in its ``attested``: when all that is left\nis for a person to approve or complete, since that request is what\nthe person answers.",
+        "description": "Update an issue.\n\nClosing one also reports what that leaves open (CHT-1901, CHT-1884):\n``parent_prompt`` when it was the last open child of an open parent,\n``open_children`` when it still has open children.\n\n``attest`` (CHT-1472) attests ticket rituals and updates the issue as\none write: a refusal undoes both. One kind of refusal keeps the\nattestations, naming them in its ``attested``: when all that is left\nis for a person to approve or complete, since that request is what\nthe person answers.\n\n``expect`` (CHT-2549) saves only if the fields it names still hold\nwhat the caller last saw. If one does not, nothing is saved, and the\n409 ``changed_since`` has ``changed``, their names, and ``issue``, the\nticket as it is now. A server from before CHT-2549 ignores ``expect``\nand saves.",
         "operationId": "update_issue_api_issues__issue_id__patch",
         "security": [
           {
@@ -4636,6 +4636,64 @@
                     "$ref": "#/components/schemas/ProjectOwnerResponse"
                   },
                   "title": "Response Looks After Api Users  User Id  Looks After Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/issues/{issue_id}/tell-owners": {
+      "post": {
+        "tags": [
+          "owners"
+        ],
+        "summary": "Tell Owners",
+        "description": "Tell the owners whose files a change for this ticket touches: a\nline in each one's inbox, which waits for them quietly. With `review`,\nor for a path they always want to review, it says it needs their\nreview. Sent again, it rewrites the line rather than adding another.\nFiles nobody looks after come back in `nobody`, which is never an\nerror here; `require_owners` says whether the project calls it one.",
+        "operationId": "tell_owners_api_issues__issue_id__tell_owners_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Issue Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangedFiles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnersTold"
                 }
               }
             }
@@ -12577,6 +12635,33 @@
         "title": "BudgetTransactionResponse",
         "description": "Response schema for budget transactions."
       },
+      "ChangedFiles": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Files",
+            "description": "Every file the change touches, from the top of the repository."
+          },
+          "review": {
+            "type": "boolean",
+            "title": "Review",
+            "description": "Ask everyone it tells for a review, instead of only letting them know.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "ChangedFiles",
+        "description": "What a change touches."
+      },
       "ChildCounts": {
         "properties": {
           "total": {
@@ -14195,6 +14280,8 @@
           "review_approved",
           "push_device_added",
           "sprint_ritual",
+          "part_changed",
+          "part_review",
           "children_closed"
         ],
         "title": "InboxEntryKind",
@@ -15812,6 +15899,136 @@
         "title": "IssueDescriptionRevisionResponse",
         "description": "Full description-revision snapshot."
       },
+      "IssueExpect": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssuePriority"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issue_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate"
+          },
+          "assignee_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "sprint_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sprint Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "label_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "IssueExpect",
+        "description": "What the sender last saw in the fields it names, null for one that\nwas empty (CHT-2549). An unknown name is refused: ignored, it would\nsave what the sender asked to have checked."
+      },
       "IssueMoveEntry": {
         "properties": {
           "id": {
@@ -16659,6 +16876,16 @@
               }
             ],
             "title": "Attest"
+          },
+          "expect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueExpect"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17620,6 +17847,54 @@
         ],
         "title": "OverviewTicket",
         "description": "One ticket anywhere under an epic, as its page lists it (CHT-2097)."
+      },
+      "OwnersTold": {
+        "properties": {
+          "owners": {
+            "items": {
+              "$ref": "#/components/schemas/ToldOwner"
+            },
+            "type": "array",
+            "title": "Owners"
+          },
+          "shared": {
+            "items": {
+              "$ref": "#/components/schemas/SharedFile"
+            },
+            "type": "array",
+            "title": "Shared"
+          },
+          "shared_files": {
+            "type": "integer",
+            "title": "Shared Files"
+          },
+          "nobody": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Nobody"
+          },
+          "nobody_files": {
+            "type": "integer",
+            "title": "Nobody Files"
+          },
+          "require_owners": {
+            "type": "boolean",
+            "title": "Require Owners"
+          }
+        },
+        "type": "object",
+        "required": [
+          "owners",
+          "shared",
+          "shared_files",
+          "nobody",
+          "nobody_files",
+          "require_owners"
+        ],
+        "title": "OwnersTold",
+        "description": "Whose parts a change is in, and what nobody looks after."
       },
       "PaceList": {
         "properties": {
@@ -18825,6 +19100,11 @@
             "title": "Require Epic On Close",
             "default": false
           },
+          "require_owners": {
+            "type": "boolean",
+            "title": "Require Owners",
+            "default": false
+          },
           "ready_statuses": {
             "$ref": "#/components/schemas/ReadyStatuses",
             "default": "backlog_and_todo"
@@ -18895,6 +19175,14 @@
             },
             "type": "array",
             "title": "Reviews"
+          },
+          "always_review": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Always Review",
+            "default": []
           },
           "here": {
             "type": "boolean",
@@ -18991,6 +19279,22 @@
             ],
             "title": "Reviews",
             "description": "What they review when someone else changes it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders."
+          },
+          "always_review": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Always Review",
+            "description": "Whoever changes these needs their review, without having to ask for it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders."
           }
         },
         "type": "object",
@@ -19089,6 +19393,11 @@
           "require_epic_on_close": {
             "type": "boolean",
             "title": "Require Epic On Close",
+            "default": false
+          },
+          "require_owners": {
+            "type": "boolean",
+            "title": "Require Owners",
             "default": false
           },
           "default_epic_id": {
@@ -19281,6 +19590,17 @@
               }
             ],
             "title": "Require Epic On Close"
+          },
+          "require_owners": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Owners"
           },
           "default_epic_id": {
             "anyOf": [
@@ -21530,6 +21850,28 @@
         "title": "SettingChange",
         "description": "One settings-level line item in an apply report."
       },
+      "SharedFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Names"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "names"
+        ],
+        "title": "SharedFile",
+        "description": "A file that several builders claim equally."
+      },
       "SprintCreate": {
         "properties": {
           "name": {
@@ -22829,6 +23171,53 @@
         ],
         "title": "TokenAgent",
         "description": "The agent a connection acts as."
+      },
+      "ToldOwner": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "asleep": {
+            "type": "boolean",
+            "title": "Asleep"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Paths"
+          },
+          "review": {
+            "type": "boolean",
+            "title": "Review"
+          },
+          "told": {
+            "type": "boolean",
+            "title": "Told"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "asleep",
+          "files",
+          "paths",
+          "review",
+          "told"
+        ],
+        "title": "ToldOwner",
+        "description": "An owner a change touches, and what of theirs it is."
       },
       "UnestimatedHandling": {
         "type": "string",
