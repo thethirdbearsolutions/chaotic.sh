@@ -37,13 +37,24 @@ expect "an imported model" pass "$C"
 echo 'fun list(sort: FileSort? = FileSort.size) {' >"$C/apis/FilesApi.kt"
 expect "a model the file does not import" refuse "$C" "FileSort"
 
+printf '%s\n' 'import x.models.FileSort' 'fun list(sort: kotlin.String? = FileSort.size) {' >"$C/apis/FilesApi.kt"
+expect "a model of the same name, for a parameter of another type" refuse "$C" "apis/FilesApi.kt: FileSort"
+
 client nested
 printf '%s\n' '    val match: Group.Match? = Match.all' '    enum class Match(val value: kotlin.String) {' >"$C/models/Group.kt"
 expect "an enum the model declares itself" pass "$C"
+echo '    val match: Match? = Match.all' >"$C/models/Rule.kt"
+expect "a model nothing declares" refuse "$C" "models/Rule.kt: Match"
+echo 'enum class Match(val value: kotlin.String) {' >"$C/models/Match.kt"
+expect "a model used by another, which needs no import" pass "$C"
 
 client comment
-echo '     * @param sort (optional, default to Sort.size) = Sort.size' >"$C/apis/FilesApi.kt"
+echo '     * sort: kotlin.String? = Sort.size' >"$C/apis/FilesApi.kt"
 expect "a comment" pass "$C"
+
+client empty
+"$SCRIPT" "$C" >/dev/null 2>&1; rc=$?
+if [ $rc = 2 ]; then echo "ok   an empty client is an error"; else echo "FAIL an empty client (exit $rc)"; fail=1; fi
 
 [ "$fail" = 0 ] && echo "check-generated-defaults.sh tests passed"
 exit "$fail"
