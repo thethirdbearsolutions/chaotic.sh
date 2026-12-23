@@ -3,13 +3,14 @@ inbox entries or not at all (CHT-2427): the sender never gets a success
 for something the person it was for was not told."""
 import pytest
 
-from app.enums import InboxEntryKind
+from app.enums import ApprovalMode, InboxEntryKind, IssueStatus, RitualTrigger, SprintStatus
 from app.oxyde_models.document import OxydeDocument, OxydeDocumentComment
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import (
     OxydeIssue, OxydeIssueActivity, OxydeIssueComment, OxydeIssueDescriptionRevision,
 )
-from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
+from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
+from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.issue import OxydeTicketLimbo
 from app.schemas.document import DocumentCommentCreate
 from app.schemas.issue import IssueCommentCreate, IssueCreate, IssueUpdate
@@ -17,6 +18,7 @@ from app.services.document_service import DocumentService
 from app.services.inbox_service import _member_handle
 from app.services.issue_service import IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
+from app.services.sprint_service import SprintService
 
 from .test_inbox import _add_distinct_member
 from .test_ritual_reject import agent, owner  # noqa: F401 -- fixtures
@@ -167,6 +169,112 @@ async def test_the_answer_to_a_review(
     await decide()
     kind = InboxEntryKind.GATE_REJECTED if answer == "rejected" else InboxEntryKind.REVIEW_APPROVED
     assert await _told(agent.id, kind) == 1
+
+
+async def test_a_gate_asked_for_again(test_issue, agent, owner, gate_close_ritual, inbox_down):  # noqa: F811
+    with pytest.raises(TicketRitualsError):
+        await _close(test_issue, agent.id)
+    await RitualService().reject_for_issue(gate_close_ritual, test_issue.id, owner.id, "not yet")
+    with inbox_down, pytest.raises(InboxDown):
+        await _close(test_issue, agent.id)
+    # Still rejected, so the next try is still the one that asks again.
+    [rejection] = await OxydeRitualRejection.objects.all()
+    assert rejection.superseded_at is None
+
+    with pytest.raises(TicketRitualsError):
+        await _close(test_issue, agent.id)
+    assert await _told(owner.id, InboxEntryKind.GATE_PENDING) == 2
+
+
+async def test_a_rejection_that_undoes_a_claim(test_project, test_issue, agent, owner, inbox_down):  # noqa: F811
+    ritual = await OxydeRitual.objects.create(
+        project_id=test_project.id, name="design", prompt="?", trigger=RitualTrigger.TICKET_CLAIM,
+        approval_mode=ApprovalMode.REVIEW, claim_before_approval=True,
+    )
+    rituals = RitualService()
+    await rituals.attest_for_issue(ritual=ritual, issue_id=test_issue.id, user_id=agent.id, note="one column")
+    await IssueService().update(
+        await IssueService().get_by_id(test_issue.id), IssueUpdate(status="in_progress", assignee_id=agent.id),
+        agent.id, is_human_request=False,
+    )
+    with inbox_down, pytest.raises(InboxDown):
+        await rituals.reject_for_issue(ritual, test_issue.id, owner.id, "two columns")
+    held = await OxydeIssue.objects.get(id=test_issue.id)
+    assert (held.status, held.assignee_id) == (IssueStatus.IN_PROGRESS, agent.id) and held.claimed_at
+
+    await rituals.reject_for_issue(ritual, test_issue.id, owner.id, "two columns")
+    assert (await OxydeIssue.objects.get(id=test_issue.id)).assignee_id is None
+    assert await _told(agent.id, InboxEntryKind.GATE_REJECTED) == 1
+
+
+async def _sprint_in_limbo(project) -> tuple[OxydeRitual, OxydeSprint]:
+    ritual = await OxydeRitual.objects.create(
+        project_id=project.id, name="demo", prompt="?", trigger=RitualTrigger.EVERY_SPRINT,
+        approval_mode=ApprovalMode.REVIEW,
+    )
+    sprint = await OxydeSprint.objects.create(project_id=project.id, name="Sprint 1", status=SprintStatus.ACTIVE)
+    await SprintService().close_sprint(sprint)
+    return ritual, sprint
+
+
+async def test_a_sprint_attestation_that_needs_review(test_project, agent, owner, inbox_down):  # noqa: F811
+    ritual, sprint = await _sprint_in_limbo(test_project)
+    with inbox_down, pytest.raises(InboxDown):
+        await RitualService().attest(ritual, sprint.id, agent.id, note="recorded")
+    assert await OxydeRitualAttestation.objects.count() == 0
+
+    await RitualService().attest(ritual, sprint.id, agent.id, note="recorded")
+    assert await _told(owner.id, InboxEntryKind.SPRINT_RITUAL) == 1
+
+
+async def test_a_sprint_approval_stands_when_its_note_is_not_delivered(
+    test_project, agent, owner, inbox_down,  # noqa: F811
+):
+    """The one that is still best-effort: the approval is saved, and may
+    have moved the sprint on, before its note is sent."""
+    ritual, sprint = await _sprint_in_limbo(test_project)
+    attestation = await RitualService().attest(ritual, sprint.id, agent.id, note="recorded")
+    with inbox_down:
+        await RitualService().approve(attestation, owner.id, note="good")
+    assert (await OxydeRitualAttestation.objects.get(id=attestation.id)).approved_at is not None
+
+
+async def test_a_keyed_comment_can_be_sent_again(client, auth_headers, test_issue, zara, inbox_down):
+    """The failure is not kept as the key's answer."""
+    user, handle = zara
+    headers = {**auth_headers, "Idempotency-Key": "k-1"}
+
+    async def post():
+        return await client.post(
+            f"/api/issues/{test_issue.id}/comments", json={"content": f"@{handle} look"}, headers=headers,
+        )
+
+    with inbox_down, pytest.raises(InboxDown):
+        await post()
+    assert [(await post()).status_code, (await post()).status_code] == [201, 201]
+    assert await OxydeIssueComment.objects.count() == 1
+    assert await _told(user.id, InboxEntryKind.MENTION) == 1
+
+
+async def test_an_edit_that_landed_meanwhile_is_not_told_twice(test_issue, test_user, zara, monkeypatch):
+    """The earlier descriptions are read ahead of the transaction; one
+    saved between the two counts as well."""
+    user, handle = zara
+    real, raced = IssueService._description_mentions, []
+
+    async def and_another_edit(self, *args, **kwargs):
+        read = await real(self, *args, **kwargs)
+        if not raced:
+            raced.append(True)
+            await IssueService().update(
+                await IssueService().get_by_id(test_issue.id), IssueUpdate(description=f"First @{handle}"), test_user.id,
+            )
+        return read
+
+    issue = await IssueService().get_by_id(test_issue.id)
+    monkeypatch.setattr(IssueService, "_description_mentions", and_another_edit)
+    await IssueService().update(issue, IssueUpdate(description=f"Second @{handle}"), test_user.id)
+    assert raced and await _told(user.id, InboxEntryKind.MENTION) == 1
 
 
 async def test_nothing_is_announced_for_what_was_not_saved(test_issue, test_user, zara, monkeypatch):

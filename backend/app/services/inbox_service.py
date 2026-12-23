@@ -19,7 +19,7 @@ fan out one entry per team admin, mirroring the authorization check.
 """
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
@@ -82,6 +82,11 @@ def _mention_tokens(text: str | None) -> list[str]:
 def adds_mentions(content: str | None, before: str | None) -> bool:
     """Whether `content` has an @handle `before` did not have."""
     return bool(set(_mention_tokens(content)) - set(_mention_tokens(before)))
+
+
+def only_mentions(texts: Iterable[str | None]) -> str:
+    """One short text that @mentions whoever any of ``texts`` does."""
+    return " ".join(f"@{token}" for token in dict.fromkeys(t for text in texts for t in _mention_tokens(text)))
 
 
 def from_first_added_mention(content: str, before: str | None) -> str:
@@ -1049,8 +1054,7 @@ class InboxService:
         """Mark every open GATE_PENDING/REVIEW_REQUESTED entry for this
         (ritual, issue) as read, for every recipient -- the underlying
         gate/review was just resolved, so it's no longer 'awaiting'
-        anyone. Best-effort: called from a fail-soft try/except at the
-        call site, same as the other post-resolution side effects there.
+        anyone.
 
         With `recipient_user_id`, only that recipient's entries: a gate
         reject settles the rejecter's prompt while the gate stays pending
