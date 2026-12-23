@@ -17,7 +17,6 @@ from app.config import get_settings
 from app.oxyde_models.issue import (
     OxydeIssue,
     OxydeIssueComment,
-    OxydeIssueCommentRecipient,
     OxydeIssueActivity,
     OxydeIssueRelation,
     OxydeIssueLabel,
@@ -49,8 +48,6 @@ from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError
 from app.schemas.issue import (
     IssueCreate,
     IssueUpdate,
-    IssueCommentCreate,
-    IssueCommentUpdate,
 )
 
 
@@ -2100,39 +2097,6 @@ class IssueService:
         ))
         return warnings
 
-    async def list_team_comments(
-        self, team_id: str, skip: int = 0, limit: int = 50, project_id: str | None = None
-    ) -> list[tuple]:
-        """List recent issue comments for a team.
-
-        Returns list of (comment, issue) tuples so the caller can
-        access issue.identifier and issue.title.
-        """
-        # raw: a join along a plain id column, which the ORM knows no relation for
-        rows = await execute_raw(
-            "SELECT ic.id, ic.issue_id FROM issue_comments ic "
-            "JOIN issues i ON ic.issue_id = i.id "
-            "JOIN projects p ON i.project_id = p.id "
-            "WHERE p.team_id = ? "
-            + ("AND i.project_id = ? " if project_id else "")
-            + "ORDER BY ic.created_at DESC LIMIT ? OFFSET ?",
-            [team_id, *([project_id] if project_id else []), limit, skip],
-        )
-        if not rows:
-            return []
-
-        comment_ids = [r["id"] for r in rows]
-        issue_ids = list({r["issue_id"] for r in rows})
-
-        comments = await OxydeIssueComment.objects.filter(
-            id__in=comment_ids,
-        ).join("author").order_by("-created_at").all()
-
-        issues = await OxydeIssue.objects.filter(id__in=issue_ids).all()
-        issue_map = {i.id: i for i in issues}
-
-        return [(c, issue_map.get(c.issue_id)) for c in comments]
-
     async def delete(self, issue, *, actor_id: str | None) -> None:
         """Delete an issue.
 
@@ -2195,197 +2159,6 @@ class IssueService:
         await try_to_tell(Deleted(issue_id=issue.id))
 
     # Comment operations
-    async def create_comment(
-        self, issue_id: str, comment_in: IssueCommentCreate, author_id: str,
-        *, warnings: list[str] | None = None,
-    ) -> OxydeIssueComment:
-        """Create a comment on an issue. `warnings`, when given, receives
-        the author's @mention warnings (CHT-1735, see resolve_mentions).
-
-        Who the comment's @mentions reach is resolved once, just before,
-        and recorded in the comment's own transaction
-        (OxydeIssueCommentRecipient, CHT-2247), so `await --for-me` never
-        sees the comment before its recipients. Their inbox entries are
-        written in it too: a comment is saved with everyone it mentions
-        told, or not at all, and the author can post it again (CHT-2427).
-        """
-        from app.services.inbox_service import InboxService
-
-        # Resolved before the transaction: it only reads, and inside it
-        # every other writer would wait on the directory queries behind
-        # SQLite's write lock (PR #643 review).
-        recipient_ids: list[str] = []
-        mention_warnings: list[str] = []
-        issue, project, author = await self._comment_context(issue_id, author_id)
-        if issue is not None:
-            recipient_ids, mention_warnings = await InboxService().resolve_mentions(
-                content=comment_in.content, team_id=project.team_id, author=author,
-                project_id=issue.project_id,
-            )
-        async with atomic():
-            comment = await OxydeIssueComment.objects.create(
-                issue_id=issue_id,
-                author_id=author_id,
-                content=comment_in.content,
-            )
-            for user_id in recipient_ids:
-                await OxydeIssueCommentRecipient.objects.create(comment_id=comment.id, user_id=user_id)
-            await OxydeIssueActivity.objects.create(
-                issue_id=issue_id,
-                user_id=author_id,
-                activity_type=ActivityType.COMMENTED,
-                field_name="comment",
-                new_value=comment_in.content,
-                comment_id=comment.id,
-            )
-            if issue is not None:
-                await tell(Mentioned(
-                    text=comment_in.content, to=recipient_ids, by=author, team_id=project.team_id, issue=issue,
-                    comment_id=comment.id,
-                ))
-        await comment.refresh()
-        if warnings is not None:
-            warnings.extend(mention_warnings)
-
-        return await self.get_comment_by_id(comment.id)
-
-    async def _comment_context(self, issue_id: str, author_id: str):
-        """The issue, its project and the author a comment's mentions are
-        resolved against; (None, None, None) when any is gone."""
-        from app.services.user_service import UserService
-
-        issue = await self.get_by_id(issue_id)
-        if issue is None:
-            return None, None, None
-        project = await OxydeProject.objects.get_or_none(id=issue.project_id)
-        if project is None:
-            return None, None, None
-        author = await UserService().get_by_id(author_id)
-        if author is None:
-            return None, None, None
-        return issue, project, author
-
-    async def comment_recipients(self, comment_ids: list[str]) -> dict[str, list[tuple[str, str]]]:
-        """(id, name) of whom each comment reached (CHT-2247), by comment
-        id, in name order; recipients since deleted are left out. In
-        chunks: a comment list has no upper bound."""
-        out: dict[str, list[tuple[str, str]]] = {}
-        for i in range(0, len(comment_ids), 500):
-            chunk = comment_ids[i:i + 500]
-            reached = await OxydeIssueCommentRecipient.objects.filter(
-                comment_id__in=chunk, user_id__isnull=False,
-            ).values_list("comment_id", "user_id").all()
-            # The names alone: a whole user fails to load over one bad field.
-            names = dict(await OxydeUser.objects.filter(
-                id__in=list({user_id for _, user_id in reached}),
-            ).values_list("id", "name").all())
-            for name, user_id, comment_id in sorted((names[u], u, c) for c, u in reached if u in names):
-                out.setdefault(comment_id, []).append((user_id, name))
-        return out
-
-    async def get_comment_activity(self, issue_id: str, comment_id: str) -> OxydeIssueActivity | None:
-        """The COMMENTED history row of a comment on this issue, which
-        outlives the comment (CHT-2247)."""
-        return await OxydeIssueActivity.objects.filter(issue_id=issue_id, comment_id=comment_id).first()
-
-    async def get_comment_by_id(self, comment_id: str) -> OxydeIssueComment | None:
-        """Get comment by ID."""
-        return await OxydeIssueComment.objects.filter(
-            id=comment_id,
-        ).join("author").first()
-
-    async def update_comment(
-        self, comment, comment_in: IssueCommentUpdate
-    ) -> OxydeIssueComment:
-        """Update a comment, and the text its history row and the inboxes
-        of those it mentions show."""
-        from app.services.inbox_service import InboxService
-
-        async with atomic():
-            await self._rewrite_comment_activity(comment, comment_in.content)
-            await InboxService().reword_mentions(comment, comment_in.content)
-            comment.content = comment_in.content
-            comment.updated_at = datetime.now(timezone.utc)
-            await comment.save(update_fields={"content", "updated_at"})
-        await comment.refresh()
-        return await self.get_comment_by_id(comment.id)
-
-    async def delete_comment(self, comment) -> None:
-        """Delete a comment. Its history row and the inbox entries of those
-        it mentions stay, without the text."""
-        from app.services.inbox_service import InboxService
-
-        async with atomic():
-            await self._rewrite_comment_activity(comment, None)
-            await InboxService().reword_mentions(comment, None)
-            await comment.delete()
-
-    @staticmethod
-    async def _rewrite_comment_activity(comment, text: str | None) -> None:
-        """The COMMENTED row holds a copy of the comment: make it ``text``,
-        or a retracted secret would live on in the activity feed (CHT-2255)."""
-        rows = OxydeIssueActivity.objects.filter(issue_id=comment.issue_id, activity_type=ActivityType.COMMENTED)
-        if await rows.filter(comment_id=comment.id).update(new_value=text):
-            return
-        # A row from before CHT-2247 names no comment, but it was written in
-        # the same moment, just after it. Not matched by text: that may
-        # have been edited since, or be another comment's as well.
-        row = await rows.filter(
-            comment_id=None, user_id=comment.author_id, created_at__gte=comment.created_at,
-            created_at__lt=comment.created_at + timedelta(seconds=2),
-        ).order_by("created_at", "id").first()
-        if row is not None:
-            await OxydeIssueActivity.objects.filter(id=row.id).update(new_value=text)
-
-    async def list_comments(
-        self, issue_id: str, skip: int = 0, limit: int = 100,
-        *, after=None, since: datetime | None = None, newest: bool = False,
-    ) -> list[OxydeIssueComment]:
-        """List comments for an issue, oldest first. ``newest`` takes the
-        page from the newest end instead, in the same order (CHT-2388).
-
-        ``id`` breaks ties on ``created_at`` so that paging with ``skip``
-        is stable: without it, two comments sharing a timestamp could swap
-        places between two OFFSET queries and one of them never arrive
-        (CHT-2064).
-
-        ``after`` (a comment of this issue) keeps those strictly after it
-        in that same order, so the last one read is a cursor that neither
-        repeats nor skips a comment posted at the same instant;
-        ``since`` keeps those created at or after a time (CHT-2249).
-        """
-        query = OxydeIssueComment.objects.filter(issue_id=issue_id)
-        if after is None and since is None:
-            order = ("-created_at", "-id") if newest else ("created_at", "id")
-            page = await query.join("author").order_by(*order).offset(skip).limit(limit).all()
-            return page[::-1] if newest else page
-        # Raw for the (created_at, id) row comparison, which the ORM has
-        # no lookup for on a text id.
-        where, params = "issue_id = ?", [issue_id]
-        if after is not None:
-            # Against the cursor row's own stored created_at: a bound
-            # datetime need not be formatted as the column is (a whole
-            # second binds without ".000000"), and text comparison
-            # would then never move past it.
-            where += (
-                " AND (created_at, id) > "
-                "(SELECT created_at, id FROM issue_comments WHERE id = ?)"
-            )
-            params.append(after.id)
-        if since is not None:
-            where += " AND created_at >= ?"
-            params.append(since)
-        order = "created_at DESC, id DESC" if newest else "created_at, id"
-        # raw: a cursor that compares two columns at once
-        rows = await execute_raw(
-            f"SELECT id FROM issue_comments WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
-            [*params, limit, skip],
-        )
-        if not rows:
-            return []
-        ids = [r["id"] for r in rows]
-        return await query.filter(id__in=ids).join("author").order_by("created_at", "id").all()
-
     async def batch_update(
         self, issues, update_data: dict,
         label_ids: list[str] | None = None, add_label_ids: list[str] | None = None,

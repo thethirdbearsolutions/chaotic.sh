@@ -12,9 +12,9 @@ from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.schemas.document import DocumentCommentCreate, DocumentCommentUpdate
 from app.schemas.issue import IssueCommentCreate, IssueCommentUpdate
+from app.services import issue_comments
 from app.services.document_service import DocumentService
 from app.services.inbox_service import COMMENT_GONE, MENTION_BODY_LIMIT, InboxService, _member_handle
-from app.services.issue_service import IssueService
 
 from .test_inbox import _add_distinct_member
 
@@ -31,7 +31,7 @@ async def zara(db, test_team):
 async def thread(request, test_team, test_issue, test_user):
     """(post, edit, delete) for comments on a ticket, then on a document."""
     if request.param == "issue":
-        service, about, create, update = IssueService(), test_issue, IssueCommentCreate, IssueCommentUpdate
+        service, about, create, update = issue_comments, test_issue, IssueCommentCreate, IssueCommentUpdate
     else:
         about = await OxydeDocument.objects.create(team_id=test_team.id, author_id=test_user.id, title="Notes")
         service, create, update = DocumentService(), DocumentCommentCreate, DocumentCommentUpdate
