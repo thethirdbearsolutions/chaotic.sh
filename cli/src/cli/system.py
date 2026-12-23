@@ -4681,7 +4681,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
     port = server_info.get("port", DEFAULT_PORT)
     host = server_info.get("host", "127.0.0.1")
 
-    was_running = restored = False
+    was_running, done = False, "The database was NOT restored."
     try:
         # An idle socket would start the server mid-restore (CHT-1970).
         was_running = is_service_running() or _socket_active()
@@ -4701,6 +4701,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
             restored = restore_backup(backup_path, port=port, host=host, keep=keep, even_if_damaged=even_if_damaged)
             if restored:
                 console.print("[green]Database restored.[/green]")
+                done = "The database was restored, its attachments perhaps not: run this restore again."
         if not restored:
             console.print("[red]Failed to restore backup.[/red]")
             if was_running:
@@ -4739,6 +4740,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
                               f"{esc(store)}{esc(note)}.[/green]")
         else:
             console.print("[dim]This backup has no attachments archive; the attachments on disk were left as they are.[/dim]")
+        done = f"The database was restored{'; its attachments were not, see above' if attachments_failed else ''}."
 
         if was_running:
             console.print("Starting server...")
@@ -4751,9 +4753,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
         if attachments_failed:
             raise SystemExit(1)
     except KeyboardInterrupt:
-        console.print("\n[yellow]Interrupted.[/yellow] " + (
-            "The database was restored, its attachments perhaps not: run this restore again." if restored
-            else "The database was NOT restored."))
+        console.print(f"\n[yellow]Interrupted.[/yellow] {esc(done)}")
         if was_running:
             console.print("Starting server...")
             with upgrade._hangups_ignored():

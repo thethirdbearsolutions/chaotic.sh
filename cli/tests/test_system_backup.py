@@ -936,3 +936,49 @@ class TestWhatARestoreReplacesIsKept:
 
         assert ("NOT restored" in output) == (count == 1)
         assert starts == [1] and _count(restore.db) == count
+
+    def test_killed_at_any_step_nothing_is_lost(self, restore, tmp_path):
+        """Before each change to the disk in turn, until none is left."""
+        home = tmp_path / "home"
+        before = {p: p.read_bytes() for p in (restore.db, restore.backup)}
+        for step in range(1, 100):
+            home.mkdir(exist_ok=True)
+            for path in home.iterdir():
+                path.unlink()
+            for path, content in before.items():
+                (home / path.name).write_bytes(content)
+            ran = subprocess.run([sys.executable, "-c", _KILLED_RESTORING, str(home), restore.backup.name, str(step)],
+                                 env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+            now = _count(home / "chaotic.db")
+            kept = [_count(p) for p in home.glob("chaotic.db.backup-*-replaced")]
+            assert now == 1 or (now == 50 and kept == [1]), f"killed at step {step}"
+            assert _count(home / restore.backup.name) == 50
+            if ran.returncode == 0:
+                break
+            assert ran.returncode == -signal.SIGKILL
+        assert now == 50 and step > 8
+
+
+_KILLED_RESTORING = """
+import os, shutil, signal, sys
+from pathlib import Path
+from cli import system
+
+home, step = Path(sys.argv[1]), int(sys.argv[3])
+system.DATA_DIR, system.DATABASE_PATH = home, home / "chaotic.db"
+system.is_service_running = system._socket_active = lambda: False
+steps = iter(range(1, 1000))
+
+
+def killed_before(func):
+    def wrapper(*args, **kwargs):
+        if next(steps) == step:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return func(*args, **kwargs)
+    return wrapper
+
+
+for module, name in ((os, "replace"), (os, "fsync"), (shutil, "copy"), (shutil, "copy2"), (Path, "unlink")):
+    setattr(module, name, killed_before(getattr(module, name)))
+sys.exit(not system.restore_backup(home / sys.argv[2], keep=True))
+"""
