@@ -145,7 +145,10 @@ async def attach_file(
     has the bytes some other way: the in-process MCP server, whose
     ``issue_attach`` takes them as base64 (CHT-1996). The same checks,
     in the same order."""
+    project = None  # as it is when last asked
+
     async def allowed():
+        nonlocal project
         issue, project = await visible_issue(current_user, issue_id)
         if comment_id is not None:
             comment = await IssueService().get_comment_by_id(comment_id)
@@ -158,7 +161,7 @@ async def attach_file(
                 )
         return issue, project
 
-    issue, project = await allowed()
+    issue, _ = await allowed()
     service = AttachmentService()
     try:
         attachment = await service.upload(

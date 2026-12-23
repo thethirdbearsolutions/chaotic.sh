@@ -55,11 +55,12 @@ in ``context.current_mcp_principal`` for the life of the request; the
 from __future__ import annotations
 
 import logging
+from collections import deque
 from urllib.parse import quote
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.auth.credentials import (
     CredentialError,
@@ -310,6 +311,23 @@ async def _resolve(
     return principal, None
 
 
+async def _with_body(receive: Receive) -> Receive:
+    """``receive`` with the request's body read already, to be received
+    again. Past the size the SDK refuses, it stops and leaves that to it."""
+    from app.mcp_server.asgi import MCP_MAX_REQUEST_BODY_BYTES
+
+    messages, size, more = deque(), 0, True
+    while more and size <= MCP_MAX_REQUEST_BODY_BYTES:
+        message = await receive()
+        messages.append(message)
+        size += len(message.get("body", b""))
+        more = message["type"] == "http.request" and message.get("more_body", False)
+
+    async def replay() -> Message:
+        return messages.popleft() if messages else await receive()
+    return replay
+
+
 class _AuthWrapperBase:
     """Shared plumbing for the two auth wrappers: resolve a user (or
     short-circuit with an error response), stash it in the contextvar for
@@ -335,6 +353,9 @@ class _AuthWrapperBase:
             await self._app(scope, receive, send)
             return
 
+        # The body first, as REST has it, so a caller cannot sign in now and
+        # say what to do later (CHT-2579).
+        receive = await _with_body(receive)
         principal, error = await _resolve(self._extract_key(scope), *self._challenges(), resolver=self._resolver())
         if error is not None:
             await error(scope, receive, send)

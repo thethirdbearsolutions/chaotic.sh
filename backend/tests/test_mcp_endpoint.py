@@ -13,6 +13,8 @@ import pytest
 import pytest_asyncio
 from chaotic_mcp_tools.expected import toolset_diff
 
+from app.oxyde_models.api_key import OxydeAPIKey
+from app.oxyde_models.issue import OxydeIssueComment
 from app.schemas.api_key import APIKeyCreate
 from app.services.api_key_service import APIKeyService
 
@@ -117,6 +119,29 @@ async def api_key(db, test_user):
 @pytest.fixture
 def bearer_headers(api_key):
     return {**_MCP_HEADERS, "Authorization": f"Bearer {api_key}"}
+
+
+async def test_a_key_revoked_while_the_call_arrives(client, bearer_headers, test_user, test_issue):
+    """The credential is judged when the whole call is here (CHT-2579)."""
+    body = json.dumps(_rpc("tools/call", {"name": "issue_comment", "arguments": {
+        "identifier": test_issue.identifier, "content": "late"}})).encode()
+
+    async def chunks(change):
+        yield body[:20]
+        await change()
+        yield body[20:]
+
+    async def nothing():
+        pass
+
+    async def revoke():
+        await OxydeAPIKey.objects.filter(principal_user_id=test_user.id).delete()
+    headers = {**bearer_headers, "Content-Type": "application/json"}
+    sent = await client.post("/mcp", content=chunks(nothing), headers=headers)
+    assert sent.status_code == 200, sent.text
+    refused = await client.post("/mcp", content=chunks(revoke), headers=headers)
+    assert refused.status_code == 401, refused.text
+    assert await OxydeIssueComment.objects.filter(issue_id=test_issue.id).count() == 1
 
 
 class TestTransportSecurity:

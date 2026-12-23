@@ -111,14 +111,9 @@ def presented_credential(request: Request, credentials: HTTPAuthorizationCredent
     return presented(request, credentials)[0]
 
 
-async def get_current_user(
-    request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
-) -> User:
-    """Get current authenticated user via JWT token or API key. The
-    credential itself is resolved by ``app.auth.credentials`` (CHT-1560),
-    shared with /mcp; this maps its failure to REST's 401/403. Which
-    header it comes from: ``presented_credential``."""
+async def _sign_in(request: Request, credentials: HTTPAuthorizationCredentials | None) -> Principal:
+    """Whoever the request's credential stands for, if they may call its
+    route at all; else REST's 401 or 403."""
     credential, source = presented(request, credentials)
     try:
         principal = await rest_resolver.resolve(credential)
@@ -132,9 +127,21 @@ async def get_current_user(
     # The matched route's endpoint function (Starlette puts it in the
     # scope when routing), classified @reads/@writes/@registers
     # (app.auth.access, CHT-1561). Every authenticated REST route depends
-    # on this function, so this is the one place the registrar rule and
+    # on get_current_user, so this is the one place the registrar rule and
     # the scope rule (CHT-1562) need.
     authorize(principal, request.scope.get("endpoint"))
+    return principal
+
+
+async def get_current_user(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
+) -> User:
+    """Get current authenticated user via JWT token or API key. The
+    credential itself is resolved by ``app.auth.credentials`` (CHT-1560),
+    shared with /mcp; this maps its failure to REST's 401/403. Which
+    header it comes from: ``presented_credential``."""
+    principal = await _sign_in(request, credentials)
     # For a route that needs more than the user: which credential this
     # request came with (CurrentPrincipal).
     request.state.principal = principal
@@ -144,18 +151,23 @@ async def get_current_user(
     return principal.user
 
 
+async def check_sign_in_again(request: Request) -> None:
+    """For a request whose body is read after it signed in: refuse it as a
+    new one would be, once the body has arrived (CHT-2579). A route that
+    declares a JSON body needs none of this: FastAPI reads that first."""
+    await _sign_in(request, await security(request))
+
+
 async def body_of(request: Request) -> AsyncIterator[bytes]:
     """The request's body as it arrives, for a route that reads it after
-    its checks (an upload). When it has all arrived, the credential is
-    resolved again, and refused as a new request's would be. The route
-    repeats its own check of the row before it saves (CHT-2579)."""
+    its checks (an upload), and then ``check_sign_in_again``. The route
+    repeats its own check of the row before it saves."""
+    if hasattr(request, "_body"):  # an Idempotency-Key read it, and checked
+        yield await request.body()
+        return
     async for chunk in request.stream():
         yield chunk
-    credential, _source = presented(request, await security(request))
-    try:
-        await rest_resolver.resolve(credential)
-    except CredentialError as exc:
-        raise _http_error(exc) from None
+    await check_sign_in_again(request)
 
 
 def _http_error(exc: CredentialError) -> HTTPException:
