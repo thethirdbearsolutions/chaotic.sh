@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -188,7 +188,15 @@ async def try_to_tell(event: Event, *, wake: bool = True) -> None:
     try:
         await tell(event, wake=wake)
     except Exception:
-        logger.exception("Failed to tell anyone of %s", type(event).__name__)
+        logger.exception("Failed to tell anyone of %s (%s)", type(event).__name__, _ids(event))
+
+
+def _ids(event: Event) -> str:
+    """What ``event`` is about, for the log: ids only, never a row, which
+    may hold a password hash, or what somebody wrote."""
+    about = {f.name: getattr(event, f.name) for f in fields(event)}
+    ids = {name: v if name.endswith("_id") else getattr(v, "id", None) for name, v in about.items()}
+    return ", ".join(f"{name}={i}" for name, i in ids.items() if i is not None)
 
 
 async def _broadcast(event: TeamEvent) -> None:

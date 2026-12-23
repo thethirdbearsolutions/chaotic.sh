@@ -17,7 +17,7 @@ from app.schemas.issue import IssueCommentCreate, IssueCreate, IssueUpdate
 from app.services.document_service import DocumentService
 from app.services.inbox_service import _member_handle
 from app.services.issue_service import IssueService, TicketRitualsError
-from app.services.notices import NotToldError
+from app.services.notices import Mentioned, NotToldError, try_to_tell
 from app.services.ritual_service import RitualService
 from app.services.sprint_service import SprintService
 
@@ -339,3 +339,15 @@ async def _team(issue) -> str:
     from app.oxyde_models.project import OxydeProject
 
     return (await OxydeProject.objects.get(id=issue.project_id)).team_id
+
+
+async def test_the_log_says_whom_a_lost_notice_was_about(test_issue, test_project, test_user, zara, inbox_down, caplog):
+    """In ids: a user row holds a password hash, and a text may be private."""
+    user, handle = zara
+    with inbox_down:
+        await try_to_tell(Mentioned(
+            text="hunter2", to=[user.id], by=test_user, team_id=test_project.team_id, issue=test_issue,
+        ))
+    [line] = [r.getMessage() for r in caplog.records if r.name == "app.services.notices"]
+    assert test_issue.id in line and test_user.id in line and test_project.team_id in line
+    assert "hunter2" not in line and test_user.hashed_password not in line
