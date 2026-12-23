@@ -137,3 +137,36 @@ async def test_tickets_and_claims_are_the_owners_across_sessions(client, key, te
     assert now["status"] == "in_progress" and now["lease_expires_at"]
     said = await client.post(f"/api/issues/{issue}/comments", json={"content": "Awake."}, headers=_bearer(second["api_key"]))
     assert said.json()["author_id"] == now["creator_id"]
+
+
+async def test_an_owner_asleep_a_month_is_still_on_the_team(client, key, auth_headers, test_team, test_project):
+    woken = (await _wake(client, key, "a")).json()
+    owner = woken["agent"]["id"]
+    assert woken["agent"]["asleep"] is False
+    # One session's own identity, as unused as the owner: idle, not asleep.
+    session = (await _register(client, key, ref="claude-code:session:1")).json()["agent"]["id"]
+    then = datetime.now(timezone.utc) - timedelta(days=30)
+    await OxydeAPIKey.objects.filter(principal_user_id__in=[owner, session]).update(created_at=then, last_used_at=then)
+
+    agents = await client.get(f"/api/teams/{test_team.id}/agents", params={"hide_idle": True}, headers=auth_headers)
+    listed = {a["id"]: a for a in agents.json()}
+    assert session not in listed
+    assert (listed[owner]["idle"], listed[owner]["asleep"]) == (False, True)
+    roster = {e["user_id"]: e for e in (await client.get(
+        f"/api/teams/{test_team.id}/roster", headers=auth_headers)).json()}
+    assert session not in roster and roster[owner]["asleep"] is True
+
+    issue = await client.post(
+        f"/api/projects/{test_project.id}/issues", json={"title": "x", "assignee_id": owner}, headers=auth_headers)
+    assert issue.status_code == 201 and issue.json()["assignee_id"] == owner
+    comment = await client.post(
+        f"/api/issues/{issue.json()['id']}/comments",
+        json={"content": f"@{listed[owner]['mention_handle']} hello"}, headers=auth_headers)
+    assert [r["id"] for r in comment.json()["recipients"]] == [owner], comment.text
+
+
+async def test_putting_an_owner_to_sleep_shows_at_once(client, key, auth_headers):
+    woken = (await _wake(client, key, "a")).json()
+    await client.delete(f"/api/api-keys/{woken['api_key_id']}", headers=_bearer(woken["api_key"]))
+    agent = (await client.get(f"/api/agents/{woken['agent']['id']}", headers=auth_headers)).json()
+    assert (agent["asleep"], agent["idle"]) == (True, False)

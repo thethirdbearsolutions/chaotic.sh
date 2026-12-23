@@ -56,11 +56,11 @@ def _avatar_name(entry) -> str:
 
 
 def roster_role(entry) -> str:
-    """A person's role; an agent's kind, and its idleness."""
+    """A person's role; an agent's kind, and whether it is idle or asleep."""
     if not entry.get("is_agent"):
         return entry.get("role") or ""
     role = f"agent ({entry.get('kind') or 'assistant'})"
-    return f"{role}, idle" if entry.get("idle") else role
+    return f"{role}, idle" if entry.get("idle") else f"{role}, asleep" if entry.get("asleep") else role
 
 
 def profile_markup(entry) -> str:
