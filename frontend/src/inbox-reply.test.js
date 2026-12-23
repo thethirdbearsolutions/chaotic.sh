@@ -249,6 +249,24 @@ describe('replying from a mention', () => {
     });
 });
 
+describe('coming back to the Inbox (CHT-2209)', () => {
+    const selected = () => document.querySelector('.inbox-row.keyboard-selected')?.dataset.entryId;
+
+    it('selects the row that was opened; a fresh visit starts at the top', async () => {
+        api.getInbox.mockResolvedValue([{ ...MENTION }, { ...OTHER }]);
+        click(document.querySelectorAll('.inbox-row-toggle')[1]);
+        click(document.querySelector('.inbox-row[data-entry-id="m-2"] [data-action="open-inbox-full"]'));
+        await loadInbox({ focusFirst: true, returning: true });
+        expect(selected()).toBe('m-2');
+        await loadInbox({ focusFirst: true });
+        expect(selected()).toBe('m-1');
+        api.getInbox.mockResolvedValue([{ ...MENTION }]);
+        await loadInbox({ focusFirst: true, returning: true });
+        expect(selected()).toBe('m-1');
+        api.getInbox.mockResolvedValue([]);
+    });
+});
+
 describe('what a row says', () => {
     const line = e => [inboxRowHeadline(e), inboxRowExcerpt(e)];
 

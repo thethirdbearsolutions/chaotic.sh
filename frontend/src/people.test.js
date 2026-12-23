@@ -200,6 +200,7 @@ describe('rosterRole', () => {
     expect(rosterRole(ADA)).toBe('Owner');
     expect(rosterRole(PIPER)).toBe('Agent of Ada');
     expect(rosterRole({ ...PIPER, kind: 'session', idle: true })).toBe('Session of Ada · idle');
+    expect(rosterRole({ ...PIPER, asleep: true })).toBe('Agent of Ada · asleep');
   });
 });
 

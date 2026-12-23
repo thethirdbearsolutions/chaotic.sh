@@ -50,6 +50,11 @@ describe('getMentionables (CHT-1731)', () => {
         expect(rows[0].name).toBe('Ada Lovelace');
     });
 
+    it('offers a sleeping owner, marked (CHT-2379)', () => {
+        const rows = getMentionables([], [{ id: 'o1', name: 'Search', mention_handle: 'search', asleep: true }, agents[0]]);
+        expect(rows.map(r => [r.id, r.asleep])).toEqual([['o1', true], ['a1', false]]);
+    });
+
     it('never offers two rows with the same handle for the session collision case', () => {
         const handles = getMentionables(members, agents).map(r => r.handle);
         expect(new Set(handles).size).toBe(handles.length);

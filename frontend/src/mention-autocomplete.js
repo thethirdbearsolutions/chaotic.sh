@@ -59,7 +59,7 @@ export function getMentionables(members = [], agents = [], { projectId } = {}) {
         if (!a.mention_handle || a.is_active === false || a.idle || seen.has(a.id)) continue;
         if (projectId !== undefined && a.agent_project_id && a.agent_project_id !== projectId) continue;
         seen.add(a.id);
-        out.push({ id: a.id, name: a.name || 'Agent', email: '', handle: a.mention_handle, isAgent: true });
+        out.push({ id: a.id, name: a.name || 'Agent', email: '', handle: a.mention_handle, isAgent: true, asleep: a.asleep === true });
     }
     return out;
 }
@@ -260,7 +260,7 @@ export function setupMentionAutocomplete(textareaId = 'new-comment', containerId
 
         container.innerHTML = suggestions.map(s => `
             <button type="button" class="mention-suggestion" data-handle="${escapeAttr(s.handle)}">
-                <span class="mention-name">${escapeHtml(s.name)}${s.isAgent ? ' <span class="mention-kind">agent</span>' : ''}</span>
+                <span class="mention-name">${escapeHtml(s.name)}${s.isAgent ? ` <span class="mention-kind">${s.asleep ? 'agent · asleep' : 'agent'}</span>` : ''}</span>
                 <span class="mention-handle">@${escapeHtml(s.handle)}</span>
             </button>
         `).join('');

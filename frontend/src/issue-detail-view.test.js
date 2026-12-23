@@ -2231,12 +2231,36 @@ describe('issue-detail-view', () => {
             expect(api.getIssueByIdentifier).toHaveBeenCalledWith('TEST-1');
         });
 
-        it('navigates to my-issues on error', async () => {
-            api.getIssueByIdentifier.mockRejectedValue(new Error('Not found'));
+        // CHT-2210: it used to show the Dashboard and say nothing.
+        const shown = () => document.getElementById('issue-detail-content');
 
-            await viewIssueByPath('TEST-999');
+        it('says a missing issue was not found, by name', async () => {
+            api.getIssueByIdentifier.mockRejectedValueOnce(Object.assign(new Error('Issue not found'), { status: 404 }));
+            expect(await viewIssueByPath('TEST-999')).toBe(false);
+            expect(shown().querySelector('h3').textContent).toBe('Issue TEST-999 not found');
+            expect(document.getElementById('issue-detail-view').classList.contains('hidden')).toBe(false);
+            expect(shown().querySelector('[data-action="navigate-to"]').dataset.view).toBe('issues');
+            expect(navigateTo).not.toHaveBeenCalled();
+        });
 
-            expect(navigateTo).toHaveBeenCalledWith('my-issues', false);
+        it('does not repeat an odd address back as a name', async () => {
+            api.getIssueByIdentifier.mockRejectedValueOnce(Object.assign(new Error('no'), { status: 404 }));
+            await viewIssueByPath('%3Cb%3E-x');
+            expect(shown().querySelector('h3').textContent).toBe('Issue not found');
+        });
+
+        it('offers Retry when it could not be loaded', async () => {
+            api.getIssueByIdentifier.mockRejectedValueOnce(new Error('offline'));
+            expect(await viewIssueByPath('TEST-9')).toBe(false);
+            expect(shown().querySelector('h3').textContent).toBe('Failed to load TEST-9');
+            expect(shown().querySelector('[data-action="retry-issue-path"]').dataset.ref).toBe('TEST-9');
+        });
+
+        it('offers Retry when the issue is found but its page then fails to load', async () => {
+            api.getIssueByIdentifier.mockResolvedValueOnce({ id: 'issue-9' });
+            api.getIssue.mockRejectedValueOnce(new Error('offline'));
+            expect(await viewIssueByPath('TEST-9')).toBe(false);
+            expect(shown().querySelector('[data-action="retry-issue-path"]')).not.toBeNull();
         });
     });
 

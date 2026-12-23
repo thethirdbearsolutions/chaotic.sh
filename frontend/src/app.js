@@ -254,15 +254,13 @@ configureRouter({
 });
 
 registerViews({
-    'my-issues': () => {
-        loadSprintStatus();
-        loadMyIssues();
-        loadDashboardActivity();
-    },
-    'inbox': () => {
+    // These two hand back their load, so Back restores the scroll position
+    // once they have painted (CHT-2209).
+    'my-issues': () => Promise.all([loadSprintStatus(), loadMyIssues(), loadDashboardActivity()]),
+    'inbox': ({ fromHistory = false } = {}) => {
         // /approvals lands here with ?kind=approvals (CHT-2032).
         applyInboxKindFromUrl();
-        loadInbox({ focusFirst: true });
+        return loadInbox({ focusFirst: true, returning: fromHistory });
     },
     'issues': () => {
         enterIssuesView();

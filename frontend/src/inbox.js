@@ -93,6 +93,8 @@ const replyInFlight = new Set();
 // entry id -> { text, key }: the Idempotency-Key a reply was last sent with,
 // so pressing Reply again after a lost answer cannot post it twice.
 const replyKeys = new Map();
+// The entry last opened, whose row Back returns to (CHT-2209).
+let openedEntryId = null;
 // A background refresh asked for while the reader was typing a reply: it
 // runs once they leave the box, so no redraw closes a phone's keyboard.
 let refreshHeldByReply = false;
@@ -255,6 +257,7 @@ export function resetInboxLocalState() {
     replyInFlight.clear();
     replyKeys.clear();
     refreshHeldByReply = false;
+    openedEntryId = null;
     resolvedLocally.clear();
     referentState.clear();
     settleAfterOwnAction.clear();
@@ -425,7 +428,7 @@ export function renderInboxBadge() {
  * all survive it (CHT-1320; PR #260 review finding 1). A failed background
  * refresh leaves the current list on screen.
  */
-export async function loadInbox({ focusFirst = false, background = false } = {}) {
+export async function loadInbox({ focusFirst = false, background = false, returning = false } = {}) {
     const team = getCurrentTeam();
     if (!team) return;
 
@@ -454,7 +457,10 @@ export async function loadInbox({ focusFirst = false, background = false } = {})
     const requestId = ++loadInboxRequestId;
 
     if (!background) {
-        pendingLoadIntent = { focusFirst: focusFirst || !!pendingLoadIntent?.focusFirst };
+        pendingLoadIntent = {
+            focusFirst: focusFirst || !!pendingLoadIntent?.focusFirst,
+            returning: returning || !!pendingLoadIntent?.returning,
+        };
         // A fresh load starts collapsed -- otherwise a stale expandedEntryId
         // could re-expand a matching row with no user action (PR #260 review).
         expandedEntryId = null;
@@ -493,7 +499,12 @@ export async function loadInbox({ focusFirst = false, background = false } = {})
             // ONLY on an intentional view-entry (focusFirst), and never while
             // a modal is open: stealing focus onto a background row there
             // would hijack the user's keystrokes (PR #252 review finding 1).
-            if (intent.focusFirst && !isModalOpen()) focusFirstInboxRow();
+            if (intent.focusFirst && !isModalOpen()) {
+                // Back: the row the reader opened, if it is still listed (CHT-2209).
+                const at = intent.returning ? entries.findIndex(e => e.id === openedEntryId) : -1;
+                if (at > 0) selectInboxRow(at);
+                else focusFirstInboxRow();
+            }
         }
     } catch (e) {
         if (requestId !== loadInboxRequestId) return;
@@ -2162,6 +2173,7 @@ export async function markAllInboxRead() {
  * Open an inbox row: mark it read, then deep-link to its source.
  */
 function openInboxEntry(data) {
+    openedEntryId = data.entryId || null;
     if (data.entryId) markEntryRead(data.entryId);
     if (data.issueId) {
         viewIssue(data.issueId);

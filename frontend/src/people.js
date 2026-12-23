@@ -249,6 +249,7 @@ export function rosterRole(entry) {
     const parts = [kind];
     if (entry.owner_name) parts.push(`of ${entry.owner_name}`);
     if (entry.idle) parts.push('· idle');
+    if (entry.asleep) parts.push('· asleep');
     return parts.join(' ');
 }
 
@@ -270,7 +271,7 @@ function rowSub(entry) {
     }
     if (entry.is_agent) {
         const owner = entry.owner_name ? `Agent of ${escapeHtml(entry.owner_name)}` : 'Agent';
-        return `${owner}${entry.idle ? ' · idle' : ''}`;
+        return `${owner}${entry.idle ? ' · idle' : ''}${entry.asleep ? ' · asleep' : ''}`;
     }
     return entry.tagline ? escapeHtml(entry.tagline) : escapeHtml(rosterRole(entry));
 }
@@ -513,7 +514,8 @@ function entryFromAgent(agent) {
         pronouns: agent.pronouns, tagline: agent.tagline, bio: agent.bio,
         mention_handle: null, is_agent: true, role: null, kind: agent.kind,
         owner_id: agent.parent_user_id, owner_name: agent.parent_user_name,
-        project_id: agent.agent_project_id, idle: !!agent.idle, joined_at: agent.created_at,
+        project_id: agent.agent_project_id, idle: !!agent.idle, asleep: !!agent.asleep,
+        joined_at: agent.created_at,
     };
 }
 

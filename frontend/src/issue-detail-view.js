@@ -8,7 +8,7 @@ import { getCurrentUser, getCurrentTeam, getCurrentDetailIssue, setCurrentDetail
 import { getStoredIssue } from './issue-store.js';
 import { api } from './api.js';
 import { showToast, showModal, closeModal, showApiError, showMentionWarnings } from './ui.js';
-import { navigateTo, saveScrollPosition } from './router.js';
+import { saveScrollPosition } from './router.js';
 import { getProjects, formatEstimate, isOutOfScale, followDetailProject } from './projects.js';
 import { getAssigneeById, formatAssigneeName, canBeAssigned } from './assignees.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar, renderPrincipalBadge } from './utils.js';
@@ -605,6 +605,7 @@ export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) 
         markDetailLoading(true);
         window.scrollTo(0, 0);
     }
+    const address = window.location.pathname;
     try {
         // Try to fetch by identifier first, then by ID
         let issue;
@@ -616,17 +617,64 @@ export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) 
         if (issue) {
             // pathRef: the address may name the issue as typed, or by an
             // identifier it had before it moved (CHT-2158).
-            await viewIssue(issue.id, false, { scrollToTop, pathRef: identifier });
+            const outcome = await viewIssue(issue.id, false, { scrollToTop, pathRef: identifier });
+            // It failed with nothing painted for it (viewIssue has said why).
+            if (outcome === 'failed' && window.location.pathname === address
+                && !document.querySelector('#issue-detail-content .detail-from-row')) {
+                showIssueUnavailable(identifier, { gone: false });
+                return false;
+            }
             return true;
         }
-        markDetailLoading(false);
-        navigateTo('my-issues', false);
+        showIssueUnavailable(identifier, { gone: true });
         return false;
-    } catch {
-        markDetailLoading(false);
-        navigateTo('my-issues', false);
+    } catch (e) {
+        // The reader has gone elsewhere since: leave that page alone.
+        if (window.location.pathname !== address) {
+            markDetailLoading(false);
+            return false;
+        }
+        showIssueUnavailable(identifier, { gone: GONE_STATUSES.has(e?.status) });
         return false;
     }
+}
+
+// What the server answers for an issue that is not there, that the reader
+// may not see, or whose name it cannot read.
+const GONE_STATUSES = new Set([400, 403, 404, 422]);
+
+/**
+ * The page for an address whose issue could not be opened (CHT-2210): it
+ * says so, by name, at that address. It used to show the Dashboard with
+ * the address unchanged and no word of why.
+ */
+function showIssueUnavailable(ref, { gone }) {
+    const content = document.getElementById('issue-detail-content');
+    if (!content) return;
+    abandonIssueLoad();
+    setCurrentDetailIssue(null);
+    detailNavPrevId = null;
+    detailNavNextId = null;
+    document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+    document.getElementById('issue-detail-view')?.classList.remove('hidden');
+    let name = ref;
+    try { name = decodeURIComponent(ref); } catch { /* shown as typed */ }
+    // An id says nothing to a reader; "ENG-4" does.
+    const what = /^[\w.]+-\d+$/.test(name) ? `Issue ${name.toUpperCase()}` : 'Issue';
+    content.innerHTML = renderEmptyState(gone ? {
+        icon: EMPTY_ICONS.issues,
+        heading: `${what} not found`,
+        description: 'It may have been deleted, or you may not have access to it',
+        cta: { label: 'Go to Issues', action: 'navigate-to', data: { view: 'issues' } },
+        variant: 'error',
+    } : {
+        icon: EMPTY_ICONS.issues,
+        heading: `Failed to load ${what === 'Issue' ? 'the issue' : what.slice('Issue '.length)}`,
+        description: 'Check your connection and try again',
+        cta: { label: 'Retry', action: 'retry-issue-path', data: { ref } },
+        variant: 'error',
+    });
+    window.scrollTo(0, 0);
 }
 
 // The issues numbered either side of the one on screen, for when it was
@@ -2029,6 +2077,9 @@ registerActions({
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
         event.preventDefault();
         viewIssueByNumber(data.issueId);
+    },
+    'retry-issue-path': (_event, data) => {
+        viewIssueByPath(data.ref);
     },
     'retry-issue-comments': (_event, data) => {
         // Simplest correct fix (CHT-1224, mirrors documents.js's

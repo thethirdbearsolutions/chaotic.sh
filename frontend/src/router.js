@@ -197,8 +197,12 @@ export function runNavigationCleanup() {
  * 100 ms bar (CHT-1898, about 80 ms of a 100 ms Back), and a caller that
  * focuses something in the new view right away needs it shown first
  * (CHT-1873).
+ *
+ * The load handler gets `{ fromHistory }`: true on a Back or Forward.
+ * @returns whatever the handler returns; a promise for its load has the
+ *   scroll position restored once it has painted (CHT-2209)
  */
-export function navigateTo(view, pushHistory = true, { transition = false } = {}) {
+export function navigateTo(view, pushHistory = true, { transition = false, fromHistory = false } = {}) {
     // Save scroll position of the current page before navigating away
     if (pushHistory) {
         saveScrollPosition();
@@ -237,12 +241,13 @@ export function navigateTo(view, pushHistory = true, { transition = false } = {}
 
     // Load view data
     const handler = viewHandlers[view];
-    if (handler) handler();
+    const loaded = handler ? handler({ fromHistory }) : undefined;
 
     // Scroll to top on forward navigation; popstate restores saved position
     if (pushHistory) {
         window.scrollTo(0, 0);
     }
+    return loaded;
 }
 
 // Backward-compat aliases for renamed routes. Team folded into People
@@ -282,7 +287,7 @@ export function primeRoute() {
  * Route based on the current URL path.
  * Handles detail routes (/issue/:id, /document/:id, etc.) and standard views.
  */
-export function handleRoute() {
+export function handleRoute({ fromHistory = false } = {}) {
     const path = window.location.pathname;
     const parts = path.split('/').filter(Boolean);
 
@@ -297,7 +302,7 @@ export function handleRoute() {
     let view = 'my-issues';
     let routed;
     if (parts.length === 0 || parts[0] === '') {
-        navigateTo('my-issues', false);
+        routed = navigateTo('my-issues', false, { fromHistory });
     } else if (onDetailRoute && (routed = onDetailRoute(parts))) {
         // Detail route handled. The page HTML marks Dashboard active, so on a
         // direct load or reload point the sidebar at the page's own section.
@@ -317,10 +322,10 @@ export function handleRoute() {
         }
         const validViews = getValidViews();
         if (validViews.includes(view)) {
-            navigateTo(view, false);
+            routed = navigateTo(view, false, { fromHistory });
         } else {
             view = 'my-issues';
-            navigateTo('my-issues', false);
+            routed = navigateTo('my-issues', false, { fromHistory });
         }
     }
 
@@ -328,6 +333,7 @@ export function handleRoute() {
     if (!history.state?.view) {
         history.replaceState({ ...(history.state || {}), view }, '', window.location.href);
     }
+    return routed;
 }
 
 /**
@@ -471,12 +477,11 @@ export function initRouter() {
         }
         // Standard view navigation
         if (e.state?.view) {
-            navigateTo(e.state.view, false);
-            restoreScrollPosition();
+            restoreScrollAfter(navigateTo(e.state.view, false, { fromHistory: true }));
         } else {
             // An entry with no state (the page's first load, say) routes by
             // its address; a detail route hands back its load (CHT-2205).
-            restoreScrollAfter(handleRoute());
+            restoreScrollAfter(handleRoute({ fromHistory: true }));
         }
     });
 }
