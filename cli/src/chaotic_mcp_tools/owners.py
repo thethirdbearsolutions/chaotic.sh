@@ -107,8 +107,7 @@ class TooMuch(ValueError):
 
     def __init__(self):
         super().__init__(
-            "That takes too long to compare with this project's owners. Name fewer files, "
-            "or give the owners fewer paths that begin with **.")
+            "Comparing that many files with this project's owners takes too long.")
 
 
 class _Steps:

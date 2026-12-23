@@ -1554,7 +1554,7 @@
       }
     },
     "owner_set": {
-      "description": "Say what a person or an agent looks after in a project, or change\nit. Only the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`. `overlaps`, when present, says where the\n`builds` you gave meet another builder's (see owner_list): agree with\nthem who has it.\n\nYours to say for yourself; for someone else, ask them first. It locks\nnobody out of those files.",
+      "description": "Say what a person or an agent looks after in a project, or change\nit. Only the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`. `overlaps`, when present, says where the\n`builds` you gave meet another builder's (see owner_list): agree with\nthem who has it.\n\nA path is a file, a folder, or a pattern (`*` part of one name, `**` any\nfolders), from the top of the repository. A list you pass replaces the\nwhole list; [] empties it.\n\nYours to say for yourself; for someone else, ask them first. It locks\nnobody out of those files.",
       "inputSchema": {
         "properties": {
           "always_review": {
@@ -1570,7 +1570,7 @@
               }
             ],
             "default": null,
-            "description": "Changes here need their review without being asked. Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any folders. Replaces the whole list; [] empties it.",
+            "description": "Paths whose changes need their review without being asked.",
             "title": "Always Review"
           },
           "builds": {
@@ -1586,7 +1586,7 @@
               }
             ],
             "default": null,
-            "description": "What they build. Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any folders. Replaces the whole list; [] empties it.",
+            "description": "Paths they build.",
             "title": "Builds"
           },
           "clear": {
@@ -1621,7 +1621,7 @@
               }
             ],
             "default": null,
-            "description": "What they review when someone else changes it. Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any folders. Replaces the whole list; [] empties it.",
+            "description": "Paths they review when someone else changes them.",
             "title": "Reviews"
           },
           "rule": {

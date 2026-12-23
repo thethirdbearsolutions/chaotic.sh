@@ -89,7 +89,6 @@ def register(cli):
         pass
 
     @project.command("list")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def project_list():
@@ -131,7 +130,6 @@ def register(cli):
                   help="Apply a saved template or bundled starter pack after "
                        "creating (saved templates checked first, then packs; a "
                        "pack is installed as a team template on first use).")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def project_create(name, key, description, color, estimate_scale, default_sprint_budget, template_name):
@@ -230,10 +228,10 @@ def register(cli):
         m.set_current_project(p["id"])
         console.print(f"[green]Switched to project: {esc(p['name'])}[/green]")
         m.warn_env_override("project")
+        return p
 
     @project.command("show")
     @click.argument("identifier", required=False)
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def project_show(identifier):
@@ -286,10 +284,8 @@ def register(cli):
     @click.option("--closed/--open", "closed", default=None,
                   help="Only files on done or canceled tickets, or only on open ones")
     @click.option("--limit", type=click.IntRange(1, 500), default=20, show_default=True, help="How many to list")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def project_attachments(identifier, sort, closed, limit):
         """Show how much attachment space a project uses, and what takes it.
 
@@ -324,10 +320,8 @@ def register(cli):
                   help="Clear files on tickets that have been closed at least this long, e.g. 90d (one day or more)")
     @click.option("--dry-run", is_flag=True, help="Only say what would be deleted")
     @click.option("--yes", "-y", is_flag=True, help="Delete without asking first")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
-    @_main().json_result()
     def project_clear_attachments(identifier, closed_for, dry_run, yes):
         """Delete the files on a project's long-closed tickets.
 
@@ -338,8 +332,9 @@ def register(cli):
         comment that shows a deleted file shows it as missing.
         """
         m = _main()
+        question = "Delete them? This cannot be undone."
         if m.is_json_output() and not (dry_run or yes):
-            raise click.UsageError("--json cannot ask first: pass --dry-run, or --yes to delete.")
+            m.confirm_action(question)  # refuses, before anything is looked up
         seconds = parse_duration(closed_for, "--closed-for")
         if seconds is None:
             raise click.BadParameter("--closed-for needs a duration, e.g. 90d.")
@@ -358,8 +353,8 @@ def register(cli):
                       f"{esc(size_text(plan['bytes']))}.{esc(kept)}")
         if dry_run:
             return plan
-        if not yes:
-            click.confirm("Delete them? This cannot be undone", abort=True)
+        if not yes and not m.confirm_action(question):
+            raise click.Abort()
         done = _client().clear_project_attachments(p["id"], before, dry_run=False)
         console.print(f"[green]Deleted {esc(done['count'])} file(s). Now using {esc(_space_text(done))}.[/green]")
         return done
@@ -456,5 +451,6 @@ def register(cli):
                 f"This server is too old to store {' and '.join(ignored)}; upgrade it first.{others}"
             )
         console.print("[green]Project updated.[/green]")
+        return updated
 
     return project

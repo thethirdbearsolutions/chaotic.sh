@@ -144,7 +144,7 @@ class TestTelling:
         await client.patch(
             f"/api/projects/{issue.project_id}/owners/{crew['Post'][0].id}", headers=auth_headers, json={"builds": ["**/*.py"]})
         monkeypatch.setattr(owner_service, "MAX_STEPS", 0)
-        assert "Name fewer files" in (await tell("a/b/c.py", status=400))["detail"]
+        assert (await tell("a/b/c.py", status=400))["detail"]["error_code"] == "too_much_to_compare"
 
     async def test_some_paths_always_need_their_review(self, tell, crew):
         told = await tell("migrations/0001.sql")

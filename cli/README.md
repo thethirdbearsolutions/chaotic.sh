@@ -94,7 +94,7 @@ chaotic status
 
 ## JSON output
 
-Most commands accept a `--json` flag — the CLI's machine-output mode, for
+Every command accepts a `--json` flag — the CLI's machine-output mode, for
 scripts and agent harnesses. It works both before and after the
 subcommand name:
 
@@ -119,12 +119,15 @@ Under `--json`:
   happened.
 - **Confirmation-gated commands (`issue delete`, `doc delete`, etc.)
   never prompt under `--json`** — a machine consumer can't answer a TTY
-  prompt. Pass `--yes` (`chaotic --yes issue delete ... --json`) to
+  prompt. Pass `--yes` (`chaotic issue delete ... --yes --json`) to
   proceed; without it they emit `{"error": ...}` and exit 2 instead of
   hanging on (or leaking) a prompt.
-- An error object is `{"error": "<message>"}`, plus `"error_code"` when
-  there is one: the server's (e.g. `sprint_in_arrears`), or the CLI's
-  own `connect_error`, `timeout`, `network_error`, `usage_error`,
+- An error object is `{"error": "<message>", "error_code": "<code>"}`,
+  and sometimes a `"hint"`: what to run next. The code is the server's
+  (e.g. `sprint_in_arrears`); for a refusal it gave none, one for its HTTP
+  status (`bad_request`, `unauthorized`, `forbidden`, `not_found`,
+  `conflict`, `validation_error`, `rate_limited`, `server_error`); or the
+  CLI's own, such as `connect_error`, `timeout`, `network_error`, `usage_error`,
   `command_error`, `confirmation_required`, `aborted`, `internal_error`,
   `not_authenticated`, `no_team`, `no_project`, `stale_current_project`
   (`doc list`: the current project is not in the current team), `scoped_project_gone`
@@ -137,16 +140,15 @@ Under `--json`:
   an unknown flag all produce `{"error": ...}` on stdout (exit 2), with
   the usage text on stderr.
 
-Every command that reads Chaotic data takes `--json`, including `whoami`,
-`budget`, `ritual pending`/`status`/`history`/`group list`,
-`template export` and `profile list`/`current`/`show` (`whoami` and the
-profile commands show an API key only masked, never in full). `ritual
-pending --json` keeps the text mode's exit status, 1 while a ritual still
-waits, and says the same in its `waiting` field. The commands without
-`--json` are some writes, interactive ones, and the `system` commands,
-which manage the local server and print text; a test holds the list
-(`cli/tests/test_json_everywhere.py`). Run `chaotic <command> --help`
-to check a given command: `--json` is listed in the flag help text.
+A command with nothing of its own to report answers
+`{"ok": true, "message": "<what it would have printed>"}`; deletions answer
+`{"deleted": true, "id": ...}`. An API key is shown only masked, never in
+full, except by the command that creates it. `ritual pending --json` keeps
+the text mode's exit status, 1 while a ritual still waits, and says the same
+in its `waiting` field. Two commands have a contract of their own: `await`
+(below: on exit 124, and when waiting fails, stdout is empty) and `mcp`, whose
+stdout is the protocol. Tests walk every command for all of this
+(`cli/tests/test_every_command.py`, `e2e/test_every_command.py`).
 
 ### Writes that get no answer
 
@@ -171,6 +173,9 @@ before the write could be sent at all.
 `chaotic await` has its own richer JSON contract (a normalized event
 schema, not just "whatever the entity looks like") — see the
 [Await](#await) section below.
+
+Without `--json`, errors go to stderr, so `x=$(chaotic ...)` never
+captures one as if it were the answer.
 
 ## Exit codes
 
@@ -353,7 +358,7 @@ chaotic issue create --title "Feature" --priority high --status todo
 ```bash
 chaotic issue update CHT-123 --status done
 chaotic issue update CHT-123 --priority urgent
-chaotic issue update CHT-123 --assignee user-id
+chaotic issue update CHT-123 --assignee me       # or a name, email or ID; 'unassigned' clears it
 chaotic issue update CHT-123 --estimate 5
 chaotic issue move CHT-123 in_progress      # Quick status change
 chaotic issue assign CHT-123 me             # Assign to yourself

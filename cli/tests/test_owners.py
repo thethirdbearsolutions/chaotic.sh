@@ -144,7 +144,7 @@ class TestWho:
         crew = [_owner(f"O{n}", paths) for n in range(20)]
         deep = ["/".join(["ab" * 5] * 300) + f"/{i}" for i in range(100)]
         began = time.process_time()
-        with pytest.raises(rule.TooMuch, match="fewer files"):
+        with pytest.raises(rule.TooMuch, match="takes too long"):
             rule.for_paths(crew, deep, rule.MAX_STEPS)
         assert time.process_time() - began < 60
         usual = [_owner(f"O{n}", [f"src/part{n}", f"**/part{n}/*.py", f"tests/**/test_part{n}*"]) for n in range(20)]
@@ -254,7 +254,8 @@ class TestCommands:
         assert "Nobody to tell." in _run(cli_runner, "tell", "ENG-4", "x")
         self._tell(client, nobody=["x"], nobody_files=1, require_owners=True)
         assert "wants an owner for every file" in _run(cli_runner, "tell", "ENG-4", "x", code=1)
-        assert json.loads(_run(cli_runner, "tell", "ENG-4", "x", "--json", code=1))["nobody"] == ["x"]
+        answer = json.loads(_run(cli_runner, "tell", "ENG-4", "x", "--json", code=1))
+        assert answer["nobody"] == ["x"] and answer["error_code"] == "files_without_owner"
 
     def test_a_name_that_is_not_utf8_can_be_sent(self, cli_runner, client, repo, monkeypatch):
         from cli.commands import owner_cmd

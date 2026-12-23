@@ -13,10 +13,6 @@ from ..names import is_ambiguous
 from ..owners import MAX_FILES, MAX_STEPS, FileName, TooMuch, file_names, find_owner, for_paths, overlaps, shortened
 
 PROJECT = "Project id, key, or name. Defaults to the configured current project."
-PATHS = (
-    "Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any "
-    "folders. Replaces the whole list; [] empties it."
-)
 FILES = "Files from the top of the repository, such as the output of `git diff --name-only --no-renames main...HEAD`."
 
 
@@ -68,7 +64,7 @@ def _who_has(owners: list[dict], paths: list[str]) -> dict:
     try:
         return shortened(for_paths(owners, files, MAX_STEPS), files)
     except TooMuch as e:
-        raise ToolInputError(str(e)) from None
+        raise ToolInputError(f"{e} Name fewer files at a time.") from None
 
 
 async def owner_tell(
@@ -98,12 +94,12 @@ async def owner_set(
         Field(description="The one thing they decide, in a sentence, such as \"who gets told, and how\". "
                           "Empty string clears it.", max_length=300),
     ] = None,
-    builds: Annotated[list[str] | None, Field(description=f"What they build. {PATHS}")] = None,
+    builds: Annotated[list[str] | None, Field(description="Paths they build.")] = None,
     reviews: Annotated[
-        list[str] | None, Field(description=f"What they review when someone else changes it. {PATHS}")
+        list[str] | None, Field(description="Paths they review when someone else changes them.")
     ] = None,
     always_review: Annotated[
-        list[str] | None, Field(description=f"Changes here need their review without being asked. {PATHS}")
+        list[str] | None, Field(description="Paths whose changes need their review without being asked.")
     ] = None,
     clear: Annotated[bool, Field(description="They look after nothing here any more.")] = False,
     project: Annotated[str | None, Field(description=PROJECT)] = None,
@@ -114,6 +110,10 @@ async def owner_set(
     `{"cleared": <user id>}`. `overlaps`, when present, says where the
     `builds` you gave meet another builder's (see owner_list): agree with
     them who has it.
+
+    A path is a file, a folder, or a pattern (`*` part of one name, `**` any
+    folders), from the top of the repository. A list you pass replaces the
+    whole list; [] empties it.
 
     Yours to say for yourself; for someone else, ask them first. It locks
     nobody out of those files.

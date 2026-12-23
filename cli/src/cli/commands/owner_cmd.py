@@ -10,6 +10,8 @@ import click
 from chaotic_mcp_tools import owners as rule
 from chaotic_mcp_tools.names import is_ambiguous
 
+from ..output import Fail
+
 #: More files than this for one owner are counted, not listed.
 SHOWN = 20
 
@@ -130,7 +132,6 @@ def register(cli):
 
     @owner.command("list")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_list(project):
@@ -161,7 +162,6 @@ def register(cli):
     @owner.command("show")
     @click.argument("who")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_show(who, project):
@@ -192,7 +192,6 @@ def register(cli):
     @click.option("--range", "commits", metavar="BASE..HEAD", help="The files these commits change, as git diff reads it.")
     @click.option("--all", "every", is_flag=True, help="Every tracked file in this checkout: who has how much, and what nobody has.")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_for(paths, commits, every, project):
@@ -242,7 +241,6 @@ def register(cli):
     @click.argument("paths", nargs=-1)
     @click.option("--range", "commits", metavar="BASE..HEAD", help="The files these commits change, as git diff reads it.")
     @click.option("--review", is_flag=True, help="You need their review. Without this it waits quietly in their inbox.")
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_tell(ticket, paths, commits, review):
@@ -257,7 +255,7 @@ def register(cli):
 
         A file nobody looks after is said, and fails nothing, unless the
         project asks for it (`chaotic project update --require-owners`):
-        then this exits 1.
+        then this exits 1 (`error_code` files_without_owner with --json).
 
         \b
         Examples: chaotic owner tell ENG-40 --range main...HEAD
@@ -274,12 +272,14 @@ def register(cli):
         else:
             told = m.client.tell_owners(m.client.get_issue_by_identifier(ticket)["id"], files, review=review)
         failed = told["require_owners"] and told["nobody_files"] > 0
-        if m.is_json_output():
-            m.output_json(told)
-        else:
+        if not m.is_json_output():
             _told(told, files)
+        elif not failed:
+            m.output_json(told)
         if failed:
-            raise click.exceptions.Exit(1)
+            count = "1 file" if told["nobody_files"] == 1 else f"{told['nobody_files']} files"
+            raise Fail(f"This project wants an owner for every file, and nobody looks after {count}.",
+                       "files_without_owner", **told)
 
     def _told(told, files):
         if not files:
@@ -299,8 +299,7 @@ def register(cli):
             _listed([f"{s['path']}  ({' and '.join(s['names'])})" for s in told["shared"]])
         if told["nobody_files"]:
             count = "1 file" if told["nobody_files"] == 1 else f"{told['nobody_files']} files"
-            wants = " This project wants an owner for every file." if told["require_owners"] else ""
-            _say(f"Nobody looks after {count}:{wants}")
+            _say(f"Nobody looks after {count}:")
             _listed(told["nobody"])
 
     @owner.command("set")
@@ -312,7 +311,6 @@ def register(cli):
     @click.option("--always-review", "always", multiple=True, metavar="PATH",
                   help="A path whose changes need their review without being asked. Repeat it for more; replaces the list.")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_set(who, said, builds, reviews, always, project):
@@ -359,7 +357,6 @@ def register(cli):
     @owner.command("clear")
     @click.argument("who")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_clear(who, project):
