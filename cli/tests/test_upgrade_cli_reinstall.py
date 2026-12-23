@@ -18,6 +18,7 @@ from unittest.mock import patch
 import network_guard
 import pytest
 
+from cli import upgrade
 from cli import system
 
 PYPROJECT = """\
@@ -492,7 +493,7 @@ class TestRunMigrationsCarriesThePathWarning:
 
         result, progress, _ = self._run(warn)
         assert result == "interrupted"
-        assert system._cli_state(progress) == "new"
+        assert upgrade._cli_state(progress) == "new"
         assert progress["migrate_started"] is False
 
     def test_no_warning_is_none(self):

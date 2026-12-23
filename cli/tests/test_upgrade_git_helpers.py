@@ -12,6 +12,7 @@ import subprocess
 
 import pytest
 
+from cli.server_ops import ServerOps
 from cli import system
 from cli.system import describe_commit, is_ancestor, resolve_commit, upgrade_direction
 
@@ -74,11 +75,11 @@ class TestAncestry:
 
     def test_upgrade_direction_against_real_history(self, history):
         a, b, c = history["a"], history["b"], history["c"]
-        assert upgrade_direction(a, b) == "forward"     # deploy main from the tag
-        assert upgrade_direction(b, a) == "backward"    # the CHT-1357 trap: newest tag behind main
-        assert upgrade_direction(b, c) == "diverged"
-        assert upgrade_direction(b, b) == "same"
-        assert upgrade_direction(None, b) == "unknown"
+        assert upgrade_direction(ServerOps.real(), a, b) == "forward"     # deploy main from the tag
+        assert upgrade_direction(ServerOps.real(), b, a) == "backward"    # the CHT-1357 trap: newest tag behind main
+        assert upgrade_direction(ServerOps.real(), b, c) == "diverged"
+        assert upgrade_direction(ServerOps.real(), b, b) == "same"
+        assert upgrade_direction(ServerOps.real(), None, b) == "unknown"
 
 
 class TestDescribeCommit:

@@ -15,11 +15,13 @@ import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fake_ops import run_upgrade
+from cli.server_ops import ServerOps
+from cli import upgrade
 from click.testing import CliRunner
 
 from cli import system
@@ -147,9 +149,7 @@ def _upgrade(args=("--no-backup",), yes=True, **overrides):
         "rebuild_frontend": dict(return_value=(True, "built")),
     }
     patches.update(overrides)
-    with ExitStack() as stack:
-        mocks = {name: stack.enter_context(patch(f"cli.system.{name}", **kw)) for name, kw in patches.items()}
-        result = CliRunner().invoke(system.system, ["upgrade", *(["--yes"] if yes else []), *args])
+    result, mocks = run_upgrade([*(["--yes"] if yes else []), *args], patches)
     return result, mocks
 
 
@@ -210,9 +210,7 @@ class TestUpgradeWhenStopFails:
             "checkout_version": dict(return_value=(True, None)),
             **overrides,
         }
-        with ExitStack() as stack:
-            mocks = {n: stack.enter_context(patch(f"cli.system.{n}", **kw)) for n, kw in patches.items()}
-            result = CliRunner().invoke(system.system, ["upgrade", "--yes", "--no-backup"])
+        result, mocks = run_upgrade(["--yes", "--no-backup"], patches)
 
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit)
@@ -388,14 +386,14 @@ class TestFailedMigrationRollsBack:
                 "create_backup": dict(return_value=backup),
                 "cleanup_old_backups": dict(return_value=None),
                 "DATABASE_PATH": dict(new=tmp_path / "chaotic.db"),
-                "is_port_in_use": dict(return_value=False),
+                "database_in_use": dict(return_value=False),
                 **overrides,
             },
         )
         return result, m, backup
 
     def test_rolls_back_checkout_restores_backup_and_restarts_old_code(self, tmp_path):
-        stopped = iter([True, False])  # was_running; down at the restore; then up again
+        stopped = iter([True])  # was_running; then up again
         result, m, backup = self._with_backup(
             tmp_path,
             is_service_running=dict(side_effect=lambda: next(stopped, True)),
@@ -466,9 +464,10 @@ class TestFailedMigrationRollsBack:
         """_roll_back's guard applies here too (CHT-1363)."""
         result, m, backup = self._with_backup(
             tmp_path,
+            # Only the port gives it away: the service is stopped.
+            database_in_use=dict(side_effect=lambda port=None, host="127.0.0.1": port == 24267 and host == "127.0.0.1"),
             is_service_running=dict(side_effect=iter([True] + [False] * 20).__next__),
             wait_for_service_settled=dict(return_value="inactive"),
-            is_port_in_use=dict(return_value=True),
         )
 
         assert result.exit_code == 1
@@ -603,6 +602,9 @@ class TestFailedMigrationRealRestore:
                 "cleanup_old_backups": dict(return_value=None),
                 "DATABASE_PATH": dict(new=db),
                 "is_service_running": dict(side_effect=iter([True] + [False] * 20).__next__),
+                # What the real restore asks: systemd says it is stopped.
+                "run_command": dict(side_effect=lambda cmd, *a, **k: MagicMock(
+                    returncode=3 if cmd[0] == "systemctl" else 0, stdout="inactive\n" if cmd[0] == "systemctl" else "")),
                 "wait_for_service_settled": dict(return_value="inactive"),
                 "is_port_in_use": dict(return_value=False),
                 "restore_backup": dict(wraps=system.restore_backup),
@@ -1026,8 +1028,8 @@ class TestRollbackResync:
                 patch.object(system, "start_service", return_value=True) as start, \
                 patch.object(system, "is_service_running", return_value=True), \
                 patch.object(system, "health_check", return_value=True), \
-                patch.object(system, "console") as console:
-            system._roll_back(_COMMITS[0], None, port=24267, service_update=update)
+                patch.object(upgrade, "console") as console:
+            upgrade._roll_back(ServerOps.real(), _COMMITS[0], None, port=24267, service_update=update)
         out = _flat(" ".join(str(c.args[0]) for c in console.print.call_args_list if c.args))
         assert "NOT restoring the previous service file: the checkout is still on the new code" in out
         assert "chaotic.service.bak" in out
@@ -1046,8 +1048,8 @@ class TestRollbackResync:
                 patch.object(system, "start_service", return_value=True), \
                 patch.object(system, "is_service_running", return_value=True), \
                 patch.object(system, "health_check", return_value=True), \
-                patch.object(system, "console"):
-            system._roll_back(_COMMITS[0], None, port=24267, service_update=update)
+                patch.object(upgrade, "console"):
+            upgrade._roll_back(ServerOps.real(), _COMMITS[0], None, port=24267, service_update=update)
         restore_unit.assert_called_once_with(update)
 
     def test_a_checkout_that_times_out_still_restarts(self):
@@ -1071,8 +1073,8 @@ class TestRollbackResync:
                 patch.object(system, "start_service", return_value=True) as start, \
                 patch.object(system, "is_service_running", return_value=True), \
                 patch.object(system, "health_check", return_value=True), \
-                patch.object(system, "console") as console:
-            system._roll_back(_COMMITS[0], None, port=24267)
+                patch.object(upgrade, "console") as console:
+            upgrade._roll_back(ServerOps.real(), _COMMITS[0], None, port=24267)
         out = _flat(" ".join(str(c.args[0]) for c in console.print.call_args_list if c.args))
         assert "Could not check out the previous commit 19ae385: git timed out" in out
         resync.assert_not_called()
@@ -1086,7 +1088,7 @@ class TestRollbackResync:
                 patch.object(system, "start_service", return_value=True), \
                 patch.object(system, "is_service_running", return_value=True), \
                 patch.object(system, "health_check", return_value=True):
-            system._roll_back(None, None, port=24267)
+            upgrade._roll_back(ServerOps.real(), None, None, port=24267)
         checkout.assert_not_called()
         resync.assert_not_called()
 
@@ -1196,14 +1198,14 @@ class TestRunMigrationsRecordsTheCliStage:
                           "cli_path_warning": None}
         assert progress == {"migrate_started": True, "cli_reinstall_started": True, "cli_installed": True,
                             "cli_path_warning": None}
-        assert system._cli_state(progress) == "new"
+        assert upgrade._cli_state(progress) == "new"
 
     def test_a_reinstall_that_did_not_verify_is_partial(self):
         ok, progress, _ = self._run(verify=(False, "CLI reinstall did not take: cli/x.py"))
         assert ok is False
         assert progress == {"migrate_started": False, "cli_reinstall_started": True, "cli_installed": False,
                             "cli_path_warning": None}
-        assert system._cli_state(progress) == "partial"
+        assert upgrade._cli_state(progress) == "partial"
 
     def test_a_sync_failure_never_touches_the_cli(self):
         ok, progress, during = self._run(sync_ok=False)
@@ -1211,7 +1213,7 @@ class TestRunMigrationsRecordsTheCliStage:
         assert during == {}, "verification ran after a failed sync"
         assert progress == {"migrate_started": False, "cli_reinstall_started": False, "cli_installed": False,
                             "cli_path_warning": None}
-        assert system._cli_state(progress) == "unchanged"
+        assert upgrade._cli_state(progress) == "unchanged"
 
 
 class TestRunMigrationsReportsOxydesOutput:
@@ -1294,9 +1296,7 @@ class TestUpgradeCancelled:
             "_confirm_action": dict(return_value=False),
         }
         patches.update(overrides)
-        with ExitStack() as stack:
-            mocks = {n: stack.enter_context(patch(f"cli.system.{n}", **kw)) for n, kw in patches.items()}
-            result = CliRunner().invoke(system.system, ["upgrade", "--no-backup"], input=input)
+        result, mocks = run_upgrade(["--no-backup"], patches, input=input)
         return result, mocks
 
     def _assert_untouched(self, m):
@@ -1496,7 +1496,7 @@ class TestPrintServiceState:
         with patch("cli.system.is_service_running", return_value=running), \
              patch("cli.system.health_check", return_value=healthy) as hc, \
              patch("cli.system.console") as console:
-            system._print_service_state(24267, "127.0.0.1")
+            system._print_service_state(ServerOps.real(), 24267, "127.0.0.1")
         return " ".join(str(c.args[0]) for c in console.print.call_args_list), hc
 
     def test_active_and_healthy_is_running(self):
@@ -1532,8 +1532,8 @@ class TestRollBackRestoreGuard:
              patch("cli.system.resync_checkout", return_value=(True, "re-synced")), \
              patch("cli.system.start_service", return_value=True), \
              patch("cli.system.health_check", return_value=True), \
-             patch("cli.system.console") as console:
-            system._roll_back("19ae385deployed", backup, port=24267, host="127.0.0.1")
+             patch("cli.upgrade.console") as console:
+            upgrade._roll_back(ServerOps.real(), "19ae385deployed", backup, port=24267, host="127.0.0.1")
         out = " ".join(str(c.args[0]) for c in console.print.call_args_list)
         checkout.assert_called_once_with("19ae385deployed", force=True)
         return restore, _flat(out), backup

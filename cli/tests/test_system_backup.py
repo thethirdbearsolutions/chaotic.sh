@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from cli.server_ops import ServerOps
+from cli import upgrade
 from cli import system
 
 # The real readers, before any fixture stubs them (test_a_real_unit_file_is_read).
@@ -510,15 +512,15 @@ class TestAttachmentsBackup:
             m.setattr(system, "database_in_use", lambda *a: message == "in use")
             if message == "restore failed":
                 m.setattr(system, "_database_lock_holder", lambda path: "another connection is still reading it")
-            m.setattr(system, "_resync_for_rollback", lambda *a: True)
+            m.setattr(upgrade, "_resync_for_rollback", lambda *a: True)
             m.setattr(system, "_print_service_state", lambda *a: True)
             if message == "not put back":
                 unfinished = system.upgrade_journal.Unfinished("a" * 40, "b" * 40, backup, "changing", 0)
-                system._leave_new_version(unfinished, "it was used", None, "127.0.0.1")
+                upgrade._leave_new_version(ServerOps.real(), unfinished, "it was used", None, "127.0.0.1")
             elif message == "rollback interrupted":
-                system._start_after_interrupted_rollback(None, "127.0.0.1", backup)
+                upgrade._start_after_interrupted_rollback(ServerOps.real(), None, "127.0.0.1", backup)
             else:
-                system._roll_back("a" * 40, backup)
+                upgrade._roll_back(ServerOps.real(), "a" * 40, backup)
         [command] = re.findall(r"chaotic (system backup --restore [^'\n]*)", capsys.readouterr().out)
         assert _count(db) == 0
         # An older CLI takes only the timestamp, and may be the one that runs it.
