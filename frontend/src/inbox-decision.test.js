@@ -62,6 +62,7 @@ vi.mock('./state.js', () => {
         setInboxUnreadCount: vi.fn(n => { unread = n; }),
         setSelectedInboxIndex: vi.fn(),
         getCurrentProject: vi.fn(() => null),
+        getCurrentView: vi.fn(() => 'inbox'),
     };
 });
 
@@ -69,7 +70,7 @@ import { api } from './api.js';
 import * as uiMocks from './ui.js';
 import { showApiError, showToast, closeModal } from './ui.js';
 import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
-import { setInboxEntries, getInboxEntries, getInboxUnreadCount, getCurrentProject } from './state.js';
+import { setInboxEntries, getInboxEntries, getInboxUnreadCount, getCurrentProject, getCurrentView } from './state.js';
 import { getProjects } from './projects.js';
 import { loadLimboStatus } from './sprints.js';
 import { registerActions } from './event-delegation.js';
@@ -77,7 +78,7 @@ import {
     renderInbox, toggleInboxEntryExpand, collapseInboxExpand, resetInboxLocalState,
     decideInboxEntry, submitInboxComment, showInboxCommentModal, setInboxKindFilter, loadInbox,
     markAllInboxRead, setInboxUnreadFilter, applyInboxKindFromUrl, archiveInboxEntryElement,
-    recordInboxEvent, openReassignInboxDialog, reassignInboxEntry,
+    recordInboxEvent, openReassignInboxDialog, reassignInboxEntry, refreshWorkUnderWay,
 } from './inbox.js';
 
 const actions = Object.assign({}, ...registerActions.mock.calls.map(c => c[0]));
@@ -795,6 +796,61 @@ describe('sprint close rituals (CHT-2032)', () => {
         const progress = section.querySelector('.inbox-row-claimed-work').textContent;
         expect(progress).toMatch(/^Lane started .+ · now in review · 2 comments sinceLatest: Tests <pass>$/);
         expect(document.querySelectorAll('.inbox-row-claimed-work').length).toBe(1);
+    });
+
+    it('looks again at a listed decision\'s ticket, even while events keep coming (CHT-2429)', async () => {
+        const gate = { ...REVIEW, id: 'gate-claimed', kind: 'gate_pending', issue_id: 'issue-8' };
+        api.getInbox.mockResolvedValue([REVIEW, gate]);
+        await loadInbox();
+        vi.useFakeTimers();
+        try {
+            api.getInbox.mockClear();
+            refreshWorkUnderWay('another-ticket');
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(api.getInbox).not.toHaveBeenCalled();
+            // One event every 200 ms for 6 s: a look about every 2 s.
+            for (let t = 0; t < 6000; t += 200) {
+                refreshWorkUnderWay(REVIEW.issue_id);
+                await vi.advanceTimersByTimeAsync(200);
+            }
+            const looks = api.getInbox.mock.calls.length;
+            expect(looks).toBeGreaterThanOrEqual(2);
+            expect(looks).toBeLessThanOrEqual(3);
+            await vi.advanceTimersByTimeAsync(5000);
+            api.getInbox.mockClear();
+            refreshWorkUnderWay('issue-8');
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(api.getInbox).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('loads nothing for it behind an open ticket or on another page (CHT-2429)', async () => {
+        api.getInbox.mockResolvedValue([REVIEW]);
+        await loadInbox();
+        const view = document.createElement('div');
+        view.id = 'inbox-view';
+        document.body.append(view);
+        vi.useFakeTimers();
+        try {
+            api.getInbox.mockClear();
+            view.className = 'view hidden';
+            refreshWorkUnderWay(REVIEW.issue_id);
+            await vi.advanceTimersByTimeAsync(2000);
+            view.className = 'view';
+            getCurrentView.mockReturnValue('board');
+            refreshWorkUnderWay(REVIEW.issue_id);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(api.getInbox).not.toHaveBeenCalled();
+            getCurrentView.mockReturnValue('inbox');
+            refreshWorkUnderWay(REVIEW.issue_id);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(api.getInbox).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+            view.remove();
+        }
     });
 
     it('keeps them in the day groups on the unfiltered view', async () => {

@@ -623,11 +623,11 @@ class RitualService:
             ritual.updated_at = datetime.now(timezone.utc)
             changed_fields = set(update_data.keys()) | {"updated_at"}
             await ritual.save(update_fields=changed_fields)
-            if lets_go:
-                await self._let_claims_go(ritual)
+            let_go = await self._let_claims_go(ritual) if lets_go else []
             if mode_changed and ritual.is_active:
                 await self._carry_decisions_to_mode(ritual)
 
+        await self._announce_let_go(let_go)
         if deactivating:
             await self._resolve_inbox_for_ritual(ritual.id)
         elif sprint_moved:
@@ -732,13 +732,32 @@ class RitualService:
             )
 
     @staticmethod
-    async def _let_claims_go(ritual: OxydeRitual) -> None:
+    async def _let_claims_go(ritual: OxydeRitual) -> list[str]:
         """Nobody decides this ritual now, so no claim waits for it. For
         good: changing it back must not hold them again, with nothing in
-        any inbox to say so."""
+        any inbox to say so. The tickets let go, for _announce_let_go."""
+        waiting = await OxydeRitualAttestation.objects.filter(
+            ritual_id=ritual.id, approved_at=None, claimed_unapproved_at__isnull=False,
+        ).all()
         await OxydeRitualAttestation.objects.filter(
             ritual_id=ritual.id, approved_at=None,
         ).update(claimed_unapproved_at=None)
+        return [a.issue_id for a in waiting if a.issue_id]
+
+    @staticmethod
+    async def _announce_let_go(issue_ids: list[str]) -> None:
+        """Tell open pages, whose tickets say they wait for approval
+        (CHT-2429). After the commit, best effort."""
+        from app.services.issue_service import IssueService
+
+        for issue_id in issue_ids:
+            try:
+                # With its labels: a list replaces its row with this.
+                issue = await IssueService().get_by_id(issue_id)
+                if issue is not None:
+                    await IssueService()._broadcast_issue_updated(issue)
+            except Exception:
+                logger.exception("Failed to announce that issue=%s no longer waits for approval", issue_id)
 
     async def delete(
         self, ritual: OxydeRitual, deleted_by_id: str | None = None, *, by_person: bool = False,
@@ -765,7 +784,7 @@ class RitualService:
             await self._repoint_group_past(ritual)
             ritual.is_active = False
             await ritual.save(update_fields={"is_active"})
-            await self._let_claims_go(ritual)
+            let_go = await self._let_claims_go(ritual)
 
             blockers = await OxydeTicketLimboBlocker.objects.filter(
                 ritual_id=ritual.id, resolved_at=None,
@@ -801,6 +820,7 @@ class RitualService:
                     field_name=f"ritual '{ritual.name}' deleted",
                 )
 
+        await self._announce_let_go(let_go)
         await self._resolve_inbox_for_ritual(ritual.id)
 
     async def list_by_project(self, project_id: str, include_inactive: bool = False) -> list[OxydeRitual]:
@@ -1321,14 +1341,7 @@ class RitualService:
         open pages, whose ticket says it waits for review. Best effort."""
         if attestation.claimed_unapproved_at is None:
             return
-        try:
-            from app.services.issue_service import IssueService
-
-            issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id)
-            if issue is not None:
-                await IssueService()._broadcast_issue_updated(issue)
-        except Exception:
-            logger.exception("Failed to broadcast the answered claim of issue=%s", attestation.issue_id)
+        await self._announce_let_go([attestation.issue_id])
 
     async def get_issue_attestation(
         self, ritual_id: str, issue_id: str

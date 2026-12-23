@@ -108,7 +108,7 @@ class TestNoSilentDowngrade:
 
         assert result.exit_code == 0, result.output
         assert "Proceeding anyway because --allow-downgrade" in _flat(result.output)
-        assert "Upgraded to" in _flat(result.output)
+        assert "Went back to" in _flat(result.output)
         upgrade_patches.assert_called_once_with("6a0ec2ctagged", force=True)  # the resolved commit, not the ref
 
     def test_diverged_target_is_refused(self, cli_runner, upgrade_patches):

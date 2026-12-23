@@ -12869,6 +12869,33 @@ a.logbook-run-head:hover .logbook-run-title {
     line-height: 16px;
 }
 
+.review-chip {
+    display: inline-flex;
+    gap: 10px;
+    overflow: hidden;
+    background: rgba(210, 153, 34, 0.16);
+    color: #e3b341;
+}
+
+.review-chip > span {
+    flex-shrink: 0;
+}
+
+/* Lists too narrow for the words keep the title's room and show only the
+   "!"; a screen reader still reads the words. */
+@media (min-width: 769px) and (max-width: 1100px) {
+    #issues-list .review-chip { width: 18px; box-sizing: border-box; }
+}
+
+@media (min-width: 769px) and (max-width: 1300px) {
+    #my-issues-list .review-chip { width: 18px; box-sizing: border-box; }
+}
+
+@media (min-width: 769px) {
+    .epic-page-issues .review-chip { width: 18px; box-sizing: border-box; }
+}
+
+body.theme-light .review-chip { color: #7d4e00; }
 body.theme-light .lease-held { color: #1a7f37; }
 body.theme-light .lease-lapsed { color: #9a6700; }
 

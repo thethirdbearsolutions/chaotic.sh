@@ -346,6 +346,13 @@ def way_back(entry: Unfinished) -> WayBack | str:
         if entry.phase == ROLLED_BACK:  # it was put back
             return WayBack(entry.from_commit, None, as_it_is=True)
         return "which version the database belongs to could not be read"
+    if (old - new) - applied:  # going to an older version (CHT-2421): some were undone for it
+        if entry.backup is None or not entry.backup.exists():
+            return "database changes were already undone for the older version, and there is no backup from before"
+        # With only some of them undone, neither version starts on it.
+        if not applied - new and may_have_served(entry.to_commit):
+            return "database changes were already undone for the older version, and it may have been used since"
+        return WayBack(entry.from_commit, entry.backup)
     if applied <= old:
         return WayBack(entry.from_commit, None, as_it_is=True)
     if entry.backup is None:

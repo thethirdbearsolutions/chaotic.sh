@@ -39,7 +39,7 @@ from rich.markup import escape
 from .markup import LineConsole, esc
 
 from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, require_profile_choice, set_api_url
-from . import auto_upgrade, server_settings, upgrade_journal
+from . import auto_upgrade, downgrade, server_settings, upgrade_journal
 from .server_settings import SETTINGS_KEY, stored_settings
 
 
@@ -4833,7 +4833,9 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
 
     Refuses to move the server to an older or diverged commit unless
     --allow-downgrade is given: the default target is the newest tag on
-    origin/main, and tags can fall behind what is deployed.
+    origin/main, and tags can fall behind what is deployed. With it, the
+    database changes the older version does not have are undone first
+    (after a backup), and work done since is kept.
 
     If migrations fail with "already exists" and the database has no
     migration records, it predates the migration system. Re-run with
@@ -5030,6 +5032,36 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         )
         raise SystemExit(1)
 
+    # CHT-2421: an older version refuses a database with migrations it does
+    # not have, so they are undone first. Said, or refused, up front.
+    undoing = None
+    if direction in ("backward", "diverged", "unknown") or (unfinished is not None and current_commit != target_commit):
+        undoing = downgrade.plan(target_commit)
+        if unfinished is not None and isinstance(undoing, str):
+            undoing = None  # finishing goes on regardless: it knows how to go back
+    if isinstance(undoing, str):
+        console.print(f"[red]This database has changes that {esc(describe_commit(target_commit))} does not know, "
+                      f"and would refuse to start on: {esc(undoing)}.[/red]")
+        console.print("Nothing was changed. The way back is a backup from before those changes: "
+                      "see 'Going back' in docs/self-upgrade.md.")
+        raise SystemExit(1)
+    if undoing and ((direction == "unknown" and not allow_downgrade) or current_commit is None):
+        # CHT-1357: never a downgrade nobody asked for; nor one that could
+        # not be put back, for want of the commit to put back.
+        console.print("[red]This would undo database changes, and git could not say "
+                      + ("which version is running" if current_commit is None else "whether the target is older")
+                      + ".[/red]")
+        console.print("Nothing was changed."
+                      + ("" if current_commit is None else " If you mean to go back, add --allow-downgrade."))
+        raise SystemExit(1)
+    if undoing and no_backup:
+        console.print("[red]Going back undoes database changes, so it needs a backup: leave out --no-backup.[/red]")
+        console.print("Nothing was changed.")
+        raise SystemExit(1)
+    if undoing:
+        console.print(f"Going back undoes {esc(len(undoing.undo))} database change(s). Work done since is kept, except "
+                      "what only the newer version can store. A full backup is taken first.")
+
     # CHT-2025: every question is asked before anything is stopped or
     # gated. Asked after the stop, an unanswered prompt (no tty over ssh:
     # click reads EOF and raises Abort, which is not a handled exit) left
@@ -5217,6 +5249,16 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             window["changed"] = True
             # What a killed upgrade migrated is undone with the rest.
             window["migrating"] = unfinished is not None
+            if undoing:
+                window["migrating"] = True
+                console.print("Undoing database changes the older version does not have...")
+                undone, message = downgrade.undo(undoing)
+                if not undone:
+                    console.print(f"[red]{escape(message)}[/red]")
+                    _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running)
+                    raise SystemExit(1)
+                console.print(f"  [dim]{escape(message)}[/dim]")
+                lap("undo")
             auto_upgrade.phase("checking out the new version", changed=True)
             ok, err = checkout_version(target_commit, force=True)
             if not ok:
@@ -5224,7 +5266,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 if err:
                     console.print(f"  [dim]{esc(err)}[/dim]")
                 # Rollback
-                if unfinished is not None:
+                if unfinished is not None or undoing:
                     _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running)
                     raise SystemExit(1)
                 window["rolling_back"] = True
@@ -5454,7 +5496,10 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # Success
     new_version = get_current_version()
     console.print()
-    console.print(f"[bold green]Upgraded to {esc(new_version)}[/bold green]")
+    if direction == "backward":
+        console.print(f"[bold green]Went back to {esc(new_version)}[/bold green]")
+    else:
+        console.print(f"[bold green]Upgraded to {esc(new_version)}[/bold green]")
     console.print(_mcp_reconnect_markup(version_before, version_after))
     _print_closing_path_cli_warning(progress)
     if not cli_ok:
