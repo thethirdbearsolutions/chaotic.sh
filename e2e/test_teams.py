@@ -214,7 +214,7 @@ class TestRemovedMembersAuditReadsTheServersLog:
         import uuid
         from pathlib import Path
 
-        from cli import system
+        from cli import system_audit
         from unittest.mock import patch
 
         from cli.client import Client
@@ -243,7 +243,7 @@ class TestRemovedMembersAuditReadsTheServersLog:
         conn.commit()
         conn.close()
 
-        report = system.audit_removed_members(Path(_db_path))
+        report = system_audit.audit_removed_members(Path(_db_path))
         [finding] = report["findings"]
         assert finding["user_id"] == user.id
         assert [(r["source"], r["activity_id"], r["ordering"]) for r in finding["removals"]] == [

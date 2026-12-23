@@ -9,7 +9,9 @@ import typing
 import pytest
 
 from app import oxyde_models
+from app.enums import ApprovalMode, OwnerReview
 from app.main import app
+from app.oxyde_models.ritual import OxydeRitual
 from app.schemas.partial import PartialUpdate
 
 # What a field reads as once cleared, where that isn't null.
@@ -17,7 +19,7 @@ CLEARED = {"never_ready_labels": [], "builds": [], "reviews": [], "always_review
 # Something to clear, where text won't do.
 SOMETHING = {
     "estimate": 5, "due_date": "2030-01-01T00:00:00Z", "default_sprint_budget": 20, "budget": 20,
-    "artifact": "url", "conditions": {"estimate__gte": 3}, "percentage": 40,
+    "owner_review": "wait", "artifact": "url", "conditions": {"estimate__gte": 3}, "percentage": 40,
     "builds": ["src"], "reviews": ["docs"], "always_review": ["db"],
 }
 # Commands rather than stored fields: null is "not asked".
@@ -107,6 +109,9 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
     for field in BODIES[path]["properties"]:
         never_empty = field in NEVER_EMPTY.get(BODIES[path]["title"], ())
         if not (never_empty or field in COMMANDS or path in REFUSED.get(field, ())):
+            if field == "owner_review":  # only a person, on a review ritual, may set it (CHT-2456)
+                await OxydeRitual.objects.filter(id=ids["ritual_id"]).update(
+                    approval_mode=ApprovalMode.REVIEW, owner_review=OwnerReview.PASS)
             answer = await patch({field: something.get(field, "text")})
             assert answer.status_code == 200, (field, answer.text)
             assert answer.json()[field] not in (None, CLEARED.get(field)), field

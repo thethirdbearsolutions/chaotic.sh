@@ -51,6 +51,8 @@ import kotlinx.serialization.encoding.Encoder
  * @param approvedByName 
  * @param approvalNote 
  * @param claimedUnapprovedAt 
+ * @param asked 
+ * @param noOwnerBecause 
  * @param attester 
  * @param approver 
  * @param warnings 
@@ -100,6 +102,12 @@ data class RitualAnsweredResponse (
 
     @SerialName(value = "claimed_unapproved_at")
     val claimedUnapprovedAt: kotlin.String? = null,
+
+    @SerialName(value = "asked")
+    val asked: kotlin.collections.List<kotlin.String>? = null,
+
+    @SerialName(value = "no_owner_because")
+    val noOwnerBecause: kotlin.String? = null,
 
     @SerialName(value = "attester")
     val attester: PrincipalSummary? = null,

@@ -181,8 +181,12 @@ export function getActivityIcon(type) {
  * @param {Object} activity - Activity object
  * @returns {string} Actor name
  */
+// A ritual that passed because no owner could answer it (CHT-2456): the
+// server names nobody, and its note says why.
+const passedUnseen = (a) => a.activity_type === 'ritual_approved' && !a.user_id && /^Nobody else looked/.test(a.field_name || '');
+
 export function formatActivityActor(activity) {
-    return activity.user_name || activity.user_email || 'Unknown';
+    return activity.user_name || activity.user_email || (passedUnseen(activity) ? 'nobody else looked' : 'Unknown');
 }
 
 // A limbo's type, as the move it held back.
@@ -343,7 +347,7 @@ export function formatActivityText(activity, context = {}) {
         }
         case 'ritual_approved':
             // The ritual's name is in new_value (ritual_service approve).
-            return `Approved <strong>${escapeHtml(activity.new_value || 'a ritual')}</strong>`;
+            return `${passedUnseen(activity) ? 'Let through' : 'Approved'} <strong>${escapeHtml(activity.new_value || 'a ritual')}</strong>`;
         // Ticket limbo (a claim or close waiting on rituals): new_value is the limbo type.
         case 'intent_opened':
             return `Tried to ${intentVerb(activity.new_value)} it; waiting on rituals`;

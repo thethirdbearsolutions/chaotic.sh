@@ -9,7 +9,7 @@ from oxyde import Model, Field, Index
 from app.oxyde_models.user import OxydeUser  # noqa: F401 — needed for FK resolution
 from app.oxyde_models.issue import OxydeIssue  # noqa: F401 — needed for FK resolution
 from app.oxyde_models.sprint import OxydeSprint  # noqa: F401 — needed for FK resolution
-from app.enums import RitualTrigger, ApprovalMode, RitualArtifact, SelectionMode
+from app.enums import RitualTrigger, ApprovalMode, RitualArtifact, OwnerReview, SelectionMode
 from app.oxyde_models.enums import DbEnum
 
 
@@ -55,6 +55,11 @@ class OxydeRitual(Model):
     # claim then waits for the review (app.services.claim_review). Only a
     # person signed in to the web app turns it on.
     claim_before_approval: bool = Field(default=False)
+    # A ticket ritual in REVIEW mode only (CHT-2456): whoever looks after
+    # the ticket's part may answer it, not only a team admin
+    # (app.services.owner_review). Only a person signed in to the web app
+    # turns it on.
+    owner_review: DbEnum(OwnerReview) | None = Field(default=None)
     conditions: str | None = Field(default=None)
     group: OxydeRitualGroup | None = Field(default=None, db_on_delete="SET NULL")
     weight: float = Field(default=1.0)

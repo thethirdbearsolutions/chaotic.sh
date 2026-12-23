@@ -1,6 +1,7 @@
 """Ritual API routes."""
 import logging
 
+from chaotic_mcp_tools.owners import name_of
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
 from app.auth.authorize import authorize
@@ -35,6 +36,7 @@ from app.schemas.ritual import (
     RitualRejectCreate,
     RitualRejectionResponse,
 )
+from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.ritual import OxydeRitualRejection
 from app.services.ritual_service import (
     PersonRequiredError,
@@ -48,6 +50,7 @@ from app.services.sprint_service import SprintService
 from app.enums import ApprovalMode, RitualTrigger, ActivityType
 from app.services.principals import fill_principals, load_principals
 from app.services.notices import NothingToDecide, try_to_tell
+from app.services.owner_review import who_answers
 from app.websocket import broadcast_attestation_event
 
 # Idempotency-Key on the app's writes (CHT-1621): the @idempotent routes.
@@ -83,6 +86,14 @@ async def _answered_response(att, warnings: list[str]) -> RitualAnsweredResponse
     )
 
 
+async def _say_who_answers(response: RitualAttestationResponse, ritual, issue) -> None:
+    """Whom an attestation waits for, where owners may answer (CHT-2456)."""
+    if ritual.owner_review and not response.approved_at:
+        answers = await who_answers(issue, ritual, attested_by=response.attested_by)
+        response.asked = [name_of(o.model_dump()) for o in answers.owners]
+        response.no_owner_because = answers.why_nobody
+
+
 async def pending_ritual_responses(issue_id: str | None, rituals) -> list[PendingRitualResponse]:
     """One PendingRitualResponse per ritual, with its attestation state for
     `issue_id` (None when the issue does not exist yet, e.g. a create
@@ -108,6 +119,8 @@ async def pending_ritual_responses(issue_id: str | None, rituals) -> list[Pendin
             attestation=_attestation_response(att) if att else None,
             last_rejection=_rejection_response(rejection, ritual) if rejection else None,
         ))
+        if att and ritual.owner_review:
+            await _say_who_answers(rows[-1].attestation, ritual, await OxydeIssue.objects.get(id=issue_id))
     return await fill_principals(rows)
 
 
@@ -582,7 +595,9 @@ async def attest_ritual_for_issue(
             detail=str(e),
         )
 
-    return await _answered_response(attestation, warnings)
+    response = await _answered_response(attestation, warnings)
+    await _say_who_answers(response, ritual, issue)
+    return response
 
 
 @router.post("/{ritual_id}/complete-issue/{issue_id}", response_model=RitualAnsweredResponse)
@@ -669,11 +684,12 @@ async def complete_gate_ritual_for_issue(
     return await _answered_response(attestation, warnings)
 
 
-async def _human_ritual_decider(ritual_id: str, issue_id: str, current_user, verb: str):
+async def _ritual_decider(ritual_id: str, issue_id: str, current_user, verb: str):
     """The checks approve and reject share (CHT-1606), so the two can
     never drift apart: the ritual, issue and project exist, the caller is
-    a team admin and a human, and the ritual is a ticket-level ritual of
-    the issue's project. Returns (ritual, issue, project)."""
+    a team admin and a human, or an owner the ritual lets answer
+    (CHT-2456), and the ritual is a ticket-level ritual of the issue's
+    project. Returns (ritual, attestation), the latter only to approve."""
     team_service = TeamService()
 
     # Visible first, each answering like a missing row when the caller
@@ -682,13 +698,26 @@ async def _human_ritual_decider(ritual_id: str, issue_id: str, current_user, ver
     issue, project = await visible_issue(current_user, issue_id)
     await authorize("ritual.approve", issue)
 
-    if not await team_service.is_team_admin(project.team_id, current_user.id):
+    is_admin = await team_service.is_team_admin(project.team_id, current_user.id)
+    owner_may = (
+        ritual.owner_review and ritual.project_id == issue.project_id
+        and (current_user.is_agent or not is_admin)
+    )
+    # What is decided is what was checked: approving takes this row and no
+    # later one, which its approver may have written.
+    attestation = None
+    if owner_may or verb == "approve":
+        attestation = await RitualService().get_issue_attestation(ritual.id, issue.id)
+    if owner_may:
+        await _check_owner_answers(ritual, attestation, issue, current_user, verb)
+
+    if not owner_may and not is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Only admins can {verb} attestations",
         )
 
-    if current_user.is_agent:
+    if not owner_may and current_user.is_agent:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Agents cannot {verb} attestations. A human admin must {verb}.",
@@ -707,7 +736,22 @@ async def _human_ritual_decider(ritual_id: str, issue_id: str, current_user, ver
             detail="Ritual is not a ticket-level ritual (must be TICKET_CLOSE or TICKET_CLAIM)",
         )
 
-    return ritual, issue, project
+    return ritual, attestation
+
+
+async def _check_owner_answers(ritual, attestation, issue, current_user, verb: str) -> None:
+    """403 unless ``current_user`` is who the ritual falls to (CHT-2456)."""
+    answers = await who_answers(issue, ritual, attested_by=attestation.attested_by if attestation else None)
+    if any(o.user_id == current_user.id for o in answers.owners):
+        return
+    names = " or ".join(name_of(o.model_dump()) for o in answers.owners)
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            f"{names} can {verb} this, or a team admin. It is never answered by whoever did the work."
+            if names else f"Only a team admin can {verb} this: {answers.why_nobody}."
+        ),
+    )
 
 
 async def _already_resolved(resolution: str, resolved_by: str | None, resolved_at) -> HTTPException:
@@ -750,7 +794,7 @@ async def approve_issue_attestation(
     inbox.
     """
     ritual_service = RitualService()
-    ritual, _issue, _project = await _human_ritual_decider(ritual_id, issue_id, current_user, "approve")
+    ritual, attestation = await _ritual_decider(ritual_id, issue_id, current_user, "approve")
 
     if ritual.approval_mode != ApprovalMode.REVIEW:
         raise HTTPException(
@@ -758,7 +802,6 @@ async def approve_issue_attestation(
             detail=f"Ritual '{ritual.name}' is not a REVIEW mode ritual. Only REVIEW mode attestations need approval.",
         )
 
-    attestation = await ritual_service.get_issue_attestation(ritual.id, issue_id)
     if not attestation:
         rejected = await ritual_service.outstanding_rejection(ritual.id, issue_id)
         if rejected:
@@ -822,7 +865,7 @@ async def reject_issue_attestation(
 ) -> RitualRejectionResponse:
     """Reject a ticket-level GATE request or REVIEW attestation, with a
     required reason (CHT-1606). Same permission as approve: a human team
-    admin.
+    admin, or on a REVIEW ritual that says so an owner (CHT-2456).
 
     The gate stays pending. The ticket does not move, unless it was
     claimed ahead of this review (CHT-1379): then the claim is undone and
@@ -833,7 +876,7 @@ async def reject_issue_attestation(
     ritual's pending view. 409 when it was already approved or rejected,
     404 when nothing is waiting.
     """
-    ritual, _issue, _project = await _human_ritual_decider(ritual_id, issue_id, current_user, "reject")
+    ritual, _attestation = await _ritual_decider(ritual_id, issue_id, current_user, "reject")
 
     if ritual.approval_mode not in (ApprovalMode.GATE, ApprovalMode.REVIEW):
         raise HTTPException(

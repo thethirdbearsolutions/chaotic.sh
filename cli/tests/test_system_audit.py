@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 import pytest
 from click.testing import CliRunner
 
-from cli import system
+from cli import system, system_audit
 
 SCHEMA = """
 CREATE TABLE team_members (
@@ -119,13 +119,13 @@ def ids(report):
 
 class TestRemovalsInLog:
     def test_only_successful_member_deletes(self):
-        found = system.removals_in_log(LOG.splitlines(keepends=True))
+        found = system_audit.removals_in_log(LOG.splitlines(keepends=True))
         assert [(r.team_id, r.user_id) for r in found] == [("t1", "u1"), ("t2", "u2")]
         assert all(r.at is None for r in found)
 
     def test_a_bare_204_without_the_reason_phrase_counts(self):
         line = 'INFO:     127.0.0.1:1 - "DELETE /api/teams/t1/members/u1 HTTP/1.1" 204'
-        assert len(system.removals_in_log([line])) == 1
+        assert len(system_audit.removals_in_log([line])) == 1
 
     @pytest.mark.parametrize("line", [
         # quoted inside another message, not uvicorn's access line
@@ -137,10 +137,10 @@ class TestRemovalsInLog:
         'INFO:app.x:     1.2.3.4:1 - "DELETE /api/teams/t1/members/u1 HTTP/1.1" 204',
     ])
     def test_the_whole_line_must_be_an_access_line(self, line):
-        assert system.removals_in_log([line]) == []
+        assert system_audit.removals_in_log([line]) == []
 
     def test_short_iso_times_are_read_as_utc(self):
-        (whole, precise) = system.removals_in_log([
+        (whole, precise) = system_audit.removals_in_log([
             f"2026-10-14T14:00:00+0200 host uv[1]: {ACCESS('t1', 'u1')}",
             f"2026-10-14T12:00:00.250000+00:00 host uv[1]: {ACCESS('t1', 'u2')}",
         ])
@@ -164,7 +164,7 @@ class TestAuditRemovedMembers:
         db.member("m-u3", "t1", "u3", "2026-10-01 09:00:00.000000")
         db.event("e3", "t1", "u3", "2026-10-14 12:00:00.000000", target_type="IDENTITY")
 
-        report = system.audit_removed_members(db.path)
+        report = system_audit.audit_removed_members(db.path)
 
         assert report["coverage"] == "partial" and report["log_removals"] is None
         assert report["recorded_since"] == "2026-10-14 12:00:00.000000"
@@ -186,24 +186,24 @@ class TestAuditRemovedMembers:
         db.member("m1", "t1", "u1", "2026-10-14 11:30:00.000000+00:00")
         db.member("m2", "t2", "u1", "2026-10-14 13:00:00")
         db.event("e2", "t2", "u1", "2026-10-14T12:00:00Z")
-        assert ids(system.audit_removed_members(db.path)) == ["m1"]
+        assert ids(system_audit.audit_removed_members(db.path)) == ["m1"]
 
     def test_recorded_since_is_the_earliest_by_time(self, db):
         db.event("e1", "t1", "u1", "2026-10-14T09:00:00")      # sorts last as text, earliest in time
         db.event("e2", "t1", "u2", "2026-10-14 10:00:00.000000")
-        assert system.audit_removed_members(db.path)["recorded_since"] == "2026-10-14T09:00:00"
+        assert system_audit.audit_removed_members(db.path)["recorded_since"] == "2026-10-14T09:00:00"
 
     def test_unparseable_timestamps_are_reported_not_dropped(self, db):
         db.member("m1", "t1", "u1", "garbage")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         assert finding["removals"][0]["ordering"] == "unknown"
 
     def test_several_removals_of_one_row_are_listed_together(self, db):
         db.member("m1", "t1", "u1", "2026-10-01 09:00:00")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
         db.event("e2", "t1", "u1", "2026-10-14 15:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         assert [r["revocation_event_id"] for r in finding["removals"]] == ["e1", "e2"]
 
     def test_an_only_owner_leftover_is_ended_by_hand_with_a_successor(self, db):
@@ -215,7 +215,7 @@ class TestAuditRemovedMembers:
         db.member("m-adm2", "t1", "u7", "2026-10-02 09:00:00", role="ADMIN")
         db.member("m-adm", "t1", "u6", "2026-10-01 10:00:00", role="ADMIN")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         remedy = "\n".join(finding["remedy"])
         assert "the team's only owner" in remedy
         assert "chaotic team transfer-ownership NEW_OWNER" in remedy
@@ -231,7 +231,7 @@ class TestAuditRemovedMembers:
         db.member("m-own", "t1", "u1", "2026-10-01 09:00:00", role="OWNER")
         db.member("m-adm", "t1", "u6", "2026-10-01 10:00:00", role="ADMIN")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         (step,) = [s for s in finding["remedy"] if s.startswith("sqlite3 ")]
         db.conn.execute("UPDATE team_members SET role = 'MEMBER' WHERE id = 'm-adm'")
         db.conn.commit()
@@ -242,7 +242,7 @@ class TestAuditRemovedMembers:
     def test_an_only_owner_with_no_one_to_succeed_them_gets_no_recipe(self, db):
         db.member("m-own", "t1", "u1", "2026-10-01 09:00:00", role="OWNER")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         remedy = "\n".join(finding["remedy"])
         assert not any(step.startswith("sqlite3 ") for step in finding["remedy"])
         assert "would leave it with no owner" in remedy
@@ -253,7 +253,7 @@ class TestAuditRemovedMembers:
         db.member("m-own", "t1", "u1", "2026-10-01 09:00:00", role="OWNER")
         db.member("m-other", "t1", "u2", "2026-10-01 09:00:00", role="OWNER")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         assert finding["remedy"] == [
             "as another owner of team t1: chaotic team use t1",
             "chaotic team remove-member u1",
@@ -270,10 +270,10 @@ class TestAuditRemovedMembers:
         db.member("m-agent", "t1", "u-agent", "2026-10-01 09:00:00", role="OWNER")
         db.member("m-off", "t1", "u-off", "2026-10-01 09:00:00", role="OWNER")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         assert finding["remedy"][0].startswith("user u1 is the team's only owner")
         db.member("m-ok", "t1", "u-ok", "2026-10-01 09:00:00", role="OWNER")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         assert finding["remedy"][-1] == "chaotic team remove-member u1"
 
     def test_two_owner_leftovers_do_not_count_each_other(self, db):
@@ -281,7 +281,7 @@ class TestAuditRemovedMembers:
         db.member("m-b", "t1", "u2", "2026-10-01 09:00:00", role="OWNER")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
         db.event("e2", "t1", "u2", "2026-10-14 12:00:00")
-        findings = system.audit_removed_members(db.path)["findings"]
+        findings = system_audit.audit_removed_members(db.path)["findings"]
         assert len(findings) == 2
         for finding in findings:
             assert finding["remedy"][0].endswith("the API never removes a team's last owner.")
@@ -296,7 +296,7 @@ class TestAuditRemovedMembers:
         db.member("m-off", "t1", "u-off", "2026-09-01 09:00:00", role="ADMIN")
         db.member("m-ok", "t1", "u-ok", "2026-10-05 09:00:00", role="MEMBER")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         assert "making user u-ok (now member)" in "\n".join(finding["remedy"])
 
     def test_changes_no_data(self, db):
@@ -316,7 +316,7 @@ class TestActivitySource:
         db.member("m-left", "t1", "u1", "2026-10-01 09:00:00")
         db.activity("a1", "t1", "u1", "2026-10-16 12:00:00.000000")
         db.activity("a2", "t1", "u1", "2026-10-16 13:00:00.000000", action="ROLE_CHANGED")
-        report = system.audit_removed_members(db.path)
+        report = system_audit.audit_removed_members(db.path)
         assert report["activity_since"] == "2026-10-15 00:00:00"
         (finding,) = report["findings"]
         assert finding["removals"] == [{
@@ -330,14 +330,14 @@ class TestActivitySource:
         db.activity_log()
         db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
         db.member("m-back", "t1", "u1", "2026-10-16 13:00:00")
-        report = system.audit_removed_members(db.path)
+        report = system_audit.audit_removed_members(db.path)
         assert report["findings"] == [] and report["coverage"] == "complete"
 
     def test_memberships_newer_than_the_log_make_a_clean_result_without_one(self, db):
         db.activity_log()
         db.member("m1", "t1", "u1", "2026-10-15 00:00:00")
         result = run("--db", str(db.path), "--json")
-        assert result.exit_code == system.AUDIT_CLEAN
+        assert result.exit_code == system_audit.AUDIT_CLEAN
         assert json.loads(result.stdout)["coverage"] == "complete"
         text = " ".join(run("--db", str(db.path)).output.split())
         assert "records every removal the server made since" in text and "No membership outlived a removal" in text
@@ -345,15 +345,15 @@ class TestActivitySource:
     def test_an_older_membership_still_needs_the_log(self, db):
         db.activity_log()
         db.member("m-old", "t1", "u1", "2026-10-14 23:59:59")
-        assert run("--db", str(db.path)).exit_code == system.AUDIT_PARTIAL
+        assert run("--db", str(db.path)).exit_code == system_audit.AUDIT_PARTIAL
         result = run("--db", str(db.path), "--log", "-", "--json", input="")
-        assert result.exit_code == system.AUDIT_CLEAN
+        assert result.exit_code == system_audit.AUDIT_CLEAN
         assert json.loads(result.stdout)["coverage"] == "database+log"
 
     def test_a_table_without_a_migration_record_is_not_complete(self, db):
         db.activity_log(applied_at=None)
         db.member("m1", "t1", "u1", "2026-10-16 00:00:00")
-        report = system.audit_removed_members(db.path)
+        report = system_audit.audit_removed_members(db.path)
         assert report["activity_since"] is None and report["coverage"] == "partial"
 
     def test_older_sources_count_only_before_the_log(self, db):
@@ -409,7 +409,7 @@ class TestActivityLogGaps:
         db.member("m-own", "t1", "u1", "2026-10-01 09:00:00", role="OWNER")
         db.member("m-adm", "t1", "u6", "2026-10-01 10:00:00", role="ADMIN")
         db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         (step,) = [s for s in finding["remedy"] if s.startswith("sqlite3 ")]
         sql = shlex.split(step)[2]
         assert sql.startswith("BEGIN; UPDATE team_members SET role = 'OWNER' WHERE id = 'm-adm'")
@@ -423,14 +423,14 @@ class TestActivityLogGaps:
             ("t1", "ROLE_CHANGED", None, "u6", "OWNER", "ADMIN"),
             ("t1", "MEMBER_REMOVED", None, "u1", "OWNER", None),
         ]
-        assert all(system._parse_stored_datetime(r[6]) is not None for r in rows)
+        assert all(system_audit._parse_stored_datetime(r[6]) is not None for r in rows)
 
     def test_a_recipe_that_does_nothing_logs_nothing(self, db):
         db.activity_log()
         db.member("m-own", "t1", "u1", "2026-10-01 09:00:00", role="OWNER")
         db.member("m-adm", "t1", "u6", "2026-10-01 10:00:00", role="ADMIN")
         db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         (step,) = [s for s in finding["remedy"] if s.startswith("sqlite3 ")]
         db.conn.execute("DELETE FROM team_members WHERE id = 'm-adm'")
         db.conn.commit()
@@ -442,7 +442,7 @@ class TestActivityLogGaps:
         db.member("m-own", "t1", "u1", "2026-10-01 09:00:00", role="OWNER")
         db.member("m-adm", "t1", "u6", "2026-10-01 10:00:00", role="ADMIN")
         db.event("e1", "t1", "u1", "2026-10-14 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         (step,) = [s for s in finding["remedy"] if s.startswith("sqlite3 ")]
         assert "team_activities" not in step
 
@@ -453,7 +453,7 @@ class TestActivityLogGaps:
         db.member("m-own", "t1", "u1", "2026-10-01 09:00:00", role="OWNER")
         db.member("m-adm", "t1", "u6", "2026-10-01 10:00:00", role="ADMIN")
         db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         (step,) = [s for s in finding["remedy"] if s.startswith("sqlite3 ")]
         db.conn.execute("DELETE FROM team_members WHERE id = 'm-own'")
         db.conn.commit()
@@ -475,7 +475,7 @@ class TestMatchingOlderRecords:
         db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
         db.member("m-back", "t1", "u1", "2026-10-16 12:00:02")
         db.event("e2", "t1", "u1", "2026-10-16 12:00:04")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         assert [(r["source"], r["revocation_event_id"], r["ordering"]) for r in finding["removals"]] == [
             ("revocation_event", "e2", "removed_after_joined"),
         ]
@@ -486,7 +486,7 @@ class TestMatchingOlderRecords:
         db.activity("a1", "t1", "u1", "2026-10-16 12:00:00")
         db.event("e1", "t1", "u1", "2026-10-16 12:00:00.100000")
         db.event("e2", "t1", "u1", "2026-10-16 12:00:03")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         assert [r["activity_id"] or r["revocation_event_id"] for r in finding["removals"]] == ["a1", "e2"]
 
     def test_a_slow_request_is_listed_once(self, db):
@@ -590,14 +590,14 @@ class TestMatchingOlderRecords:
         db.member("m-back", "t1", "u1", "2026-10-16 12:00:00")
         db.event("e2", "t1", "u1", "2026-10-16 12:00:02")
         db.activity("a2", "t1", "u1", "2026-10-16 12:00:03")
-        (finding,) = system.audit_removed_members(db.path)["findings"]
+        (finding,) = system_audit.audit_removed_members(db.path)["findings"]
         assert [r["activity_id"] or r["revocation_event_id"] for r in finding["removals"]] == ["a2"]
         t = datetime(2026, 10, 16, 12)
         s = timedelta(seconds=1)
         records = [(t - 6 * s, t + 4 * s, t - s, t - s), (t - 3 * s, t + 7 * s, t + 2 * s, t + 2 * s)]
-        assert system._matched(records, [t - 2 * s, t + 3 * s], t) == {0, 1}
+        assert system_audit._matched(records, [t - 2 * s, t + 3 * s], t) == {0, 1}
         # Without the row after the join, the event after it stays listed.
-        assert system._matched(records, [t - 2 * s], t) == {0}
+        assert system_audit._matched(records, [t - 2 * s], t) == {0}
 
 
 class TestLogSource:
@@ -650,7 +650,7 @@ class TestLogSource:
         conn.execute("INSERT INTO team_members VALUES ('m1', 't1', 'u1', 'MEMBER', '2026-01-01 00:00:00')")
         conn.commit()
         conn.close()
-        assert run("--db", str(path)).exit_code == system.AUDIT_PARTIAL
+        assert run("--db", str(path)).exit_code == system_audit.AUDIT_PARTIAL
         log = tmp_path / "server.log"
         log.write_text(LOG)
         result = run("--db", str(path), "--log", str(log), "--json")
@@ -671,7 +671,7 @@ class TestOutcomes:
     def test_nothing_found_without_a_log_is_not_clean(self, db):
         db.member("m1", "t1", "u1", "2026-10-01 09:00:00")
         result = run("--db", str(db.path))
-        assert result.exit_code == system.AUDIT_PARTIAL == 4
+        assert result.exit_code == system_audit.AUDIT_PARTIAL == 4
         text = " ".join(result.output.split())  # Rich wraps long lines
         assert "partial" in text and "--log" in text
         assert "not a clean result" in text
