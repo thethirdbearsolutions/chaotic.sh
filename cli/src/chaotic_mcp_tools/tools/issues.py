@@ -186,11 +186,10 @@ async def issue_list(
 ) -> dict:
     """List issues in a project (or team-wide with all_projects=true), with filters.
 
-    Returns compact rows plus `count` and `truncated`; truncated=true means
-    `limit` cut the list -- narrow the filter rather than assume you saw
-    everything. Pass detail=true for full rows. With `where`, the result
-    also carries `total` (every match) and `where` (the query as the
-    server read it).
+    Compact rows plus `count` and `truncated`; truncated=true means `limit`
+    cut the list: narrow the filter rather than assume you saw everything.
+    With `where` there is also `total` (every match) and `where` (the query
+    as the server read it).
     """
     project_id = None
     # Explicit `project` wins over all_projects -- same precedence as
@@ -356,9 +355,8 @@ async def issue_create(
 ) -> dict:
     """Create a new issue (optionally as a sub-issue of `parent`).
 
-    An `estimate` off the project's declared estimate_scale is stored as
-    given and reported back in `warnings` (absent otherwise), as is an
-    @handle in the description that reached nobody.
+    `warnings` says when the estimate is off the project's scale (it is
+    stored anyway) or an @handle in the description reached nobody.
     """
     resolved_type = _resolve_issue_type(issue_type)
     parent_row = await backend.get_issue(parent) if parent else None
@@ -545,39 +543,29 @@ async def issue_update(
     attest: Annotated[
         dict[str, str] | None,
         Field(description=(
-            "Ritual attestation notes to record with the update, as one "
-            "write: if either is refused, neither happens, unless only a "
-            "person is left to act (the refusal's `attested` then names what "
-            "was recorded). A map of ritual name -> note, e.g. "
+            "Notes for the rituals that gate closing (status=done) or claiming "
+            "(status=in_progress) this ticket: a map of ritual name -> note, e.g. "
             '{"close-gate": "ADR written", "doc-refresh": "README updated"}. '
-            "Use when closing (status=done) or claiming (status=in_progress) "
-            "a ticket whose rituals require notes — without them the status "
-            "change is blocked by pending rituals. Each note "
-            "renders as Markdown: when a ritual's prompt asks several things, "
-            "answer each on its own line or bullet, not in one paragraph."
+            "They are recorded with the update as one write: if either is refused, "
+            "neither happens, unless only a person is left to act (`attested` in "
+            "the refusal names what was kept). ritual_pending has each prompt. "
+            "Markdown: answer each question on its own line or bullet."
         )),
     ] = None,
 ) -> dict:
-    """Update an issue's status, priority, estimate, assignee, title, description, type, and/or parent.
+    """Update an issue's fields. Only the ones you pass change; returns the issue.
 
-    `parent` re-parents an existing issue (or makes it a sub-issue);
-    `no_parent` detaches it. `issue_type` changes the type, e.g. to
-    promote a task with children to an epic (CHT-1885). Labels go
-    through issue_label, relations through issue_block/issue_unblock,
-    and sprint membership through sprint_add/sprint_remove.
+    Labels go through issue_label, relations through issue_block and
+    issue_unblock, sprints through sprint_add and sprint_remove.
 
-    An `estimate` off the project's declared estimate_scale is stored as
-    given and reported back in `warnings` (absent otherwise), as is an
-    @handle this adds to the description that reached nobody.
+    `warnings` says when the estimate is off the project's scale (it is
+    stored anyway) or an @handle added to the description reached nobody.
 
-    Only fields explicitly passed are changed. Returns the updated issue.
-    Pass `attest` to satisfy pending close/claim rituals in the same call.
-
-    Closing a ticket can add `parent_prompt`: it was the last open child
-    of an open parent, which never closes itself, so ask the user whether
-    to close that parent or add more. `open_children` means the closed
-    ticket still has open sub-issues. An epic's status follows its
-    children until set by hand; `follow_children` undoes that.
+    Closing a ticket can add `parent_prompt`: it was the last open child of
+    an open parent, which never closes itself, so ask the user whether to
+    close that parent or add more. `open_children` means the closed ticket
+    still has open sub-issues. An epic's status follows its children until
+    set by hand; `follow_children` undoes that.
     """
     if parent is not None and no_parent:
         raise ToolInputError("Pass either `parent` or `no_parent`, not both.")
@@ -647,14 +635,12 @@ async def _resolve_new_assignee(backend: Backend, iss: dict, value: str) -> str 
 
 
 _PATH_DESC = (
-    "A file on the machine the MCP server runs on, up to the server's full limit. Only the "
-    "stdio server (`chaotic mcp`) can read one, and only an image or a PDF (text too where "
-    "CHAOTIC_MCP_ATTACH_TEXT=1 is set), not a hidden file, nor one in a hidden directory "
-    "(bar .claude/worktrees/), nor its own config; with the hosted server send content_base64."
+    "An image or PDF on the machine a local `chaotic mcp` server runs on, not hidden or in "
+    "a hidden directory. The hosted server can't read files: send content_base64."
 )
 _BASE64_DESC = (
-    "The file's bytes, base64-encoded. Give this or path, not both. The hosted server takes a "
-    "request of at most 4 MiB, so about 3 MiB of file per call, all files of one call together."
+    "The file's bytes, base64-encoded, instead of path. The hosted server takes about 3 MiB "
+    "of files per call."
 )
 _FILENAME_DESC = "The name to show for it. Defaults to the path's file name (with content_base64: 'attachment')."
 _ATTACH_TYPES = (
@@ -727,16 +713,14 @@ async def issue_attach(
     content_base64: Annotated[str | None, Field(description=_BASE64_DESC)] = None,
     filename: Annotated[str | None, Field(description=_FILENAME_DESC)] = None,
 ) -> dict:
-    """Attach a file to an issue with no comment: a screenshot as
-    evidence, say. The file is a PNG, JPEG, GIF, WebP, PDF or UTF-8
-    plain text, at most 10 MiB by default; sent as content_base64 to the
-    hosted server, whose requests are capped at 4 MiB, at most about
-    3 MiB (a larger request is refused with HTTP 413 before the tool
-    runs). Returns the attachment; its
-    `markdown` is the line that shows it in a comment. To attach files
-    with a comment, use issue_comment's `attach`. `warnings`, when
-    there, says the project's attachment space is nearly full: tell a
-    person."""
+    """Attach a file to an issue with no comment, such as a screenshot.
+
+    PNG, JPEG, GIF, WebP, PDF or UTF-8 plain text, at most 10 MiB by
+    default; about 3 MiB as content_base64 on the hosted server. The
+    result's `markdown` shows it in a comment. To attach with a comment, use
+    issue_comment's `attach`. `warnings`, when there, says the project's
+    attachment space is nearly full: tell a person.
+    """
     iss = await backend.get_issue(identifier)
     data, name = await _file_bytes(backend, path, content_base64, filename)
     attachment = await backend.upload_attachment(iss["id"], data, name)
@@ -772,27 +756,18 @@ async def issue_comment(
     """Add a comment to an issue, optionally assigning it in the same call.
 
     `url` is the issue's page, for telling a person where you replied.
+    `warnings` names an @handle that reached nobody, with the handles to use
+    instead when it was ambiguous.
 
-    An @handle that reached nobody (unknown, or ambiguous: it names
-    several principals) is reported back in `warnings`, an ambiguous one
-    with the unique handles to use instead (absent otherwise).
+    If a file in `attach` or the assignment is refused, nothing is posted, so
+    the call can be retried without a duplicate.
 
-    With `attach`, the comment carries `attachments`. If a file is
-    refused, nothing is posted and the files already uploaded are
-    removed again; the error says so.
-
-    With `assign_to`, the issue is assigned just before the comment is
-    posted: if the assignment is refused, nothing is posted (and any
-    files are removed again), so the call can be retried without a
-    duplicate comment.
-
-    This is also how to ask a person to decide something. When it gives
-    them the ticket, the web app shows them this comment at the top of
+    This is also how to ask a person to decide something. When `assign_to`
+    gives them the ticket, the web app shows them this comment at the top of
     it until they reply, with a button that answers and hands the ticket
     back. So make it stand alone: what you need, what you recommend, and
-    what happens if they agree. Keep the background in the description.
-    A ticket that was theirs already shows no question and notifies
-    nobody: `warnings` says so, and an @mention reaches them.
+    what happens if they agree. A ticket that was theirs already shows no
+    question and notifies nobody: `warnings` says so; @mention them.
     """
     iss = await backend.get_issue(identifier)
     # Resolve the assignee before posting, so a name that resolves to
@@ -891,16 +866,12 @@ async def issue_start(
     attest: Annotated[
         dict[str, str] | None,
         Field(description=(
-            "Ritual attestation notes to record with the claim, as one "
-            "write: if either is refused, neither happens, unless only a "
-            "person is left to act (the refusal's `attested` then names what "
-            "was recorded). A map of "
-            'ritual name -> note, e.g. {"claim-gate": "branch cut"}. Required '
-            "when the ticket has pending claim rituals -- without them the "
-            "claim is blocked. Use ritual_pending to see which "
-            "rituals apply and what each one asks. Each note renders as "
-            "Markdown: when a prompt asks several things, answer each on its "
-            "own line or bullet, not in one paragraph."
+            "Notes for the rituals that gate claiming this ticket: a map of ritual "
+            'name -> note, e.g. {"claim-gate": "branch cut"}. They are recorded with '
+            "the claim as one write: if either is refused, neither happens, unless "
+            "only a person is left to act (`attested` in the refusal names what was "
+            "kept). ritual_pending has each prompt. Markdown: answer each question "
+            "on its own line or bullet."
         )),
     ] = None,
     lease_seconds: Annotated[
@@ -912,20 +883,15 @@ async def issue_start(
     """Claim an issue: assign it to yourself and move it to in_progress.
 
     Refused while the issue has one of its project's `never_ready_labels`
-    (see project_list). Leave the label to whoever decides: don't take it
-    off yourself to get past this. Also refused, where the project's
-    `ready_statuses` is `todo`, while the issue is still in the backlog:
-    nobody has chosen it. Moving it to todo chooses it, so do that only
-    for a ticket you were asked to work on.
+    (see project_list): don't take the label off yourself to get past this.
+    Refused too, where the project's `ready_statuses` is `todo`, while the
+    issue is in the backlog: nobody has chosen it. Moving it to todo chooses
+    it, so do that only for a ticket you were asked to work on. Claiming a ticket you already hold extends the lease.
 
-    Equivalent to `chaotic issue start` (itself an alias for `issue
-    claim`). Re-claiming a ticket you already hold extends the lease.
-
-    `quota`, when present, says how fast your owner wants work here to go,
-    in their words, and how their weekly AI quota stands. It never blocks:
-    carry on with this ticket and let it decide what you start after it.
-    The wish comes before the quota's numbers. Nothing measures whether it
-    is kept, so don't report that it is.
+    `quota`, when present, is how fast your owner wants work here to go, in
+    their words, and how their weekly AI quota stands. Carry on with this
+    ticket; let it decide what you start next, the wish before the numbers.
+    Nothing measures whether it is kept, so don't report that it is.
     """
     iss = await backend.get_issue(identifier)
 
@@ -978,38 +944,28 @@ async def issue_ready(
     limit: Annotated[int, Field(description="Maximum number of issues to return.", ge=1, le=500)] = 20,
     detail: Annotated[bool, Field(description=DETAIL_ISSUE_DESC)] = False,
 ) -> dict:
-    """List issues that are open, unblocked, and unclaimed -- what you can start right now.
+    """List issues that are open, unblocked, and unclaimed: what you can start now.
+    Use this, not issue_list, to choose work.
 
-    Open + not-started only: backlog and todo, or just todo in a project
-    whose `ready_statuses` is `todo` (see project_list). There the backlog
-    is a memory, not a queue: with nothing chosen the list is empty and
-    `message` says so with `backlog_count`. Report that rather than
-    picking from the backlog yourself: issue_start refuses a backlog
-    ticket there until someone moves it to todo. Excludes anything already
-    in_progress/in_review/done/canceled, issues with an unresolved
-    blocking relation, and issues with one of their project's
-    `never_ready_labels`, which issue_start refuses too: leave those to
-    whoever takes the label off. Priority-sorted (urgent first), then
-    oldest first. Unassigned by default -- `mine` restricts to your own
-    assigned-but-not-started work, `include_assigned` widens to every
-    not-started issue regardless of assignee. An assigned issue there may
-    be assigned on purpose; `lapsed` lists only those whose holder claimed
-    them and let the claim run out, with nothing decided since. The holder
-    may come back, so prefer unassigned work, and read the issue's
-    comments before you take one over.
+    Backlog and todo, or only todo where the project's `ready_statuses` is
+    `todo`. There an empty list comes with a `message` and `backlog_count`:
+    report that rather than picking from the backlog yourself. Leaves out
+    issues with a `never_ready_labels` label (see project_list): don't take
+    the label off yourself. Urgent first, then oldest.
 
-    Prefer this over issue_list when the question is "what should I pick
-    up"; issue_list can filter by status and assignee but cannot express
-    "has no unresolved blocker".
+    Unassigned by default. `mine` is your own assigned, not-started work.
+    `include_assigned` adds everyone's, which may be assigned on purpose.
+    `lapsed` lists only those whose holder let the claim run out. They may
+    come back, so prefer unassigned work, and read the comments before you
+    take one over.
 
-    Scope is never widened silently: with no `project` and no current
-    project this refuses and says so, rather than answering with the
-    whole team's work. Pass `all_projects=true` to ask for that.
+    With no `project` and no current project this refuses rather than answer
+    for the whole team; all_projects=true asks for that.
 
-    `quota`, when present, says how fast your owner wants work here to go,
-    in their words, and how their weekly AI quota stands: weigh it before
-    you pick up more, the wish before the numbers. When it asks for a
-    fresh reading, see quota_report; to pass on a new wish, pace_set.
+    `quota`, when present, is how fast your owner wants work here to go, in
+    their words, and how their weekly AI quota stands: weigh it before you
+    pick up more, the wish before the numbers. quota_report gives a fresh
+    reading; pace_set passes on a new wish.
     """
     if mine + include_assigned + lapsed > 1:
         raise ToolInputError("Pass only one of `mine`, `include_assigned` and `lapsed`.")
@@ -1089,12 +1045,10 @@ async def issue_revisions(
     identifier: Annotated[str, Field(description="Issue identifier, e.g. CHT-123.")],
     limit: Annotated[int, Field(description="Maximum number of revisions to return.", ge=1, le=500)] = 20,
 ) -> dict:
-    """List an issue's description revisions, newest first (CHT-1335).
+    """List an issue's earlier descriptions, newest first.
 
-    Every description edit snapshots the PREVIOUS text, so this is how you
-    see what an issue used to say before overwriting it, and how to recover
-    a description you clobbered. Rows are light (version, author,
-    created_at); issue_revision fetches one snapshot's full text.
+    Every description edit keeps the previous text here. issue_revision
+    fetches one in full.
     """
     iss = await backend.get_issue(identifier)
     rows = await backend.list_issue_description_revisions(iss["id"], limit=limit + 1)
@@ -1117,13 +1071,9 @@ async def issue_relations(
 ) -> dict:
     """Show an issue's relations: what it blocks, what blocks it, duplicates, and related work.
 
-    Each relation carries a `direction` ("outgoing"/"incoming") and its
-    own `id` -- pass that id to issue_unblock to remove it. Incoming
-    `blocks` edges are reported as `blocked_by`, so the relation_type
-    always reads from the perspective of the issue you asked about.
-
-    Worth calling before issue_start: issue_view does not report
-    blockers, so an issue can look startable there while being blocked.
+    Worth calling before issue_start: issue_view does not report blockers.
+    Each relation_type reads from this issue's side (`blocked_by`), and each
+    row's `id` is what issue_unblock takes.
     """
     iss = await backend.get_issue(identifier)
     return {"relations": list(await backend.list_relations(iss["id"]) or [])}
@@ -1145,24 +1095,17 @@ async def issue_block(
 ) -> dict:
     """Relate two issues: by default, `identifier` blocks `blocked`.
 
-    Direction matters for `blocks` -- the issue named first is the one
-    holding the other up, and it's the second one that stops showing up
-    in issue_ready.
+    Direction matters for `blocks`: the second one stops showing up in
+    issue_ready.
 
-    For closing a duplicate there is no single MCP tool: the CLI's
-    `chaotic issue duplicate DUP ORIGINAL` does it in one step. Over MCP,
-    relate with relation_type='duplicates', then issue_comment, then
-    issue_update status='canceled'.
+    To close a duplicate: relation_type='duplicates', then issue_comment,
+    then issue_update status='canceled'.
 
-    Re-relating a pair with the same relation_type is a no-op that
-    returns the existing relation. A plain relates_to on the pair (such
-    as the auto-link made when one issue's text names the other) is
-    upgraded to the 'blocks' or 'duplicates' you ask for, and one the
-    other way round is removed (CHT-2015). A 'relates_to' on a pair
-    already related either way returns that relation, seen from
-    `identifier` (e.g. 'blocked_by'). A 'blocks'
-    pair asked to become 'duplicates' (or the reverse) is refused with a
-    conflict naming the existing relation: issue_unblock it first.
+    Repeating a relation is a no-op. A plain relates_to on the pair is
+    upgraded to the 'blocks' or 'duplicates' you ask for; asking for
+    'relates_to' on a pair already related returns that relation. Turning
+    'blocks' into 'duplicates' (or the reverse) is refused: issue_unblock
+    first.
     """
     iss = await backend.get_issue(identifier)
     other = await backend.get_issue(blocked)
@@ -1183,13 +1126,10 @@ async def issue_unblock(
         Field(description="Exact relation id from issue_relations. Takes precedence over `related`.")
     ] = None,
 ) -> dict:
-    """Remove a relation between two issues.
+    """Remove a relation between two issues; neither issue is touched.
 
-    Name the other issue with `related` and the relation is looked up
-    for you; pass `relation_id` from issue_relations when the two issues
-    are connected by more than one relation.
-
-    Removes only the relation -- neither issue is touched.
+    Name the other issue with `related`, or pass `relation_id` from
+    issue_relations when more than one relation connects them.
     """
     if not related and not relation_id:
         raise ToolInputError("Pass either `related` (the other issue) or `relation_id`.")
@@ -1236,17 +1176,14 @@ async def issue_move(
 ) -> dict:
     """Move an issue (and, with `with_children`, all its descendants) to another project in the same team.
 
-    Each moved issue gets the next number in the target project. Its old
-    identifier keeps working everywhere: viewing, updating, commenting
-    or linking it reaches the moved issue. Comments, history, relations,
-    labels, attachments and documents come along.
+    Each gets a new number there; its old identifier keeps working
+    everywhere. Comments, history, relations, labels, attachments and
+    documents come along.
 
-    The result maps old to new identifiers (`moved`, root first) and
-    lists everything the target forced: `detached_parent` (the root's
-    parent, when it stayed behind), `removed_from_sprint` (the old
-    project's sprint), `canceled_intents` (open claim/close intents,
-    whose rituals belonged to the old project) and `warnings` (e.g. an
-    estimate off the target's scale). Run with `dry_run` first to see it.
+    The result maps old to new identifiers (`moved`) and lists what the
+    target forced: `detached_parent`, `removed_from_sprint`,
+    `canceled_intents` (claims or closes waiting on the old project's
+    rituals) and `warnings`. Run with `dry_run` first to see it.
     """
     iss = await backend.get_issue(identifier)
     team_id = await backend.team_for_project(iss["project_id"])
@@ -1260,11 +1197,8 @@ async def label_list(
     backend: Backend,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """List the team's labels: id, name, and color.
-
-    The lookup that makes issue_list's `label` filter usable -- without
-    it a caller has to already know the taxonomy to filter by it, or
-    guess. Also the source of the names issue_label accepts.
+    """List the team's labels: id, name, and color. issue_label and
+    issue_list's `label` take these names.
     """
     team_id = await backend.resolve_member_team(team)
     return {"labels": list(await backend.list_labels(team_id, 1000) or [])}
@@ -1282,18 +1216,10 @@ async def issue_label(
         Field(description="Label names (or ids) to remove. Names are matched case-insensitively.")
     ] = None,
 ) -> dict:
-    """Add and/or remove labels on an issue.
+    """Add and/or remove labels on an issue; its other labels stay.
 
-    Additive and subtractive rather than replacing the whole set, so
-    labelling an issue never silently drops someone else's label. Labels
-    must already exist -- this does not create them, and no MCP tool
-    does: create one with the CLI, `chaotic label create NAME`. Use
-    label_list to see them. A project-scoped key may use label names too:
-    they resolve among the labels of its project's team (CHT-1352).
-
-    Adding a label the issue already has, or removing one it doesn't
-    have, is a no-op rather than an error, so the same call is safe to
-    repeat.
+    A label must already exist (label_list). No tool creates one: use the
+    CLI, `chaotic label create NAME`. Safe to repeat.
     """
     if not add and not remove:
         raise ToolInputError("Pass `add` and/or `remove` with at least one label.")

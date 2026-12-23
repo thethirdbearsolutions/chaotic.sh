@@ -40,18 +40,14 @@ async def inbox_list(
         Field(description="Return full inbox rows (every field) instead of the compact projection.")
     ] = False,
 ) -> dict:
-    """List the calling identity's inbox: what is waiting on YOU, newest first
+    """List your own inbox: what is waiting on YOU, newest first
     (after any decision that work has already started on).
 
-    This is the human-to-agent handoff channel: an @mention of you in a
-    comment, an assignment, a GATE ritual an admin must complete, a
-    REVIEW attestation awaiting approval. Check it when you start work
-    and between tasks; nothing else on this surface delivers it. Rows
-    carry `kind`, a `title`, and the issue identifier / document title
-    they point at; `read_at` is null until inbox_mark_read. A
-    `review_approved` or `gate_rejected` row is a human's answer to a
-    ritual you attested or asked for: its `body` is what they wrote, so
-    read it before you carry on.
+    Mentions, assignments, gate rituals to complete and attestations to
+    approve reach you only here: check it when you start work and between
+    tasks. `read_at` is null until inbox_mark_read. A `review_approved` or
+    `gate_rejected` row is a human's answer to your ritual: read its `body`
+    before you carry on.
     """
     team_id = await _inbox_team(backend, team)
     rows = await backend.list_inbox(team_id, unread=unread, limit=limit + 1)
@@ -68,8 +64,7 @@ async def inbox_mark_read(
     backend: Backend,
     entry_id: Annotated[str, Field(description="Inbox entry id, from inbox_list.")],
 ) -> dict:
-    """Mark one inbox entry as read. Returns the updated entry; marking an
-    entry that is already read is a no-op that returns it unchanged."""
+    """Mark one inbox entry as read and return it. Safe to repeat."""
     return await backend.mark_inbox_read(entry_id)
 
 
@@ -77,10 +72,8 @@ async def inbox_mark_all_read(
     backend: Backend,
     team: Annotated[str | None, Field(description=INBOX_TEAM_DESC)] = None,
 ) -> dict:
-    """Mark every unread inbox entry for the calling identity as read.
-
-    Returns `marked_count`. Read the entries first (inbox_list) -- this
-    is how you acknowledge them, not how you find out what they said.
+    """Mark every unread entry in your inbox as read. Read them first
+    (inbox_list): this returns only `marked_count`.
     """
     team_id = await _inbox_team(backend, team)
     return await backend.mark_all_inbox_read(team_id)

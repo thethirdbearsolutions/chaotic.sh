@@ -64,9 +64,65 @@ def add_tools(mcp, tools, *, decorate_refusal=None) -> None:
             )
     if decorate_refusal is not None:
         guard.decorate_refusal = decorate_refusal
+    if lean_wire not in chain:
+        chain.insert(0, lean_wire)
     for tool in tools:
         mcp.add_tool(tool, description=inspect.cleandoc(tool.__doc__ or ""))
         guard.accepted[tool.__name__] = tuple(inspect.signature(tool).parameters)
+
+
+def _without_titles(schema):
+    """A JSON schema without pydantic's generated ``title``s and null defaults, which only
+    repeat each argument's name. A property may itself be called title."""
+    if isinstance(schema, list):
+        return [_without_titles(s) for s in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {
+        k: {name: _without_titles(s) for name, s in v.items()} if k in ("properties", "$defs") else _without_titles(v)
+        for k, v in schema.items() if not (k == "title" and isinstance(v, str)) and not (k == "default" and v is None)
+    }
+
+
+def lean_answer(value):
+    """An answer without what says nothing: the null fields of a person or
+    agent (a person has no owner, few agents a registrar)."""
+    if isinstance(value, list):
+        return [lean_answer(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    principal = "is_agent" in value and "registered_by_id" in value
+    return {k: lean_answer(v) for k, v in value.items() if v is not None or not principal}
+
+
+def _lean_text(text: str) -> str:
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return text  # the SDK's own refusal, in words
+    return json.dumps(lean_answer(payload), separators=(",", ":"), ensure_ascii=False)
+
+
+async def lean_wire(ctx, call_next):
+    """``ServerMiddleware``: what a tool list and an answer cost to read,
+    less what an agent learns nothing from (CHT-2492): indentation, schema
+    titles, empty fields of a principal."""
+    result = await call_next(ctx)
+    if ctx.method not in ("tools/list", "tools/call"):
+        return result
+    if isinstance(result, dict):
+        sent = dict(result)
+    else:
+        sent = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+    if ctx.method == "tools/list":
+        sent["tools"] = [
+            {**t, "inputSchema": _without_titles(t["inputSchema"])} for t in sent.get("tools", [])
+        ]
+    else:
+        sent["content"] = [
+            {**c, "text": _lean_text(c["text"])} if c.get("type") == "text" else c for c in sent.get("content", [])
+        ]
+    return sent
 
 
 def unknown_arguments_message(tool_name: str, unknown: list[str], accepted: list[str]) -> str:
