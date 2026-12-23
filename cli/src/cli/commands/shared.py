@@ -507,7 +507,22 @@ def resolve_label_ids(names, team_id: str) -> list[str]:
     labels = fetch_all_labels(team_id)
     if not labels:
         raise click.ClickException("No labels exist. Create one with 'chaotic label create'.")
-    return [_found(lookup.find_label, labels, name)["id"] for name in names]
+    try:
+        return [_found(lookup.find_label, labels, name)["id"] for name in names]
+    except click.ClickException as e:
+        if len(labels) <= lookup.MAX_LISTED:
+            raise
+        raise click.ClickException(f"{e.format_message()} 'chaotic label list' shows them all.") from e
+
+
+def assignee_on(iss: dict, who: str) -> str:
+    """The id of whoever `who` names, to be given `iss`: among those in its
+    own team, whichever is current."""
+    m = sys.modules['cli.main']
+    if who.strip().lower() == "me":
+        return m.resolve_assignee_id(who)
+    project_id = iss["project_id"]
+    return m.resolve_assignee_id(who, _client().get_project(project_id)["team_id"], project_id)
 
 
 def resolve_label_id(label_value: str, team_id: str) -> str:

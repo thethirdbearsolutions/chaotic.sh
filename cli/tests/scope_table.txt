@@ -104,8 +104,8 @@ own file ENG/RUN
     agent of APP   ENG/APP
 --project APP + folder OPS
     in both teams  (project_not_found)   mcp: (tool_input)
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 --project APP + folder RUN
     in both teams  (several_teams)
     in ENG only    ENG/APP
@@ -116,8 +116,8 @@ own file ENG/RUN
     agent of APP   ENG/APP
 --project APP + folder OPS/RUN
     in both teams  (project_not_found)   mcp: (tool_input)
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 --project APP + folder ENG/RUN
     in both teams  ENG/APP
     in ENG only    ENG/APP
@@ -132,8 +132,8 @@ own file ENG/RUN
     agent of APP   ENG/APP
 --project APP + own file OPS
     in both teams  (project_not_found)   mcp: (tool_input)
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 --project APP + own file OTH
     in both teams  (several_teams)
     in ENG only    ENG/APP
@@ -148,8 +148,8 @@ own file ENG/RUN
     agent of APP   ENG/APP
 --project APP + own file OPS/RUN
     in both teams  (project_not_found)   mcp: (tool_input)
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 --project APP + own file ENG/RUN
     in both teams  ENG/APP
     in ENG only    ENG/APP
@@ -172,8 +172,8 @@ own file ENG/RUN
     agent of APP   (project_not_found)   mcp: (tool_input)
 --project RUN + folder OPS
     in both teams  OPS/RUN
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 --project RUN + folder APP
     in both teams  (several_teams)
     in ENG only    (project_not_found)   mcp: (tool_input)
@@ -184,8 +184,8 @@ own file ENG/RUN
     agent of APP   (project_not_found)   mcp: (tool_input)
 --project RUN + folder OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 --project RUN + folder ENG/RUN
     in both teams  (project_not_found)   mcp: (tool_input)
     in ENG only    (project_not_found)   mcp: (tool_input)
@@ -200,8 +200,8 @@ own file ENG/RUN
     agent of APP   (project_not_found)   mcp: (tool_input)
 --project RUN + own file OPS
     in both teams  OPS/RUN
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 --project RUN + own file OTH
     in both teams  (several_teams)
     in ENG only    (project_not_found)   mcp: (tool_input)
@@ -212,8 +212,8 @@ own file ENG/RUN
     agent of APP   (project_not_found)   mcp: (tool_input)
 --project RUN + own file OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 --project RUN + own file ENG/RUN
     in both teams  (project_not_found)   mcp: (tool_input)
     in ENG only    (project_not_found)   mcp: (tool_input)
@@ -344,8 +344,8 @@ CHAOTIC_PROJECT APP + folder ENG
     agent of APP   ENG/APP
 CHAOTIC_PROJECT APP + folder OPS
     in both teams  (project_env_unmatched)
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 CHAOTIC_PROJECT APP + folder RUN
     in both teams  ENG/APP
     in ENG only    ENG/APP
@@ -356,8 +356,8 @@ CHAOTIC_PROJECT APP + folder ENG/APP
     agent of APP   ENG/APP
 CHAOTIC_PROJECT APP + folder OPS/RUN
     in both teams  (project_env_unmatched)
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 CHAOTIC_PROJECT APP + folder ENG/RUN
     in both teams  ENG/APP
     in ENG only    ENG/APP
@@ -372,8 +372,8 @@ CHAOTIC_PROJECT APP + own file ENG
     agent of APP   ENG/APP
 CHAOTIC_PROJECT APP + own file OPS
     in both teams  (project_env_unmatched)
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 CHAOTIC_PROJECT APP + own file OTH
     in both teams  ENG/APP
     in ENG only    ENG/APP
@@ -388,8 +388,8 @@ CHAOTIC_PROJECT APP + own file ENG/OTH
     agent of APP   ENG/APP
 CHAOTIC_PROJECT APP + own file OPS/RUN
     in both teams  (project_env_unmatched)
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 CHAOTIC_PROJECT APP + own file ENG/RUN
     in both teams  ENG/APP
     in ENG only    ENG/APP
@@ -400,8 +400,8 @@ CHAOTIC_PROJECT RUN + folder ENG
     agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + folder OPS
     in both teams  OPS/RUN
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 CHAOTIC_PROJECT RUN + folder APP
     in both teams  OPS/RUN
     in ENG only    (project_env_unmatched)
@@ -412,8 +412,8 @@ CHAOTIC_PROJECT RUN + folder ENG/APP
     agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + folder OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 CHAOTIC_PROJECT RUN + folder ENG/RUN
     in both teams  (project_env_unmatched)
     in ENG only    (project_env_unmatched)
@@ -428,8 +428,8 @@ CHAOTIC_PROJECT RUN + own file ENG
     agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + own file OPS
     in both teams  OPS/RUN
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 CHAOTIC_PROJECT RUN + own file OTH
     in both teams  OPS/RUN
     in ENG only    (project_env_unmatched)
@@ -440,8 +440,8 @@ CHAOTIC_PROJECT RUN + own file ENG/OTH
     agent of APP   (project_env_unmatched)
 CHAOTIC_PROJECT RUN + own file OPS/RUN
     in both teams  OPS/RUN
-    in ENG only    (forbidden)   mcp: (tool_input)
-    agent of APP   (forbidden)   mcp: (tool_input)
+    in ENG only    (team_hidden)   mcp: (tool_input)
+    agent of APP   (team_hidden)   mcp: (tool_input)
 CHAOTIC_PROJECT RUN + own file ENG/RUN
     in both teams  (project_env_unmatched)
     in ENG only    (project_env_unmatched)

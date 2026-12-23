@@ -135,16 +135,6 @@ def _attachments_or_none(iss):
         return None
 
 
-def _once_each(names) -> list[str]:
-    """`names` without repeats, compared case-insensitively, as this
-    command looks label names up (`label_lookup` is keyed by the lowercased
-    name); the first spelling is kept, in order (CHT-1806)."""
-    first: dict[str, str] = {}
-    for name in names:
-        first.setdefault(name.lower(), name)
-    return list(first.values())
-
-
 def register(cli):
     """Register issue commands on the CLI group."""
 
@@ -617,10 +607,20 @@ def register(cli):
         # project team (CHT-1711), before anything is written.
         label_adds, label_removes = [], []
         if add_labels or remove_labels:
-            # A name given twice, in any case, counts once (CHT-1806).
-            adds, removes = _once_each(add_labels), _once_each(remove_labels)
-            ids = resolve_label_ids(adds + removes, issue_team_id())
-            label_adds, label_removes = list(zip(adds, ids)), list(zip(removes, ids[len(adds):]))
+            try:
+                ids = resolve_label_ids(add_labels + remove_labels, issue_team_id())
+            except click.ClickException as e:
+                raise click.ClickException(f"{e.format_message()} Nothing was updated.") from e
+            # A label given twice, however it is named, counts once
+            # (CHT-1806), under the first name.
+            def once_each(names, ids):
+                first = {}
+                for name, id_ in zip(names, ids):
+                    first.setdefault(id_, name)
+                return [(name, id_) for id_, name in first.items()]
+
+            label_adds = once_each(add_labels, ids[:len(add_labels)])
+            label_removes = once_each(remove_labels, ids[len(add_labels):])
 
         # Warn if --note used without --unceremoniously-attest-all-rituals
         if note and not unceremonious:

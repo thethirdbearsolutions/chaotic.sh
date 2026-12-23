@@ -411,7 +411,7 @@ class TestCommentAssign:
 
     @pytest.fixture(autouse=True)
     def _resolver(self, monkeypatch):
-        monkeypatch.setattr("cli.main.resolve_assignee_id", lambda value: f"id-{value}")
+        monkeypatch.setattr("cli.main.resolve_assignee_id", lambda value, *where: f"id-{value}")
 
     def test_assigns_then_posts(self, cli_runner, client):
         from cli.main import cli
@@ -515,7 +515,7 @@ class TestCommentAssign:
 
         from cli.main import cli
 
-        def refuse(value):
+        def refuse(value, *where):
             raise click.ClickException("Assignee not found")
 
         monkeypatch.setattr("cli.main.resolve_assignee_id", refuse)
@@ -534,7 +534,7 @@ class TestCommentAssignNoAnswer:
 
     @pytest.fixture(autouse=True)
     def _resolver(self, monkeypatch):
-        monkeypatch.setattr("cli.main.resolve_assignee_id", lambda value: f"id-{value}")
+        monkeypatch.setattr("cli.main.resolve_assignee_id", lambda value, *where: f"id-{value}")
 
     def _timeout(self, path):
         # cli.client is mocked in this suite, so this stands in for

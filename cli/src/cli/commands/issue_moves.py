@@ -8,6 +8,7 @@ from ..markup import esc
 from .quota_cmd import print_quota_line
 from .ritual_cmd import print_approval_note
 from .shared import (
+    assignee_on,
     _report_close_followups,
     _client,
     attestations,
@@ -89,15 +90,13 @@ def register(issue):
         ASSIGNEE can be 'me' (assign to yourself), a user/agent ID, or a name/email.
         Omit ASSIGNEE to unassign.
         """
-        m = _main()
         iss = _client().get_issue_by_identifier(identifier)
 
         if assignee is None:
             _client().update_issue(iss["id"], assignee_id=None)
             console.print(f"[green]Issue {esc(identifier)} unassigned.[/green]")
         else:
-            assignee_id = m.resolve_assignee_id(assignee)
-            _client().update_issue(iss["id"], assignee_id=assignee_id)
+            _client().update_issue(iss["id"], assignee_id=assignee_on(iss, assignee))
             console.print(f"[green]Issue {esc(identifier)} assigned.[/green]")
         if comment_text:
             _client().create_comment(iss["id"], comment_text)

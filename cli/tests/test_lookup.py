@@ -111,3 +111,92 @@ def test_a_name_means_the_agent_who_can_have_the_work(project, found, monkeypatc
         assert main.resolve_assignee_id("search", "t-1", project) == found
     except click.ClickException as e:
         assert found == "refused" and "Search" in e.format_message()
+
+
+NAMESAKES = {
+    "eligible but idle": ([("a-1", "p-1", False), ("a-2", "p-2", True)], "a-1"),
+    "one here, one idle, both elsewhere": ([("a-1", "p-2", False), ("a-2", "p-2", True)], "a-2"),
+    "one for the whole team": ([("a-1", None, True), ("a-2", "p-2", True)], "a-1"),
+}
+
+
+@pytest.mark.parametrize("args", [
+    ["issue", "assign", "APP-1", "Search"], ["issue", "update", "APP-1", "--assignee", "Search"],
+    ["issue", "comment", "APP-1", "Yours", "--assign-to", "Search"],
+])
+@pytest.mark.parametrize("case", NAMESAKES)
+def test_every_way_to_assign_picks_the_same_agent(args, case, monkeypatch):
+    """In the issue's team, t-2, while another is current (CHT-2495)."""
+    from unittest.mock import MagicMock
+
+    from click.testing import CliRunner
+
+    import cli.main as main
+
+    agents, chosen = NAMESAKES[case]
+    client = MagicMock()
+    client.get_team_members.return_value = []
+    client.get_team_agents.side_effect = lambda team: [
+        {"id": i, "name": "Search", "agent_project_id": p, "is_active": here} for i, p, here in agents
+    ] if team == "t-2" else []
+    client.get_issue_by_identifier.return_value = {"id": "i-1", "identifier": "APP-1", "project_id": "p-1"}
+    client.get_project.return_value = {"id": "p-1", "team_id": "t-2"}
+    monkeypatch.setattr(main, "client", client)
+    for name, value in (("get_token", "t"), ("get_current_team", "t-1"), ("get_current_project", "p-9")):
+        monkeypatch.setattr(main, name, lambda value=value: value)
+    result = CliRunner().invoke(main.cli, args)
+    assert client.update_issue.call_args.kwargs == {"assignee_id": chosen}, result.output
+
+
+def test_a_label_named_two_ways_is_added_once(monkeypatch):
+    """CHT-1806, by id as well as by name."""
+    from unittest.mock import MagicMock
+
+    from click.testing import CliRunner
+
+    import cli.main as main
+
+    client = MagicMock()
+    client.get_labels.return_value = [{"id": "l-3", "name": " Docs"}]
+    client.get_issue_by_identifier.return_value = {"id": "i-1", "identifier": "APP-1", "project_id": "p-1"}
+    monkeypatch.setattr(main, "client", client)
+    for name, value in (("get_token", "t"), ("get_current_team", "t-1"), ("get_current_project", "p-1")):
+        monkeypatch.setattr(main, name, lambda value=value: value)
+    result = CliRunner().invoke(main.cli, ["issue", "update", "APP-1", "-l", "docs", "-l", "l-3", "-l", " DOCS "])
+    client.add_label_to_issue.assert_called_once_with("i-1", "l-3")
+    result = CliRunner().invoke(main.cli, ["issue", "update", "APP-1", "-l", "nope", "--title", "X"])
+    assert "Nothing was updated." in result.stderr
+    client.update_issue.assert_not_called()
+
+
+def test_a_long_list_of_labels_says_where_the_rest_are(monkeypatch):
+    import click
+
+    from cli.commands import shared
+
+    monkeypatch.setattr(shared, "fetch_all_labels", lambda team: [{"id": f"l{n}", "name": f"n{n}"} for n in range(30)])
+    with pytest.raises(click.ClickException, match="and 10 more. 'chaotic label list' shows them all"):
+        shared.resolve_label_id("x", "t-1")
+
+
+@pytest.mark.parametrize("purpose,passed", [("assign", "p-1"), ("filter", None)])
+def test_mcp_names_the_project_only_to_assign(purpose, passed, monkeypatch):
+    import asyncio
+
+    import cli.main as main
+    from cli.mcp_backend import RestBackend
+
+    asked = []
+    monkeypatch.setattr(main, "get_token", lambda: "t")
+    monkeypatch.setattr(main, "resolve_assignee_id", lambda *args: asked.append(args) or "a-1")
+    asyncio.run(RestBackend().resolve_assignee("Search", "t-1", "p-1", purpose))
+    assert asked == [("Search", "t-1", passed)]
+
+
+def test_a_noted_error_keeps_its_code():
+    from chaotic_mcp_tools import BackendError
+    from chaotic_mcp_tools.errors import backend_error_payload
+    from chaotic_mcp_tools.tools.issues import _with_note
+
+    noted = _with_note(BackendError("Issue not found", 404, "Issue not found"), "", "nothing was posted")
+    assert backend_error_payload(noted)["error_code"] == "issue_not_found"

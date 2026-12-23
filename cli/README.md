@@ -936,7 +936,7 @@ Every tool returns a JSON object. Failures come back as
 `{"error": {"message": "...", "error_code": "...", ...}}` (ADR-0006) rather
 than an MCP protocol-level error -- a bad identifier or missing team/project
 context is data for the caller to read, not a crash. `message` is always a
-sentence; `error_code` names the failure when it has a stable name. (This
+sentence; `error_code` names the failure. (This
 CLI's own `--json` mode keeps its flat `{"error": "..."}` string.)
 
 No destructive tools (delete) are exposed -- those need a human in the

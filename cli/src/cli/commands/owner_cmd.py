@@ -262,7 +262,7 @@ def register(cli):
             raise click.UsageError("Say what they look after: --rule, --builds or --reviews.")
         project_id = in_project(project)
         try:
-            user_id = m.require_team(m.resolve_assignee_id)(who)
+            user_id = m.require_team(m.resolve_assignee_id)(who, None, project_id)
         except click.ClickException:
             # Nobody here has that name; someone who left may still have a part.
             found = rule.find_owner(m.client.get_owners(project_id), who)

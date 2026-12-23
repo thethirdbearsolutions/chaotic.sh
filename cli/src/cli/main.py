@@ -30,7 +30,7 @@ from .scope import (  # noqa: F401
     get_current_project, key_project, resolve_project, resolve_project_id, usable_project,
 )
 from chaotic_mcp_tools import names
-from chaotic_mcp_tools.errors import code_for_status
+from chaotic_mcp_tools.errors import code_for
 
 from . import __version__, scope as _scope
 from .client import client, APIError
@@ -230,7 +230,7 @@ def error_fields(e: Exception) -> dict:
     if isinstance(e, APIError):
         detail = getattr(e, "detail", None)
         code = detail.get("error_code") if isinstance(detail, dict) else None
-        code = code or getattr(e, "error_code", None) or code_for_status(getattr(e, "status_code", None))
+        code = code or getattr(e, "error_code", None) or code_for(getattr(e, "status_code", None), detail)
         return {"error": str(e), "error_code": code}
     if isinstance(e, Reported):
         return e.fields
@@ -297,8 +297,8 @@ def resolve_teammate(assignee_value: str, team_id: str | None = None,
                      project_id: str | None = None) -> names.Teammate:
     """``resolve_assignee_id``, with who it is, to name them in a prompt.
     ``project_id``, when work there is being given: a name means an agent
-    confined to another project only if nobody else has it, since the
-    server would refuse that agent (CHT-2495)."""
+    confined to another project only if nobody else has it, here or not,
+    since the server would refuse that agent (CHT-2495)."""
     if not assignee_value:
         raise click.ClickException("Assignee is required.")
 
@@ -325,7 +325,8 @@ def resolve_teammate(assignee_value: str, team_id: str | None = None,
         for member in client.get_team_members(team_id)
     ] + [agent_teammate(agent) for agent in agents]
     # The rule every surface shares: whoever is here now (CHT-2408).
-    matches = names.find(everyone, assignee_value, prefer=lambda t: t.here and t.id not in elsewhere)
+    matches = (names.find([t for t in everyone if t.id not in elsewhere], assignee_value)
+               or names.find(everyone, assignee_value))
     if not matches:
         raise click.ClickException(
             f"Assignee not found: '{assignee_value}'. Use a user/agent ID, name, @handle, email, or 'me'."

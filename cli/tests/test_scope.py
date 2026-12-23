@@ -67,7 +67,7 @@ def test_status_says_so_too(ask):
 
 
 @pytest.mark.parametrize("answer,code", [
-    (httpx.Response(503, json={"detail": "Busy"}), "server_error"),
+    (httpx.Response(503, json={"detail": "Busy"}), "unavailable"),
     (httpx.Response(404, json={"detail": "Not Found"}), "not_found"),
     (httpx.Response(404, html="<html>no such page</html>"), "not_the_api"),
     (httpx.ReadTimeout("slow"), "timeout"),
@@ -255,7 +255,7 @@ def test_await_signed_out(waits, monkeypatch):
     assert code == 1 and said.startswith("await: Not authenticated.")
 
 
-@pytest.mark.parametrize("status,signed_in,code", [(401, False, "unauthorized"), (503, True, "server_error")])
+@pytest.mark.parametrize("status,signed_in,code", [(401, False, "not_authenticated"), (503, True, "unavailable")])
 def test_status_does_not_call_a_refused_key_signed_in(ask, monkeypatch, status, signed_in, code):
     """CHT-2284."""
     def refuse(**kw):
@@ -264,3 +264,18 @@ def test_status_does_not_call_a_refused_key_signed_in(ask, monkeypatch, status, 
     monkeypatch.setattr(ask.main.client, "get_me", refuse, raising=False)
     said = ask([("folder", ("team-eng", "p-app"))], "status")
     assert (said["authenticated"], said["user"], said["user_error_code"]) == (signed_in, None, code)
+
+
+def test_mcp_tools_can_name_a_project_while_the_saved_one_is_wrong(ask):
+    import asyncio
+
+    from chaotic_mcp_tools import ToolInputError
+    from cli.mcp_backend import RestBackend
+
+    ask.world("in both teams", RUN_IN_ENG)
+    backend = RestBackend()
+    with pytest.raises(ToolInputError) as refused:
+        asyncio.run(backend.resolve_project(None, None))
+    assert refused.value.error_code == "stale_current_project"
+    assert str(refused.value).endswith("Or pass `project` with one of this team's.")
+    assert asyncio.run(backend.resolve_project("APP", None)) == ("p-app", "team-eng")

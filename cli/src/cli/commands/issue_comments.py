@@ -22,6 +22,7 @@ from chaotic_mcp_tools.attachments import (
 from chaotic_mcp_tools.tools.issues import ALREADY_ASSIGNED
 from ..principals import principal_markup
 from .shared import (
+    assignee_on,
     _client,
     console,
     fetch_all_comments,
@@ -157,7 +158,7 @@ def register(issue):
         assignee_id = None
         if assign_to:
             try:
-                assignee_id = m.resolve_assignee_id(assign_to)
+                assignee_id = assignee_on(iss, assign_to)
             except click.ClickException as e:
                 raise click.ClickException(f"{e.format_message()} (nothing was assigned or posted).") from e
         if files:
