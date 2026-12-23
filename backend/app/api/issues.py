@@ -57,7 +57,15 @@ from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
 from app.services import presence
-from app.services.ritual_service import held_intents
+from app.services import waiting_move
+from app.services.waiting_move import (
+    ClaimRitualsError,
+    ClaimUnreviewedError,
+    IntentInFlightError,
+    TicketRitualsError,
+    UnclaimedCloseRitualsError,
+    held_intents,
+)
 from app.services.document_service import DocumentService
 from app.api import rituals as rituals_api
 from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
@@ -65,11 +73,6 @@ from app.services.issue_service import (
     IssueService,
     RelationConflictError,
     RelationCycleError,
-    TicketRitualsError,
-    ClaimRitualsError,
-    ClaimUnreviewedError,
-    UnclaimedCloseRitualsError,
-    IntentInFlightError,
     RequirementMissingError,
     ParentProjectChangedError,
     IssueAlreadyClaimedError,
@@ -1513,10 +1516,9 @@ async def _abandoned_intent_ids(issue, current_user) -> set[str]:
     """Other principals' open claims and closes that anyone may take over.
     Asked before attesting: one that waits on a person never lapses, and
     once its last ritual is attested it no longer looks like one."""
-    service = IssueService()
     return {
         i.id for i in await OxydeTicketLimbo.objects.filter(issue_id=issue.id, cleared_at=None).all()
-        if i.requested_by_id != current_user.id and await service.intent_is_stale(i)
+        if i.requested_by_id != current_user.id and await waiting_move.is_stale(i)
     }
 
 
@@ -1524,7 +1526,6 @@ async def _settle_held_intents(issue, held: list, abandoned: set[str], new_statu
     """The claims and closes this request's attestations completed, now
     that its own status moves the ticket. Another principal's is theirs to
     have: this request is refused, unless they have abandoned it."""
-    service = IssueService()
     for intent in held:
         if intent.requested_by_id != current_user.id and intent.id not in abandoned:
             raise HTTPException(
@@ -1541,7 +1542,7 @@ async def _settle_held_intents(issue, held: list, abandoned: set[str], new_statu
                     "initiator_user_id": intent.requested_by_id,
                 },
             )
-        await service.end_held_intent(issue, intent, new_status, current_user.id)
+        await waiting_move.end_held(issue, intent, new_status, current_user.id)
 
 
 async def _rituals_refusal(e: TicketRitualsError | ClaimRitualsError) -> _RitualsPending:
