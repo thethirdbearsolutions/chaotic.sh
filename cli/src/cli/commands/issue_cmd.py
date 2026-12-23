@@ -32,7 +32,8 @@ from .shared import (
     _warn_unreached_mentions,
     _report_close_followups,
     _client,
-    apply_ritual_attestations,
+    attestations,
+    report_attested,
     console,
     fetch_all_comments,
     fetch_all_labels,
@@ -1324,11 +1325,8 @@ def register(cli):
         if note and not unceremonious:
             console.print("[yellow]Note: --note has no effect without --unceremoniously-attest-all-rituals[/yellow]")
 
-        # Per-ritual attestations (CHT-1326) happen before any status
-        # change so a non-interactive `--status done` never opens an
-        # intent it cannot attest.
-        apply_ritual_attestations(iss, attest_specs)
-        attested = bool(attest_specs)
+        # Sent with the update, as one write (CHT-1472).
+        attest = attestations(attest_specs).get("attest", {})
 
         # Handle unceremonious ritual attestation
         if unceremonious:
@@ -1348,9 +1346,7 @@ def register(cli):
             if attestable:
                 console.print(f"[yellow]Auto-attesting {esc(len(attestable))} ritual(s)...[/yellow]")
                 for rit in attestable:
-                    _client().attest_ritual_for_issue(rit["id"], iss["id"], note)
-                    console.print(f"  [dim]\u2713 {esc(rit['name'])}[/dim]")
-                attested = True
+                    attest.setdefault(rit["name"], note or "")
             elif not gate_rituals:
                 console.print("[dim]No pending rituals to attest.[/dim]")
 
@@ -1364,28 +1360,25 @@ def register(cli):
             console.print(f"[dim]Removed label: {esc(label_name)}[/dim]")
             labels_modified = True
 
+        if attest:
+            data["attest"] = attest
         if not data and not labels_modified and not blockers and not related:
-            if attest_specs:
-                # Attestation-only invocation (CHT-1326): the attests above
-                # already did the work (and may have fired the one-step
-                # auto-transition server-side).
-                if m.is_json_output():
-                    m.output_json(_client().get_issue_by_identifier(identifier))
-                return
             console.print("[yellow]No updates provided.[/yellow]")
             return
 
         if data:
             try:
                 updated = _client().update_issue(iss["id"], **data)
+                report_attested(updated)
                 _report_close_followups(updated)
                 _warn_unreached_mentions(updated)
             except m.APIError as e:
                 # Say what already happened, and that no relation was sent.
-                done = [w for w, did in (("rituals were attested", attested), ("labels changed", labels_modified)) if did]
-                if done or blockers or related:
-                    tail = (f" ({' and '.join(done)} before this" if done else " (")
-                    tail += ("; no relation was sent)" if blockers or related else ")")
+                done = ["labels changed before this"] if labels_modified else []
+                if blockers or related:
+                    done.append("no relation was sent")
+                if done:
+                    tail = f" ({'; '.join(done)})"
                     raise m.APIError(f"{e}{tail}", status_code=getattr(e, "status_code", None),
                                      detail=getattr(e, "detail", None), error_code=getattr(e, "error_code", None)) from e
                 raise
@@ -1415,7 +1408,7 @@ def register(cli):
         for ref, other in related:
             relate("related to", ref, lambda o=other: _client().create_relation(iss["id"], o["id"], "relates_to"))
         if refused or unknown:
-            applied = data or labels_modified or attested or (
+            applied = data or labels_modified or (
                 len(refused) + len(unknown) < len(blockers) + len(related)
             )
             head = f"Issue {identifier} was updated, but" if applied else f"Issue {identifier} was not changed:"
@@ -2154,8 +2147,9 @@ def register(cli):
         can be attested inline with repeated --attest 'name:note'.
         """
         iss = _client().get_issue_by_identifier(identifier)
-        apply_ritual_attestations(iss, attest_specs)
-        _report_close_followups(_client().update_issue(iss["id"], status="done"))
+        closed = _client().update_issue(iss["id"], status="done", **attestations(attest_specs))
+        report_attested(closed)
+        _report_close_followups(closed)
         console.print(f"[green]Issue {esc(identifier)} closed.[/green]")
 
     @issue.command("complete")
@@ -2240,12 +2234,12 @@ def register(cli):
         """
         lease_seconds = parse_duration(lease_spec, flag_name="--lease")
         iss = _client().get_issue_by_identifier(identifier)
-        apply_ritual_attestations(iss, attest_specs)
         user = _client().get_me()
-        kwargs = {"assignee_id": user["id"], "status": "in_progress"}
+        kwargs = {"assignee_id": user["id"], "status": "in_progress", **attestations(attest_specs)}
         if lease_seconds is not None:
             kwargs["lease_seconds"] = int(lease_seconds)
         claimed = _client().update_issue(iss["id"], **kwargs)
+        report_attested(claimed)
         console.print(f"[green]Issue {esc(identifier)} claimed and moved to In Progress.[/green]")
         if isinstance(claimed, dict) and claimed.get("claim_pending_review"):
             console.print(

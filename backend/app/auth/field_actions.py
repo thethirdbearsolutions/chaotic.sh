@@ -183,6 +183,8 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
       in_progress, final assignee the actor) grants or renews it, and a
       live lease is cleared when the issue leaves in_progress or the
       assignee is sent; either is ``issue.lease``.
+    * attest ``ritual.attest``. Completing a gate that way is
+      ``ritual.approve``, which only the ritual's row can say.
     * Every other field ``issue.update_fields``.
     """
     sent = update.model_fields_set
@@ -241,6 +243,8 @@ def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str |
         and (final_status != IssueStatus.IN_PROGRESS or "assignee_id" in data)
     ):
         needs.append(Need("issue.lease"))
+    if update.attest:
+        needs.append(Need("ritual.attest"))
     return _ordered(needs)
 
 

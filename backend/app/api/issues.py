@@ -16,6 +16,7 @@ from app.api.visibility import (
     team_data_refused,
     can_see_label, can_see_project, not_found, project_filter_in_team, shown_emails, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
 )
+from app.db.transactions import atomic
 from app.utils import ensure_utc
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ from app.schemas.issue import (
 )
 from app.schemas.document import DocumentResponse
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
+from app.schemas.ritual import RitualAttestationCreate
 from app.services import claim_review
 from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
@@ -55,6 +57,7 @@ from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.services import presence
 from app.services.document_service import DocumentService
+from app.api import rituals as rituals_api
 from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
 from app.services.issue_service import (
     IssueService,
@@ -1371,7 +1374,7 @@ async def get_issue(issue_id: str, current_user: CurrentUser) -> IssueResponse:
 
 
 @router.patch("/{issue_id}", response_model=IssueUpdateResponse)
-@writes("issue.update_fields", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "label.remove", "sprint.modify")
+@writes("issue.update_fields", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "label.remove", "sprint.modify", "ritual.attest", "ritual.approve")
 @idempotent
 async def update_issue(
     issue_id: str,
@@ -1383,11 +1386,82 @@ async def update_issue(
     Closing one also reports what that leaves open (CHT-1901, CHT-1884):
     ``parent_prompt`` when it was the last open child of an open parent,
     ``open_children`` when it still has open children.
+
+    ``attest`` (CHT-1472) attests ticket rituals and updates the issue as
+    one write: a refusal undoes both, a close the last attestation had
+    fired and its budget charge included. One kind of refusal keeps the
+    attestations, naming them in its ``attested``: when all that is left
+    is for a person to approve or complete, since that request is what
+    the person answers.
     """
+    if not issue_in.attest:
+        return await _update_issue(issue_id, issue_in, current_user)
+    waiting = None
+    async with atomic():
+        issue, _project = await visible_issue(current_user, issue_id)
+        old_status = issue.status
+        attested = await _attest_by_name(issue, issue_in.attest, current_user)
+        try:
+            response = await _update_issue(issue_id, issue_in, current_user, old_status)
+        except HTTPException as e:
+            detail = e.detail if isinstance(e.detail, dict) else {}
+            if detail.get("error_code") not in RITUALS_PENDING:
+                raise
+            if detail.get("unattested"):
+                detail["attested"] = []
+                detail["message"] += " Nothing was recorded, the notes sent with this included: send them all together."
+                raise
+            detail["attested"] = attested
+            detail["message"] += f" Your attestations are recorded ({', '.join(attested)}); the other fields were not changed."
+            waiting = e
+    if waiting is not None:
+        raise waiting
+    response.attested = attested
+    return response
+
+
+# The refusals that say a ticket's rituals are still pending.
+RITUALS_PENDING = frozenset({"ticket_rituals_pending", "claim_rituals_pending"})
+
+
+async def _attest_by_name(issue, attest: dict[str, str], current_user) -> list[str]:
+    """Attest (or, for a gate, complete) each named ritual pending on
+    ``issue`` as its own route would, and return the names. One attested
+    already is passed over, so a call can be repeated."""
+    status_ = await rituals_api.get_pending_ticket_rituals(issue.id, current_user)
+    pending = {r.name: r for r in status_.pending_rituals}
+    completed = {r.name for r in status_.completed_rituals}
+    unknown = [name for name in attest if name not in pending and name not in completed]
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error_code": "ritual_not_pending",
+                "message": (
+                    f"Ritual {', '.join(map(repr, unknown))} is not a pending ticket ritual for {issue.identifier}. "
+                    f"Pending: {', '.join(sorted(pending)) or 'none'}. Nothing was changed."
+                ),
+            },
+        )
+    for name, note in attest.items():
+        ritual = pending.get(name)
+        if ritual is None or ritual.attestation is not None:
+            continue
+        gate = ritual.approval_mode == ApprovalMode.GATE
+        record = rituals_api.complete_gate_ritual_for_issue if gate else rituals_api.attest_ritual_for_issue
+        await record(ritual.id, issue.id, RitualAttestationCreate(note=note), current_user)
+    return list(attest)
+
+
+async def _update_issue(
+    issue_id: str, issue_in: IssueUpdate, current_user: CurrentUser, old_status: IssueStatus | None = None,
+) -> IssueUpdateResponse:
+    """The update itself. ``old_status`` is the status before the
+    request, when an attestation in it may already have moved the issue."""
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
-    old_status = issue.status
+    old_status = old_status or issue.status
 
     # Validate assignee, sprint, labels, parent if provided (CHT-293, CHT-294, CHT-296, CHT-295)
     if issue_in.assignee_id is not None:

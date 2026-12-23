@@ -1986,7 +1986,7 @@ class IssueService:
         (CHT-1405).
         """
         update_data = issue_in.model_dump(
-            exclude_unset=True, exclude={"label_ids", "lease_seconds", "status_follows_children"},
+            exclude_unset=True, exclude={"label_ids", "lease_seconds", "status_follows_children", "attest"},
         )
         # Epic status (CHT-1901): a status set by hand pins it; asking for
         # it to follow the children again unpins it and re-derives below.

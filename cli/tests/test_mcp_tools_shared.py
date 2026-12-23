@@ -962,39 +962,19 @@ class TestIssueUpdateBody:
         assert fake.calls_to("team_for_project") == [(("proj-1",), {})]
         assert fake.calls_to("resolve_assignee") == [(("me", "team-1"), {"project_id": "proj-1", "purpose": "assign"})]
 
-    async def test_attest_only_refetches(self, fake):
-        fake.pending_issue_rituals = {"pending_rituals": [
-            {"id": "r-ticket", "name": "close-gate", "approval_mode": "auto"}], "completed_rituals": []}
-        result = await _tools(fake)["issue_update"]("CHT-1", attest={"close-gate": "done it"})
-        assert fake.calls_to("attest_ritual_for_issue") == [(("r-ticket", "i1", "done it"), {})]
-        assert fake.calls_to("update_issue") == []
-        assert result["identifier"] == "CHT-1"
+    async def test_attest_goes_with_the_update(self, fake):
+        """One request, so the server records both or neither (CHT-1472)."""
+        await _tools(fake)["issue_update"]("CHT-1", status="done", attest={"close-gate": "done it"})
+        assert fake.calls_to("update_issue") == [(("i1",), {"status": "done", "attest": {"close-gate": "done it"}})]
+        assert fake.calls_to("attest_ritual_for_issue") == [] and fake.calls_to("complete_gate_ritual_for_issue") == []
 
-    async def test_attest_gate_ritual_routes_to_gate_completion(self, fake):
-        fake.pending_issue_rituals = {"pending_rituals": [
-            {"id": "r-ticket", "name": "close-gate", "approval_mode": "gate"}], "completed_rituals": []}
-        await _tools(fake)["issue_update"]("CHT-1", status="done", attest={"close-gate": "signed"})
-        assert fake.calls_to("complete_gate_ritual_for_issue") == [(("r-ticket", "i1", "signed"), {})]
-
-    async def test_attest_unknown_ritual_is_an_input_error(self, fake):
-        result = await _tools(fake)["issue_update"]("CHT-1", status="done", attest={"nope": "x"})
-        assert result["error"]["error_code"] == "tool_input"
-        assert "nope" in result["error"]["message"]
-        assert fake.calls_to("update_issue") == []
+    async def test_attest_alone_is_an_update(self, fake):
+        await _tools(fake)["issue_update"]("CHT-1", attest={"close-gate": "done it"})
+        assert fake.calls_to("update_issue") == [(("i1",), {"attest": {"close-gate": "done it"}})]
 
     async def test_attest_empty_note_is_an_input_error(self, fake):
         result = await _tools(fake)["issue_update"]("CHT-1", attest={"close-gate": "  "})
         assert result["error"]["error_code"] == "tool_input"
-
-    async def test_attest_skips_already_attested_and_completed_rituals(self, fake):
-        fake.pending_issue_rituals = {
-            "pending_rituals": [{"id": "r-a", "name": "awaiting", "attestation": {"id": "x"}}],
-            "completed_rituals": [{"name": "done-one"}],
-        }
-        result = await _tools(fake)["issue_update"]("CHT-1", status="done",
-                                                    attest={"awaiting": "again", "done-one": "again"})
-        assert "error" not in result
-        assert fake.calls_to("attest_ritual_for_issue") == [] and fake.calls_to("complete_gate_ritual_for_issue") == []
 
     async def test_title_and_description_are_passed_through(self, fake):
         await _tools(fake)["issue_update"]("CHT-1", title="New", description="Body")

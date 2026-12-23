@@ -1847,6 +1847,14 @@ don't match the issue, it's skipped. Attesting it anyway is refused
 with 400 `ritual_not_applicable`, which names the conditions and the
 ticket's pending rituals: there is nothing to do for it.
 
+**Send the notes with the close or the claim**: `attest` on `issue_update`
+and `issue_start`, `--attest 'name:note'` on the command line. They are
+recorded with the update as one write, so a refusal for any other reason
+(a bad field, a spent sprint, a ritual you left out) records nothing: fix
+it and send everything again. The one exception is when only a person is
+left to act, to approve a `review` ritual or complete a gate. The notes are
+then kept, and the refusal lists them in `attested`; don't send them again.
+
 Conditions are `field__operator` keys: fields `estimate`, `priority`,
 `issue_type`, `status` and `labels`; operators `eq`, `in`, `gte`,
 `lte`, `contains` and `isnull`. Every key must hold (there is no OR),

@@ -63,40 +63,13 @@ def _resolve_issue_type(value: str) -> str:
     raise ToolInputError(f"'{value}' is not a valid issue type. Valid: {valid}. Aliases: {aliases}.")
 
 
-async def _apply_ticket_attestations(backend: Backend, iss: dict, identifier: str, attest: dict[str, str]) -> None:
-    """Record per-ritual attestations on a ticket before a gated transition.
-
-    Shared by issue_update and issue_start (CHT-1326/CHT-1342): both are
-    non-interactive callers, and a gated transition attempted without
-    these opens an intent the caller can never satisfy. Attesting the
-    last pending ritual may fire the one-step auto-transition
-    server-side, which makes the caller's own status change a no-op
-    rather than a conflict.
-    """
-    ritual_status = await backend.get_pending_issue_rituals(iss["id"]) or {}
-    pending = {r["name"]: r for r in ritual_status.get("pending_rituals", []) or []}
-    completed = {r["name"] for r in ritual_status.get("completed_rituals", []) or []}
-    for name, note in attest.items():
+def _attest_field(attest: dict[str, str] | None) -> dict:
+    """``attest`` as a field of the update, which the server records with
+    it as one write (CHT-1472)."""
+    for name, note in (attest or {}).items():
         if not (note and note.strip()):
-            raise ToolInputError(
-                f"Attestation note for ritual '{name}' must be non-empty."
-            )
-        rit = pending.get(name)
-        if rit is None:
-            if name in completed:
-                continue  # already attested — idempotent
-            known = ", ".join(sorted(pending)) or "none"
-            raise ToolInputError(
-                f"Ritual '{name}' is not a pending ticket ritual for "
-                f"{identifier}. Pending: {known}."
-            )
-        if rit.get("attestation"):
-            continue  # attested, awaiting approval — nothing to add
-        if rit.get("approval_mode") == "gate":
-            # Gate completion is human-only; the server enforces it.
-            await backend.complete_gate_ritual_for_issue(rit["id"], iss["id"], note)
-        else:
-            await backend.attest_ritual_for_issue(rit["id"], iss["id"], note)
+            raise ToolInputError(f"Attestation note for ritual '{name}' must be non-empty.")
+    return {"attest": attest} if attest else {}
 
 
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -563,12 +536,14 @@ async def issue_update(
     attest: Annotated[
         dict[str, str] | None,
         Field(description=(
-            "Ritual attestation notes to record BEFORE applying the update, "
-            "as a map of ritual name -> note, e.g. "
+            "Ritual attestation notes to record with the update, as one "
+            "write: if either is refused, neither happens, unless only a "
+            "person is left to act (the refusal's `attested` then names what "
+            "was recorded). A map of ritual name -> note, e.g. "
             '{"close-gate": "ADR written", "doc-refresh": "README updated"}. '
             "Use when closing (status=done) or claiming (status=in_progress) "
             "a ticket whose rituals require notes — without them the status "
-            "change is blocked by pending rituals (CHT-1326). Each note "
+            "change is blocked by pending rituals. Each note "
             "renders as Markdown: when a ritual's prompt asks several things, "
             "answer each on its own line or bullet, not in one paragraph."
         )),
@@ -606,24 +581,13 @@ async def issue_update(
 
     iss = await backend.get_issue(identifier)
 
-    # Resolve and validate the parent before any write (attestations
-    # included), so a refused parent fails the whole call rather than
-    # half of it: attesting the last pending ritual can fire a
-    # server-side auto-transition that a later 400 would not undo. The
-    # API repeats every check below; these exist only to fail first.
+    # Names the parent the caller gave when it is refused; the API's own
+    # checks speak of ids.
     parent_id = None
     if parent is not None:
         parent_id = await _validate_new_parent(backend, iss, identifier, parent.strip())
 
-    # Per-ritual attestations first (CHT-1326), so a gated status change
-    # finds its rituals satisfied instead of opening a blocked intent
-    # this non-interactive caller could never attest. Attesting the last
-    # pending ritual may fire the one-step auto-transition server-side;
-    # the update below is then a no-op for the status field.
-    if attest:
-        await _apply_ticket_attestations(backend, iss, identifier, attest)
-
-    fields: dict = {}
+    fields: dict = _attest_field(attest)
     if title is not None:
         fields["title"] = title
     if description is not None:
@@ -648,16 +612,13 @@ async def issue_update(
     if follow_children:
         fields["status_follows_children"] = True
 
-    if not fields and not attest:
-        raise ToolInputError("No fields provided to update.")
-
     if not fields:
-        return await backend.get_issue(identifier)
+        raise ToolInputError("No fields provided to update.")
 
     updated = await backend.update_issue(iss["id"], **fields)
     # What a close left open (CHT-1901, CHT-1884): kept when present,
     # dropped when null so an ordinary update's output is unchanged.
-    for key in ("parent_prompt", "open_children"):
+    for key in ("parent_prompt", "open_children", "attested"):
         if key in updated and updated[key] is None:
             updated = {k: v for k, v in updated.items() if k != key}
     return await _with_estimate_warning(
@@ -923,10 +884,13 @@ async def issue_start(
     attest: Annotated[
         dict[str, str] | None,
         Field(description=(
-            "Ritual attestation notes to record BEFORE claiming, as a map of "
+            "Ritual attestation notes to record with the claim, as one "
+            "write: if either is refused, neither happens, unless only a "
+            "person is left to act (the refusal's `attested` then names what "
+            "was recorded). A map of "
             'ritual name -> note, e.g. {"claim-gate": "branch cut"}. Required '
             "when the ticket has pending claim rituals -- without them the "
-            "claim is blocked (CHT-1326). Use ritual_pending to see which "
+            "claim is blocked. Use ritual_pending to see which "
             "rituals apply and what each one asks. Each note renders as "
             "Markdown: when a prompt asks several things, answer each on its "
             "own line or bullet, not in one paragraph."
@@ -955,13 +919,12 @@ async def issue_start(
     """
     iss = await backend.get_issue(identifier)
 
-    if attest:
-        await _apply_ticket_attestations(backend, iss, identifier, attest)
-
-    fields = {"assignee_id": await backend.me_id(), "status": "in_progress"}
+    fields = {"assignee_id": await backend.me_id(), "status": "in_progress", **_attest_field(attest)}
     if lease_seconds is not None:
         fields["lease_seconds"] = int(lease_seconds)
     started = await backend.update_issue(iss["id"], **fields)
+    if started.get("attested", "") is None:
+        started = {k: v for k, v in started.items() if k != "attested"}
     return {**started, **await _quota(backend, iss.get("project_id"))}
 
 

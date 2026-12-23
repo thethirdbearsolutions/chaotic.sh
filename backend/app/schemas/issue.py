@@ -63,6 +63,9 @@ class IssueUpdate(BaseModel):
     # true unpins it and takes the derived status at once. Not a column
     # (status_pinned is); ignored for issues that are not epics.
     status_follows_children: bool | None = None
+    # CHT-1472: ritual name -> note, attested in the same transaction as
+    # the update (app.api.issues.update_issue). Not a column.
+    attest: dict[str, str] | None = None
 
     @model_validator(mode="after")
     def _follow_or_set_status(self):
@@ -183,6 +186,10 @@ class IssueUpdateResponse(IssueResponse):
 
     parent_prompt: ParentPrompt | None = None
     open_children: OpenChildrenWarning | None = None
+    # The rituals in `attest` that are attested now (CHT-1472). Null when
+    # none were sent; a server from before `attest` leaves it out, which
+    # is how a client knows that it ignored them.
+    attested: list[str] | None = None
 
 
 class IssueCommentCreate(BaseModel):
