@@ -179,7 +179,11 @@ export const data = {
     get sprints() { return derive('sprints', () => [...views.sprint.view.values()]); },
     get comments() { return derive('comments', () => groupBy(views.comment.view.values(), (c) => c.issue_id)); },
     /** Work waiting for your answer. One you have answered is gone from here at once. */
-    get approvals() { return derive('approvals', () => groupBy([...views.decision.view.values()].filter((d) => !d.verdict && !d.rejected_at && data.decides), (d) => d.issue_id)); },
+    get approvals() { return data.decides ? data.waiting : derive('approvals', () => new Map<string, Decision[]>()); },
+    /** The same, whoever may answer. */
+    get waiting() { return derive('waiting', () => groupBy([...views.decision.view.values()].filter((d) => !d.verdict && !d.rejected_at), (d) => d.issue_id)); },
+    /** Every comment since then is here. */ heard: new Date().toISOString(),
+    /** Goes up with everything you do. */ acts: 0,
     /** The server tells every member what waits, and takes an answer only from a person who runs the team. */
     get decides() { const i = data.people.get(data.me); return !!i && !i.is_agent && (i.role === 'owner' || i.role === 'admin'); },
     /** When you were last here, before this time. */ since: new Date(Date.now() - 864e5).toISOString(),
@@ -231,8 +235,15 @@ const load = {
     },
     /** The newest words in the team, so the desk can quote them without asking. */
     async talk() {
-        const asked = changes.ask();
-        for (const c of (await api<Comment[]>('GET', `/issues/comments?team_id=${data.team.id}&limit=200`)).reverse()) changes.take('comment', c, asked);
+        const asked = changes.ask(), all: Comment[] = [], size = 200;
+        // Far enough back to know who has been quiet for hours, within reason.
+        for (let page = 0; page < 6; page++) {
+            const some = await api<Comment[]>('GET', `/issues/comments?team_id=${data.team.id}&limit=${size}&skip=${page * size}`);
+            all.push(...some);
+            data.heard = some.length < size ? '' : some.at(-1)!.created_at;
+            if (!data.heard || Date.now() - Date.parse(data.heard) > 12 * 3600e3) break;
+        }
+        for (const c of all.reverse()) changes.take('comment', c, asked);
     },
 };
 type Loads = keyof typeof load;
@@ -272,7 +283,6 @@ export async function start() {
     }
     const full = () => toast('This browser has no room left', { detail: 'What you do now is lost if you close this tab before it’s saved.', bad: true, id: 'full' });
     for (const a of asides()) changes.take('aside', a);
-    here();
     outbox = createOutbox(data.me, { full });
     drafts = createDrafts(data.me, { full });
     await drafts.look();
@@ -280,6 +290,7 @@ export async function start() {
     const chosen = localStorage.getItem('chaotic_next_team');
     if (kept && (!chosen || kept.data.team.id === chosen)) {
         Object.assign(data, kept.data);
+        here(!document.hidden);
         for (const [kind, things] of Object.entries(kept.things)) for (const t of things as unknown[]) changes.take(kind, t);
         await outbox.take(changes.adopt); changes.begin();
         data.ready = true; learned();
@@ -287,6 +298,7 @@ export async function start() {
     }
     // The first visit has nothing to show yet, so it waits, and says so if it can't.
     await findTeam();
+    here(!document.hidden);
     // The line first: what happens while the lists load is then heard, not missed.
     connect();
     await until(() => data.caught > 0 || data.signedOut, 4000);
@@ -298,17 +310,20 @@ export async function start() {
 }
 const SEEN = 'chaotic_next_seen:', AWAY = 2 * 3600e3;
 let told = 0;
-/** You are here. After two hours without a key or a click you had been away, and what happened since is news. */
-export function here() {
-    if (!data.me || Date.now() - told < 60_000) return;
-    told = Date.now();
+/** You are here (`seen`), or only the page is. After two hours without a key or a click you had been away, and what happened since is news. */
+export function here(seen = true) {
+    if (!data.me || !data.team.id || Date.now() - told < 60_000) return;
+    const key = `${SEEN}${data.me}:${data.team.id}`, past = (at: unknown) => typeof at === 'string' && Date.parse(at) <= Date.now();
     let was: { since: string; last: string } | null = null;
-    try { was = JSON.parse(localStorage.getItem(SEEN + data.me) ?? 'null'); } catch { /* As if you'd never been here. */ }
+    try { was = JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { /* As if you'd never been here. */ }
+    if (!past(was?.since) || !past(was?.last)) was = null;
     const since = !was ? data.since : Date.now() - Date.parse(was.last) > AWAY ? was.last : was.since;
-    try { localStorage.setItem(SEEN + data.me, JSON.stringify({ since, last: now() })); } catch { /* No room: it's news again next time. */ }
+    if (seen) { told = Date.now(); try { localStorage.setItem(key, JSON.stringify({ since, last: now() })); } catch { /* No room: it's news again next time. */ } }
     if (since !== data.since) { data.since = since; learned(); }
 }
-for (const what of ['keydown', 'pointerdown']) addEventListener(what, here, true);
+// After the key has done its work: the desk mustn't change between your pressing it and its being heard.
+for (const what of ['keydown', 'pointerdown']) addEventListener(what, () => setTimeout(here), true);
+addEventListener('visibilitychange', () => { if (!document.hidden) here(); });
 // “Gone quiet for 5h” goes on being true while nothing happens.
 setInterval(() => { if (data.ready && !document.hidden) learned(); }, 5 * 60_000);
 /** Wait for something on this page to come true, but not for ever. */
@@ -440,6 +455,10 @@ addEventListener('focus', () => void drafts?.look());
 addEventListener('pageshow', (e) => { if (!e.persisted) return; drafts?.closing(false); reconnect(); });
 // Somebody signed in or out in another tab, or in today's app. Is it still you?
 addEventListener('storage', async (e) => {
+    if (data.me && e.key === ASIDE + data.me) {
+        const kept = asides(), ids = new Set(kept.map((a) => a.id));
+        for (const a of [...kept, ...[...views.aside.truth.values()].filter((a) => a.away && !ids.has(a.id)).map((a) => ({ ...a, away: false }))]) changes.take('aside', a);
+    }
     if (e.key !== 'chaotic_token' || !data.me || !token.changed()) return;
     if (!token.get()) { data.signedOut = true; return changed(); }
     // Unreachable: this page sends nothing until it knows, and asks to be signed in.
@@ -451,7 +470,7 @@ export async function signOut() {
     flush.clear();
     drafts.clear();
     await outbox?.clear();
-    localStorage.removeItem(LAST);
+    for (const k of Object.keys(localStorage)) if (k === LAST || k === ASIDE + data.me || k.startsWith(SEEN + data.me)) localStorage.removeItem(k);
     await shelf.write(data.me, null);
     token.set(''); location.assign('/next');
 }
@@ -520,7 +539,7 @@ export function about(c: Change): { what: string; issue: string | null; text: st
         case 'comment': return { what: c.does === 'drop' ? `Taking back your comment on ${on}` : `Your comment on ${on}`, issue: of, text: s('content') };
         case 'decision': return { what: `Your decision on ${on}`, issue: of, text: s('note') };
         case 'answer': return { what: `Your answer on ${on} for ${s('ritual')}`, issue: of, text: s('note') };
-        case 'entry': return { what: 'Putting it away', issue: null, text: '' };
+        case 'entry': case 'aside': return { what: 'Putting it away', issue: null, text: '' };
         default: return { what: 'Closing the sprint', issue: null, text: '' };
     }
 }
@@ -562,6 +581,7 @@ function news(step: Step) {
 // ---- changing things --------------------------------------------------------
 /** Do it, as one step with one undo. `say`: put up a line about it. */
 function act(label: string, parts: Part[], say = true, detail?: string) {
+    data.acts++;
     const step = changes.act(label, parts);
     if (!step) return null;
     // An Undo button only ever means the last thing you did.
@@ -610,10 +630,10 @@ export function decide(id: string, a: Approval, yes: boolean, note: string) {
     const verdict = !yes ? 'reject-issue' : a.approval_mode === 'gate' ? 'complete-issue' : 'approve-issue';
     act(`${nameOf(id)} ${yes ? 'approved' : 'sent back'}`, [{ kind: 'decision', ref: `${id}/${a.ritual_id}`, set: { verdict, note: note || null } }]);
 }
-/** Take a line off the desk: its notices, and the line itself until there's something new about it. */
-export function archive(entries: Entry[], label: string, line?: string) {
-    if (line) changes.take('aside', { id: line, away: false, at: now() });
-    return act(label, [...entries.map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() } })), ...(line ? [{ kind: 'aside', ref: line, set: { away: true } }] : [])]);
+/** Take a line off the desk: its notices, and what else it's about until that changes. */
+export function archive(entries: Entry[], label: string, asides: string[] = []) {
+    for (const id of asides) changes.take('aside', { id, away: false, at: now() });
+    return act(label, [...entries.map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() } })), ...asides.map((ref) => ({ kind: 'aside', ref, set: { away: true } }))]);
 }
 export function markRead(entries: Entry[]) {
     changes.act('read', entries.filter((e) => !e.read_at).map((e) => ({ kind: 'entry', ref: e.id, set: { read_at: now() } })), { forget: true });

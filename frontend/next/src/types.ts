@@ -3,10 +3,13 @@ export type Priority = 'no_priority' | 'urgent' | 'high' | 'medium' | 'low';
 export type Kind = 'task' | 'bug' | 'feature' | 'chore' | 'docs' | 'tech_debt' | 'refactor' | 'epic';
 
 export interface Label { id: string; name: string; color: string }
+/** A person or an agent, as things name them. */
+export interface Principal { id: string; name: string; is_agent: boolean }
 export interface Issue {
     id: string; project_id: string; identifier: string; number: number; title: string; description: string | null;
     status: Status; priority: Priority; issue_type: Kind; estimate: number | null; assignee_id: string | null;
     creator_id: string | null; creator_name: string | null; sprint_id: string | null; parent_id: string | null;
+    creator?: Principal | null; assignee?: Principal | null; /** Under way though its claim still waits for approval. */ claim_pending_review?: boolean;
     labels: Label[]; created_at: string; updated_at: string; completed_at: string | null;
 }
 export interface Person { user_id: string; name: string; mention_handle: string | null; is_agent: boolean; role: 'owner' | 'admin' | 'member' | null; owner_name: string | null; avatar_url: string | null }

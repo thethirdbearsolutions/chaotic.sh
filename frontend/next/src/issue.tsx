@@ -1,8 +1,8 @@
 /** One issue: on its own page, on the desk, beside triage, and in a peek. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply } from './data.ts';
+import { nameOf, openBlockers, answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply } from './data.ts';
 import { COMMANDS, current, decision, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus } from './commands.tsx';
-import type { Line } from './desk.ts';
+import { byName, type Line } from './desk.ts';
 import { Prose, Writing, type Hand } from './editor.tsx';
 import { listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
@@ -26,7 +26,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
     const same = born.current;
     const scroller = useRef<HTMLDivElement>(null);
     const kids = [...childrenOf(i.id)].sort((a, b) => statusRank[a.status] - statusRank[b.status] || priorityRank[a.priority] - priorityRank[b.priority]);
-    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk';
+    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && byName(data.people, wants.requested_by_name, i.assignee_id);
     const over = kids.filter((k) => !isOpen(k)).length;
     useEffect(() => { scroller.current!.scrollTop = 0; }, [same]);
     return (
@@ -35,16 +35,16 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                 <div className="page">
                     {!desk && i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}
                     <Title key={`n${same}`} issue={i} />
-                    {desk && <div className="props"><span className="key">{i.identifier}</span><Properties issue={i} /></div>}
+                    {desk && <div className="props"><span className="key">{i.identifier}</span><Properties issue={i} />{openBlockers(i.id).map((b) => <button key={b} className="prop" onClick={() => openIssue(b)}><Icon is="blocked" /><span>Blocked by {nameOf(b)}</span></button>)}</div>}
                     {line?.words && !wants && <section className="decide" aria-label="Said to you">
-                        <header><b>{who(line.words.by)} {line.kind === 'back' ? 'sent this back' : 'asks'}</b><time className="note">{ago(line.words.at)}</time></header>
+                        <header><b>{who(line.words.by)} {line.kind === 'back' ? 'sent this back' : line.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(line.words.at)}</time></header>
                         <Prose md={line.words.text} /><footer><button onClick={() => current.reply()}>Reply <Keys k="r" /></button></footer>
                     </section>}
                     {!wants && <Place issue={i} />}
                     {/* What was asked for stays the same field when an approval comes or goes. */}
                     <div className={wants ? 'beside' : undefined}>
                         <section>{wants && <h3>What was asked for</h3>}<Description key={`d${same}`} issue={i} /></section>
-                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}><Face id={i.assignee_id} />{wants.requested_by_name} says{wants.requested_at && `, ${ago(wants.requested_at)} ago`}<span className="gap" />{wants.ritual_name}</h3>
+                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{asker && <Face id={asker} />}{wants.requested_by_name}{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}<span className="gap" />{wants.ritual_name}</h3>
                             {wants.attestation_note ? <Prose md={wants.attestation_note} /> : <p className="note">Nothing yet. It waits for your word.</p>}</section>}
                     </div>
                     {wants && <Choice yes="Approve" no="Send back" />}

@@ -26,12 +26,14 @@ const on = (p) => p.evaluate(() => document.querySelector('.letter[data-focus] .
 const lines = (p, part) => p.evaluate((x) => window.chaotic.data.desk.filter((l) => l.part === x).map((l) => l.title), part);
 const to = async (p, words) => { for (let n = 0; n < 40 && !(await on(p))?.includes(words); n++) await press(p, 'j'); if (!(await on(p))?.includes(words)) throw new Error(`no line ${words}`); };
 const text = (p, sel) => p.locator(sel).first().innerText({ timeout: 300 }).catch(() => null);
-const late = setTimeout(() => { console.log('BAD  took over 3 minutes'); process.exit(1); }, 180_000);
+const late = setTimeout(() => { console.log('BAD  took over 4 minutes'); process.exit(1); }, 240_000);
 
 try {
     const p = await open();
     await want('it opens on whoever is stopped by you', async () => is(await on(p), 'Stream large CSV exports instead of building them in memory'));
     await want('with what was asked beside what was done', async () => (/A 200 MB export/.test(await text(p, '.beside')) && /did not test/.test(await text(p, '.theirs'))) || await text(p, '.beside'));
+    await press(p, 'Backspace');
+    await want('an approval can’t be put away', async () => (await on(p))?.startsWith('Stream large') && /This one stays/.test(await text(p, '.toast')) || await on(p));
     await press(p, '1');
     await want('approved: the next one takes its place', async () => is(await on(p), 'Rotate signing keys without signing everyone out'));
     await press(p, 'Control+z');
@@ -58,18 +60,42 @@ try {
     await want('it stays away after a reload', async () => is((await lines(p, 'look')).some((t) => /drifted/.test(t)), false));
     await to(p, 'Alert before the disk'); await press(p, 'Backspace'); await wait(200); await press(p, 'Control+z');
     await want('and undo brings one back', async () => (await lines(p, 'look')).includes('Alert before the disk is full') || await lines(p, 'look'));
+    const skippable = new Set(await p.evaluate(() => window.chaotic.data.desk.find((l) => l.kind === 'skip').entries.map((e) => e.id)));
     await to(p, 'you can skip'); await press(p, 'Backspace');
     await want('what you can skip goes in one key', async () => is((await lines(p, 'rest')).some((t) => /skip/.test(t)), false));
     // It's sent after the ten seconds in which undo can still take it back.
-    const skipped = async () => (await call('ada', 'GET', `/inbox?team_id=${seed.team}&limit=200`)).filter((e) => e.kind === 'assignment' && /ENG-(148|127)$/.test(e.title)).length;
+    const skipped = async () => (await call('ada', 'GET', `/inbox?team_id=${seed.team}&limit=200`)).filter((e) => e.state === 'open' && e.issue_id && skippable.has(e.id)).length;
     const before = await skipped(); await wait(9000);
     await want('and on the server, once undo can no longer take it back', async () => is([before, await skipped()], [2, 0]));
 
+    // Another open page.
+    const two = await open(); await to(two, 'urgent tickets'); await press(two, 'Backspace');
+    await want('what is put away on one page goes from the other', async () => is((await lines(p, 'look')).some((t) => /urgent/.test(t)), false));
+    await press(two, 'Control+z'); await want('and undo there brings it back here', async () => (await lines(p, 'look')).some((t) => /urgent/.test(t)));
+    await two.close();
+
+    // Decided elsewhere, under your eyes.
+    const rituals = await call('ada', 'GET', `/projects/${seed.project}/rituals`), rite = rituals.find((x) => x.name === 'code-review'), moss = (await call('moss', 'GET', '/auth/me')).id;
+    const asking = async (title) => {
+        const i = await call('ada', 'POST', `/projects/${seed.project}/issues`, { title, description: 'Plan.', estimate: 5, status: 'todo' });
+        await call('moss', 'PATCH', `/issues/${i.id}`, { assignee_id: moss }); await call('moss', 'PATCH', `/issues/${i.id}`, { status: 'in_progress' });
+        return i;
+    };
+    const [one, other] = [await asking('Decided by somebody else'), await asking('Not looked at yet')];
+    for (const i of [one, other]) await call('moss', 'POST', `/rituals/${rite.id}/attest-issue/${i.id}`, { note: 'Done.' });
+    await want('two more wait', async () => (await lines(p, 'needs')).filter((t) => /Decided by|Not looked/.test(t)).length === 2);
+    for (let n = 0; n < 25; n++) await press(p, 'k');
+    await to(p, 'Decided by somebody else');
+    await call('ada', 'POST', `/rituals/${rite.id}/approve-issue/${one.id}`, {});
+    await want('it has left the list', async () => is((await lines(p, 'needs')).some((t) => /Decided by/.test(t)), false));
+    await want('and stays under your eyes', async () => /Decided by/.test(await on(p)) && /Decided by/.test(await p.locator('.issue textarea.name').inputValue()) || await on(p));
+    await press(p, '1'); await wait(300);
+    await want('so 1 approves nothing else', async () => (await lines(p, 'needs')).some((t) => /Not looked/.test(t)) || await lines(p, 'needs'));
+    await press(p, 'j'); await want('until you go on', async () => is(/Decided by/.test((await p.locator('.letters').innerText())), false));
+
     // Writing in a description when an approval comes for it.
-    const i = await call('ada', 'POST', `/projects/${seed.project}/issues`, { title: 'Approval on its way', description: 'Plan.', estimate: 5, status: 'todo' });
-    await call('moss', 'PATCH', `/issues/${i.id}`, { assignee_id: (await call('moss', 'GET', '/auth/me')).id }); await call('moss', 'PATCH', `/issues/${i.id}`, { status: 'in_progress' });
+    const i = await asking('Approval on its way');
     const q = await open(`/next/issue/${i.identifier}`); await press(q, 'Shift+d', 'Control+End'); await q.keyboard.type(' Half a w');
-    const rite = (await call('ada', 'GET', `/projects/${seed.project}/rituals`)).find((r) => r.name === 'code-review');
     await call('moss', 'POST', `/rituals/${rite.id}/attest-issue/${i.id}`, { note: 'All done.' });
     await want('an approval that comes while you write', async () => /All done/.test(await text(q, '.theirs')) || await text(q, '.issue'));
     await q.keyboard.type('ord.'); await want('leaves you writing', async () => is((await text(q, '.description .prose'))?.trim(), 'Plan. Half a word.'));
@@ -84,10 +110,23 @@ try {
     await press(p, '1'); await want('1 closes it', async () => is((await lines(p, 'needs')).includes('Engine has stopped'), false));
     await want('on the server too', async () => { await wait(500); return is((await call('ada', 'GET', `/sprints/${sprint.id}`)).status, 'completed'); });
 
-    // Back after three hours.
-    await p.evaluate((at) => { for (const k of Object.keys(localStorage)) if (k.startsWith('chaotic_next_seen:')) localStorage.setItem(k, JSON.stringify(at)); }, { since: hours(30), last: hours(3) });
-    await p.reload(); await p.waitForSelector('.letter'); await wait(1000);
+    // Back after three hours, with the page still open. The first key does what it says to what you see.
+    const seen = (at) => p.evaluate((v) => { for (const k of Object.keys(localStorage)) if (k.startsWith('chaotic_next_seen:')) localStorage.setItem(k, v); }, JSON.stringify(at));
+    await seen({ since: hours(30), last: hours(3) });
+    await to(p, 'urgent tickets'); await p.evaluate(() => { const now = Date.now; Date.now = () => now() + 61_000; }); await press(p, 'Backspace'); await wait(300);
+    await want('the first key after a break lands on the line you saw', async () => is((await lines(p, 'look')).some((t) => /urgent/.test(t)), false));
     await want('news is what happened since you were last here', async () => { const h = await p.evaluate(() => (Date.now() - Date.parse(window.chaotic.data.since)) / 3600e3); return Math.abs(h - 3) < 0.1 || h; });
+
+    // What's kept in the browser is broken, or there's no room.
+    for (const broken of [{}, 5, { since: 'x', last: 'y' }, { since: hours(-900), last: hours(-900) }]) {
+        await seen(broken); await p.reload(); await wait(1200);
+        await want(`it opens on a broken “last here” (${JSON.stringify(broken).slice(0, 24)})`, async () => /^since /.test(await text(p, '.bar .note')) || await text(p, 'body'));
+    }
+    await p.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+    for (let n = 0; n < 25; n++) await press(p, 'j');
+    await to(p, 'Engine').catch(async () => { for (let n = 0; n < 25; n++) await press(p, 'k'); await to(p, 'Engine'); });
+    await press(p, 'Backspace'); await wait(600);
+    await want('with no room, it says what it couldn’t keep', async () => is(/sprint/i.test(await text(p, '.toasts') ?? await text(p, '.toast') ?? ''), false));
 } catch (e) { bad++; console.log('BAD ', e.message.slice(0, 400)); for (const p of ctx.pages()) console.log('     ', p.url(), JSON.stringify(await text(p, 'body'))?.slice(0, 600)); }
 clearTimeout(late);
 await Promise.race([browser.close(), wait(5000)]);

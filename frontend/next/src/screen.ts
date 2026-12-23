@@ -1,12 +1,13 @@
 /** What is on the screen: where you are, what is open over it, and what each list remembers. */
 import { changed, changes, data, isNew, issueOf, toast } from './data.ts';
+import type { Line } from './desk.ts';
 import type { Issue, Patch } from './types.ts';
 
 export type Grouping = 'status' | 'priority' | 'assignee' | 'epic' | 'none';
 export type Ordering = 'priority' | 'created' | 'updated';
 export interface Filter { field: string; label: string; not: boolean; values: { id: string; label: string }[] }
 /** Everything a list needs to be exactly as you left it. */
-export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; ids: string[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null }
+export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; ids: string[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, what you'd done by then, and when it was last changed for you. */ last?: Line | null; acts?: number; swapped?: number }
 
 export interface Item {
     id: string; label: string; icon?: React.ReactNode; note?: string; keys?: string; section?: string; checked?: boolean | 'some'; words?: string;

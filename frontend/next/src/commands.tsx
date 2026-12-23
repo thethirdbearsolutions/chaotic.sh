@@ -126,7 +126,10 @@ export function decision(): { kind: 'approval' | 'triage'; issue: Issue } | null
 /** Not a new ticket any more: somebody has started on it, say. */
 const placed = () => { const on = targets().some((id) => data.issues.get(id)?.status !== 'backlog'); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
 const line = () => (where().view === 'desk' ? data.desk.find((l) => l.id === at().focus) : undefined), stopped = () => line()?.kind === 'stopped';
+/** The line under your eyes was replaced a moment ago, and the key was meant for the one before. */
+const startled = () => { const is = Date.now() - (at().swapped ?? 0) < 800; if (is) toast('The desk just changed', { detail: 'Nothing was decided. Look again, then press it once more.' }); return is; };
 const first = () => {
+    if (startled()) return;
     if (stopped()) return void closeSprint(line()!.sprint!);
     const d = decision();
     const ids = targets();
@@ -136,6 +139,7 @@ const first = () => {
     else change(ids, { status: 'todo' }, 'accepted', true);
 };
 const second = () => {
+    if (startled()) return;
     const d = decision();
     const ids = targets();
     if (!d && placed()) return;
@@ -157,22 +161,23 @@ gate.ask = (issue, rites, answer) => {
 /** Off the desk, until there's something new about it. */
 export function putAway() {
     const p = at(), l = line();
-    // It has left the desk already, and stayed only because you were writing on it.
-    if (!l) { p.hold = null; return changed(); }
+    // It has left the desk already, and stayed only because you were on it.
+    if (!l) { p.hold = null; p.last = null; return changed(); }
+    if (l.kind === 'approve') return void toast('This one stays', { detail: `It waits for an answer. ${keyOf('first')} approves it, ${keyOf('second')} sends it back.` });
     if (l.kind === 'stopped') return void toast('This one stays', { detail: 'Nothing in the project can finish until the sprint is closed.' });
     p.hold = null;
-    archive(l.entries, `${l.issue ? nameOf(l.issue.id) : l.title} put away`, l.stamp && `${l.id} ${l.stamp}`);
+    archive(l.entries, `${l.issue ? nameOf(l.issue.id) : l.title} put away`, l.asides);
 }
 /** A line about several tickets opens on the first, and J goes on through them. */
 function openLine() {
-    const l = line(), ids = l?.sections?.flatMap((s) => s.issues.map((i) => i.id)) ?? [];
+    const l = line(), ids = [...(l?.sections?.flatMap((s) => s.issues) ?? []), ...(l?.said?.map((x) => x.issue) ?? [])].map((i) => i.id);
     if (l?.kind === 'new') go(`/next/${l.project!.key}/triage`);
     else if (ids.length) openIssue(ids[0], { ids, title: l!.title });
     else toast('Nothing to open', { detail: 'All there is to it is on the right.' });
 }
 const triaging = () => where().view === 'triage' && targets().length > 0;
 
-const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode): Command => ({ id, title, keys: [key], section: 'Go to', icon, run: () => go(path()) });
+const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode): Command => ({ id, title, keys: [key], section: 'Go to', icon, run: () => (data.projects.length || !path().includes('undefined') ? go(path()) : void toast('There are no projects here yet', { detail: 'Make one in the current app first.' })) });
 const here = (view: string) => () => `/next/${project()?.key}/${view}`;
 const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void): Command => ({ id, title, keys, section: 'Issue', icon, when: some, run });
 
@@ -189,7 +194,7 @@ export const COMMANDS: Command[] = [
     prop('sprint', 'Move to sprint…', ['shift+c'], <Icon is="sprint" />, pickSprint),
     prop('kind', 'Change type…', ['shift+t'], <Icon is="kind" />, pickKind),
     { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => !!only() && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
-    { id: 'edit', title: 'Edit title', keys: ['e'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.issue h1, .issue .name'), run: () => current.editTitle() },
+    { id: 'edit', title: 'Edit title', keys: ['e'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.issue textarea.name'), run: () => current.editTitle() },
     { id: 'describe', title: 'Edit description', keys: ['shift+d'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.description'), run: () => { current.describe(); } },
     { id: 'copyid', title: 'Copy issue ID', keys: ['mod+.'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => data.issues.get(t)!.identifier).join(', '), 'ID') },
     { id: 'copyurl', title: 'Copy issue link', keys: ['mod+shift+c'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => `${location.origin}/next/issue/${data.issues.get(t)!.identifier}`).join('\n'), 'Link') },
@@ -242,7 +247,7 @@ export const COMMANDS: Command[] = [
     { id: 'undo', title: 'Undo', keys: ['mod+z'], section: 'App', icon: <Icon is="undo" />, run: undo },
     { id: 'redo', title: 'Redo', keys: ['mod+shift+z'], section: 'App', icon: <Icon is="undo" />, run: redo },
     { id: 'menu', title: 'Command box', keys: ['mod+k'], section: 'App', hide: true, typing: true, run: () => box() },
-    { id: 'details', title: 'Show or hide details', keys: ['mod+i'], section: 'App', icon: <Icon is="side" />, run: () => { screen.details = !screen.details; changed(); } },
+    { id: 'details', title: 'Show or hide details', keys: ['mod+i'], section: 'App', icon: <Icon is="side" />, when: () => where().view !== 'desk', run: () => { screen.details = !screen.details; changed(); } },
     { id: 'side', title: 'Show or hide the sidebar', keys: ['['], section: 'App', icon: <Icon is="side" />, run: () => { screen.side = !screen.side; localStorage.setItem('chaotic_next_side', screen.side ? 'open' : 'shut'); changed(); } },
     { id: 'theme', title: 'Switch between light and dark', section: 'App', icon: <Icon is="theme" />, run: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('chaotic_next_theme', t); } },
     { id: 'help', title: 'Keyboard shortcuts', keys: ['?'], section: 'App', icon: <Icon is="keys" />, run: () => { screen.help = !screen.help; changed(); } },
@@ -346,8 +351,15 @@ export function onKey(e: KeyboardEvent) {
     const fits = (k: string) => COMMANDS.find((c) => c.keys?.includes(k) && (!c.when || c.when()) && (!screen.draft || (c.section === 'Issue' && !['edit', 'describe', 'reply'].includes(c.id)) || c.id === 'menu') && (!typing || c.typing || !!screen.draft));
     if (!typing && !screen.draft && full === 'g') { chord = 'g'; chordTimer = window.setTimeout(() => { chord = ''; }, 1500); e.preventDefault(); return; }
     const c = fits(full);
-    if (!c) return;
+    if (!c) {
+        // It's a key somewhere, so say why it does nothing here.
+        const other = !typing && !screen.draft && full !== 'mod+a' && COMMANDS.find((x) => x.keys?.includes(full));
+        if (other) { e.preventDefault(); toast(`${other.title.replace('…', '')}: not here`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
+        return;
+    }
     e.preventDefault();
+    // A key held down goes on moving, and decides only once.
+    if (e.repeat && ['first', 'second', 'archive'].includes(c.id)) return;
     const next = c.run();
     if (next) show(next);
 }

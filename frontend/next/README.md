@@ -22,7 +22,13 @@ were away**. A ticket is on it once, however many notices it has.
 
 Two things on it the server doesn't know, so they're kept in this browser: when
 you were last here (two hours without a key or a click counts as away), and
-lines you put away that aren't notices. Those come back when something changes.
+lines you put away that aren't notices. Those come back when there's something
+new about them; a project's report comes back after your next time away.
+
+It claims only what it can know. Whether an agent's words ask you something is a
+guess, so the words it takes for no question are shown as said to you, never as
+something to skip. A line that somebody else settles stays where it is until you
+go on, so no key lands on a line you haven't seen.
 
 ## Every change goes through one place
 
