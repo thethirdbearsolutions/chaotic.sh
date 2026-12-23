@@ -35,7 +35,8 @@ inside it, with the same harm as a dropped BEGIN. Now the COMMIT is sent as
 one of the transaction's statements, while the id is still good, and a
 refusal is followed by a ROLLBACK. The BEGIN sent along with it gives the
 core's own COMMIT, which hands the connection back, an empty transaction to
-end.
+end. A pool being closed is forgotten before its last transactions end, and
+then takes no more statements: those are committed the core's way.
 
 Oxyde's migrations call the core directly, without any of this: a process
 whose migration fails does not go on to use the connection.
@@ -44,8 +45,7 @@ import asyncio
 import logging
 
 from oxyde._msgpack import msgpack
-from oxyde.db import transaction
-from oxyde.db.registry import get_connection
+from oxyde.db import registry, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,9 @@ oxyde_rollback_to_savepoint = transaction._rollback_to_savepoint
 # Rollbacks nobody waits for, kept referenced until they finish.
 _giving_back: set[asyncio.Task] = set()
 
+# The pool each open SQLite transaction began in, by transaction id.
+_sqlite_pools: dict[int, str] = {}
+
 
 async def _call(function, *args):
     return await function(*args)  # a coroutine, whatever the core returns
@@ -66,13 +69,17 @@ async def _call(function, *args):
 async def _begin(pool_name: str) -> int:
     begun = asyncio.create_task(_call(oxyde_begin, pool_name))
     try:
-        return await asyncio.shield(begun)
+        tx_id = await asyncio.shield(begun)
     except asyncio.CancelledError:
         if not begun.cancelled():
             giving_back = asyncio.create_task(_give_back(begun))
             _giving_back.add(giving_back)
             giving_back.add_done_callback(_giving_back.discard)
         raise
+    database = registry._CONNECTIONS.get(pool_name)
+    if database is not None and database.url.startswith("sqlite"):
+        _sqlite_pools[tx_id] = pool_name
+    return tx_id
 
 
 async def _give_back(begun: asyncio.Task) -> None:
@@ -110,22 +117,30 @@ _COMMIT = msgpack.packb({"proto": 1, "op": "raw", "table": "", "sql": "COMMIT; B
 
 
 async def commit_or_roll_back(tx_id: int) -> None:
-    if not (await get_connection("default")).url.startswith("sqlite"):
+    pool = _sqlite_pools.pop(tx_id, None)
+    if pool is None:
         await oxyde_commit(tx_id)  # elsewhere a refused COMMIT ends the transaction
         return
     try:
-        await oxyde_execute("default", tx_id, _COMMIT)
-    except Exception:
+        await oxyde_execute(pool, tx_id, _COMMIT)
+    except Exception as refusal:
+        if str(refusal) == f"Pool '{pool}' not found":
+            # Being closed. The COMMIT was not sent.
+            await oxyde_commit(tx_id)
+            return
         try:
             await oxyde_rollback(tx_id)
         except Exception as exc:
-            # After an I/O error or on a full disk SQLite has done it already.
-            if "no transaction is active" not in str(exc):
+            # SQLite has done it already (an I/O error, a full disk), or the
+            # core has (a transaction it found idle for too long).
+            if not any(over in str(exc) for over in ("no transaction is active", f"Transaction '{tx_id}' not found")):
                 logger.exception("could not roll back a transaction whose commit was refused")
         raise
     try:
         await oxyde_commit(tx_id)
-    except Exception:  # of nothing: what the caller wrote is committed
+    except (Exception, asyncio.CancelledError):
+        # Of nothing: what the caller wrote is committed. Only the end of the
+        # event loop cancels this task, and the caller hears of that itself.
         logger.exception("could not hand back the connection of a committed transaction")
 
 
@@ -136,6 +151,7 @@ async def _commit(tx_id: int) -> None:
 
 
 async def _rollback(tx_id: int) -> None:
+    _sqlite_pools.pop(tx_id, None)
     if (cancelled := await _to_the_end(oxyde_rollback, tx_id)) is not None:
         raise cancelled
 

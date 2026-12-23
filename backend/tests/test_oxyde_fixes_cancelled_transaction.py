@@ -5,13 +5,17 @@ These cancel for real, inside Oxyde's own calls, on the production shape
 of several pooled connections, and then look at every one of them.
 """
 import asyncio
+import contextlib
+import sqlite3
 import subprocess
 import sys
 
 import anyio
 import pytest
+from oxyde import AsyncDatabase, PoolSettings
 from oxyde import atomic as oxyde_atomic
 from oxyde import execute_raw
+from oxyde.db import registry
 from oxyde.db import transaction as oxyde_transaction
 
 from app.config import get_settings
@@ -515,3 +519,97 @@ async def test_what_was_committed_is_not_called_refused(pool_of_four, test_proje
     monkeypatch.setattr(cancelled_transaction, "oxyde_commit", fails)
     await _change(test_project, "committed")
     assert _on_disk(test_project) == "committed" and "gone" in caplog.text
+
+
+# In a process of its own, because it closes the pool. The transaction is
+# open when the closing starts, and commits `gap` seconds later.
+_CLOSING = """
+import asyncio, os, sys
+import app
+from oxyde import AsyncDatabase, PoolSettings, atomic, execute_raw
+
+async def main():
+    path, size, gap = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+    db = AsyncDatabase("sqlite:///" + path, overwrite=True, settings=PoolSettings(max_connections=size))
+    await db.connect()
+    await execute_raw("CREATE TABLE a (v)")
+    wrote = asyncio.Event()
+
+    async def request():
+        async with atomic():
+            await execute_raw("INSERT INTO a VALUES (1)")
+            wrote.set()
+            await asyncio.sleep(gap)
+
+    task = asyncio.create_task(request())
+    await wrote.wait()
+    closing = asyncio.create_task(db.disconnect())
+    await asyncio.wait([task], timeout=20)
+    await task
+    await asyncio.wait([closing], timeout=20)
+    return "open" if db.connected else "closed"
+
+print(asyncio.new_event_loop().run_until_complete(main()), flush=True)
+os._exit(0)
+"""
+
+
+@pytest.mark.parametrize("size, gap", [(4, 0), (4, 0.3), (8, 1)])
+def test_a_transaction_that_ends_while_the_pool_closes_is_saved(tmp_path, size, gap):
+    path = f"{tmp_path}/closing.db"
+    found = subprocess.run(
+        [sys.executable, "-c", _CLOSING, path, str(size), str(gap)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert (found.stdout, found.stderr) == ("closed\n", "")
+    with contextlib.closing(sqlite3.connect(path)) as saved:
+        assert saved.execute("SELECT v FROM a").fetchall() == [(1,)]
+
+
+async def test_a_refusal_is_undone_whatever_the_pool_is_called(tmp_path):
+    other = AsyncDatabase(f"sqlite:///{tmp_path}/other.db", name="other", settings=PoolSettings(max_connections=1))
+    await other.connect()
+    try:
+        await execute_raw("CREATE TABLE a (v INTEGER PRIMARY KEY)", using="other")
+        await execute_raw(
+            "CREATE TABLE b (a INTEGER REFERENCES a (v) DEFERRABLE INITIALLY DEFERRED)", using="other"
+        )
+        for _ in range(3):
+            with pytest.raises(Exception, match="FOREIGN KEY"):
+                async with oxyde_atomic(using="other"):
+                    await execute_raw("INSERT INTO b VALUES (99)", using="other")
+            async with oxyde_atomic(using="other"):
+                await execute_raw("INSERT INTO a VALUES (NULL)", using="other")
+        assert (await execute_raw("SELECT count(*) AS n FROM a", using="other"))[0]["n"] == 3
+    finally:
+        await other.disconnect()
+        registry._CONNECTIONS.pop("other")
+
+
+async def test_a_transaction_the_core_gave_up_on_is_only_an_error(pool_of_four, test_project, caplog):
+    """It rolls back one it found idle for minutes, and forgets it."""
+    with pytest.raises(Exception, match="not found"):
+        async with atomic():
+            tx_id = max(cancelled_transaction._sqlite_pools)
+            await cancelled_transaction.oxyde_rollback(tx_id)
+    assert "could not" not in caplog.text and tx_id not in cancelled_transaction._sqlite_pools
+
+
+async def test_the_end_of_the_loop_does_not_hide_that_it_committed(pool_of_four, test_project, monkeypatch):
+    """`asyncio.run` cancels every task when it ends, this module's too."""
+    real, handing_back = cancelled_transaction.oxyde_commit, asyncio.Event()
+
+    async def slow(tx_id):
+        await real(tx_id)
+        handing_back.set()
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(cancelled_transaction, "oxyde_commit", slow)
+    mine = asyncio.all_tasks()
+    request = asyncio.create_task(_change(test_project, "committed"))
+    await asyncio.wait_for(handing_back.wait(), 5)
+    for task in asyncio.all_tasks() - mine:
+        task.cancel()
+    with pytest.raises(asyncio.CancelledError) as cancelled:
+        await request
+    assert cancelled.value.committed and _on_disk(test_project) == "committed"
