@@ -33,6 +33,7 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.sprint import OxydeSprint
 from app.enums import IssueStatus, IssueType, ActivityType
+from app.oxyde_models.user import OxydeUser
 from app.enums import SprintStatus, UnestimatedHandling
 from app.enums import LimboType
 from app.enums import ApprovalMode, ReadyStatuses, RitualTrigger
@@ -336,6 +337,39 @@ NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 NOT_CHOSEN_REASON = "nobody has chosen it from the backlog"  # CHT-2452
 CLAIM_UNREVIEWED_REASON = "its claim is still waiting for review"  # CHT-1379
 CLAIM_REJECTED_REASON = "its claim was rejected"  # CHT-1379
+# Why the last ritual's answer did not move the ticket (CHT-2425).
+ARREARS_REASON = "the sprint is over its budget"
+LIMBO_REASON = "the sprint is waiting on its rituals"
+TAKEN_REASON = "someone else has it"
+CHANGED_REASON = "it changed at the same moment"
+MOVE_FAILED_REASON = "something went wrong on the server"
+
+
+def _why_not_moved(exc: Exception) -> tuple[str | None, str | None]:
+    """A refused move as the short reason its activity row keeps and the
+    sentence for whoever answered. (None, None) for anything that is not a
+    refusal."""
+    if isinstance(exc, SprintInArrearsError):
+        return ARREARS_REASON, str(exc)
+    if isinstance(exc, SprintInLimboError):
+        return LIMBO_REASON, str(exc)
+    if isinstance(exc, RequirementMissingError):
+        said = str(exc).rstrip(".")
+        return said, f"{said}."
+    reason = None
+    if isinstance(exc, ClaimUnreviewedError):
+        reason = CLAIM_UNREVIEWED_REASON
+    elif isinstance(exc, ClaimUndoneError):
+        reason = CLAIM_REJECTED_REASON
+    elif isinstance(exc, IssueAlreadyClaimedError):
+        reason = TAKEN_REASON
+    elif isinstance(exc, (AssigneeChangedError, ParentProjectChangedError)):
+        reason = CHANGED_REASON
+    return reason, _as_sentence(reason) if reason else None
+
+
+def _as_sentence(reason: str) -> str:
+    return f"{reason[0].upper()}{reason[1:]}."
 
 
 class ParentProjectChangedError(Exception):
@@ -1374,7 +1408,6 @@ class IssueService:
         """Is ``user_id`` an agent? False for None or an unknown id."""
         if user_id is None:
             return False
-        from app.oxyde_models.user import OxydeUser
 
         user = await OxydeUser.objects.get_or_none(id=user_id)
         return bool(user and user.is_agent)
@@ -1385,7 +1418,6 @@ class IssueService:
         API's assignee rule (``is_eligible_project_member``, CHT-1830)."""
         from app.api.deps import is_eligible_project_member
         from app.oxyde_models.project import OxydeProject
-        from app.oxyde_models.user import OxydeUser
 
         project = await OxydeProject.objects.get_or_none(id=project_id)
         if project is None:
@@ -1411,8 +1443,9 @@ class IssueService:
     async def apply_intent_transition(
         self, issue_id: str, limbo_type: "LimboType", user_id: str,
         intent_id: str | None = None,
-    ) -> None:
-        """Fire the auto-transition for a fully-cleared intent.
+    ) -> str | None:
+        """Fire the auto-transition for a fully-cleared intent. Returns why
+        the ticket did not move, None if it did or was there already.
 
         Called by RitualService when the last limbo block on an intent
         is resolved. Bypasses ritual checks because the gate has already
@@ -1430,17 +1463,21 @@ class IssueService:
 
         issue = await OxydeIssue.objects.get_or_none(id=issue_id)
         if issue is None:
-            return
+            return None
 
         if limbo_type == LimboType.CLAIM:
             new_status = IssueStatus.IN_PROGRESS
         elif limbo_type == LimboType.CLOSE:
             new_status = IssueStatus.DONE
         else:
-            return
+            return None
 
         if issue.status == new_status:
-            return
+            # Moved already, by someone else perhaps: whoever asked still
+            # hears that the wait is over.
+            if intent_id:
+                await self._emit_intent_event(issue, user_id, limbo_type, ActivityType.INTENT_CLEARED)
+            return None
 
         ended = None
         held_by = await self._claim_held_by(issue, intent_id) if limbo_type == LimboType.CLAIM else None
@@ -1474,7 +1511,7 @@ class IssueService:
                 issue, user_id, limbo_type, ActivityType.INTENT_CANCELED,
                 extra={"reason": ended},
             )
-            return
+            return ended
 
         # A cleared CLAIM intent is a claim by whoever opened it
         # (CHT-1672): on a ticket nobody else holds, the transition is
@@ -1520,6 +1557,59 @@ class IssueService:
         await self._emit_intent_event(
             issue, user_id, limbo_type, ActivityType.INTENT_CLEARED,
         )
+        return None
+
+    async def finish_intent(self, issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str | None:
+        """Move the ticket for an intent whose last ritual ``user_id`` just
+        answered. The answer is saved whatever happens here, so nothing is
+        raised: a move that did not happen comes back as a sentence for them,
+        saying so and what to do (CHT-2425). It ends the request too, with
+        the reason, so whoever asked for the claim or close hears of it
+        (`chaotic await`, the ticket's activity) rather than wait on."""
+        close = intent.limbo_type == LimboType.CLOSE
+        target = IssueStatus.DONE if close else IssueStatus.IN_PROGRESS
+        try:
+            reason = await self.apply_intent_transition(
+                issue_id, intent.limbo_type, user_id, intent_id=intent.id,
+            )
+            detail = _as_sentence(reason) if reason else None
+        except Exception as exc:
+            reason, detail = _why_not_moved(exc)
+            if reason is None:
+                logger.exception(
+                    "Auto-transition failed for issue=%s limbo_type=%s", issue_id, intent.limbo_type,
+                )
+                reason, detail = MOVE_FAILED_REASON, _as_sentence(MOVE_FAILED_REASON)
+            issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+            if issue is None:
+                return None
+            if issue.status == target:
+                # It moved; what failed came after, before the event below.
+                await self._emit_intent_event(issue, user_id, intent.limbo_type, ActivityType.INTENT_CLEARED)
+                return None
+            try:
+                await OxydeIssueActivity.objects.create(
+                    issue_id=issue.id, user_id=user_id, activity_type=ActivityType.INTENT_CANCELED,
+                    new_value=intent.limbo_type.value, field_name=reason,
+                )
+            except Exception:
+                logger.exception("Failed to record why issue=%s did not move", issue_id)
+            await self._broadcast_intent_event(
+                issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED, extra={"reason": reason},
+            )
+        if not reason:
+            return None
+        issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+        if issue is None:
+            return None
+        said = f"Your answer is saved, but {issue.identifier} was not {'closed' if close else 'started'}. {detail}"
+        if reason == TICKET_CANCELED_REASON:
+            return said
+        if close:
+            return f"{said} Once that is settled, ask for the close again."
+        # A close of a never-claimed ticket waits on its claim rituals first,
+        # and these reasons need not hold a close (CHT-1672).
+        return f"{said} Once that is settled, start it again. If it was being closed, ask for the close again."
 
     async def _broadcast_issue_updated(self, issue) -> None:
         """Broadcast an 'issue' updated event for a service-layer status
@@ -3620,9 +3710,13 @@ class IssueService:
             chunk = comment_ids[i:i + 500]
             reached = await OxydeIssueCommentRecipient.objects.filter(
                 comment_id__in=chunk, user_id__isnull=False,
-            ).join("user").all()
-            for row in sorted(reached, key=lambda r: (r.user.name, r.user.id)):
-                out.setdefault(row.comment_id, []).append((row.user.id, row.user.name))
+            ).values_list("comment_id", "user_id").all()
+            # The names alone: a whole user fails to load over one bad field.
+            names = dict(await OxydeUser.objects.filter(
+                id__in=list({user_id for _, user_id in reached}),
+            ).values_list("id", "name").all())
+            for name, user_id, comment_id in sorted((names[u], u, c) for c, u in reached if u in names):
+                out.setdefault(comment_id, []).append((user_id, name))
         return out
 
     async def get_comment_activity(self, issue_id: str, comment_id: str) -> OxydeIssueActivity | None:
