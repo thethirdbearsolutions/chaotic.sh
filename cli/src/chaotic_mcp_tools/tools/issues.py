@@ -910,7 +910,8 @@ async def issue_start(
     """Claim an issue: assign it to yourself and move it to in_progress.
 
     Refused while the issue has one of its project's `never_ready_labels`
-    (see project_list): don't take the label off yourself to get past this.
+    (see project_list), unless you held it until your claim ran out: don't
+    take the label off yourself to get past this.
     Refused too, where the project's `ready_statuses` is `todo`, while the
     issue is in the backlog: nobody has chosen it. Moving it to todo chooses
     it, so do that only for a ticket you were asked to work on.
@@ -979,8 +980,8 @@ async def issue_ready(
     Backlog and todo, or only todo where the project's `ready_statuses` is
     `todo`. There an empty list comes with a `message` and `backlog_count`:
     report that rather than picking from the backlog yourself. Leaves out
-    issues with a `never_ready_labels` label (see project_list): don't take
-    the label off yourself. Urgent first, then oldest.
+    issues with a `never_ready_labels` label (see project_list), unless your
+    own claim on one ran out: don't take the label off yourself. Urgent first, then oldest.
 
     Unassigned by default. `mine` is your own assigned, not-started work.
     `include_assigned` adds everyone's, which may be assigned on purpose.

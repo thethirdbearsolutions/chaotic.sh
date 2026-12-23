@@ -56,7 +56,7 @@ import stat
 import time
 import unicodedata
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -589,10 +589,13 @@ class AttachmentService:
 
     async def upload(
         self, *, issue, project_id: str, uploader_id: str, chunks: AsyncIterator[bytes],
-        filename: str | None, comment_id: str | None,
+        filename: str | None, comment_id: str | None, allowed: Callable[[], Awaitable[tuple]],
     ) -> OxydeAttachment:
         """Store ``chunks`` as a file attached to ``issue``. The caller
-        has checked the issue (and comment) are the uploader's to see."""
+        has checked the issue (and comment) are the uploader's to see.
+        ``allowed`` is that check: it raises, or returns the issue and its
+        project as they are now, and is asked again when the row is saved
+        (CHT-2579)."""
         settings = get_settings()
         # Refuse a project already at its quota before reading the body.
         await self.check_quota(project_id)
@@ -602,7 +605,8 @@ class AttachmentService:
                 # The writer lock first, so the quota read and the insert
                 # are one step: two uploads at once cannot both fit.
                 await take_writer_lock()
-                await self.check_quota(project_id, staged.size)
+                issue, project = await allowed()
+                await self.check_quota(project.id, staged.size)
                 # Into place before the row: a row whose blob failed to
                 # land would answer 410, a blob whose row rolled back is
                 # only an orphan for the sweep.

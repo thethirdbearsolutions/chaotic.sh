@@ -1,4 +1,4 @@
-"""migrations/0077_ticket_owner.py (CHT-2457): down and up again leaves the
+"""migrations/0078_ticket_owner.py (CHT-2457): down and up again leaves the
 table as it was, and deleting an owner clears it from their tickets."""
 import sqlite3
 import subprocess
@@ -8,7 +8,7 @@ from contextlib import closing
 from .test_api_key_hash_migration import _ROLLBACK
 from .test_parent_user_fk_migration import BACKEND, _migrate
 
-THIS = "0077_ticket_owner"
+THIS = "0078_ticket_owner"
 
 
 def test_there_and_back(tmp_path):

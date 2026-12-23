@@ -13,7 +13,7 @@ Created: 2026-12-23 14:23:31
 
 changes_existing_data = False
 
-depends_on = "0077_ticket_owner"
+depends_on = "0078_ticket_owner"
 
 
 def upgrade(ctx):
