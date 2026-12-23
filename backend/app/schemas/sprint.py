@@ -1,5 +1,8 @@
 """Sprint schemas."""
+from typing import ClassVar
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.schemas.partial import PartialUpdate
 from app.enums import SprintStatus
 from app.utils import DateTimeUTC
 
@@ -13,8 +16,10 @@ class SprintCreate(BaseModel):
     explicit_unlimited: bool = False  # If True, ignore project default and create with unlimited budget
 
 
-class SprintUpdate(BaseModel):
+class SprintUpdate(PartialUpdate):
     """Schema for updating a sprint."""
+
+    never_empty: ClassVar[frozenset[str]] = frozenset({"name", "status"})
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None

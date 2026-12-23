@@ -1,8 +1,9 @@
 """Agent schemas."""
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.enums import AgentKind
+from app.schemas.partial import PartialUpdate
 from app.schemas.user import ProfileFields, _clean_text, clean_name
 from app.utils import DateTimeUTC
 
@@ -21,9 +22,11 @@ class AgentCreate(ProfileFields):
     can_register: bool = False
 
 
-class AgentUpdate(ProfileFields):
+class AgentUpdate(PartialUpdate, ProfileFields):
     """Schema for updating an agent: its identity (name, avatar, and the
     profile fields, CHT-1979), or its registrar capability."""
+
+    never_empty: ClassVar[frozenset[str]] = frozenset({"can_register"})
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
 

@@ -53,6 +53,7 @@ from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.access_policy import OxydeAccessPolicy
 from app.oxyde_models.quota import OxydeQuotaReading
 from app.oxyde_models.pace import OxydePace
+from app.oxyde_models.project_owner import OxydeProjectOwner
 
 __all__ = [
     "OxydeAccessPolicy",
@@ -61,6 +62,7 @@ __all__ = [
     "OxydeEmailVerificationCode",
     "OxydeIdempotencyRecord",
     "OxydePace",
+    "OxydeProjectOwner",
     "OxydePushDevice",
     "OxydePushPreference",
     "OxydeQuotaReading",

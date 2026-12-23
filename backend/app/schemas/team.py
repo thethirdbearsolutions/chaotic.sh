@@ -1,5 +1,8 @@
 """Team schemas."""
+from typing import ClassVar
+
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from app.schemas.partial import PartialUpdate
 from app.enums import AgentKind, TeamActivityAction, TeamRole, InvitationStatus
 from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
@@ -25,8 +28,10 @@ class TeamCreate(BaseModel):
     description: str | None = None
 
 
-class TeamUpdate(BaseModel):
+class TeamUpdate(PartialUpdate):
     """Schema for updating a team."""
+
+    never_empty: ClassVar[frozenset[str]] = frozenset({"name"})
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None

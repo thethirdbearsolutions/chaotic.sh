@@ -73,7 +73,7 @@ class TestAssigneeValidation:
         )
         updated = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"assignee_id": ""})
         for response in (created, updated):
-            assert (response.status_code, response.json()) == (400, {"detail": "Assignee not found"})
+            assert (response.status_code, response.json()["detail"]) == (400, "Assignee not found")
 
     async def test_create_issue_with_non_member_assignee(
         self, client, auth_headers, test_project, non_member_user

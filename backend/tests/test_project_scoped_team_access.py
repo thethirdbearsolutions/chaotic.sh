@@ -103,7 +103,7 @@ class TestRefused:
         # Keyed by the project alone, the sibling answers like a missing
         # project (CHT-1785).
         listed = await client.get(f"/api/issues?project_id={sibling.id}", headers=headers)
-        assert listed.status_code == 404 and listed.json() == {"detail": "Project not found"}
+        assert listed.status_code == 404 and listed.json()["detail"] == "Project not found"
 
     async def test_own_project_under_another_team(self, client, proj_agent, test_project):
         # Project access alone ignores the team, so the URL's team must be
