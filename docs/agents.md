@@ -73,8 +73,17 @@ follow the same setting, and `--all-projects` applies each project's own.
   `issue_ready` returns it as `message`, with `backlog_count`. Don't pick
   from the backlog yourself, and don't change the setting to get at it:
   tell whoever chooses the work.
-- **Named tickets still start**: `issue start ENG-123` works on a backlog
-  ticket. Naming it is choosing it.
+- **Choosing comes before starting**: `issue start`, or any other move to
+  in progress, is refused for a backlog ticket, for people too (CHT-2452).
+  The refusal says it hasn't been chosen yet. Moving it to `todo` chooses
+  it (`chaotic issue update ENG-123 --status todo`): anyone can, and the
+  ticket's activity shows who did and when. Do it for a ticket you were
+  asked to work on, not to get at one you'd like. A ticket can't be filed
+  in progress either, and going through review, done or canceled first is
+  no way round.
+  Closing or canceling a backlog ticket still works, and so does going on
+  with work already under way: a lapsed claim goes back to `todo`, and a
+  ticket that was in progress can come back from review.
 - **Reading the setting**: `ready_statuses` in `chaotic project show --json`,
   in the MCP `project_list` rows and in `GET /api/projects/{id}`.
 
