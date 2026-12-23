@@ -2355,6 +2355,23 @@ describe('issue-detail-view', () => {
             expect(navigateTo).not.toHaveBeenCalled();
         });
 
+        it.each(['found', 'missing'])('a late answer (%s) paints nothing over a page opened since', async (answer) => {
+            const before = window.location.pathname;
+            let reply;
+            api.getIssueByIdentifier.mockReturnValueOnce(new Promise((yes, no) => {
+                reply = () => (answer === 'found' ? yes({ id: 'issue-1' }) : no(Object.assign(new Error('no'), { status: 404 })));
+            }));
+            api.getIssue.mockClear();
+            const pending = viewIssueByPath('TEST-1');
+            shown().innerHTML = 'the document';
+            history.pushState(null, '', '/document/d-1');
+            reply();
+            expect(await pending).toBe(false);
+            expect(api.getIssue).not.toHaveBeenCalled();
+            expect(shown().textContent).toBe('the document');
+            history.replaceState(null, '', before);
+        });
+
         it('does not repeat an odd address back as a name', async () => {
             api.getIssueByIdentifier.mockRejectedValueOnce(Object.assign(new Error('no'), { status: 404 }));
             await viewIssueByPath('%3Cb%3E-x');

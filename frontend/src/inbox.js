@@ -1728,11 +1728,11 @@ function renderReplyBox(entry) {
             <label class="sr-only" for="${escapeAttr(id)}">Reply on ${escapeHtml(where)}</label>
             <textarea class="inbox-reply-text" id="${escapeAttr(id)}" rows="2" data-entry-id="${escapeAttr(entry.id)}"
                 placeholder="${escapeAttr(entry.source_user_name ? `Reply to ${entry.source_user_name}` : 'Reply')}"${busy ? ' readonly' : ''}>${escapeHtml(replyDraft(entry.id))}</textarea>
-            <p class="inbox-reply-gone" role="status">${gone ? REPLY_GONE : ''}</p>
+            <p class="inbox-reply-gone" role="status">${gone ? `${REPLY_GONE} Open it to add more.` : ''}</p>
         </div>`;
 }
 
-const REPLY_GONE = 'Already answered or archived on another device or tab. Open it to add more.';
+const REPLY_GONE = 'Already answered or archived on another device or tab.';
 
 /**
  * An `archived` event for an entry whose reply is being typed (CHT-2393):
@@ -1741,13 +1741,30 @@ const REPLY_GONE = 'Already answered or archived on another device or tab. Open 
  */
 function noteArchivedElsewhere(entryId) {
     if (replyInFlight.has(entryId)) return;
+    const kept = keepAsComment(entryId);
     setReplyDraft(entryId, null);
     replyKeys.delete(entryId);
     const row = inboxRowById(entryId);
     const note = row?.querySelector('.inbox-reply-gone');
     if (!note) return;
-    note.textContent = REPLY_GONE;
+    note.textContent = kept
+        ? `${REPLY_GONE} What you typed is in the comment box there: open it to post it.`
+        : `${REPLY_GONE} Open it to add more.`;
+    row.querySelector('.inbox-reply-text').readOnly = true;
     row.querySelector('[data-action="reply-inbox-entry"]')?.setAttribute('aria-disabled', 'true');
+}
+
+/**
+ * The row leaves with the next refresh, so what was typed in it moves to
+ * the comment box of its ticket or document, after anything there.
+ */
+function keepAsComment(entryId) {
+    const text = replyDraft(entryId).trim();
+    const entry = getInboxEntries().find(e => e.id === entryId);
+    const where = entry?.issue_id || entry?.document_id;
+    if (!text || !where) return false;
+    setCommentDraft(where, [getCommentDraft(where), text].filter(Boolean).join('\n\n'));
+    return true;
 }
 
 /** Run the refresh that waited while a reply was typed, once nobody types. */
@@ -1813,7 +1830,13 @@ export async function replyToInboxEntry(entryId) {
             runHeldRefresh();
             return false;
         }
-        if (e?.status === 409 && archivedLocally.has(entryId)) noteArchivedElsewhere(entryId);
+        if (e?.detail?.error_code === 'inbox_entry_archived') {
+            // The event that says so may never have come.
+            archivedLocally.set(entryId, null);
+            confirmArchived(entryId);
+            refreshHeldByReply = true;
+        }
+        if (archivedLocally.has(entryId)) noteArchivedElsewhere(entryId);
         showApiError(`reply on ${where}`, e);
         return false;
     }
@@ -1864,7 +1887,7 @@ function rowExcerpt(entry) {
     }
     // It reached the reader, so the one handle in it is theirs and says
     // nothing more. With several, who is asked for what is the point.
-    if (entry.kind === 'mention' && (text.match(/(?<![\w.])@\w/g) || []).length === 1) {
+    if (entry.kind === 'mention' && (text.match(/(?:^|[^\w.])@\w/g) || []).length === 1) {
         text = text.replace(/^@[\w.-]+[,:]?\s+(?=\S)/, '');
     }
     const said = who && text ? `${who}: ${text}` : (text || who || '');
