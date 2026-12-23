@@ -2335,7 +2335,7 @@
           "issues"
         ],
         "summary": "Search Issues",
-        "description": "Search issues by title, description, or identifier.\n\n``status`` filters by status, as on every list; ``issue_status`` is\nits older name here (CHT-2483).\n\nIf project_id is provided, only search within that project.\nOtherwise, search across all projects in the team.",
+        "description": "Search issues by title, description, or identifier.\n\n``status`` filters by status and may be repeated, as on every list;\n``issue_status`` is its older name here, for one value, and counts\nonly without ``status`` (CHT-2483).\n\nIf project_id is provided, only search within that project.\nOtherwise, search across all projects in the team.",
         "operationId": "search_issues_api_issues_search_get",
         "security": [
           {
@@ -2430,7 +2430,10 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/IssueStatus"
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IssueStatus"
+                  }
                 },
                 {
                   "type": "null"
@@ -10215,7 +10218,7 @@
           "nested-aliases"
         ],
         "summary": "List Project Sprints",
-        "description": "List a project's sprints (CHT-1223). Replaces ``GET /sprints?project_id=...``.\n\n``status`` filters by status (e.g. ``active``), as on every list;\n``sprint_status`` is its older name here (CHT-2483). Dropping it silently\nmade callers like ``chaotic sprint transactions`` (no-arg) resolve the wrong\nsprint (CHT-1295).",
+        "description": "List a project's sprints (CHT-1223). Replaces ``GET /sprints?project_id=...``.\n\n``status`` filters by status (e.g. ``active``) and may be repeated, as\non every list; ``sprint_status`` is its older name here, for one value,\nand counts only without ``status`` (CHT-2483). Dropping it silently\nmade callers like ``chaotic sprint transactions`` (no-arg) resolve the wrong\nsprint (CHT-1295).",
         "operationId": "list_project_sprints_api_projects__project_id__sprints_get",
         "security": [
           {
@@ -10283,7 +10286,10 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/SprintStatus"
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SprintStatus"
+                  }
                 },
                 {
                   "type": "null"
