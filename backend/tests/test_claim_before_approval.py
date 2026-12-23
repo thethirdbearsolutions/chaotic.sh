@@ -116,8 +116,8 @@ async def claimed(client, agent, design, test_issue):
     return r.json()
 
 
-async def test_the_two_forms_of_the_rule_agree(db, test_project, test_user):
-    """The inbox's sort asks in SQL and everything else asks the ORM."""
+async def test_what_holds_a_claim(db, test_project, test_user):
+    """Every combination of what the rule looks at."""
     now = datetime.now(timezone.utc)
     issues = [
         (await OxydeIssue.objects.create(
@@ -125,20 +125,38 @@ async def test_the_two_forms_of_the_rule_agree(db, test_project, test_user):
         ), times)
         for n, (status, *times) in enumerate(itertools.product(IssueStatus, (None, now), (None, now)), start=9000)
     ]
+    held, waiting = set(), set()
     for trigger, mode, active in itertools.product(RitualTrigger, ApprovalMode, (True, False)):
         ritual = await OxydeRitual.objects.create(
             project_id=test_project.id, name=f"{trigger.value} {mode.value} {active}", prompt="x",
             trigger=trigger, approval_mode=mode, is_active=active,
         )
         for issue, (claimed, approved) in issues:
-            await OxydeRitualAttestation.objects.create(
+            attestation = await OxydeRitualAttestation.objects.create(
                 ritual_id=ritual.id, issue_id=issue.id, attested_by=test_user.id, attested_at=now,
                 claimed_unapproved_at=claimed, approved_at=approved,
             )
-    for rule, open_only in ((claim_review._HELD, False), (claim_review._WAITING, True)):
-        rows = await execute_raw(f"SELECT a.id FROM {claim_review._FROM} WHERE {rule}", [])
-        found = await claim_review._held([i.id for i, _ in issues], open_only=open_only)
-        assert rows and {a.id for a in found} == {row["id"] for row in rows}
+            decided = trigger == RitualTrigger.TICKET_CLAIM and mode in (ApprovalMode.REVIEW, ApprovalMode.GATE) and active
+            if decided and claimed and not approved:
+                held.add(issue.id)
+                if issue.status not in (IssueStatus.DONE, IssueStatus.CANCELED):
+                    waiting.add(attestation.id)
+    ids = [issue.id for issue, _ in issues]
+    assert await claim_review.held_issue_ids(ids) == held
+    assert {a.id for a in await claim_review.waiting(ids)} == waiting
+
+
+@pytest.mark.parametrize("status", IssueStatus)
+async def test_what_a_closed_ticket_still_holds(claimed, design, test_issue, status):
+    """A canceled one keeps its ritual from being changed, and neither
+    comes first in the inbox."""
+    await OxydeIssue.objects.filter(id=test_issue.id).update(status=status)
+    closed = status in (IssueStatus.DONE, IssueStatus.CANCELED)
+    assert await claim_review.holds_any(design.id) is (status != IssueStatus.DONE)
+    assert await claim_review.waiting_issue_ids([test_issue.id]) == (set() if closed else {test_issue.id})
+    rows = await execute_raw(
+        f"SELECT {claim_review.INBOX_RANK} AS rank FROM inbox_entries WHERE kind = 'REVIEW_REQUESTED'", [])
+    assert rows and {row["rank"] for row in rows} == {0 if closed else 1}
 
 
 class TestClaim:
