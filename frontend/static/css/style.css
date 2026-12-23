@@ -10325,7 +10325,6 @@ body.theme-light .picker-popover {
 /* Who the roster shows (CHT-2151): the inbox's segmented controls. */
 .people-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-md); margin-bottom: var(--space-xl); }
 .people-filters .people-idle-toggle { margin-left: auto; }
-.people-filtered #people-invitations { display: none; }
 @media (max-width: 600px) {
     .people-filters .people-idle-toggle { margin-left: 0; flex-basis: 100%; }
 }

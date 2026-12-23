@@ -20,6 +20,7 @@ import { api } from './api.js';
 import { showToast, showApiError, closeModal, showMentionWarnings } from './ui.js';
 import { navigateTo, runNavigationCleanup } from './router.js';
 import { updateUserInfo } from './auth.js';
+import { loadTeamMembers } from './teams.js';
 
 vi.mock('./api.js', () => ({
   api: {
@@ -48,6 +49,9 @@ vi.mock('./ui.js', () => ({
 
 const actions = vi.hoisted(() => ({}));
 vi.mock('./event-delegation.js', () => ({ registerActions: vi.fn((a) => Object.assign(actions, a)) }));
+
+const live = vi.hoisted(() => ({}));
+vi.mock('./ws.js', () => ({ subscribe: (pattern, fn) => { live[pattern] = fn; } }));
 
 vi.mock('./router.js', () => ({
   navigateTo: vi.fn(),
@@ -1290,14 +1294,16 @@ describe('filtering the roster (CHT-2151)', () => {
     }));
     // The project's own ticket leads the line, not the newer one elsewhere.
     expect(text()).toContain('Working on CHT-1 Here and 1 more');
-    expect(document.getElementById('people-view').classList.contains('people-filtered')).toBe(true);
   });
 
-  it('narrows to who is working now, without another request', async () => {
+  it('narrows to who is working now, at once, then checks again', async () => {
     await loadPeople();
     await click('set-people-activity', { activity: 'working' });
     expect(shown()).toEqual(['u-sam', 'a-piper']);
-    expect(api.getTeamRoster).toHaveBeenCalledTimes(1);
+    api.getTeamIssues.mockResolvedValue([]);
+    await click('set-people-activity', { activity: 'all' });
+    await click('set-people-activity', { activity: 'working' });
+    expect(text()).toContain('No one is working');
   });
 
   it('with both, shows who has a ticket in progress in that project', async () => {
@@ -1343,6 +1349,61 @@ describe('filtering the roster (CHT-2151)', () => {
     expect(text()).toContain("Couldn't load who is on CHT");
     await click('set-people-activity', { activity: 'working' });
     expect(text()).toContain("Couldn't load who is working");
+  });
+
+  it('shows the skeleton, not the old error, while Retry runs', async () => {
+    let members;
+    loadTeamMembers.mockImplementation(() => new Promise(r => { members = r; }));
+    api.getIssues.mockRejectedValue(new Error('down'));
+    await loadPeople();
+    await click('set-people-scope', { scope: 'project' });
+    expect(text()).toContain("Couldn't load who is on CHT");
+    api.getIssues.mockImplementation(() => new Promise(() => {}));
+    await click('retry-load-people');
+    members();
+    await flush();
+    expect(text()).not.toContain("Couldn't");
+    expect(document.querySelectorAll('.person-row-skeleton').length).toBeGreaterThan(0);
+    expect(document.activeElement.dataset.scope).toBe('project');
+    loadTeamMembers.mockImplementation(() => Promise.resolve());
+  });
+
+  it('says an idle session holds the tickets instead of "no one", and shows it on request', async () => {
+    const IDLE = { ...PIPER, user_id: 'a-idle', name: 'Idle', idle: true };
+    api.getTeamRoster.mockImplementation(async (_t, { includeIdle }) => (includeIdle ? [ADA, IDLE] : [ADA]));
+    api.getIssues.mockResolvedValue([{ assignee_id: 'a-idle' }]);
+    await loadPeople();
+    await click('set-people-scope', { scope: 'project' });
+    expect(text()).toContain('No one active is on CHT');
+    expect(text()).toContain('1 idle or deactivated account holds an open ticket in it');
+    await click('show-idle-people');
+    expect(shown()).toEqual(['a-idle']);
+  });
+
+  it('reads every page, and leaves epics out of who is working', async () => {
+    const page = Array(1000).fill({ identifier: 'CHT-9', title: 'x', assignee_id: 'a-piper', project_id: 'p-2' });
+    api.getTeamIssues.mockImplementation(async (_t, { skip }) => (skip ? [{ identifier: 'CHT-1', title: 'Late', assignee_id: 'u-ada', project_id: 'p-1' }] : page));
+    await loadPeople();
+    expect(api.getTeamIssues).toHaveBeenCalledWith('team-1', expect.objectContaining({ exclude_issue_type: 'epic' }));
+    await click('set-people-activity', { activity: 'working' });
+    expect(shown()).toEqual(['u-ada', 'a-piper']);
+    api.getTeamIssues.mockReset();
+  });
+
+  it('refreshes itself when tickets change, keeping what it had if that fails', async () => {
+    await loadPeople();
+    await click('set-people-activity', { activity: 'working' });
+    vi.useFakeTimers();
+    api.getTeamIssues.mockRejectedValue(new Error('down'));
+    live['issue:updated']();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(shown()).toEqual(['u-sam', 'a-piper']);
+    api.getTeamIssues.mockResolvedValue([{ identifier: 'CHT-1', title: 'x', assignee_id: 'u-ada', project_id: 'p-1' }]);
+    live['issue:updated']();
+    live['issue:updated']();
+    await vi.advanceTimersByTimeAsync(2000);
+    vi.useRealTimers();
+    expect(shown()).toEqual(['u-ada']);
   });
 
   it('keeps the skeleton while the project is loading, not an error', async () => {
