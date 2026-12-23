@@ -9,6 +9,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.issue import IssueCommentCreate, IssueCreate, IssueUpdate
+from app.services import issue_comments
 from app.services.inbox_service import DESCRIPTION_GONE, _member_handle, mention_body
 from app.services.issue_service import IssueService
 
@@ -83,7 +84,7 @@ async def test_text_put_in_front_does_not_push_the_mention_out(write, zara):
 async def test_an_old_comment_with_the_same_words(write, zara, test_user):
     user, handle = zara
     issue = await write(f"@{handle} ping")
-    await IssueService().create_comment(issue.id, IssueCommentCreate(content=f"@{handle} ping"), test_user.id)
+    await issue_comments.create_comment(issue.id, IssueCommentCreate(content=f"@{handle} ping"), test_user.id)
     await OxydeInboxEntry.objects.filter(recipient_user_id=user.id).update(comment_id=None)
     # Written at different times, as they would be.
     first = await OxydeInboxEntry.objects.filter(recipient_user_id=user.id).order_by("created_at").first()
@@ -95,7 +96,7 @@ async def test_an_old_comment_with_the_same_words(write, zara, test_user):
 async def test_a_comment_with_the_same_words_a_moment_before(write, zara, test_user):
     user, handle = zara
     issue = await write("one")
-    await IssueService().create_comment(issue.id, IssueCommentCreate(content=f"@{handle} ping"), test_user.id)
+    await issue_comments.create_comment(issue.id, IssueCommentCreate(content=f"@{handle} ping"), test_user.id)
     await write(f"@{handle} ping", issue)
     await write(None, issue)
     assert await _bodies(user) == [f"@{handle} ping", DESCRIPTION_GONE]
@@ -104,7 +105,7 @@ async def test_a_comment_with_the_same_words_a_moment_before(write, zara, test_u
 async def test_a_comment_is_left_alone(write, zara, test_user):
     user, handle = zara
     issue = await write("one")
-    await IssueService().create_comment(issue.id, IssueCommentCreate(content=f"@{handle} one"), test_user.id)
+    await issue_comments.create_comment(issue.id, IssueCommentCreate(content=f"@{handle} one"), test_user.id)
     await write("two", issue)
     # Nor one from before comments were linked.
     await OxydeInboxEntry.objects.filter(recipient_user_id=user.id).update(comment_id=None)
