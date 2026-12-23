@@ -426,6 +426,23 @@ class TestCommentAssign:
         assert order == ["assign", "post"]
         client.update_issue.assert_called_once_with(ISSUE["id"], assignee_id="id-ada")
 
+    @pytest.mark.parametrize("holder, author, warned", [
+        ("id-ada", "id-bot", True),   # theirs already: nobody is told
+        ("id-bob", "id-bot", False),
+        ("id-ada", "id-ada", False),  # your own ticket
+    ])
+    def test_warns_when_it_was_already_theirs(self, cli_runner, client, holder, author, warned):
+        from cli.main import cli
+
+        client.get_issue_by_identifier = MagicMock(return_value={**ISSUE, "assignee_id": holder})
+        client.update_issue = MagicMock(return_value={})
+        client.create_comment = MagicMock(return_value={"id": "c1", "author_id": author})
+
+        result = cli_runner.invoke(cli, ["issue", "comment", "CHT-7", "A or B?", "--assign-to", "ada"])
+
+        assert result.exit_code == 0, result.output
+        assert ("did not notify them" in " ".join(result.output.split())) is warned
+
     def test_a_refused_assignment_posts_nothing_and_keeps_the_error_code(self, cli_runner, client):
         from cli.main import cli
 

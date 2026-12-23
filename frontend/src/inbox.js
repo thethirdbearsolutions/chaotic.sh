@@ -933,6 +933,7 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
     let updated = null;
     openReassignBackDialog({
         issueId, userId, since, ref, back, draft,
+        question: document.querySelector('#issue-detail-view .ticket-ask:not(.hidden) .ticket-gate-note'),
         submit: async (text) => {
             updated = await commentAndReassign({
                 issueId, ref, userId, back, text, since,
