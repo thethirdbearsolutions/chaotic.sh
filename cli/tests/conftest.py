@@ -269,9 +269,9 @@ def patched_client(mock_client_module, _client_as_it_was):
     if main:
         # Already imported, so bound to the client it was imported with:
         # mock every call of that one, or this fixture mocks nothing.
-        # _client_as_it_was takes them away again.
-        for name, member in vars(type(main.client)).items():
-            if callable(member) and not name.startswith("_"):
+        # _client_as_it_was takes them away again. dir(): most are Routes'.
+        for name in dir(type(main.client)):
+            if callable(getattr(type(main.client), name)) and not name.startswith("_"):
                 setattr(main.client, name, getattr(mock_client_module.client, name))
     with patch.dict('sys.modules', {'cli.client': mock_client_module}):
         before = set(sys.modules)
