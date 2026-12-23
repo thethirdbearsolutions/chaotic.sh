@@ -569,7 +569,8 @@ def cli_with(http):
              patch.object(main, "get_token", return_value="t"), \
              patch.object(main, "get_api_key", return_value=None), \
              patch.object(main, "get_current_team", return_value="team1"), \
-             patch.object(main, "get_current_project", return_value="proj1"):
+             patch.object(main, "get_current_project", return_value="proj1"), \
+             patch.object(main, "chosen_project", return_value="proj1"):
             return CliRunner(env={"CHAOTIC_PROFILE": "default"}).invoke(main.cli, args)
 
     return run
