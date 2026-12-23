@@ -245,18 +245,22 @@ def _marked_since_boot() -> bool:
         return True
 
 
-def check_server(commit: str | None) -> None:
+def check_server(commit: str | None, unfinished: bool = False) -> None:
     """Before anything else: is the server running, as the checkout says?
 
     One stopped by hand is left alone. One that an earlier run may have left
     down is started again, once; if that does not help, this run and every
     later one says so instead of upgrading over it. The start is safe: a
-    server refuses a database that does not match its code."""
+    server refuses a database that does not match its code. Not when that
+    run is still `unfinished` (CHT-2369): this one then finishes it."""
     if _run is None:
         return
-    died = _run.down or _system.DEPLOY_HOLD.exists()
+    died = _run.down or unfinished or _system.DEPLOY_HOLD.exists()
     if _stopped_by_hand(died):
         _stop("skipped", "The server was stopped, so the upgrade left it alone.")
+    if unfinished:
+        _run.answering = _run.down = False
+        return
     _run.answering = _answers_as(commit)
     if _run.answering:
         _system.STOPPED_BY_HAND.unlink(missing_ok=True)  # started with systemctl since

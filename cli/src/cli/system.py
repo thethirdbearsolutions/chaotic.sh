@@ -39,7 +39,7 @@ from rich.markup import escape
 from .markup import LineConsole, esc
 
 from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, require_profile_choice, set_api_url
-from . import auto_upgrade, server_settings
+from . import auto_upgrade, server_settings, upgrade_journal
 from .server_settings import SETTINGS_KEY, stored_settings
 
 
@@ -149,6 +149,9 @@ DEPLOY_HOLD = GLOBAL_CONFIG_DIR / "deploy.hold"
 # Left by `chaotic system stop`, removed by any start: a server stopped on
 # purpose, which an unattended upgrade leaves alone (CHT-1461).
 STOPPED_BY_HAND = GLOBAL_CONFIG_DIR / "stopped-by-hand"
+# There while an upgrade is changing the server; one that is killed leaves
+# it, and the next upgrade puts things right from it (CHT-2369).
+UPGRADE_JOURNAL = GLOBAL_CONFIG_DIR / "upgrade-in-progress.json"
 # How long an activation may wait at the gate: the upgrade's window, with
 # room. It bounds ExecStartPre only; uvicorn's own start is not counted
 # for a Type=simple service.
@@ -364,8 +367,10 @@ def ensure_secret_key() -> str:
 
 
 def is_server_installed() -> bool:
-    """Check if the server is installed."""
-    return PROJECT_DIR.exists() and (PROJECT_DIR / "justfile").exists()
+    """Check if the server is installed. A git killed while it replaced the
+    checkout can leave any file missing, the justfile too (CHT-2369)."""
+    return PROJECT_DIR.exists() and (
+        (PROJECT_DIR / "justfile").exists() or (UPGRADE_JOURNAL.exists() and (SERVER_DIR / ".git").exists()))
 
 
 def get_systemd_user_dir() -> Path:
@@ -1343,6 +1348,21 @@ def release_upgrade_lock() -> None:
     _restore_upgrade_lock_signals()
 
 
+# Longer than migrating may take (120 seconds), the longest step after the
+# server is stopped but for a slow `just sync`.
+_ORPHANED_LOCK_WAIT_SEC = 180
+
+
+def _process_exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:  # another user's
+        pass
+    return True
+
+
 def _refuse_if_upgrade_locked(label: str) -> None:
     """Take UPGRADE_LOCK for `label`, or say who holds it and exit 1.
     Separate short lines, so the terminal does not wrap mid-sentence."""
@@ -1358,6 +1378,16 @@ def _refuse_if_upgrade_locked(label: str) -> None:
             time.sleep(_UPGRADE_LOCK_REREAD_DELAY)
             if hold_upgrade_lock(label):
                 return
+            pid, holder = _upgrade_lock_holder()
+        # The command itself was killed, and what holds its lock is work it
+        # had started, soon done or timed out (CHT-2369).
+        if pid and not _process_exists(int(pid)):
+            console.print(f"Waiting for what a killed `{esc('chaotic system ' + (holder or 'command'))}` left running...")
+            deadline = time.monotonic() + _ORPHANED_LOCK_WAIT_SEC
+            while time.monotonic() < deadline and _upgrade_lock_holder()[0] == pid:
+                if hold_upgrade_lock(label):
+                    return
+                time.sleep(0.5)
             pid, holder = _upgrade_lock_holder()
     except UpgradeLockError as e:
         console.print(f"[red]{esc(e)}[/red]")
@@ -2655,6 +2685,17 @@ def _fake_initial_refused(recorded: int | None) -> str:
     )
 
 
+def _aborted_when_done(error: subprocess.CalledProcessError) -> bool:
+    """`oxyde migrate` died of SIGABRT with nothing left to migrate: on a
+    busy machine one of its native threads can outlast Python and take the
+    process down after all the work is done and recorded (CHT-2381)."""
+    if error.returncode not in (-signal.SIGABRT, 128 + signal.SIGABRT):
+        return False
+    applied = auto_upgrade._applied_migrations()
+    wanted = {path.stem for path in (PROJECT_DIR / auto_upgrade.MIGRATIONS).glob("[0-9]*.py")}
+    return applied is not None and bool(wanted) and wanted <= applied
+
+
 def run_migrations(
     fake_initial: bool = False, progress: dict | None = None, reinstall: bool = True,
 ) -> tuple[bool, str]:
@@ -2740,6 +2781,9 @@ def run_migrations(
         return False, f"Could not run a command: {e}"
     except subprocess.CalledProcessError as e:
         output = (e.stderr or "") + (e.stdout or "")
+        if progress["migrate_started"] and _aborted_when_done(e):
+            applied = (e.stdout or "").strip() if isinstance(e.stdout, str) else ""
+            return True, "Migrations applied" + (f"\n{applied}" if applied else "")
         # SQLite says "duplicate column name" for a column that exists,
         # the same case as a table or index (CHT-2263 loop).
         if "already exists" in output or "duplicate column name" in output:
@@ -3565,6 +3609,7 @@ def system_status():
     console.print("[bold]Chaotic Server Status[/bold]")
 
     host = server_info.get("host", "127.0.0.1")
+    _print_unfinished_upgrade()
     if is_service_running():
         console.print(f"  Status:   [green]running[/green]")
         console.print(f"  URL:      http://{esc(_display_host(host))}:{esc(port)}")
@@ -3621,6 +3666,34 @@ def system_status():
         console.print(f"            last run {esc(auto_upgrade.last_run_text() or 'unknown')}")
 
 
+def _print_unfinished_upgrade() -> None:
+    """Point at the way out when an upgrade was killed (CHT-2369), unless
+    it is only still running."""
+    entry = upgrade_journal.read()
+    if entry is None or entry.phase == upgrade_journal.ROLLED_BACK or _upgrade_lock_taken():
+        return
+    console.print("[red]An upgrade was cut short and left the server between two versions. "
+                  "To put it right: chaotic system upgrade --yes[/red]")
+
+
+def _upgrade_lock_taken() -> bool:
+    """Whether another process holds the upgrade lock now."""
+    if _upgrade_lock_fd is not None:
+        return False
+    import fcntl
+    try:
+        fd = os.open(UPGRADE_LOCK, os.O_RDWR | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
 @system.command("start")
 @_releases_upgrade_lock
 def system_start():
@@ -3662,9 +3735,11 @@ def system_start():
             console.print("[yellow]TIMEOUT[/yellow]")
             console.print("Server may still be starting. Check 'chaotic system status'.")
             console.print("Check logs with: chaotic system logs -n 20")
+            _print_unfinished_upgrade()
     else:
         console.print("[red]Failed to start server.[/red]")
         console.print("Check logs with: chaotic system logs -n 20")
+        _print_unfinished_upgrade()
         raise SystemExit(1)
 
 
@@ -4290,6 +4365,7 @@ def _roll_back(
     file that process has open would lose the restore or corrupt the file.
     """
     auto_upgrade.rolled_back(False)  # until the end below: this may be interrupted
+    upgrade_journal.phase(upgrade_journal.ROLLING_BACK)
     whole = True
     # A stop still in progress reads as "not active" and uvicorn closes its
     # listener on SIGTERM, so neither database_in_use() nor the port proves
@@ -4358,6 +4434,9 @@ def _roll_back(
                 console.print(f"[red]Database restore failed. Backup is at {esc(backup_path)}[/red]")
     if checked_out:
         whole = _resync_for_rollback(current_commit, cli, abandoned_commit) and whole
+    complete = checked_out and restored and whole
+    if complete:
+        upgrade_journal.phase(upgrade_journal.ROLLED_BACK)
     if not was_running:
         console.print(
             "[yellow]The server was not running before this upgrade; starting the previous "
@@ -4367,7 +4446,9 @@ def _roll_back(
         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
     else:
         console.print("[yellow]Rolled back to previous version.[/yellow]")
-    auto_upgrade.rolled_back(checked_out and restored and whole)
+    if complete:
+        upgrade_journal.end()
+    auto_upgrade.rolled_back(complete)
     _print_service_state(port, host)
 
 
@@ -4546,6 +4627,39 @@ def _resync_for_rollback(previous_commit: str, cli: str, abandoned_commit: str |
     return ok
 
 
+def _finish_rollback(unfinished: "upgrade_journal.Unfinished", way_back: "upgrade_journal.WayBack", yes: bool) -> None:
+    """Complete a rollback that was itself killed (CHT-2369), and exit: the
+    version being undone had already failed, so it is not tried again
+    without being asked to."""
+    old = describe_commit(way_back.commit)
+    console.print(f"[yellow]An earlier upgrade failed, and putting {esc(old)} back was cut short.[/yellow]")
+    if not yes:
+        try:
+            confirmed = _confirm_action(f"\nFinish going back to {old}?")
+        except click.Abort:
+            console.print("\n[yellow]No answer. Nothing was changed. Pass --yes to run without a prompt.[/yellow]")
+            raise SystemExit(1)
+        if not confirmed:
+            console.print("[yellow]Cancelled. Nothing was changed.[/yellow]")
+            raise SystemExit(0)
+    server_info = load_server_json()
+    port, host = server_info.get("port", DEFAULT_PORT), server_info.get("host", "127.0.0.1")
+    auto_upgrade.phase("putting the old version back", from_commit=way_back.commit, to_commit=unfinished.to_commit,
+                       stopped=True, changed=True)
+    if socket_mode_installed() and not hold_deploy_gate():
+        console.print(f"[red]Another upgrade holds {esc(DEPLOY_GATE)}; wait for it to finish.[/red]")
+        raise SystemExit(1)
+    try:
+        with _hangups_ignored():
+            _roll_back(way_back.commit, way_back.restore, port=port, host=host, was_running=True)
+    except KeyboardInterrupt:
+        console.print("[red]The rollback was interrupted again. Run this command again to finish it.[/red]")
+        raise SystemExit(130)
+    if upgrade_journal.read() is None:
+        console.print("The earlier upgrade is undone. To try the new version again, run 'chaotic system upgrade'.")
+    raise SystemExit(1)
+
+
 def _cli_state(progress: dict) -> str:
     """How far run_migrations got with the CLI, for _roll_back's `cli`."""
     if progress.get("cli_installed"):
@@ -4642,6 +4756,11 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     when the new version has a migration that deletes or rewrites existing
     data, when the server was stopped by hand, or when this version already
     failed here. `chaotic system auto-upgrade status` shows the outcome.
+
+    If an earlier upgrade was killed partway (a power cut, say), this first
+    puts that right: it finishes that upgrade, or puts the old version and
+    its data back if that is what was cut short or the new one does not
+    work. Run it again to move on to a newer version.
     """
     if not is_server_installed():
         console.print("[red]Chaotic server is not installed.[/red]")
@@ -4670,15 +4789,36 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     current_version = get_current_version()
     current_commit = get_current_commit()
     auto_upgrade.phase("checking the server", from_commit=current_commit)
-    auto_upgrade.check_server(current_commit)
+    unfinished = upgrade_journal.find(current_commit)
+    auto_upgrade.check_server(current_commit, unfinished=unfinished is not None)
+    way_back = None
+    if unfinished is not None:
+        upgrade_journal.remove_stale_git_locks()
+        way_back = upgrade_journal.way_back(unfinished)
+        if unfinished.phase == upgrade_journal.ROLLING_BACK:
+            if way_back is not None:
+                _finish_rollback(unfinished, way_back, yes)
+            # It cannot be undone any more without losing data, so what is
+            # checked out now is where the server stays or goes on from.
+            console.print("[yellow]An earlier upgrade was cut short while it was being undone, and the database has "
+                          "been in use since, so it stays as it is.[/yellow]")
+            upgrade_journal.end()
+            unfinished = None
+    if unfinished is not None:
+        console.print(f"[yellow]An earlier upgrade to {esc(describe_commit(unfinished.to_commit))} was cut short. "
+                      "Finishing it.[/yellow]")
+        if target_version is not None and resolve_commit(target_version) != unfinished.to_commit:
+            console.print(f"Run this again afterwards to move on to {esc(target_version)}.")
+        target_version = unfinished.to_commit
     auto_upgrade.phase("fetching the new version")
     console.print(f"Current version: {esc(current_version or 'unknown')}")
 
-    # Fetch updates
-    console.print("Fetching updates...")
-    if not auto_upgrade.fetch(target_version):
-        console.print("[red]Failed to fetch updates.[/red]")
-        raise SystemExit(1)
+    # Fetch updates. Not to finish an upgrade: that had its version already.
+    if unfinished is None:
+        console.print("Fetching updates...")
+        if not auto_upgrade.fetch(target_version):
+            console.print("[red]Failed to fetch updates.[/red]")
+            raise SystemExit(1)
 
     # Determine target version
     target_was_default = target_version is None
@@ -4700,7 +4840,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # production once sat 13 days AHEAD of the newest tag, so a bare
     # `system upgrade` would have checked out older code, shown an empty
     # changelog, passed its health check and reported success.
-    direction = upgrade_direction(current_commit, target_commit)
+    # Finishing one goes on from wherever it got to.
+    direction = "finish" if unfinished else upgrade_direction(current_commit, target_commit)
     auto_upgrade.phase("checking the new version", to_commit=target_commit)
     auto_upgrade.check_direction(direction)
     if direction in ("backward", "diverged"):
@@ -4738,7 +4879,14 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # equality: `describe --tags --always` output and a tag name only agree
     # when HEAD sits exactly on the tag).
     already_current = direction == "same" or (direction == "unknown" and current_version == target_version)
-    if already_current and not fake_initial:
+    missing = None
+    if already_current and not fake_initial and not auto_upgrade.unattended():
+        # The commit alone does not say the server got there (CHT-2369).
+        missing = upgrade_journal.whats_missing(current_commit)
+        if missing:
+            console.print(f"[yellow]The latest version is checked out, but {esc(missing)}. "
+                          "Finishing the upgrade.[/yellow]")
+    if already_current and not fake_initial and not missing:
         auto_upgrade.nothing_new()
         # The CLI is reinstalled after the server is up (CHT-2000), so an
         # upgrade can finish the server and fail the CLI. Its retry lands
@@ -4759,7 +4907,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         console.print("\n[green]Already on the latest version.[/green]")
         raise SystemExit(0)
 
-    auto_upgrade.check_holds(target_commit)
+    if unfinished is None:  # else it passed when it began
+        auto_upgrade.check_holds(target_commit)
     auto_upgrade.phase("preparing the new version")
     auto_upgrade.hand_over(target_commit)
 
@@ -4784,7 +4933,9 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # the server down behind deploy.hold. An abort or a "no" here leaves
     # the server exactly as it was.
     if not yes:
-        if already_current:
+        if unfinished or missing:
+            action = f"Finish the upgrade to {describe_commit(target_commit)}?"
+        elif already_current:
             action = "Run migrations with --fake-initial?"
         else:
             action = f"Upgrade from {current_version} to {target_version}?"
@@ -4803,7 +4954,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # Nothing here touches the server checkout or the database, so a
     # failure stops the upgrade with the server never having gone down.
     prepared = None
-    if not already_current:
+    if not already_current and unfinished is None:
         console.print("Preparing the new version while the server keeps running...")
         prep_started = time.monotonic()
         try:
@@ -4869,6 +5020,17 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # ends once the new version has answered as itself: until then nothing
     # has shown that it works (CHT-1461).
     backup_path = None
+    # What a failure goes back to: where this run started, or, finishing
+    # one that was killed, where that one did (CHT-2369).
+    rollback_commit, rollback_backup = current_commit, None
+    if unfinished is not None:
+        # With no way back, a failure leaves the new version in place.
+        rollback_commit = way_back.commit if way_back else target_commit
+        rollback_backup = way_back.restore if way_back else None
+        auto_upgrade.phase("finishing an earlier upgrade", from_commit=rollback_commit)
+        if way_back is None:
+            console.print("[yellow]The database was moved to this version and has been used since, so if this fails, "
+                          "the old version is not put back.[/yellow]")
     progress: dict = {}
     window = {"changed": False, "migrating": False, "rolling_back": False, "service_update": None, "started": False}
 
@@ -4914,10 +5076,14 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 raise SystemExit(1)
             if backup_path:
                 console.print(f"  [dim]{esc(backup_path)}[/dim]")
-                cleanup_old_backups()
+                if unfinished is None:  # it may still need an older one
+                    cleanup_old_backups()
             else:
                 console.print("  [dim]No database to backup[/dim]")
             lap("backup")
+
+        if unfinished is None or (way_back is not None and way_back.as_it_is):
+            rollback_backup = backup_path
 
         if already_current:
             console.print("Already on latest code. Running migrations...")
@@ -4926,7 +5092,18 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             console.print(f"Checking out {esc(target_version)}...")
             # The commit staging prepared, not the ref: a ref that moved since
             # would check out code nobody synced or built (PR #504 review).
+            try:
+                upgrade_journal.begin(rollback_commit, target_commit, rollback_backup)
+            except OSError as e:
+                console.print(f"[red]Could not write {esc(UPGRADE_JOURNAL)}: {esc(e)}[/red]")
+                console.print("Nothing was changed.")
+                if was_running:
+                    start_service()
+                _print_service_state(port, host)
+                raise SystemExit(1)
             window["changed"] = True
+            # What a killed upgrade migrated is undone with the rest.
+            window["migrating"] = unfinished is not None
             auto_upgrade.phase("checking out the new version", changed=True)
             ok, err = checkout_version(target_commit, force=True)
             if not ok:
@@ -4934,10 +5111,17 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 if err:
                     console.print(f"  [dim]{esc(err)}[/dim]")
                 # Rollback
+                if unfinished is not None:
+                    console.print("Rolling back...")
+                    _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running)
+                    raise SystemExit(1)
                 window["rolling_back"] = True
                 if current_commit:
                     console.print("Rolling back...")
-                    auto_upgrade.rolled_back(checkout_version(current_commit, force=True)[0])
+                    back = checkout_version(current_commit, force=True)[0]
+                    if back:
+                        upgrade_journal.end()
+                    auto_upgrade.rolled_back(back)
                 if was_running:
                     if not start_service():
                         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
@@ -4962,14 +5146,14 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             success, message = False, f"Could not run a command: {e}"
         if not success:
             unrecorded = _UNRECORDED_MIGRATION in message
-            if unrecorded and backup_path is not None:
+            if unrecorded and rollback_backup is not None:
                 # The rollback below restores the backup, which undoes the
                 # migration as well, so its "record it with --fake" advice
                 # would record a migration the restored database never ran.
                 message = _without_record_advice(message)
             # escape(): the message carries the command's own output.
             console.print(f"[red]{escape(message)}[/red]")
-            if unrecorded and backup_path is not None:
+            if unrecorded and rollback_backup is not None:
                 console.print(
                     "The rollback below restores the database backup taken before this upgrade, which undoes "
                     "that migration too, so do not record it by hand. If the restore succeeds, fix the cause "
@@ -4983,7 +5167,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             # previous code restarted and checked. What to do next is said
             # first, so the last line is the server's state.
             migrate_started = progress.get("migrate_started", False)
-            if backup_path is None and DATABASE_PATH.exists():
+            if rollback_backup is None and DATABASE_PATH.exists():
                 if migrate_started:
                     console.print(
                         "[red]No database backup was taken (--no-backup), so the database will NOT be "
@@ -5002,7 +5186,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             if not interrupted:
                 console.print("Fix the issue above, then run 'chaotic system upgrade --yes' again.")
             console.print("Rolling back...")
-            _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+            _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running,
                        cli=_cli_state(progress))
             raise SystemExit(130 if interrupted else 1)
         console.print(f"  [dim]{escape(message)}[/dim]")
@@ -5063,10 +5247,11 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         else:
             console.print("Starting server...")
         auto_upgrade.phase("starting the new version", blame=True)
+        upgrade_journal.phase(upgrade_journal.STARTING)
         if not start_service():
             console.print("[red]Failed to start server.[/red]")
             console.print("Rolling back...")
-            _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+            _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running,
                        service_update=service_update, cli=_cli_state(progress))
             raise SystemExit(1)
         window["started"] = True
@@ -5077,7 +5262,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         if not health_check(port, host=host):
             console.print("[red]FAILED[/red]")
             console.print("\nHealth check failed. Rolling back...")
-            _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+            _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running,
                               service_update=service_update, cli=_cli_state(progress))
             raise SystemExit(1)
         console.print("[green]OK[/green]")
@@ -5099,7 +5284,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                     f"\nPort {esc(port)} is answering, but with {esc(served or 'no commit')}, not "
                     f"{esc(new_commit[:7])}: the new process did not take over. Rolling back..."
                 )
-                _window_roll_back(current_commit, backup_path, port=port, host=host, was_running=was_running,
+                _window_roll_back(rollback_commit, rollback_backup, port=port, host=host, was_running=was_running,
                            service_update=service_update, cli=_cli_state(progress))
                 raise SystemExit(1)
             if matched is None:
@@ -5116,12 +5301,12 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 console.print("[green]OK[/green]")
         lap("health")
     except KeyboardInterrupt:
-        if window["started"] and not window["rolling_back"] and backup_path is None and progress.get("migrate_started"):
+        if window["started"] and not window["rolling_back"] and rollback_backup is None and progress.get("migrate_started"):
             # --no-backup: the old code would refuse the migrated database.
             console.print("\n[yellow]Interrupted. The new version was started but not checked, and there is no "
                           "backup to go back to, so it is left running. Check 'chaotic system status'.[/yellow]")
             raise SystemExit(130)
-        _on_window_interrupt(window, current_commit, backup_path, port=port, host=host,
+        _on_window_interrupt(window, rollback_commit, rollback_backup, port=port, host=host,
                              was_running=was_running, progress=progress)
         raise SystemExit(130)
     if down_since is not None:
@@ -5136,6 +5321,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
                 "so they can wait well past the restart. If this recurs, raise net.core.somaxconn "
                 "(it caps chaotic.socket's backlog) or set a larger Backlog= in the socket unit.[/yellow]"
             )
+
+    upgrade_journal.end()
 
     # The CLI last (CHT-2000): the server does not need it, so it no
     # longer holds the window open. A failure here leaves the server

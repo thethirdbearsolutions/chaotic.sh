@@ -84,9 +84,12 @@ fails if it changes existing data and says it does not, or says nothing.
   on. If you move `node` or `uv`, run `on` again: without `node` the web app
   is not rebuilt, and the outcome says so. Anything else it needs, a
   proxy say, goes in a drop-in: `systemctl --user edit chaotic-upgrade.service`.
-- **A power cut in the few seconds an upgrade has the server stopped** can
-  leave it down. The next run starts it again; if that does not work, that
-  run and every later one ends in `failed` and says so. A `systemctl stop`
+- **A power cut in the middle of an upgrade** can leave the server down,
+  between two versions. The next run puts that right: it finishes the
+  upgrade, or puts the old version and its data back if the new one does not
+  work. To do it at once: `chaotic system upgrade --yes`. If the `chaotic`
+  command itself was cut off while it was being replaced, first run
+  `uv tool install --force --reinstall ~/.chaotic/server/cli`. A `systemctl stop`
   is safe: the upgrade puts the old version back first. So is a reboot,
   unless putting it back takes longer than the two minutes systemd allows.
 - **To keep it off a stopped server**, stop it with `chaotic system stop`.
