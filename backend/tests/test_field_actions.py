@@ -606,7 +606,7 @@ async def test_claim_transition_needs_match_waiting_move(
     can_hold = await service._can_hold(ids[requester], test_issue.project_id)
     assert can_hold == (requester == "AGENT")
     intent = await OxydeTicketLimbo.objects.create(
-        issue_id=test_issue.id, limbo_type=LimboType.CLAIM, requested_by_id=ids[requester],
+        issue_id=test_issue.id, limbo_type=LimboType.CLAIM, requested_by_id=ids[requester], move_due=True,
     )
     before = IssueState.of(test_issue)
     needs = acts(claim_transition_actions(
