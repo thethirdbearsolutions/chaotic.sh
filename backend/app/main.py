@@ -22,6 +22,7 @@ from app.api.errors import error_response, http_exception_handler, is_api_path, 
 from app.websocket import SocketOwner, manager
 from app.services import credential_events, email_service, push_sender, waiting_move
 from app.services.attachment_service import run_sweeper as run_attachment_sweeper, sqlite_path
+from app.schemas.error import ErrorSummary
 from app.schemas.web_link import web_base_url, web_base_url_is_local
 from app.services.email_verification_service import log_invitation_gate, warn_if_app_base_url_is_local
 from app.services.push_service import PushService
@@ -223,13 +224,6 @@ class SanitizedValidationError(BaseModel):
 
     loc: list[str | int] = Field(title="Location")
     msg: str = Field(title="Message")
-
-
-class ErrorSummary(BaseModel):
-    """What every API error says: a sentence, and a name that does not change."""
-
-    message: str = Field(title="Message")
-    error_code: str = Field(title="Error Code")
 
 
 def _openapi_with_sanitized_validation_errors() -> dict:

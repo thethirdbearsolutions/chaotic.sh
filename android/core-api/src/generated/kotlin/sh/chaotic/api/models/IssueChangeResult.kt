@@ -23,7 +23,7 @@
 
 package sh.chaotic.api.models
 
-import sh.chaotic.api.models.ApiError
+import sh.chaotic.api.models.ErrorSummary
 import sh.chaotic.api.models.IssueUpdateResponse
 
 import kotlinx.serialization.Serializable
@@ -36,11 +36,12 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * What became of one change: the ticket if it was saved, or the refusal PATCH would have answered: its status, and both parts of its body.
+ * What became of one change: the ticket if it was saved, or the refusal PATCH would have answered: its status, and both parts of its body.  ``saved`` is false where this call could not save it. An earlier try with the same ``key`` may have: ``idempotency_busy`` and ``idempotency_in_flight`` ask for another try, and ``idempotency_key_expired`` says in ``detail`` what became of it.
  *
  * @param issueId 
  * @param saved 
  * @param status 
+ * @param replayed 
  * @param issue 
  * @param detail 
  * @param error 
@@ -58,6 +59,9 @@ data class IssueChangeResult (
     @SerialName(value = "status")
     val status: kotlin.Int,
 
+    @SerialName(value = "replayed")
+    val replayed: kotlin.Boolean? = false,
+
     @SerialName(value = "issue")
     val issue: IssueUpdateResponse? = null,
 
@@ -65,7 +69,7 @@ data class IssueChangeResult (
     val detail: kotlinx.serialization.json.JsonElement? = null,
 
     @SerialName(value = "error")
-    val error: ApiError? = null
+    val error: ErrorSummary? = null
 
 ) {
 

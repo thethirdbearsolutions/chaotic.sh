@@ -35,7 +35,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * One ticket, and what PATCH /issues/{id} would be sent for it.
+ * One ticket, and what PATCH /issues/{id} would be sent for it. An unknown name is refused: an ``expect`` or a key that is misspelt, or beside ``update`` instead of in it, must not be saved unchecked.
  *
  * @param issueId 
  * @param update 

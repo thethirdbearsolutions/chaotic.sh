@@ -85,6 +85,13 @@ than ``REPLAY_WINDOW`` on its own (``WriteQueue.REPLAY_WINDOW_MILLIS``,
 shorter than this one), since a write that late may already have been
 done; the person is asked instead.
 
+``POST /issues/batch`` (CHT-2551) holds many writes, each with a key of
+its own in the body: ``do_once``. The records and the rules are those
+above, and a key means the same write as on ``PATCH /issues/{id}``. The
+one difference is that the claim, the write and its answer are a single
+transaction: nobody sees the claim unanswered, and whatever undoes the
+write undoes the claim.
+
 How it is wired: ``@idempotent`` marks the endpoint; ``IdempotentRoute``
 (the ``route_class`` of the routers that have such endpoints) gives a
 marked route the ``_idempotency_scope`` dependency, and hands it the
@@ -186,11 +193,12 @@ def _in_flight() -> HTTPException:
     )
 
 
+# Says nothing of whether an earlier try was done.
+BUSY_DETAIL = {"error_code": "idempotency_busy", "message": "The server is busy with other writes; retry shortly."}
+
+
 def _busy() -> HTTPException:
-    return _refusal(
-        status.HTTP_503_SERVICE_UNAVAILABLE, "idempotency_busy",
-        "The server is busy with other writes; retry shortly.", retry=True,
-    )
+    return _refusal(status.HTTP_503_SERVICE_UNAVAILABLE, **BUSY_DETAIL, retry=True)
 
 
 class _Replay(Exception):
@@ -252,7 +260,9 @@ def _digest(request: Request, method: str, path: str, query: str, body) -> str:
     """``body`` is the bytes as sent, or parsed JSON, which is compared by
     value, so key order and spacing do not matter."""
     if not isinstance(body, bytes):
-        body = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        body = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        # A string cut in the middle of an emoji holds half a surrogate pair.
+        body = body.encode("utf-8", "surrogatepass")
     digest = hashlib.sha256()
     for part in (method, path, query, request.headers.get(INTERACTIVE_HEADER, "")):
         digest.update(part.encode("utf-8"))
@@ -477,19 +487,25 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
         raise refusal
 
 
-async def do_once(request: Request, user_id: str, key: str | None, *, method: str, path: str, body, do) -> dict:
+async def do_once(
+    request: Request, user_id: str, key: str | None, *, method: str, path: str, body, do, wait: float,
+) -> tuple[dict, bool]:
     """One write among several in a request (POST /issues/batch,
     CHT-2551), done by ``do`` and answered as ``method path`` with
     ``body`` would be, which sent by itself under the same key is the
-    same write. Returns the answer's JSON, or raises its refusal.
+    same write. Returns the answer's JSON and whether it is a replayed
+    one, or raises its refusal (a replayed one has REPLAYED_HEADER).
+    ``wait`` is how long it may stand in line.
 
     One transaction holds all of it, the claim too, so it stands in line
     once: nobody sees the claim unanswered, and a failure or a
     cancellation leaves nothing to release. A resend at the same moment
     waits its turn and then finds the answer."""
+    if key is not None:
+        await _maybe_sweep()
     refusal: HTTPException | None = None
     try:
-        async with atomic():
+        async with atomic(wait=wait):
             claim = _Claim(user_id, key, str(uuid.uuid4())) if key is not None else None
             if claim is not None:
                 await _take(claim, method, path, _digest(request, method, path, "", body))
@@ -508,10 +524,10 @@ async def do_once(request: Request, user_id: str, key: str | None, *, method: st
                         body=json.dumps(answer), headers={"content-type": "application/json"},
                     )
     except _Replay as replay:
-        return json.loads(replay.response().body)  # or raises the refusal kept
+        return json.loads(replay.response().body), True  # or raises the refusal kept
     if refusal is not None:
         raise refusal
-    return answer
+    return answer, False
 
 
 class IdempotentRoute(APIRoute):

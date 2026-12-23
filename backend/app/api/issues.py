@@ -1,16 +1,18 @@
 """Issue API routes."""
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
+from pydantic import ValidationError
 from app.auth.access import reads, writes
 from app.auth.actor import is_human_request as actor_is_human_request
 from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
 from app.api.errors import error_body
-from app.api.idempotency import IdempotentRoute, do_once, idempotent
+from app.api.idempotency import BUSY_DETAIL as IDEMPOTENCY_BUSY, REPLAYED_HEADER, IdempotentRoute, do_once, idempotent
 from app.api.deps import (
     CurrentUser, can_access_document, can_read_team_data,
     confined_project_id, is_eligible_project_member,
@@ -52,6 +54,7 @@ from app.schemas.issue import (
     IssueRelationResponse,
 )
 from app.schemas.document import DocumentResponse
+from app.schemas.error import ErrorSummary
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
 from app.schemas.ritual import RitualAttestationCreate
 from app.services import issue_lookup
@@ -926,6 +929,12 @@ async def search_issues(
     return await issues_to_responses(issues)
 
 
+# How long one POST /issues/batch goes on, standing in line included, before
+# it answers for the rest that they were not reached: clients give up at
+# 30 s or later, and would lose every answer.
+BATCH_SECONDS = 20.0
+
+
 @router.post("/batch", response_model=IssueBatchResponse)
 @writes("issue.update_fields", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "label.remove", "sprint.modify", "ritual.attest", "ritual.approve")
 async def change_issues(batch: IssueBatchRequest, current_user: CurrentUser, request: Request) -> IssueBatchResponse:
@@ -936,40 +945,61 @@ async def change_issues(batch: IssueBatchRequest, current_user: CurrentUser, req
     order sent, each saved or refused by itself, and other people's writes
     go in between: the answer is 200 even when every one was refused. So
     closing many can go over the sprint's budget partway, and the rest are
-    then refused as sprint_in_arrears. A change that failed on the server
-    (status 500 or 503) was not saved.
+    then refused as sprint_in_arrears.
 
     Give each change a ``key``, as a PATCH's ``Idempotency-Key``: after a
     lost answer, send it again with the same key, alone or in any batch.
     That header on this call does nothing.
+
+    A result has a PATCH's status and body, not its headers; ``replayed``
+    is its ``Idempotent-Replayed``. On a busy server the call stops, and
+    the changes it did not get to have status 503: send those again.
     """
     sent = json.loads(await request.body())["changes"]
     results: list[IssueChangeResult] = []
-    busy = None
+    stop_at = time.monotonic() + BATCH_SECONDS
+    busy = False
     for change, raw in zip(batch.changes, sent):
+        result = IssueChangeResult(issue_id=change.issue_id, saved=False, status=status.HTTP_200_OK)
+        results.append(result)
+        left = stop_at - time.monotonic()
         try:
-            if busy is not None:  # it has waited its longest: the rest would too
-                raise busy
-            issue = await do_once(
+            if busy or left <= 0:
+                raise write_queue.WriterBusy("not reached")
+            answer, result.replayed = await do_once(
                 request, current_user.id, change.key, method="PATCH", path=f"/api/issues/{change.issue_id}",
                 body=raw["update"], do=partial(update_issue, change.issue_id, change.update, current_user),
+                wait=min(left, write_queue.MAX_WAIT_SECONDS),
             )
-            results.append(IssueChangeResult(issue_id=change.issue_id, saved=True, status=200, issue=issue))
-            continue
+            result.saved = True
         except HTTPException as e:
             refusal = e
+            result.replayed = REPLAYED_HEADER in (e.headers or {})
         except Exception as e:
-            if write_queue.is_busy(e):
-                refusal = busy = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, dict(write_queue.BUSY_DETAIL, message=(
-                    "The server is busy with other writes. This change was not saved; try again shortly.")))
+            busy = write_queue.is_busy(e)
+            if busy:
+                refusal = HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, IDEMPOTENCY_BUSY if change.key else _NOT_REACHED)
             else:
                 logger.exception("Could not change issue %s in a batch", change.issue_id)
-                refusal = HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal Server Error")
-        results.append(IssueChangeResult(
-            issue_id=change.issue_id, saved=False, status=refusal.status_code,
-            **error_body(refusal.status_code, refusal.detail),
-        ))
+                refusal = HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal server error")
+        if result.saved:
+            try:
+                result.issue = IssueUpdateResponse.model_validate(answer)
+            except ValidationError:  # kept by an earlier version, with another shape
+                if not result.replayed:
+                    raise
+        else:
+            result.status = refusal.status_code
+            body = error_body(refusal.status_code, refusal.detail)
+            result.detail, result.error = body["detail"], ErrorSummary(**body["error"])
     return IssueBatchResponse(results=results)
+
+
+_NOT_REACHED = {
+    "error_code": write_queue.BUSY_DETAIL["error_code"],
+    "message": "The server is busy with other writes. This change was not saved; try again shortly.",
+}
 
 
 @router.post("/batch-update", response_model=list[IssueResponse])

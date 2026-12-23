@@ -2477,7 +2477,7 @@
           "issues"
         ],
         "summary": "Change Issues",
-        "description": "Change many tickets in one call, each with an answer of its own\n(CHT-2551).\n\nEach change is what ``PATCH /issues/{id}`` takes. They are done in the\norder sent, each saved or refused by itself, and other people's writes\ngo in between: the answer is 200 even when every one was refused. So\nclosing many can go over the sprint's budget partway, and the rest are\nthen refused as sprint_in_arrears. A change that failed on the server\n(status 500 or 503) was not saved.\n\nGive each change a ``key``, as a PATCH's ``Idempotency-Key``: after a\nlost answer, send it again with the same key, alone or in any batch.\nThat header on this call does nothing.",
+        "description": "Change many tickets in one call, each with an answer of its own\n(CHT-2551).\n\nEach change is what ``PATCH /issues/{id}`` takes. They are done in the\norder sent, each saved or refused by itself, and other people's writes\ngo in between: the answer is 200 even when every one was refused. So\nclosing many can go over the sprint's budget partway, and the rest are\nthen refused as sprint_in_arrears.\n\nGive each change a ``key``, as a PATCH's ``Idempotency-Key``: after a\nlost answer, send it again with the same key, alone or in any batch.\nThat header on this call does nothing.\n\nA result has a PATCH's status and body, not its headers; ``replayed``\nis its ``Idempotent-Replayed``. On a busy server the call stops, and\nthe changes it did not get to have status 503: send those again.",
         "operationId": "change_issues_api_issues_batch_post",
         "requestBody": {
           "content": {
@@ -12062,25 +12062,6 @@
         "title": "AgentUpdated",
         "description": "``PATCH /agents/{id}``: the agent after the change, with `warnings`\nwhen a new name moved an @handle in its team (CHT-1778): another\nagent's, or this one's most readable one. Empty otherwise."
       },
-      "ApiError": {
-        "properties": {
-          "message": {
-            "type": "string",
-            "title": "Message"
-          },
-          "error_code": {
-            "type": "string",
-            "title": "Error Code"
-          }
-        },
-        "type": "object",
-        "required": [
-          "message",
-          "error_code"
-        ],
-        "title": "ApiError",
-        "description": "What `error` is on every error under /api (ADR-0010)."
-      },
       "ApprovalMode": {
         "type": "string",
         "enum": [
@@ -14257,6 +14238,25 @@
         "title": "EpicTicket",
         "description": "One ticket under an epic, as the Epics list shows it (CHT-2043):\nan in-flight one, or the one that shipped last."
       },
+      "ErrorSummary": {
+        "description": "What every API error says: a sentence, and a name that does not change.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "error_code"
+        ],
+        "title": "ErrorSummary",
+        "type": "object"
+      },
       "EstimateScale": {
         "type": "string",
         "enum": [
@@ -15199,6 +15199,7 @@
             "title": "Changes"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "changes"
@@ -15317,13 +15318,14 @@
             "title": "Key"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "issue_id",
           "update"
         ],
         "title": "IssueChange",
-        "description": "One ticket, and what PATCH /issues/{id} would be sent for it."
+        "description": "One ticket, and what PATCH /issues/{id} would be sent for it.\nAn unknown name is refused: an ``expect`` or a key that is misspelt,\nor beside ``update`` instead of in it, must not be saved unchecked."
       },
       "IssueChangeResult": {
         "properties": {
@@ -15334,6 +15336,11 @@
           "saved": {
             "type": "boolean",
             "title": "Saved"
+          },
+          "replayed": {
+            "type": "boolean",
+            "title": "Replayed",
+            "default": false
           },
           "issue": {
             "anyOf": [
@@ -15355,7 +15362,7 @@
           "error": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ApiError"
+                "$ref": "#/components/schemas/ErrorSummary"
               },
               {
                 "type": "null"
@@ -15370,7 +15377,7 @@
           "status"
         ],
         "title": "IssueChangeResult",
-        "description": "What became of one change: the ticket if it was saved, or the\nrefusal PATCH would have answered: its status, and both parts of its\nbody."
+        "description": "What became of one change: the ticket if it was saved, or the\nrefusal PATCH would have answered: its status, and both parts of its\nbody.\n\n``saved`` is false where this call could not save it. An earlier try\nwith the same ``key`` may have: ``idempotency_busy`` and\n``idempotency_in_flight`` ask for another try, and\n``idempotency_key_expired`` says in ``detail`` what became of it."
       },
       "IssueCommentCreate": {
         "properties": {
@@ -24037,25 +24044,6 @@
         ],
         "title": "VapidPublicKeyResponse",
         "description": "The server's VAPID public key, for the app to pass to its push\ndistributor: the uncompressed P-256 point, base64url (Web Push's\napplicationServerKey)."
-      },
-      "ErrorSummary": {
-        "description": "What every API error says: a sentence, and a name that does not change.",
-        "properties": {
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "error_code": {
-            "title": "Error Code",
-            "type": "string"
-          }
-        },
-        "required": [
-          "message",
-          "error_code"
-        ],
-        "title": "ErrorSummary",
-        "type": "object"
       }
     },
     "securitySchemes": {

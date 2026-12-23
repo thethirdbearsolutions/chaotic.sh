@@ -2,6 +2,7 @@
 from datetime import datetime
 from typing import Any, ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.schemas.error import ErrorSummary
 from app.schemas.partial import PartialUpdate
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType, IssueRelationType
 from app.schemas.authorship import name_deleted_author
@@ -229,7 +230,11 @@ MAX_BATCH_CHANGES = 50
 
 
 class IssueChange(BaseModel):
-    """One ticket, and what PATCH /issues/{id} would be sent for it."""
+    """One ticket, and what PATCH /issues/{id} would be sent for it.
+    An unknown name is refused: an ``expect`` or a key that is misspelt,
+    or beside ``update`` instead of in it, must not be saved unchecked."""
+
+    model_config = ConfigDict(extra="forbid")
 
     issue_id: str
     update: IssueUpdate
@@ -241,27 +246,30 @@ class IssueChange(BaseModel):
 class IssueBatchRequest(BaseModel):
     """POST /issues/batch (CHT-2551)."""
 
+    model_config = ConfigDict(extra="forbid")
+
     changes: list[IssueChange] = Field(min_length=1, max_length=MAX_BATCH_CHANGES)
-
-
-class ApiError(BaseModel):
-    """What `error` is on every error under /api (ADR-0010)."""
-
-    message: str
-    error_code: str
 
 
 class IssueChangeResult(BaseModel):
     """What became of one change: the ticket if it was saved, or the
     refusal PATCH would have answered: its status, and both parts of its
-    body."""
+    body.
+
+    ``saved`` is false where this call could not save it. An earlier try
+    with the same ``key`` may have: ``idempotency_busy`` and
+    ``idempotency_in_flight`` ask for another try, and
+    ``idempotency_key_expired`` says in ``detail`` what became of it."""
 
     issue_id: str
     saved: bool
+    # The answer given the first time the key was sent, up to a day old.
+    replayed: bool = False
+    # Null when refused, or replayed from before an upgrade changed its shape.
     issue: IssueUpdateResponse | None = None
     status: int  # as PATCH answers: 200 when saved
     detail: Any = None
-    error: ApiError | None = None
+    error: ErrorSummary | None = None
 
 
 class IssueBatchResponse(BaseModel):
