@@ -104,5 +104,17 @@ await blow('dead', async () => { // reply, step on, take the reply back: do the 
   await p.keyboard.press(app === 'stride' ? 'ArrowRight' : 'j'); await p.waitForTimeout(800); await p.keyboard.press(A.undo[0]); await p.waitForTimeout(800); const before = await text(p);
   await p.keyboard.press('Escape'); await p.waitForTimeout(400); await p.keyboard.press('?'); await p.waitForTimeout(700); await shot(p, 'dead'); say('dead', `the help key ${(await text(p)) === before ? 'does NOTHING' : 'still works'}`); await p.context().close();
 });
+await blow('late', async () => { // change a priority, then approve; notice the mistake 14 seconds later and undo
+  if (app === 'main') return say('late', 'has no undo');
+  const p = await open(A.issue(K)); const was = (await get(K)).priority; await priority(p, 'low'); await p.waitForTimeout(1500);
+  if (app === 'plumb') { await p.keyboard.press('g'); await p.keyboard.press('i'); } else if (app === 'sill') { await p.keyboard.press('g'); await p.keyboard.press('d'); } else { await p.keyboard.press('Escape'); await p.waitForTimeout(300); await p.keyboard.press('1'); }
+  await p.waitForTimeout(1500); await p.keyboard.press('Home'); for (let n = 0; n < 6 && !/212 old receipts/.test(await text(p)); n++) { await p.keyboard.press('j'); await p.waitForTimeout(400); }
+  if (!/212 old receipts/.test(await text(p))) { await shot(p, 'late'); throw new Error('never reached the receipts'); }
+  await p.keyboard.press(app === 'plumb' ? '1' : 'y'); await p.waitForTimeout(14000);
+  const pend = async () => JSON.stringify(await api('GET', `/rituals/pending-approvals?project_id=${T.projects.SHOP}`)).includes(T.yes);
+  const sent = !(await pend()); await p.keyboard.press(A.undo[0]); await p.waitForTimeout(1500); await shot(p, 'late');
+  const said = (await text(p)).split('\n').filter((l) => /undo|undone|taken back|can.t be|SHOP-1186/i.test(l)).slice(0, 4);
+  say('late', `approval had gone out: ${sent}; after undo it is ${(await pend()) ? 'waiting again' : 'still approved'}; the earlier priority change (${was} to low) is now ${(await get(K)).priority}; screen says ${JSON.stringify(said)}`); await p.context().close();
+});
 if (errors.length) say('errors', JSON.stringify([...new Set(errors)]));
 await br.close();
