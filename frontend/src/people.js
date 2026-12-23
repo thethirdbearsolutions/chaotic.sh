@@ -18,7 +18,7 @@
 import { api } from './api.js';
 import { escapeHtml, escapeAttr, renderAvatar, UPLOADED_AVATAR_RE } from './utils.js';
 import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
-import { getCurrentTeam, getCurrentUser, setCurrentUser, setCurrentView } from './state.js';
+import { getCurrentTeam, getCurrentUser, setCurrentUser, setCurrentView, getCurrentView, getCurrentProject, subscribe } from './state.js';
 import { registerActions } from './event-delegation.js';
 import { navigateTo, saveScrollPosition, setActiveNav, navigateToIssueByIdentifier, runNavigationCleanup } from './router.js';
 import { renderDescriptionContent } from './rich-text.js';
@@ -27,6 +27,7 @@ import { updateUserInfo } from './auth.js';
 import { isCurrentUserAdmin, getMembers, loadTeamInvitations, loadTeamMembers, loadTeamMembersQuiet, clearTeamInvitations } from './teams.js';
 import { renderAgentSections, loadAgentCredentials, revokeAgentKey, canManageAgent, agentScope, agentFor, isRegistrar } from './agent-profile.js';
 import { getAgents, loadAgents } from './agents.js';
+import { getProjects } from './projects.js';
 import { keepEntryProject } from './url-helpers.js';
 import { revokeConnection } from './connected-apps.js';
 
@@ -38,7 +39,16 @@ let roster = [];
 let rosterTeamId = null;
 // user id -> their in-progress issues, for the roster's "working on" line.
 let working = new Map();
+// The working-on request failed: "Working now" cannot tell who is.
+let workingFailed = false;
 let showIdle = false;
+// The roster's filters (CHT-2151). `scope` is 'team' or 'project', the
+// sidebar switcher's project; `activity` is 'all' or 'working'.
+let scope = 'team';
+let activity = 'all';
+// Who holds an open ticket in which project: { projectId, ids },
+// with ids null when that could not be loaded.
+let holders = null;
 let loadRequestId = 0;
 let editingId = null;
 // The values the edit form opened with: a save sends only what differs,
@@ -63,7 +73,11 @@ export function resetPeople() {
     roster = [];
     rosterTeamId = null;
     working = new Map();
+    workingFailed = false;
     showIdle = false;
+    scope = 'team';
+    activity = 'all';
+    holders = null;
     editingId = null;
     editingInitial = null;
     editingEntry = null;
@@ -101,7 +115,8 @@ function rosterSkeleton() {
 
 /**
  * What each teammate is working on: one request for the team's
- * in-progress issues, grouped by assignee. A failure leaves the lines out.
+ * in-progress issues, grouped by assignee. Null when it fails: the lines
+ * are then left out, and "Working now" says it cannot tell.
  */
 async function fetchWorking(teamId) {
     try {
@@ -115,7 +130,27 @@ async function fetchWorking(teamId) {
         return byAssignee;
     } catch (e) {
         console.error('Failed to load what the team is working on:', e);
-        return new Map();
+        return null;
+    }
+}
+
+const OPEN_STATUSES = ['backlog', 'todo', 'in_progress', 'in_review'];
+
+/** The project the roster is narrowed to, or null for the whole team. */
+function scopeProject() {
+    return scope === 'project' ? getCurrentProject() : null;
+}
+
+/** Who holds an open ticket in a project, for the project filter. */
+async function fetchHolders(projectId) {
+    try {
+        const issues = await api.getIssues({
+            project_id: projectId, status: OPEN_STATUSES, exclude_assignee_id: 'unassigned', fields: 'list', limit: 1000,
+        });
+        return { projectId, ids: new Set(issues.map(i => i.assignee_id)) };
+    } catch (e) {
+        console.error('Failed to load who holds tickets in the project:', e);
+        return { projectId, ids: null };
     }
 }
 
@@ -125,6 +160,7 @@ export async function loadPeople() {
     if (!team) return;
     const requestId = ++loadRequestId;
     const includeIdle = showIdle;
+    const projectId = scopeProject();
     const list = document.getElementById('people-list');
     if (list) {
         list.innerHTML = rosterSkeleton();
@@ -132,6 +168,7 @@ export async function loadPeople() {
     }
     const toggle = document.getElementById('people-show-idle');
     if (toggle) toggle.checked = showIdle;
+    syncPeopleFilters();
     // The viewer's role gates Invite, Edit team and the invitations list.
     loadTeamMembers().then(() => {
         if (requestId !== loadRequestId) return;
@@ -141,11 +178,17 @@ export async function loadPeople() {
         if (rosterTeamId === team.id) renderPeople();
     });
     try {
-        const [fetched, work] = await Promise.all([fetchRoster(team.id, includeIdle), fetchWorking(team.id)]);
+        const [fetched, work, held] = await Promise.all([
+            fetchRoster(team.id, includeIdle),
+            fetchWorking(team.id),
+            projectId ? fetchHolders(projectId) : null,
+        ]);
         if (requestId !== loadRequestId) return;
         roster = fetched;
         rosterTeamId = team.id;
-        working = work;
+        working = work || new Map();
+        workingFailed = !work;
+        holders = held;
         renderPeople();
     } catch (e) {
         if (requestId !== loadRequestId) return;
@@ -174,9 +217,17 @@ export function rosterRole(entry) {
     return parts.join(' ');
 }
 
+/** What someone is working on, the filtered project's tickets first. */
+function workingOn(entry) {
+    const issues = working.get(entry.user_id) || [];
+    const projectId = scopeProject();
+    if (!projectId) return issues;
+    return [...issues.filter(i => i.project_id === projectId), ...issues.filter(i => i.project_id !== projectId)];
+}
+
 /** The muted line under a roster name: what they're on, else who they are. */
 function rowSub(entry) {
-    const issues = working.get(entry.user_id) || [];
+    const issues = workingOn(entry);
     if (issues.length) {
         const [first] = issues;
         const more = issues.length > 1 ? ` and ${issues.length - 1} more` : '';
@@ -222,18 +273,120 @@ function rosterSection(label, entries, empty, extra = '') {
     `;
 }
 
+/** Is someone on the project: an agent made for it, or anyone holding an
+ * open ticket there. */
+function isOnProject(entry, projectId) {
+    return entry.project_id === projectId || !!holders?.ids?.has(entry.user_id);
+}
+
+/** Has someone a ticket in progress (in `projectId`, if one is given)? */
+function isWorking(entry, projectId) {
+    const issues = working.get(entry.user_id) || [];
+    return projectId ? issues.some(i => i.project_id === projectId) : issues.length > 0;
+}
+
+function projectKey(projectId) {
+    return getProjects().find(p => p.id === projectId)?.key || 'this project';
+}
+
+/** Show the filters as chosen, and name the switcher's project on its own. */
+function syncPeopleFilters() {
+    const press = (group, key, value) => {
+        document.querySelectorAll(`#${group} .segmented-btn`).forEach(btn => {
+            const on = btn.dataset[key] === value;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', String(on));
+        });
+    };
+    press('people-scope', 'scope', scope);
+    press('people-activity', 'activity', activity);
+    const btn = document.querySelector('#people-scope [data-scope="project"]');
+    const current = getCurrentProject();
+    if (btn) btn.textContent = current ? `On ${projectKey(current)}` : 'One project';
+}
+
+function filteredEmptyState(projectId) {
+    const key = projectId ? projectKey(projectId) : null;
+    const everyone = { label: 'Show everyone', action: 'clear-people-filters' };
+    if (activity === 'working') {
+        return renderEmptyState({
+            icon: EMPTY_ICONS.team,
+            heading: key ? `No one is working on ${key} right now` : 'No one is working on anything right now',
+            description: 'People and agents show here while they have a ticket in progress.',
+            cta: everyone,
+        });
+    }
+    return renderEmptyState({
+        icon: EMPTY_ICONS.team,
+        heading: `No one is on ${key} yet`,
+        description: 'People and agents show here once they hold an open ticket in it.',
+        cta: everyone,
+    });
+}
+
 export function renderPeople() {
     const list = document.getElementById('people-list');
     if (!list) return;
+    syncPeopleFilters();
+    const projectId = scopeProject();
+    // Who is on the project is still loading: keep the skeleton.
+    if (projectId && activity !== 'working' && holders?.projectId !== projectId) return;
     list.removeAttribute('aria-busy');
-    const people = roster.filter(r => !r.is_agent);
-    const agents = roster.filter(r => r.is_agent);
+    const filtered = scope === 'project' || activity === 'working';
+    // Invitations are not on a project or at work: only the whole list has them.
+    document.getElementById('people-view')?.classList.toggle('people-filtered', filtered);
+    if (scope === 'project' && !projectId) {
+        list.innerHTML = renderEmptyState({
+            icon: EMPTY_ICONS.projects,
+            heading: 'Which project?',
+            description: 'Choose one in the project menu in the sidebar to see who is on it.',
+            cta: { label: 'Show everyone', action: 'clear-people-filters' },
+        });
+        return;
+    }
+    if (activity === 'working' ? workingFailed : (projectId && !holders?.ids)) {
+        list.innerHTML = renderEmptyState({
+            icon: EMPTY_ICONS.team,
+            heading: activity === 'working' ? "Couldn't load who is working" : `Couldn't load who is on ${projectKey(projectId)}`,
+            description: 'Check your connection and try again',
+            cta: { label: 'Retry', action: 'retry-load-people' },
+            variant: 'error',
+        });
+        return;
+    }
+    const shown = roster.filter(r => (activity === 'working' ? isWorking(r, projectId) : !projectId || isOnProject(r, projectId)));
+    if (filtered) {
+        const sections = [['Humans', shown.filter(r => !r.is_agent)], ['Agents', shown.filter(r => r.is_agent)]];
+        list.innerHTML = sections.filter(([, rows]) => rows.length).map(([label, rows]) => rosterSection(label, rows, '')).join('')
+            || filteredEmptyState(projectId);
+        return;
+    }
+    const people = shown.filter(r => !r.is_agent);
+    const agents = shown.filter(r => r.is_agent);
     const me = getCurrentUser();
     const edit = me ? `<button class="btn btn-secondary btn-small" data-action="edit-profile" data-user-id="${escapeAttr(me.id)}">Edit your profile</button>` : '';
     list.innerHTML = rosterSection('Humans', people, 'No one yet.', edit)
         + rosterSection('Agents', agents, 'No agents yet.')
         + offRosterSection();
 }
+
+/** Choose what the roster shows. Another project's tickets need a fetch. */
+function setPeopleFilters(next) {
+    if ((next.scope ?? scope) === scope && (next.activity ?? activity) === activity) return;
+    scope = next.scope ?? scope;
+    activity = next.activity ?? activity;
+    const projectId = scopeProject();
+    const teamId = getCurrentTeam()?.id;
+    if (rosterTeamId !== teamId || (projectId && !(holders?.ids && holders.projectId === projectId))) loadPeople();
+    else renderPeople();
+}
+
+// The project filter follows the sidebar switcher (CHT-2058).
+subscribe((key) => {
+    if (key !== 'currentProject' || getCurrentView() !== 'people') return;
+    if (scope === 'project') loadPeople();
+    else syncPeopleFilters();
+});
 
 /**
  * Members the roster leaves out (a deactivated account), for team admins:
@@ -948,6 +1101,20 @@ registerActions({
         if (event.type !== 'click' || opensInNewTab(event)) return;
         event.preventDefault();
         navigateTo('people');
+    },
+    'set-people-scope': (event, data) => {
+        if (event.type !== 'click') return;
+        setPeopleFilters({ scope: data.scope });
+    },
+    'set-people-activity': (event, data) => {
+        if (event.type !== 'click') return;
+        setPeopleFilters({ activity: data.activity });
+    },
+    'clear-people-filters': (event) => {
+        if (event.type !== 'click') return;
+        setPeopleFilters({ scope: 'team', activity: 'all' });
+        // The button pressed is gone with the empty state it was in.
+        document.querySelector('#people-scope [data-scope="team"]')?.focus();
     },
     'toggle-people-idle': (event, _data, target) => {
         // A checkbox fires click and change; act once.
