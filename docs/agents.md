@@ -813,7 +813,8 @@ Notes:
 
 A session can be a lasting *owner* instead of someone new: the same name,
 bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
-(any ref you like; the first waking creates the owner). From then on this
+(any ref you like; the first waking creates the owner, named Search
+unless you add `--name`). From then on this
 session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
 bio, unread inbox, open epics and tickets, and what was filed under them
 while it slept. Run `chaotic sleep` when you stop: the owner is asleep,
@@ -828,16 +829,25 @@ should stop there, or take over with `--take-over` if the first is gone.
   `chaotic wake` registers as described above.
 - An owner whose session ended without `chaotic sleep` can be woken once
   nothing has been heard from it for two hours (`DEFAULT_LEASE_MINUTES`,
-  after which its claims lapse too).
+  after which its default claims lapse too; one made with a longer
+  `--lease` is still the owner's when it wakes).
 - A session that was replaced stops: its next request fails with 409
   `identity_replaced`, saying who has the owner now, and it never
-  registers again by itself. `chaotic sleep` there makes it an ordinary
-  session again.
+  registers again by itself. After `chaotic sleep` a session acts as it
+  did before it woke: as itself with `session_identity` set to `auto`,
+  otherwise with the configured key.
+- Subagents and `chaotic mcp` share the session, so they act as the owner
+  too, and a subagent that runs `chaotic wake` or `chaotic sleep` changes
+  who the whole session is.
+- A session is an owner on one server, with one registrar, in one team. A
+  command aimed at another server or registrar is refused until
+  `chaotic sleep`, rather than making a second owner there.
 - The owner belongs to the registrar that first registered it, so wake it
   through the same one everywhere.
 - With a server that predates this, `chaotic wake` still gives the
   session the owner's identity, but the last to wake always wins: nobody
-  is told that it was awake. The replaced session still stops.
+  is told that it was awake. The replaced session still stops, and one
+  whose key expires (after a week) has to run `chaotic wake` again.
 - Over the API, `POST /agents/register` takes `session` (any opaque name
   for the session; never its id, which is a capability), `session_label`
   (shown to whoever is refused) and `wake`: `if_asleep` (the default),

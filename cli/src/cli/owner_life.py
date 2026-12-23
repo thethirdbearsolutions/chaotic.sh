@@ -17,7 +17,7 @@ SHOWN = 20
 FILED_UNDER_AT_MOST = 100
 
 
-def read(client, asleep_since: str | None) -> dict:
+def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     """The owner's life, as `client` (already awake as it) sees it:
 
     - `me`: its name, tagline and bio;
@@ -29,7 +29,11 @@ def read(client, asleep_since: str | None) -> dict:
     - `unread_parts`: what could not be read, and why. It is awake either
       way, so a failed read never undoes that.
     """
-    me = client.get_me()
+    try:
+        me = client.get_me()
+    except APIError as exc:
+        nothing = {part: [] for part in ("inbox", "epics", "tickets", "filed", "documents")}
+        return {"me": {"name": name}, "asleep_since": asleep_since, **nothing, "unread_parts": {"profile": str(exc)}}
     scope = (
         {"project_id": me["agent_project_id"]} if me.get("agent_project_id") else {"team_id": me.get("agent_team_id")}
     )
@@ -95,7 +99,7 @@ def lines(life: dict) -> list[str]:
         out.append(me["tagline"])
     if me.get("bio"):
         out += ["", me["bio"].strip()]
-    elif not me.get("tagline"):
+    elif not me.get("tagline") and "profile" not in life["unread_parts"]:
         out.append("You have not written a bio yet: `chaotic auth profile --bio ...` tells the next waking who you are.")
 
     def section(title, rows, line, more):

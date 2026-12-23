@@ -110,7 +110,7 @@ async def test_a_registration_naming_no_session_cannot_take_an_awake_owner(clien
 async def test_an_owner_registered_by_hand_is_not_taken_while_in_use(client, key):
     await _register(client, key, ref=OWNER, name="Search")
     refused = await _wake(client, key, "a")
-    assert _code(refused) == "identity_awake" and "registered by hand" in refused.json()["detail"]["message"]
+    assert _code(refused) == "identity_awake" and "names no session" in refused.json()["detail"]["message"]
     assert (await _wake(client, key, "a", wake="take_over")).status_code == 200
 
 
@@ -170,3 +170,39 @@ async def test_putting_an_owner_to_sleep_shows_at_once(client, key, auth_headers
     await client.delete(f"/api/api-keys/{woken['api_key_id']}", headers=_bearer(woken["api_key"]))
     agent = (await client.get(f"/api/agents/{woken['agent']['id']}", headers=auth_headers)).json()
     assert (agent["asleep"], agent["idle"]) == (True, False)
+
+
+async def test_the_same_session_waking_again_is_told_how_long_it_slept(client, key):
+    first = (await _wake(client, key, "a")).json()
+    await client.delete(f"/api/api-keys/{first['api_key_id']}", headers=_bearer(first["api_key"]))
+    then = await _quiet_for(600)
+    again = await _wake(client, key, "a")
+    assert datetime.fromisoformat(again.json()["asleep_since"].replace("Z", "+00:00")) == then
+    # Waking twice in a row is not sleeping in between.
+    assert (await _wake(client, key, "a")).json()["asleep_since"] is None
+
+
+async def test_renewing_never_makes_an_owner(client, key):
+    refused = await _wake(client, key, "a", wake="renew")
+    assert refused.status_code == 409 and _code(refused) == "identity_not_awake"
+
+
+async def test_the_roster_and_waking_agree_about_a_key_registered_by_hand(client, key, auth_headers):
+    first = (await _wake(client, key, "a")).json()
+    await client.delete(f"/api/api-keys/{first['api_key_id']}", headers=_bearer(first["api_key"]))
+    await _register(client, key, ref=OWNER)
+    agent = (await client.get(f"/api/agents/{first['agent']['id']}", headers=auth_headers)).json()
+    assert agent["asleep"] is False
+    assert _code(await _wake(client, key, "b")) == "identity_awake"
+
+
+async def test_a_replacement_by_hand_is_not_undone_by_a_renewal(client, key):
+    await _wake(client, key, "a")
+    await _register(client, key, ref=OWNER, wake="take_over")
+    assert _code(await _wake(client, key, "a", wake="renew")) == "identity_replaced"
+
+
+async def test_a_label_carries_no_control_characters(client, key):
+    await _wake(client, key, "a", session_label="ma\x1b[31min\n")
+    refused = await _wake(client, key, "b")
+    assert refused.json()["detail"]["held_by"] == "ma[31min"

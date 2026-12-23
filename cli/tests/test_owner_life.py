@@ -93,3 +93,13 @@ def test_no_control_characters_reach_the_terminal():
     life["tickets"] = [_issue(1, "a\x1b[31mred")]
     text = "\n".join(owner_life.lines(life))
     assert "\x1b" not in text and "two\nlines" in text
+
+
+def test_an_unreadable_profile_does_not_undo_waking():
+    class Busy(Client):
+        def get_me(self):
+            raise APIError("busy", status_code=503)
+
+    life = owner_life.read(Busy(), None, "Search")
+    assert life["me"]["name"] == "Search"
+    assert owner_life.lines(life) == ["", "Could not read your profile: busy"]

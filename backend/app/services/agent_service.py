@@ -50,8 +50,7 @@ class SessionUse(NamedTuple):
     #: A session has woken as it (CHT-2358): a lasting owner, not one
     #: session's own identity.
     owner: bool = False
-    #: When the session awake as an owner was last heard from; None when
-    #: no live key of one is left.
+    #: When a live key was last heard from; None when none is left.
     awake_at: datetime | None = None
 
 
@@ -64,7 +63,7 @@ def is_idle(use: SessionUse | None, now: datetime | None = None) -> bool:
 
 
 def is_asleep(use: SessionUse | None, now: datetime | None = None) -> bool:
-    """A lasting owner no session is awake as: the rule a new session's
+    """A lasting owner nobody is awake as: the rule a new session's
     waking goes by (``RegistrationService._check_awake``)."""
     if use is None or not use.owner:
         return False
@@ -356,7 +355,7 @@ class AgentService:
                 # Stored datetimes are naive UTC text (0006), so MAX orders them.
                 "SELECT principal_user_id AS id, MAX(COALESCE(last_used_at, created_at)) AS used, "
                 "MAX(session IS NOT NULL) AS owner, "
-                "MAX(CASE WHEN session IS NOT NULL AND is_active AND (expires_at IS NULL OR expires_at > ?) "
+                "MAX(CASE WHEN is_active AND (expires_at IS NULL OR expires_at > ?) "
                 "THEN COALESCE(last_used_at, created_at) END) AS awake "
                 f"FROM api_keys WHERE principal_user_id IN ({', '.join('?' * len(chunk))}) "
                 "GROUP BY principal_user_id",

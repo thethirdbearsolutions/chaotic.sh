@@ -26,6 +26,8 @@ class OwnerServer(FakeServer):
     def __init__(self, *, old=False):
         super().__init__()
         self.old = old
+        self.delete_fails = 0
+        self.during_delete = lambda: None
         self.awake: dict[str, str] = {}  # ref -> session
 
     def _refused(self, body):
@@ -41,8 +43,12 @@ class OwnerServer(FakeServer):
             key = path.removeprefix("/api-keys/kid-")
             if self.presented(request) != key or key not in self.live_keys:
                 return httpx.Response(401, json={"detail": "Could not validate credentials"})
-            del self.live_keys[key]
-            self.awake.clear()
+            if self.delete_fails:
+                self.delete_fails -= 1
+                return httpx.Response(503, json={"detail": "busy"})
+            self.during_delete()
+            identity = self.live_keys.pop(key)
+            self.awake = {r: s for r, s in self.awake.items() if not identity.endswith(r)}
             return httpx.Response(204)
         if path != "/agents/register" or self.old:
             return super().handler(request)
@@ -177,6 +183,74 @@ def test_waking_as_another_owner_lets_the_first_go(server):
     si.wake("app:billing")
     assert si.active_ref() == "app:billing"
     assert len([r for r in server.registrations if r["external_ref"] == OWNER]) == 1
+    assert list(server.awake) == ["app:billing"] and len(server.live_keys) == 1
+
+
+def test_an_owner_it_could_not_let_go_is_tried_again(server):
+    si.wake(OWNER)
+    server.delete_fails = 2
+    assert si.wake("app:billing")["still_awake"] == [OWNER]
+    assert si.active_ref() == "app:billing"
+    assert si.wake("app:billing")["still_awake"] == [OWNER]
+    assert si.sleep() == "app:billing"
+    assert server.live_keys == {} and si.active_ref() == REF
+
+
+def test_a_request_sent_during_sleep_does_not_wake_the_owner_again(server, monkeypatch):
+    """`chaotic mcp` polling while `chaotic sleep` runs."""
+    si.wake(OWNER)
+    registrar, url = si.registrar_settings()
+    held = si.session_key(OWNER, registrar, url)
+    # A request that chose the owner before sleep, refused after it.
+    si.sleep()
+    with pytest.raises(si.SessionIdentityError, match="stopped being app:search"):
+        si.session_key(OWNER, registrar, url, failed_key=held)
+    assert server.live_keys == {} and len(server.registrations) == 1
+
+
+def test_the_choice_is_forgotten_before_the_key_is_revoked(server):
+    si.wake(OWNER)
+    seen = []
+    server.during_delete = lambda: seen.append(si.current_owner())
+    si.sleep()
+    assert seen == [None]
+
+
+def test_another_server_is_refused_not_given_an_owner_too(server, monkeypatch):
+    si.wake(OWNER)
+    credential, url = si.registrar_settings()
+    monkeypatch.setattr(si, "registrar_settings", lambda: (credential, "http://other.test/api"))
+    with pytest.raises(APIError, match="is awake as app:search on"):
+        _act()
+    assert len(server.registrations) == 1
+    # Sleeping still finds the key where it is.
+    assert si.sleep() == OWNER and server.live_keys == {}
+
+
+def test_a_choice_that_cannot_be_trusted_is_an_error(server, home):  # noqa: F811
+    si.wake(OWNER)
+    (home / "sessions").chmod(0o755)
+    with pytest.raises(si.SessionIdentityError, match="cannot be read or trusted"):
+        si.active_ref()
+    si.wake(OWNER)
+    assert si.active_ref() == OWNER
+
+
+def test_a_new_owner_can_be_given_a_name(server):
+    assert si.wake(OWNER, name="Finder")["agent_name"] == "Finder"
+
+
+def test_a_person_registrars_owner_stays_in_the_team_it_woke_in(monkeypatch, auto, configured):  # noqa: F811
+    srv = _serve(monkeypatch, OwnerServer())
+    srv.me = {"id": "u1", "name": "Ada", "is_agent": False}
+    team = ["team-1"]
+    monkeypatch.setattr(si._config, "get_current_team", lambda: team[0])
+    monkeypatch.setattr(si._config, "configured_team", lambda: team[0])
+    si.wake(OWNER)
+    held = _act()
+    team[0] = "team-2"
+    assert _act() == held and len(srv.registrations) == 1
+    assert si.sleep() == OWNER and srv.live_keys == {}
 
 
 def test_a_failed_sleep_can_be_tried_again(server, monkeypatch):
@@ -228,6 +302,13 @@ class TestOlderServer:
         assert _act() == held
         assert len(server.registrations) == 2
 
+    def test_an_expired_key_does_not_take_it_back(self, server, become):
+        server.expires_in = timedelta(seconds=30)
+        si.wake(OWNER)
+        with pytest.raises(APIError, match="has expired"):
+            _act()
+        assert len(server.registrations) == 1
+
 
 class TestCommands:
     """`chaotic wake` and `chaotic sleep` themselves."""
@@ -243,7 +324,7 @@ class TestCommands:
             "me": {"name": "Search", "bio": "I look after search."}, "asleep_since": None, "inbox": [], "epics": [],
             "tickets": [], "filed": [], "documents": [], "unread_parts": {},
         }
-        monkeypatch.setattr(owner_life, "read", lambda client, since: life)
+        monkeypatch.setattr(owner_life, "read", lambda client, since, name: life)
         return lambda *args: CliRunner().invoke(cli, args)
 
     def test_wake_then_sleep(self, run):

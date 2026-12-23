@@ -25,9 +25,10 @@ def register(cli):
     @click.argument("ref")
     @click.option("--take-over", is_flag=True,
                   help="Wake as it even if another session is awake as it. That session stops.")
+    @click.option("--name", help="What to call an owner woken for the first time (from REF by default).")
     @m.json_option
     @m.handle_error
-    def wake(ref, take_over):
+    def wake(ref, take_over, name):
         """Make this Claude Code session the lasting owner REF, such as app:search.
 
         From now on its commands and `chaotic mcp` act as that owner: the
@@ -35,12 +36,13 @@ def register(cli):
         waking creates it. Prints what it needs to know, including what
         happened while it slept. Run `chaotic sleep` when you stop.
         """
-        record = _said(lambda: session_identity.wake(ref, take_over=take_over))
-        life = owner_life.read(m.client, record.get("asleep_since"))
+        record = _said(lambda: session_identity.wake(ref, take_over=take_over, name=name))
+        life = owner_life.read(m.client, record.get("asleep_since"), record.get("agent_name"))
         if m.is_json_output():
             m.output_json({
                 "external_ref": ref.strip(), "created": record.get("created", False),
-                "one_session": record.get("one_session", False), **owner_life.summary(life),
+                "one_session": record.get("one_session", False),
+                "still_awake": record["still_awake"], **owner_life.summary(life),
             })
             return
         click.echo(f"You are {life['me']['name'] or ref}.")
@@ -48,6 +50,8 @@ def register(cli):
             click.echo(line)
         if not record.get("one_session"):
             click.echo("\nThis server is too old to say whether another session is awake as you: check that none is.")
+        if record["still_awake"]:
+            click.echo(f"\nCould not put {', '.join(record['still_awake'])} to sleep yet: `chaotic sleep` tries again.")
         click.echo("\nRun `chaotic sleep` when you stop, so the next session can wake at once.")
 
     @cli.command("sleep")
@@ -65,4 +69,4 @@ def register(cli):
         elif ref is None:
             click.echo("This session has not woken as an owner.")
         else:
-            click.echo(f"{ref} is asleep. This session is itself again.")
+            click.echo(f"{ref} is asleep, and this session no longer acts as it.")

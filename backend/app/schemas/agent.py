@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.enums import AgentKind
-from app.schemas.user import ProfileFields, clean_name
+from app.schemas.user import ProfileFields, _clean_text, clean_name
 from app.utils import DateTimeUTC
 
 
@@ -154,6 +154,12 @@ class AgentRegister(BaseModel):
     # registrar may pass its own team or nothing.
     team_id: str | None = None
 
+    @field_validator("session_label")
+    @classmethod
+    def _printable_label(cls, v):
+        # Whoever is refused reads it in their terminal.
+        return _clean_text(v) if v else v
+
 
 class AgentRegistered(BaseModel):
     """The identity and its fresh key. The key is shown only here."""
@@ -166,6 +172,7 @@ class AgentRegistered(BaseModel):
     # The `session` this key was minted for, echoed: a server that does
     # not know the field cannot keep two sessions apart (CHT-2358).
     session: str | None = None
-    # When any other session (or a key registered by hand) was last heard
-    # from as this identity; null if none ever was, or with no `session`.
+    # When this identity was last heard from before this registration,
+    # leaving out the asking session if it was still awake; null if it
+    # never was, or with no `session`.
     asleep_since: DateTimeUTC | None = None

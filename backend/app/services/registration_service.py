@@ -232,6 +232,12 @@ class RegistrationService:
             if existing is not None:
                 self._check_adoptable(existing, caller, req, project_id)
                 asleep_since = await self._check_awake(existing, req)
+            elif req.wake == "renew":
+                # Nobody is awake as it, so there is nothing to renew.
+                raise RegistrationRefused(
+                    409, "identity_not_awake",
+                    f"Nothing here is registered as {req.external_ref!r}, so its key cannot be renewed. Wake as it first.",
+                )
             else:
                 await self._check_identity_cap(caller, settings.registrar_max_active_identities)
             await self._check_rate(caller, settings.registrar_max_registrations_per_hour)
@@ -432,16 +438,17 @@ class RegistrationService:
 
     async def _check_awake(self, existing: OxydeUser, req: AgentRegister) -> datetime | None:
         """Refuse a registration that would take a lasting owner from the
-        session that is awake as it (CHT-2358). Returns when anyone but
-        the asking session was last heard from as it.
+        session that is awake as it (CHT-2358). Returns when it was last
+        heard from, the asking session left out while it is itself awake.
 
-        An owner is *awake* while the session holding its live key has
-        been heard from within the default claim lease: after that long in
-        silence its claims lapse too. Runs under the writer lock, so of
-        two sessions waking together one is refused.
+        An owner is *awake* while a live key of it, whoever holds it, has
+        been heard from within the default claim lease (``is_asleep`` is
+        the same rule): after that long in silence its default claims
+        lapse too. Runs under the writer lock, so of two sessions waking
+        together one is refused.
 
         A `renew` is what a session's client sends by itself, on a 401 or
-        an expired key. It is refused as soon as another session has woken
+        an expired key. It is refused as soon as anyone else has woken
         since, awake or not, so two sessions never swap back and forth.
 
         Identities no session has woken as, registered with no `session`,
@@ -449,28 +456,26 @@ class RegistrationService:
         keys = await OxydeAPIKey.objects.filter(
             principal_user_id=existing.id,
         ).order_by("-created_at").all()
+        now = datetime.now(timezone.utc)
+        awake_after = now - timedelta(minutes=get_settings().default_lease_minutes)
 
         def heard(key: OxydeAPIKey) -> datetime:
             return ensure_utc(key.last_used_at or key.created_at)
 
+        live = [k for k in keys if k.is_active and (k.expires_at is None or ensure_utc(k.expires_at) > now)]
+        mine = [k for k in live if req.session and k.session == req.session]
         asleep_since = None
         if req.session:
-            asleep_since = max((heard(k) for k in keys if k.session != req.session), default=None)
-        if req.wake == "take_over":
+            still_up = any(heard(k) > awake_after for k in mine)
+            asleep_since = max(
+                (heard(k) for k in keys if not (still_up and k.session == req.session)), default=None)
+        if req.wake == "take_over" or mine:
             return asleep_since
 
-        now = datetime.now(timezone.utc)
-        live = [k for k in keys if k.is_active and (k.expires_at is None or ensure_utc(k.expires_at) > now)]
-        holder = next((k for k in live if k.session), live[0] if live else None)
-        if req.session is None and (holder is None or holder.session is None):
-            return asleep_since
-
-        latest = next((k for k in keys if k.session), None)
-        if req.wake == "renew" and latest is not None and latest.session != req.session:
-            raise self._held(existing, "identity_replaced", latest, keys, heard)
-        if holder is None or (holder.session and holder.session == req.session):
-            return asleep_since
-        if now - heard(holder) < timedelta(minutes=get_settings().default_lease_minutes):
+        if req.wake == "renew" and any(k.session for k in keys) and keys[0].session != req.session:
+            raise self._held(existing, "identity_replaced", keys[0], keys, heard)
+        holder = max((k for k in live if k.session != req.session), key=heard, default=None)
+        if holder is not None and heard(holder) > awake_after:
             raise self._held(existing, "identity_awake", holder, keys, heard)
         return asleep_since
 
@@ -487,7 +492,8 @@ class RegistrationService:
         since, last = ensure_utc(since), heard(key)
         who = (
             f"another session ({key.session_label})" if key.session_label
-            else "another session" if key.session else "a key registered by hand"
+            else "another session" if key.session
+            else "a key that names no session (registered by hand, or before this server was upgraded)"
         )
         now = datetime.now(timezone.utc)
         stamp = "%Y-%m-%d %H:%M UTC"
