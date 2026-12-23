@@ -167,7 +167,8 @@ class TestErrorBoundary:
         client.get_issue_by_identifier = MagicMock(side_effect=APIError("Validation error: title: field required", status_code=422, detail=detail))
         err = (await mcp_mod.issue_view(identifier="CHT-1"))["error"]
         assert err["error_code"] == "validation_error"
-        assert err["errors"] == detail
+        # Without "body", as the hosted server says it (CHT-2486).
+        assert err["errors"] == [{"loc": ["title"], "msg": "field required"}]
         assert isinstance(err["message"], str)
 
     async def test_tool_input_error_becomes_error_envelope(self, mcp_mod):
@@ -212,8 +213,9 @@ class TestErrorBoundary:
         # Not a project-scoped key (CHT-1690). Unmocked, get_me went to the
         # network unless an earlier file had left a mock client (CHT-1825).
         client.get_me = MagicMock(return_value={"id": "user-1"})
+        client.get_projects = MagicMock(return_value=[])
         result = await mcp_mod.issue_list()
-        assert "No project selected" in result["error"]["message"]
+        assert "no projects yet" in result["error"]["message"]
 
     async def test_connect_error_gets_actionable_message(self, mcp_mod, monkeypatch):
         """Network failures mirror the CLI handle_error decorator's
@@ -636,8 +638,9 @@ class TestIssueCreate:
         from cli.main import client
         monkeypatch.setattr("cli.main.get_current_project", lambda: None)
         client.get_me = MagicMock(return_value={"id": "user-1"})  # see test_no_project_selected
+        client.get_projects = MagicMock(return_value=[])
         result = await mcp_mod.issue_create(title="X")
-        assert "No project selected" in result["error"]["message"]
+        assert "no projects yet" in result["error"]["message"]
 
 
 # ---------------------------------------------------------------------------

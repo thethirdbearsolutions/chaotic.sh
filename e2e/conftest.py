@@ -40,7 +40,6 @@ _CLI_HOME = tempfile.mkdtemp(prefix="chaotic-e2e-home-")
 os.environ["CHAOTIC_HOME"] = _CLI_HOME
 
 import pytest
-from unittest.mock import patch
 import httpx
 import uvicorn
 
@@ -205,11 +204,8 @@ def reset_process_limits():
     yield
 
 
-@pytest.fixture(autouse=True)
-def reset_db_between_tests():
-    """Delete all data between tests for isolation."""
-    yield
-
+def clear_db():
+    """Delete every row, leaving the schema."""
     async def _clear_data():
         from oxyde import execute_raw
         rows = await execute_raw(
@@ -224,6 +220,13 @@ def reset_db_between_tests():
             await execute_raw("PRAGMA foreign_keys = ON")
 
     _run_async(_clear_data())
+
+
+@pytest.fixture(autouse=True)
+def reset_db_between_tests():
+    """Delete all data between tests for isolation."""
+    yield
+    clear_db()
 
 
 # --- User creation ---
@@ -259,31 +262,32 @@ def auth_token2(test_user2):
     return create_access_token(data={"sub": test_user2.id})
 
 
+def _client_with(monkeypatch, token):
+    """Through the test's own `monkeypatch`: a `patch` of the same names
+    ends before what the test itself set, which then put the patched ones
+    back for every later test (CHT-2486)."""
+    monkeypatch.setattr("cli.client.get_api_url", lambda: TEST_BASE_URL)
+    monkeypatch.setattr("cli.client.get_token", lambda: token)
+    monkeypatch.setattr("cli.client.get_api_key", lambda: None)
+    return Client()
+
+
 @pytest.fixture
-def api_client(auth_token):
+def api_client(auth_token, monkeypatch):
     """CLI Client authenticated as test_user, pointed at test server."""
-    with patch('cli.client.get_api_url', return_value=TEST_BASE_URL), \
-         patch('cli.client.get_token', return_value=auth_token), \
-         patch('cli.client.get_api_key', return_value=None):
-        yield Client()
+    return _client_with(monkeypatch, auth_token)
 
 
 @pytest.fixture
-def api_client2(auth_token2):
+def api_client2(auth_token2, monkeypatch):
     """CLI Client authenticated as test_user2."""
-    with patch('cli.client.get_api_url', return_value=TEST_BASE_URL), \
-         patch('cli.client.get_token', return_value=auth_token2), \
-         patch('cli.client.get_api_key', return_value=None):
-        yield Client()
+    return _client_with(monkeypatch, auth_token2)
 
 
 @pytest.fixture
-def unauthenticated_client():
+def unauthenticated_client(monkeypatch):
     """CLI Client with no auth."""
-    with patch('cli.client.get_api_url', return_value=TEST_BASE_URL), \
-         patch('cli.client.get_token', return_value=None), \
-         patch('cli.client.get_api_key', return_value=None):
-        yield Client()
+    return _client_with(monkeypatch, None)
 
 
 # --- Convenience fixtures that create data via the API ---

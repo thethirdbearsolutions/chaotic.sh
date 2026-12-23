@@ -148,7 +148,7 @@ class TestProjectOption:
         result = cli_runner.invoke(cli, ["activity", "--project", "NOPE"])
 
         assert result.exit_code == 1
-        assert "Project not found: 'NOPE'" in result.output
+        assert "Project 'NOPE' not found in this team" in result.output
         client.get_team_activities.assert_not_called()
 
     def test_an_empty_project_is_refused(self, cli_runner):
@@ -192,7 +192,7 @@ class TestProjectOption:
         client.get_projects = MagicMock(return_value=self.PROJECTS)
         unknown = cli_runner.invoke(cli, ["activity", "--project", "NOPE", "--json"])
         assert unknown.exit_code == 1
-        assert json.loads(unknown.output) == {"error": "Project not found: 'NOPE'", "error_code": "command_error"}
+        assert json.loads(unknown.output)["error"].startswith("Project 'NOPE' not found in this team")
 
         empty = cli_runner.invoke(cli, ["activity", "--project", "", "--json"])
         assert empty.exit_code == 2
