@@ -29,11 +29,11 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.user import OxydeUser
-from app.enums import IssueStatus, IssueType, ActivityType
+from app.enums import CLOSED_STATUSES, IssueStatus, IssueType, ActivityType
 from app.enums import UnestimatedHandling
 from app.enums import LimboType
 from app.enums import RitualTrigger
-from app.services import claim_review, issue_history, ready_rules, sprint_gate, waiting_move
+from app.services import claim_review, epics, issue_history, ready_rules, sprint_gate, waiting_move
 from app.services.issue_errors import (
     AssigneeRequiredError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError, NotChosenError,
     RequirementMissingError,
@@ -42,7 +42,7 @@ from app.services.issue_history import activity_value
 from app.services.issue_numbers import take_number
 from app.services.mention_handles import MentionDirectory
 from app.services.notices import (
-    Deleted, Mentioned, NothingToDecide, SubIssuesAnswered, SubIssuesDone, TicketAssigned, tell, try_to_tell,
+    Deleted, Mentioned, NothingToDecide, TicketAssigned, tell, try_to_tell,
 )
 from app.services.ritual_service import RitualService
 from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError
@@ -77,21 +77,6 @@ _EPIC_REQUIRED_MESSAGE = (
     "This project requires closed tickets to belong to an epic: set a parent "
     "epic first (or ask an admin to set the project's default epic)"
 )
-
-# An epic's derived status as SQL over `issues` (the outer row being the
-# epic), stored by name. Shared by derive_epic_status and migration 0042.
-_DERIVED_EPIC_STATUS_SQL = (
-    "(CASE WHEN EXISTS (SELECT 1 FROM issues c WHERE c.parent_id = issues.id "
-    "AND c.status IN ('IN_PROGRESS', 'IN_REVIEW', 'DONE')) THEN 'IN_PROGRESS' "
-    "WHEN EXISTS (SELECT 1 FROM issues c WHERE c.parent_id = issues.id "
-    "AND c.status = 'TODO') THEN 'TODO' ELSE 'BACKLOG' END)"
-)
-
-# Same bound as _validate_parent's ancestor walk in api/issues.py.
-_PARENT_WALK_LIMIT = 1000
-
-# Statuses after which a ticket is closed (done or abandoned).
-CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 
 NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 NOT_CHOSEN_REASON = "nobody has chosen it from the backlog"  # CHT-2452
@@ -456,7 +441,7 @@ class IssueService:
         if new_status == IssueStatus.DONE:
             # Nobody is waiting on this response to ask "close the
             # parent, or add more?", so its owner's inbox asks (CHT-1909).
-            await self.notify_children_closed(
+            await epics.notify_children_closed(
                 updated_issue.parent_id, actor_id, "was closed when its gate cleared",
             )
 
@@ -526,165 +511,6 @@ class IssueService:
             if ritual_service._evaluate_conditions(_without_status_conditions(r), probe)
         ]
 
-    async def usable_default_epic(self, project, issue_id: str | None = None) -> str | None:
-        """The project's default epic id (CHT-1900), if it can take
-        ``issue_id`` as a child now: it still exists in this project, is
-        an open epic, is not the issue itself, and does not sit beneath
-        it (filing the issue under it would close a loop). None
-        otherwise, in which case nothing is defaulted."""
-        epic_id = getattr(project, "default_epic_id", None)
-        if not epic_id or epic_id == issue_id:
-            return None
-        epic = await OxydeIssue.objects.get_or_none(id=epic_id)
-        if (
-            epic is None
-            or epic.project_id != project.id
-            or epic.issue_type != IssueType.EPIC
-            or epic.status in CLOSED_STATUSES
-        ):
-            return None
-        if issue_id is not None:
-            # Walk up from the epic with the bound _validate_parent uses
-            # (api/issues.py), refusing at the bound as it does.
-            row = epic
-            for _ in range(_PARENT_WALK_LIMIT):
-                if not row.parent_id:
-                    return epic.id
-                if row.parent_id == issue_id:
-                    return None
-                row = await OxydeIssue.objects.get_or_none(id=row.parent_id)
-                if row is None:
-                    return epic.id
-            return None
-        return epic.id
-
-    async def has_epic_ancestor(self, parent_id: str | None) -> bool:
-        """Whether a ticket under ``parent_id`` belongs to an epic: the
-        parent, or one of its ancestors, is an epic (CHT-1900). A sub-task
-        of a task that is under no epic does not."""
-        for _ in range(_PARENT_WALK_LIMIT):
-            if not parent_id:
-                return False
-            row = await OxydeIssue.objects.get_or_none(id=parent_id)
-            if row is None:
-                return False
-            if row.issue_type == IssueType.EPIC:
-                return True
-            parent_id = row.parent_id
-        return False
-
-    async def derive_epic_status(self, epic_id: str | None, actor_id: str | None = None) -> OxydeIssue | None:
-        """Move an open, unpinned epic to the status its children imply
-        (CHT-1901), and return it if that changed anything.
-
-        in_progress once any child is in progress, in review or done;
-        todo when any child is todo; else backlog. It never closes an
-        epic: when the last child closes, the closer is asked instead
-        (see app.api.issues._close_followups). A pinned epic, a closed
-        one, or a non-epic is left alone.
-
-        The children are read by the same UPDATE that writes, so two
-        derivations racing each other cannot leave a status computed from
-        a stale read (PR 2 review 4). Gates (arrears, rituals) do not
-        apply: nobody is claiming or closing the epic, its children
-        already passed theirs.
-        """
-        if not epic_id:
-            return None
-        epic = await OxydeIssue.objects.get_or_none(id=epic_id)
-        if (
-            epic is None or epic.issue_type != IssueType.EPIC
-            or epic.status_pinned or epic.status in CLOSED_STATUSES
-        ):
-            return None
-        async with atomic():
-            # raw: the new status is a subquery on the children, checked and written at once
-            rows = await execute_raw(
-                "UPDATE issues SET status = " + _DERIVED_EPIC_STATUS_SQL + ", updated_at = ? "
-                "WHERE id = ? AND status = ? AND status_pinned = 0 "
-                "AND " + _DERIVED_EPIC_STATUS_SQL + " != status RETURNING status",
-                [datetime.now(timezone.utc), epic.id, epic.status.name],
-            )
-            if not rows:
-                return None
-            await OxydeIssueActivity.objects.create(
-                issue_id=epic.id,
-                user_id=actor_id,
-                activity_type=ActivityType.STATUS_CHANGED,
-                field_name="status",
-                old_value=activity_value(epic.status),
-                new_value=activity_value(IssueStatus[rows[0]["status"]]),
-            )
-        return await self.get_by_id(epic.id)
-
-    async def rederive_parents(self, parent_ids, actor_id: str | None = None) -> None:
-        """Re-derive each named epic after a child changed (CHT-1901) and
-        broadcast the ones that moved; an epic that moved is itself a
-        child, so its own parent is re-derived next (nested epics, PR 2
-        review 2). Best-effort, after the child's own write has
-        committed: a failure here is logged, never surfaced as a failure
-        of that write."""
-        queue = [p for p in parent_ids if p]
-        seen: set[str] = set()
-        while queue and len(seen) < _PARENT_WALK_LIMIT:
-            parent_id = queue.pop(0)
-            if parent_id in seen:
-                continue
-            seen.add(parent_id)
-            await self._settle_children_closed(parent_id, only_if_reopened=True)
-            try:
-                epic = await self.derive_epic_status(parent_id, actor_id)
-            except Exception:
-                logger.exception("Failed to derive epic status for issue=%s", parent_id)
-                continue
-            if epic is not None:
-                await self._broadcast_issue_updated(epic)
-                if epic.parent_id:
-                    queue.append(epic.parent_id)
-
-    async def _open_child_count(self, parent_id: str) -> int:
-        return await OxydeIssue.objects.filter(
-            parent_id=parent_id, status__in=[
-                IssueStatus.BACKLOG, IssueStatus.TODO, IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW,
-            ],
-        ).count()
-
-    async def notify_children_closed(self, parent_id: str | None, actor_id: str | None, how: str) -> None:
-        """When ``parent_id`` is open and has no open sub-issues left after
-        a change nobody was asked about (a cleared intent's auto-close, a
-        delete), put the question in its owner's inbox (CHT-1909). A PATCH
-        close asks its caller instead (``parent_prompt``). Best-effort:
-        the change itself has already committed."""
-        if not parent_id:
-            return
-        try:
-            parent = await OxydeIssue.objects.get_or_none(id=parent_id)
-            if parent is None or parent.status in CLOSED_STATUSES:
-                return
-            if await self._open_child_count(parent_id):
-                return
-            project = await OxydeProject.objects.get_or_none(id=parent.project_id)
-            if project is None:
-                return
-            await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=actor_id, how=how))
-        except Exception:
-            logger.exception("Failed to notify that issue=%s has no open children", parent_id)
-
-    async def _settle_children_closed(self, issue_id: str, only_if_reopened: bool = False) -> None:
-        """Resolve the "nothing is left open under it" entries of
-        ``issue_id`` once it is closed, or (``only_if_reopened``) once it
-        has an open sub-issue again (CHT-1909). Best-effort."""
-        try:
-            from app.services.inbox_service import InboxService
-
-            if not await InboxService().has_unresolved_children_closed(issue_id):
-                return
-            if only_if_reopened and not await self._open_child_count(issue_id):
-                return
-            await tell(SubIssuesAnswered(issue_id=issue_id))
-        except Exception:
-            logger.exception("Failed to settle children-closed entries for issue=%s", issue_id)
-
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
         is_human_request: bool = True, warnings: list[str] | None = None,
@@ -697,7 +523,7 @@ class IssueService:
         # A new non-epic ticket with no parent goes under the project's
         # default epic, whoever files it (CHT-1900).
         if issue_in.parent_id is None and issue_in.issue_type != IssueType.EPIC:
-            default_epic_id = await self.usable_default_epic(project)
+            default_epic_id = await epics.usable_default_epic(project)
             if default_epic_id:
                 issue_in = issue_in.model_copy(update={"parent_id": default_epic_id})
 
@@ -728,7 +554,7 @@ class IssueService:
             and project.require_epic_on_close
             and not is_human_request
             and issue_in.issue_type != IssueType.EPIC
-            and not await self.has_epic_ancestor(issue_in.parent_id)
+            and not await epics.has_epic_ancestor(issue_in.parent_id)
         ):
             raise EpicRequiredError(_EPIC_REQUIRED_MESSAGE)
 
@@ -830,7 +656,7 @@ class IssueService:
                         issue, project, creator_id, assignee_id=issue.assignee_id, mentions=mentions,
                     )
 
-                await self.rederive_parents([issue.parent_id], creator_id)
+                await epics.rederive_parents([issue.parent_id], creator_id)
                 if warnings is not None:
                     warnings.extend(said)
                 # Reload with relations
@@ -1067,7 +893,7 @@ class IssueService:
                 new_status == IssueStatus.DONE and old_status != IssueStatus.DONE
                 and project and project.require_epic_on_close and not is_human_request
                 and update_data.get("issue_type", issue.issue_type) != IssueType.EPIC
-                and not await self.has_epic_ancestor(final_parent_id)
+                and not await epics.has_epic_ancestor(final_parent_id)
             ):
                 # CHT-1900: a parentless ticket is filed under the default
                 # epic; otherwise the close is refused. Before the ritual
@@ -1076,7 +902,7 @@ class IssueService:
                 # (skip_ritual_check) still takes the default but is never
                 # refused: nothing could answer that refusal.
                 default_epic_id = (
-                    await self.usable_default_epic(project, issue.id)
+                    await epics.usable_default_epic(project, issue.id)
                     if final_parent_id is None else None
                 )
                 if default_epic_id is None:
@@ -1385,14 +1211,14 @@ class IssueService:
         if follow_children or ("issue_type" in update_data and final_type == IssueType.EPIC):
             rederive.append(issue.id)
         if rederive:
-            await self.rederive_parents(rederive, user_id)
+            await epics.rederive_parents(rederive, user_id)
         if was_open and issue.status in CLOSED_STATUSES:
             # Closed: a "nothing is left open under it" entry is answered.
-            await self._settle_children_closed(issue.id)
+            await epics.settle_children_closed(issue.id)
         if was_open and old_parent_id and issue.parent_id != old_parent_id:
             # Moving an open ticket away can empty its old parent, and the
             # PATCH response only asks about a close (CHT-1909 review).
-            await self.notify_children_closed(old_parent_id, user_id, "moved to another parent")
+            await epics.notify_children_closed(old_parent_id, user_id, "moved to another parent")
 
         if warnings is not None:
             warnings.extend(said)
@@ -1512,9 +1338,9 @@ class IssueService:
         parent_id = issue.parent_id
         was_open = issue.status not in CLOSED_STATUSES
         await self._delete_rows(issue)
-        await self.rederive_parents([parent_id])
+        await epics.rederive_parents([parent_id])
         if was_open:
-            await self.notify_children_closed(parent_id, actor_id, "was deleted")
+            await epics.notify_children_closed(parent_id, actor_id, "was deleted")
 
     async def _delete_rows(self, issue) -> None:
         """delete()'s writes, in one transaction."""
