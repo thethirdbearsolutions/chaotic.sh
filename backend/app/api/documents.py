@@ -1,6 +1,8 @@
 """Document API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize
+from app.auth.field_actions import Need, document_update_actions
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.paging import LimitParam, SkipParam
 from app.api.deps import (
@@ -129,6 +131,7 @@ async def create_document(
         )
     elif not await can_read_team_data(current_user, team_id):
         raise await team_data_refused(current_user, team_id)
+    await authorize("doc.create", project_id=document_in.project_id or None)
 
     # Agents must include an emoji icon (CHT-631)
     if current_user.is_agent and not document_in.icon:
@@ -225,6 +228,7 @@ async def update_document(
 
     # A document the caller cannot see answers like a missing one (CHT-1785).
     document = await visible_document(current_user, document_id)
+    await authorize(document_update_actions(document_in, document.project_id), document)
 
     # Check access to the target if moving the document (CHT-1780). An
     # explicit null -- what the CLI and MCP send for "make it team-level"
@@ -289,6 +293,7 @@ async def delete_document(document_id: str, current_user: CurrentUser):
     # document, team access for a team-level one (CHT-1780). Out of scope
     # answers like missing (CHT-1785); the author/admin rule below is a 403.
     document = await visible_document(current_user, document_id)
+    await authorize("doc.delete", document)
 
     # Only author or team admin can delete
     is_admin = await team_service.is_team_admin(document.team_id, current_user.id)
@@ -342,6 +347,8 @@ async def link_document_to_issue(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Document and issue must be in the same team",
         )
+    await authorize("doc.update", document)
+    await authorize("issue.relate", issue)
 
     try:
         created = await document_service.link_issue(document_id, issue_id)
@@ -375,6 +382,8 @@ async def unlink_document_from_issue(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Document and issue must be in the same team",
         )
+    await authorize("doc.update", document)
+    await authorize("issue.relate", issue)
 
     if await document_service.unlink_issue(document_id, issue_id):
         await broadcast_document_link_event(
@@ -430,6 +439,7 @@ async def add_label_to_document(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Label must belong to the same team as the document",
         )
+    await authorize(Need("label.apply", label_ids=frozenset({label_id})), document)
 
     await document_service.add_label(document_id, label_id)
     return {"message": "Label added to document"}
@@ -444,7 +454,8 @@ async def remove_label_from_document(
     document_service = DocumentService()
 
     # A document the caller cannot see answers like a missing one (CHT-1785).
-    await visible_document(current_user, document_id)
+    document = await visible_document(current_user, document_id)
+    await authorize(Need("label.remove", label_ids=frozenset({label_id})), document)
 
     await document_service.remove_label(document_id, label_id)
 
@@ -551,6 +562,7 @@ async def create_comment(
 
     # A document the caller cannot see answers like a missing one (CHT-1785).
     document = await visible_document(current_user, document_id)
+    await authorize("doc.comment", document)
 
     warnings: list[str] = []
     comment = await document_service.create_comment(document_id, comment_in, current_user.id, warnings=warnings)
@@ -605,6 +617,7 @@ async def update_comment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Comment not found",
         )
+    await authorize("comment.edit_own", comment, project_id=document.project_id)
 
     # Only the author can update their comment
     if comment.author_id != current_user.id:
@@ -641,6 +654,7 @@ async def delete_comment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Comment not found",
         )
+    await authorize("comment.delete_own", comment, project_id=document.project_id)
 
     # Only the author can delete their comment
     if comment.author_id != current_user.id:
