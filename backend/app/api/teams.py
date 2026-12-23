@@ -165,6 +165,7 @@ async def list_team_members(
             joined_at=m.joined_at,
             user_name=m.user and m.user.name,
             user_email=m.user and m.user.email,
+            is_active=m.user is None or bool(m.user.is_active),
             mention_handle=directory.handle_for(m.user_id),
         )
         for m in members
@@ -300,6 +301,7 @@ async def team_roster(
             owner_name=owner.name if owner else None,
             # A guest's project is in its own team: not this roster's to show.
             project_id=agent.agent_project_id if agent.id in own else None,
+            last_used_at=uses[agent.id].last_used_at if agent.id in uses else None,
             idle=idle, asleep=is_asleep(uses.get(agent.id)), joined_at=agent.created_at,
         ))
     return roster

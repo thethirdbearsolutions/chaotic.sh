@@ -873,10 +873,22 @@ out (`chaotic agent list --all` shows it, marked idle; `agent list
 should pass `--all`; the API flag is
 `GET /api/teams/{id}/agents?hide_idle=true`, and every listed identity
 carries `last_used_at` and `idle`). The rest are listed under the
-registrar that registered them. Hiding is only a display filter: an idle
-identity still resolves by id or name for `--assignee`, `agent
-deactivate` and the rest, and using its key makes it active again. A
+registrar that registered them. Hiding ends nothing: using an idle
+identity's key makes it active again. A
 [lasting owner](#wake-as-a-lasting-owner) is never idle, only asleep.
+
+**A name means whoever is here now.** Session names get used again, so
+one rule decides whom a name means, wherever you type one: `--assignee`,
+`agent update`, `team whois`, the MCP tools, the `where` filter and
+@mentions. A name, @handle or email counts first among those who are
+here. An idle identity or a deactivated account counts only when nobody
+here has it. An id always means its owner. If a name still fits several,
+nothing is done, and the message lists each one's id, @handle, owner,
+last use, and whether it is asleep; pass one of the ids. Two commands
+differ: `agent deactivate` counts idle agents too, since the keys it
+revokes cannot be brought back, and `agent reactivate` looks among
+deactivated agents first. An id handle (`@search.28b1c019`) and an email
+address spelled as it is stored always mean their owner, like an id.
 
 Notes:
 
@@ -1227,8 +1239,10 @@ without letting anyone take another's handle:
   such a person keeps the short handle until they next change their
   first word.
 - An idle session identity (keys unused for 7 days) is still reached by
-  its own handle but claims no shared first word, so old sessions do not
-  make `@claude` ambiguous. A deactivated agent is not mentionable.
+  its own handle, unless someone here now claims the same one, and claims
+  no shared first word, so old sessions do not make `@claude` or a reused
+  name like `@search` ambiguous. A person renamed into its handle does
+  not take it: the date rule above counts it too. A deactivated agent is not mentionable.
   A non-session agent whose keys are all revoked is still mentionable;
   its mentions wait in its inbox.
 

@@ -11,6 +11,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from .. import names
 from ..attachments import decode_base64
 from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
@@ -51,36 +52,30 @@ async def team_roster(
 
 
 def roster_lookup(roster: list, who: str) -> list:
-    """The roster entries `who` names: an @handle, an exact id, a name
-    (any case), or a handle typed without its @. Several entries when
-    a name is shared; the caller refuses that rather than pick one.
+    """The roster entries `who` names, by the rule every surface shares
+    (``names.find``, CHT-2408): an @handle, an id or its start, a name (any
+    case), or a handle typed without its @. Several entries when it is
+    still ambiguous; the caller refuses that rather than pick one.
 
     Matched against the roster itself, so it finds exactly whom the
     roster shows: a sibling project's agent that a project-scoped caller
     sees there, and never a deactivated teammate the roster leaves out
     (PR #516 review). Shared by the CLI's `team whois`."""
-    wanted = " ".join(who.split())
-    if not wanted:
-        return []
-
-    def by_handle(handle: str) -> list:
-        handle = handle.casefold()
-        return [e for e in roster if handle and (e.get("mention_handle") or "").casefold() == handle]
-
-    if wanted.startswith("@"):
-        return by_handle(wanted[1:])
-    by_id = [e for e in roster if e.get("user_id") == wanted]
-    if by_id:
-        return by_id
-    folded = wanted.casefold()
-    by_name = [e for e in roster if " ".join((e.get("name") or "").split()).casefold() == folded]
-    return by_name or by_handle(wanted)
+    ids = {t.id for t in names.find(map(_teammate, roster), who)}
+    return [e for e in roster if e.get("user_id") in ids]
 
 
-def ambiguous_message(who: str, hits: list) -> str:
-    """Why `who` was refused: it names several teammates, by handle."""
-    handles = ", ".join(f"@{e['mention_handle']}" for e in hits if e.get("mention_handle"))
-    return f"{who!r} names {len(hits)} teammates; use one of their handles: {handles}."
+def _teammate(entry: dict) -> names.Teammate:
+    return names.Teammate(
+        id=entry["user_id"], name=entry.get("name") or "", handle=entry.get("mention_handle"),
+        is_agent=bool(entry.get("is_agent")), owner=entry.get("owner_name"),
+        idle=bool(entry.get("idle")), asleep=bool(entry.get("asleep")), last_used=entry.get("last_used_at"),
+    )
+
+
+def ambiguous_message(who: str, hits: list, roster: list) -> str:
+    """Why `who` was refused: the teammates it fits, told apart."""
+    return names.ambiguous_message(who, [_teammate(e) for e in hits], map(_teammate, roster))
 
 
 async def team_member(
@@ -101,10 +96,10 @@ async def team_member(
     # 'me' is always the caller, even beside a teammate named "Me".
     hits = [] if who.strip().casefold() == "me" else roster_lookup(roster, who)
     if len(hits) > 1:
-        raise ToolInputError(ambiguous_message(who, hits))
+        raise ToolInputError(ambiguous_message(who, hits, roster))
     entry = hits[0] if hits else None
     if entry is None and not who.strip().startswith("@"):
-        # An email, 'me' or an id prefix: the resolver knows those.
+        # An email or 'me': the resolver knows those.
         user_id = await backend.resolve_assignee(who, team_id, purpose="filter")
         entry = next((e for e in roster if e.get("user_id") == user_id), None)
     if entry is None:

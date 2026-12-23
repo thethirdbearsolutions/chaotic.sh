@@ -52,6 +52,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param ownerId 
  * @param ownerName 
  * @param projectId 
+ * @param lastUsedAt 
  * @param idle 
  * @param asleep 
  * @param canEdit 
@@ -101,6 +102,9 @@ data class RosterEntry (
 
     @SerialName(value = "project_id")
     val projectId: kotlin.String? = null,
+
+    @SerialName(value = "last_used_at")
+    val lastUsedAt: kotlin.String? = null,
 
     @SerialName(value = "idle")
     val idle: kotlin.Boolean? = false,
