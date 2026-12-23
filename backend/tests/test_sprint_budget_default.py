@@ -16,6 +16,7 @@ import pytest
 from app.enums import SprintStatus
 from app.oxyde_models.sprint import OxydeSprint
 from app.services.sprint_service import SprintService
+from app.services import sprint_rotation
 
 
 async def _set_default(client, auth_headers, project_id, budget):
@@ -289,7 +290,7 @@ async def test_activation_does_not_overwrite_budget_set_after_read(test_project)
     # activated: a project has one active sprint (CHT-1242).
     current.status = SprintStatus.COMPLETED
     await current.save(update_fields={"status"})
-    await SprintService()._activate_next_sprint(stale)
+    await sprint_rotation._activate(stale)
 
     fresh = await OxydeSprint.objects.get(id=planned.id)
     assert fresh.status == SprintStatus.ACTIVE

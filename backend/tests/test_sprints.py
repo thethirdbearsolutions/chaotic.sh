@@ -7,6 +7,7 @@ import pytest
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.issue import OxydeIssue, OxydeBudgetTransaction
 from app.enums import SprintStatus, UnestimatedHandling
+from app.services import sprint_rotation
 
 
 @pytest.mark.asyncio
@@ -177,7 +178,7 @@ async def test_complete_limbo_idempotent(db, test_project):
     # return early WITHOUT activating or creating anything. PR #223
     # review fixed the guard to check the UPDATE's row count (via
     # RETURNING) -- the old refresh-based check was dead code, so every
-    # racer proceeded to _activate_next_sprint and could double-rotate.
+    # racer proceeded to activate the next sprint and could double-rotate.
     result2 = await sprint_service.complete_limbo(active_sprint)
     assert result2.status == SprintStatus.COMPLETED
     assert result2.limbo is False
@@ -1951,16 +1952,15 @@ async def test_rotation_never_reuses_a_renamed_sprints_number(client, auth_heade
 async def test_next_number_is_past_a_hand_made_higher_name(db, test_project):
     """A gap in the names (here made by hand) is kept, not filled."""
     from app.oxyde_models.sprint import OxydeSprint
-    from app.services.sprint_service import SprintService
 
     for name in ("Sprint 1", "Sprint 5", "Sprint ９", "Sprint 1_000"):
         await OxydeSprint.objects.create(project_id=test_project.id, name=name, status=SprintStatus.COMPLETED)
     # Only "Sprint <ASCII digits>" counts: not a full-width digit or an
     # underscore, either of which would give 10 or 1001 (PR #622 review).
-    assert await SprintService()._get_next_sprint_number(test_project.id) == 6
+    assert await sprint_rotation.next_sprint_number(test_project.id) == 6
     # Spaces around a name typed by hand don't hide its number (PR #624).
     await OxydeSprint.objects.create(project_id=test_project.id, name="Sprint 7 ", status=SprintStatus.COMPLETED)
-    assert await SprintService()._get_next_sprint_number(test_project.id) == 8
+    assert await sprint_rotation.next_sprint_number(test_project.id) == 8
 
 
 async def test_concurrent_first_calls_make_one_planned_sprint(test_project):
@@ -1993,14 +1993,14 @@ async def test_a_planned_insert_that_loses_the_race_returns_the_winner(test_proj
     await OxydeSprint.objects.filter(id=winner.id).update(
         created_at=datetime.now(timezone.utc) + timedelta(hours=1),
     )
-    real_get_next = SprintService.get_next_sprint
+    real_get_next = sprint_rotation.planned_sprint
     calls = {"n": 0}
 
-    async def none_then_real(self, project_id):
+    async def none_then_real(project_id):
         calls["n"] += 1
-        return None if calls["n"] == 1 else await real_get_next(self, project_id)
+        return None if calls["n"] == 1 else await real_get_next(project_id)
 
-    monkeypatch.setattr(SprintService, "get_next_sprint", none_then_real)
+    monkeypatch.setattr(sprint_rotation, "planned_sprint", none_then_real)
     _, got = await service.ensure_sprints_exist(test_project.id)
     assert calls["n"] == 2, "the race was not taken"
     assert got.id == winner.id
@@ -2017,10 +2017,10 @@ async def test_a_loser_whose_winner_was_activated_tries_again(test_project, monk
 
     service = SprintService()
     current, winner = await service.ensure_sprints_exist(test_project.id)
-    real_get_next = SprintService.get_next_sprint
+    real_get_next = sprint_rotation.planned_sprint
     calls = {"n": 0}
 
-    async def race_a_close(self, project_id):
+    async def race_a_close(project_id):
         calls["n"] += 1
         if calls["n"] == 1:
             return None  # ensure_sprints_exist's own read: "none yet"
@@ -2028,10 +2028,10 @@ async def test_a_loser_whose_winner_was_activated_tries_again(test_project, monk
             # After the loser committed: a close rotated meanwhile.
             await OxydeSprint.objects.filter(id=current.id).update(status=SprintStatus.COMPLETED)
             await OxydeSprint.objects.filter(id=winner.id).update(status=SprintStatus.ACTIVE)
-        return await real_get_next(self, project_id)
+        return await real_get_next(project_id)
 
-    monkeypatch.setattr(SprintService, "get_next_sprint", race_a_close)
-    monkeypatch.setattr(SprintService, "get_current_sprint", lambda self, pid: _sprint(current))
+    monkeypatch.setattr(sprint_rotation, "planned_sprint", race_a_close)
+    monkeypatch.setattr(sprint_rotation, "active_sprint", lambda pid: _sprint(current))
     _, got = await service.ensure_sprints_exist(test_project.id)
     assert calls["n"] >= 2, "the race was not taken"
     assert got.id != winner.id

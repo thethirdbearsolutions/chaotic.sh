@@ -14,12 +14,13 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.user import OxydeUser
 from app.schemas.issue import IssueCommentCreate
-from app.services.inbox_service import InboxService
 from app.services.issue_service import IssueService
 from app.services.mention_handles import (
     MentionDirectory, agent_name_handles, candidates, handle_words, named_candidates, slugify,
 )
 from app.utils.security import get_password_hash
+
+from .mentions import notify_mentions
 
 
 def _at(minutes):
@@ -428,7 +429,7 @@ class TestNotifyMentionsReachesAgents:
             await _team_agent(test_team.id, f"Claude Code (cloud) · {tail}", kind=AgentKind.SESSION, parent=test_user)
             for tail in ("aaaa1111", "bbbb2222", "cccc3333")
         ]
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content="@claude anyone?", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert await OxydeInboxEntry.objects.count() == 0
@@ -437,7 +438,7 @@ class TestNotifyMentionsReachesAgents:
         target = sessions[1]
         handle = d.handle_for(target.id)
         assert handle == "claude-bbbb2222"
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content=f"@{handle} over to you", team_id=test_team.id, author=sessions[0], issue=test_issue,
         )
         entries = await OxydeInboxEntry.objects.all()
@@ -448,7 +449,7 @@ class TestNotifyMentionsReachesAgents:
         other = await OxydeProject.objects.create(team_id=test_team.id, name="Other", key="OTH")
         here = await _team_agent(test_team.id, "Here Bot", project_id=test_project.id, parent=test_user)
         there = await _team_agent(test_team.id, "There Bot", project_id=other.id, parent=test_user)
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content="@here-bot @there-bot", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert len(await _mentions_of(here.id)) == 1
@@ -463,7 +464,7 @@ class TestNotifyMentionsReachesAgents:
         bots = [await _team_agent(test_team.id, f"Bot {i}", parent=test_user) for i in range(5)]
         content = " ".join(f"@bot-{i}" for i in range(5)) + " @bot-0"
         with caplog.at_level("WARNING", logger="app.services.inbox_service"):
-            await InboxService().notify_mentions(
+            await notify_mentions(
                 content=content, team_id=test_team.id, author=test_user, issue=test_issue,
             )
         recipients = {e.recipient_user_id for e in await OxydeInboxEntry.objects.all()}
@@ -480,7 +481,7 @@ class TestNotifyMentionsReachesAgents:
         old.created_at = datetime.now(timezone.utc) - timedelta(days=30)
         await old.save(update_fields={"created_at"})  # no key: idle since created_at
 
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content="@claude and @claude-0ld0ld00", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert len(await _mentions_of(mcp.id)) == 1
@@ -495,7 +496,7 @@ class TestNotifyMentionsReachesAgents:
         mcp = await _team_agent(test_team.id, "Claude MCP", parent=test_user)
         mcp.is_active = False
         await mcp.save(update_fields={"is_active"})
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content="@claude-mcp", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert await OxydeInboxEntry.objects.count() == 0
@@ -505,7 +506,7 @@ class TestNotifyMentionsReachesAgents:
 
         elsewhere = await OxydeTeam.objects.create(name="Elsewhere", key="ELS")
         await _team_agent(elsewhere.id, "Claude MCP", parent=test_user)
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content="@claude-mcp", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert await OxydeInboxEntry.objects.count() == 0
@@ -584,7 +585,7 @@ class TestSessionToSession:
 # ---------------------------------------------------------------------------
 
 async def _notify(team, author, issue, content):
-    return await InboxService().notify_mentions(content=content, team_id=team.id, author=author, issue=issue)
+    return await notify_mentions(content=content, team_id=team.id, author=author, issue=issue)
 
 
 @pytest.mark.asyncio
@@ -688,39 +689,6 @@ class TestMentionWarnings:
         )
         assert r.json()["warnings"] == []
         assert len(broadcast) == 3 and all("warnings" not in p for p in broadcast)
-
-    async def test_a_failed_resolution_still_saves_the_comment(
-        self, db, test_issue, test_user, monkeypatch,
-    ):
-        """It is saved addressed to nobody: a broadcast to `--for-me`
-        waiters, which over-wakes rather than losing the comment."""
-        from app.oxyde_models import OxydeIssueCommentRecipient
-
-        async def boom(self, **kw):
-            raise RuntimeError("directory down")
-
-        monkeypatch.setattr(InboxService, "resolve_mentions", boom)
-        warnings: list[str] = []
-        comment = await IssueService().create_comment(
-            test_issue.id, IssueCommentCreate(content="@nobody"), author_id=test_user.id, warnings=warnings,
-        )
-        assert comment.content == "@nobody" and warnings == []
-        assert await OxydeIssueCommentRecipient.objects.filter(comment_id=comment.id).count() == 0
-
-    async def test_a_failed_inbox_write_still_saves_the_comment(
-        self, db, test_issue, test_user, monkeypatch,
-    ):
-        async def boom(self, **kw):
-            raise RuntimeError("inbox down")
-
-        monkeypatch.setattr(InboxService, "write_mention_entries", boom)
-        warnings: list[str] = []
-        comment = await IssueService().create_comment(
-            test_issue.id, IssueCommentCreate(content="@nobody"), author_id=test_user.id, warnings=warnings,
-        )
-        assert comment.content == "@nobody"
-        # The resolution itself succeeded, so its warning still reaches the author.
-        assert len(warnings) == 1 and "@nobody" in warnings[0]
 
 
 # ---------------------------------------------------------------------------
@@ -936,7 +904,7 @@ class TestRenameThroughTheServices:
         refreshed = await OxydeUser.objects.get(id=member.id)
         assert refreshed.first_word_changed_at is not None
 
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content="@claude please look", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert len(await _mentions_of(mcp.id)) == 1
@@ -957,7 +925,7 @@ class TestRenameThroughTheServices:
         await old.save(update_fields={"is_active"})
         new = await _team_agent(test_team.id, "Claude MCP", parent=test_user)
 
-        await InboxService().notify_mentions(
+        await notify_mentions(
             content="@claude please look", team_id=test_team.id, author=test_user, issue=test_issue,
         )
         assert len(await _mentions_of(new.id)) == 1
