@@ -1,75 +1,14 @@
-"""--json on every read command (CHT-1181).
-
-A command that silently ignores --json breaks a script that pipes its
-output into a JSON parser, so every command takes --json unless it is
-listed below as one that has nothing to report as data.
-"""
+"""What particular commands answer under --json (CHT-1181). That every
+command answers at all is test_every_command.py's."""
 import json
 from unittest.mock import MagicMock, patch
 
-import click
 import pytest
 
 
 @pytest.fixture(autouse=True)
 def mock_dependencies(patched_client, patched_auth, patched_project):
     yield
-
-
-# Commands without --json, each for a reason: interactive or long-running
-# (init, login, mcp, system logs), a local or server-side operation that
-# manages the server rather than reading Chaotic data (use, set-key, every
-# `system` command), or a write that has no data to return. A write that
-# creates something and prints it takes --json (CHT-2155), except `label
-# create` and `ritual group create`, still pending (CHT-2315). Every read
-# command takes --json. Remove a name here when its command gains it.
-WITHOUT_JSON = {
-    "upgrade",
-    "config set-session-identity", "config set-registrar-key-via", "config set-url",
-    "profile create", "profile delete",
-    "auth logout", "auth set-key", "auth clear-key",
-    "auth keys revoke", "auth connections revoke",
-    "team use", "team remove-member", "team leave", "team role", "team cancel-invite",
-    "project use", "project update",
-    "label create", "label update", "label delete",
-    "agent delete", "agent keys revoke",
-    "doc open", "issue open", "ticket open",
-    "sprint close", "sprint update",
-    "ritual attest", "ritual update", "ritual delete", "ritual restore",
-    "ritual approve", "ritual reject", "ritual complete", "ritual force-clear",
-    "ritual group create", "ritual group update", "ritual group delete",
-    "mcp", "template delete",
-    "system install", "system status", "system start", "system stop", "system reconfigure",
-    "system logs", "system upgrade", "system backup",
-    "system auto-upgrade on", "system auto-upgrade off", "system auto-upgrade status",
-    "system audit removed-members", "system audit shared-addresses",
-    "system config list", "system config get", "system config set", "system config unset",
-    "system config adopt", "system config check",
-    # JSON-aware through the global flag (`chaotic --json init`), without
-    # a subcommand --json of their own.
-    "init", "quickstart", "auth signup", "auth login",
-}
-
-
-def _leaves(cmd, path=()):
-    if isinstance(cmd, click.Group):
-        for name, sub in cmd.commands.items():
-            yield from _leaves(sub, path + (name,))
-    else:
-        yield " ".join(path), cmd
-
-
-def test_every_command_takes_json_or_is_listed():
-    from cli.main import cli
-
-    leaves = dict(_leaves(cli))
-    missing = sorted(
-        name for name, cmd in leaves.items()
-        if name not in WITHOUT_JSON and "json_output" not in [p.name for p in cmd.params]
-    )
-    assert not missing, f"commands ignoring --json: {missing}"
-    stale = sorted(name for name in WITHOUT_JSON if name not in leaves or "json_output" in [p.name for p in leaves[name].params])
-    assert not stale, f"WITHOUT_JSON lists commands that are gone or take --json: {stale}"
 
 
 def _json(result):

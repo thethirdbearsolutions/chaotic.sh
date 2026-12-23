@@ -5358,7 +5358,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RitualAttestationResponse"
+                  "$ref": "#/components/schemas/RitualAnsweredResponse"
                 }
               }
             }
@@ -5425,7 +5425,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RitualAttestationResponse"
+                  "$ref": "#/components/schemas/RitualAnsweredResponse"
                 }
               }
             }
@@ -5499,7 +5499,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RitualAttestationResponse"
+                  "$ref": "#/components/schemas/RitualAnsweredResponse"
                 }
               }
             }
@@ -6062,7 +6062,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RitualAttestationResponse"
+                  "$ref": "#/components/schemas/RitualAnsweredResponse"
                 }
               }
             }
@@ -6143,7 +6143,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RitualAttestationResponse"
+                  "$ref": "#/components/schemas/RitualAnsweredResponse"
                 }
               }
             }
@@ -6217,7 +6217,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RitualAttestationResponse"
+                  "$ref": "#/components/schemas/RitualAnsweredResponse"
                 }
               }
             }
@@ -19993,6 +19993,180 @@
         ],
         "title": "ReadyStatuses",
         "description": "Which not-started statuses `issue ready` lists (CHT-2357)."
+      },
+      "RitualAnsweredResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "ritual_id": {
+            "type": "string",
+            "title": "Ritual Id"
+          },
+          "sprint_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sprint Id"
+          },
+          "issue_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Id"
+          },
+          "attested_by": {
+            "type": "string",
+            "title": "Attested By"
+          },
+          "attested_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attested By Name"
+          },
+          "attested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Attested At"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "artifact_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Ref"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "approved_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By Name"
+          },
+          "approved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approval_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Note"
+          },
+          "claimed_unapproved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claimed Unapproved At"
+          },
+          "attester": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approver": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "ritual_id",
+          "sprint_id",
+          "issue_id",
+          "attested_by",
+          "attested_at",
+          "note",
+          "approved_by",
+          "approved_at"
+        ],
+        "title": "RitualAnsweredResponse",
+        "description": "An answered ritual (attested, approved or completed), for whoever\nanswered it: `warnings` says what the answer should have set going and\ndid not, such as closing the ticket or ending the sprint. The answer\nitself is saved (CHT-2425, CHT-2426)."
       },
       "RitualApproveCreate": {
         "properties": {
