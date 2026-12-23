@@ -153,7 +153,6 @@ class TestResolve:
     async def test_resolve_does_not_re_resolve(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
-        service = InboxService()
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
         first = (await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()).updated_at

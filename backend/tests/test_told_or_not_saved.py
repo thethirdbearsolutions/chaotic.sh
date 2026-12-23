@@ -279,6 +279,18 @@ async def test_a_notice_that_cannot_be_made_is_not_the_callers_mistake(
         )
 
 
+async def test_nor_is_one_about_a_sprint(client, auth_headers, test_project, owner, monkeypatch):  # noqa: F811
+    ritual, _ = await _sprint_in_limbo(test_project)
+    await OxydeInboxEntry.objects.filter(ritual_id=ritual.id).delete()
+
+    async def invalid(**kwargs):
+        raise ValueError("1 validation error for OxydeInboxEntry")
+
+    monkeypatch.setattr(OxydeInboxEntry.objects, "create", invalid)
+    with pytest.raises(NotToldError):
+        await client.post(f"/api/rituals/{ritual.id}/attest", json={"note": "why"}, headers=auth_headers)
+
+
 async def test_an_edit_that_landed_meanwhile_is_not_told_twice(test_issue, test_user, zara, monkeypatch):
     """The earlier descriptions are read ahead of the transaction; one
     saved between the two counts as well."""
