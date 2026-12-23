@@ -309,6 +309,17 @@ SCENARIOS = {
         ("doc_unlink", {"document_id": "Runbook", "identifier": CARD}),
         ("doc_unlink", {"document_id": "Runbook", "identifier": CARD}),
     ]),
+    "who looks after what": ("person", [
+        ("owner_list", APP),
+        ("owner_set", {**APP, "who": "me", "rule": "how money moves", "builds": ["pay/", "docs"]}),
+        ("owner_set", {**APP, "who": "bob", "builds": ["pay/cards"], "reviews": ["docs/*.md"]}),
+        ("owner_set", {**APP, "who": "bob", "builds": ["../x"]}, NO),
+        ("owner_set", {**APP, "who": "bob"}, NO),
+        ("owner_list", APP),
+        ("owner_for", {**APP, "paths": ["pay/cards/visa.py", "pay/a.py", "docs/a.md", "README.md"]}),
+        ("owner_set", {**APP, "who": "bob", "clear": True}),
+        ("owner_set", {**APP, "who": "bob", "clear": True}, NO),
+    ]),
     "a team with one project": ("person", [
         ("issue_list", {}),
         ("issue_create", {"title": "Goes there"}),
