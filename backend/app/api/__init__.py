@@ -16,6 +16,7 @@ api_router.include_router(attachments.project_router, prefix="/projects", tags=[
 api_router.include_router(attachments.router, prefix="/attachments", tags=["attachments"])
 api_router.include_router(owners.router, prefix="/projects", tags=["owners"])
 api_router.include_router(owners.user_router, prefix="/users", tags=["owners"])
+api_router.include_router(owners.issue_router, prefix="/issues", tags=["owners"])
 api_router.include_router(sprints.router, prefix="/sprints", tags=["sprints"])
 api_router.include_router(rituals.router, prefix="/rituals", tags=["rituals"])
 api_router.include_router(documents.router, prefix="/documents", tags=["documents"])

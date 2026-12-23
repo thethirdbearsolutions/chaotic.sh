@@ -63,7 +63,7 @@ class PaceService:
     async def current(self, user, now: datetime | None = None) -> list[PaceResponse]:
         """The paces ``user`` may read that have not ended. An agent gets
         its owner's, for the projects it can see itself."""
-        from app.api.deps import check_user_project_access
+        from app.auth.reach import check_user_project_access
         from app.services.project_service import ProjectService
 
         now = now or _utcnow()
@@ -85,7 +85,7 @@ class PaceService:
     async def set(self, user, pace: PaceSet, project, now: datetime | None = None) -> PaceList:
         """``project``: the row for ``pace.project_id``, already checked
         to be visible to ``user``; None for everything."""
-        from app.api.deps import confined_project_id
+        from app.auth.reach import confined_project_id
 
         now = now or _utcnow()
         until = pace.until or await QuotaService().next_reset(user, now)

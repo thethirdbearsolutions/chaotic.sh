@@ -38,12 +38,9 @@ from app.oxyde_models.issue import (
     OxydeTicketLimboBlocker,
 )
 from app.schemas.issue import IssueUpdate
-from app.services.issue_service import (
-    IntentInFlightError,
-    IssueService,
-    TicketRitualsError,
-)
+from app.services.issue_service import IssueService
 from app.services.ritual_service import RitualService
+from app.services.waiting_move import IntentInFlightError, TicketRitualsError
 
 
 async def _attempt_close(issue, user_id):

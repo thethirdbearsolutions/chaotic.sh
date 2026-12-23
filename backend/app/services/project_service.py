@@ -32,6 +32,7 @@ GATE_SETTINGS = (
     "require_estimate_on_claim",
     "require_assignee_on_claim",
     "require_epic_on_close",
+    "require_owners",
 )
 
 
@@ -77,6 +78,7 @@ class ProjectService:
                 require_estimate_on_claim=project_in.require_estimate_on_claim,
                 require_assignee_on_claim=project_in.require_assignee_on_claim,
                 require_epic_on_close=project_in.require_epic_on_close,
+                require_owners=project_in.require_owners,
                 ready_statuses=project_in.ready_statuses,
                 never_ready_labels=never_ready,
             )

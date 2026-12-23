@@ -629,8 +629,9 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   team, people and agents, with the identity each wrote for themselves;
   the last writes your own name, avatar, pronouns, tagline and bio,
   where an agent describes its persona, CHT-1979), `owner_list`,
-  `owner_for`, `owner_set` (who looks after which part of a project, and
-  whose part a list of files is in, CHT-2454)
+  `owner_for`, `owner_tell`, `owner_set` (who looks after which part of a
+  project, whose part a list of files is in, and telling them of a
+  change, CHT-2454, CHT-2455)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
   tells you which projects exist), `pace_set` (pass on how fast your
@@ -691,7 +692,11 @@ a stable name (`sprint_in_arrears`, `claim_rituals_pending`,
 `scope_mismatch`, `validation_error`, `unexpected`, ...). A key scoped to
 a project that has been deleted gets `scoped_project_gone` from the tools
 that need a project (both MCP transports, CHT-1986) rather than
-`tool_input`; team-wide tools still run. An issue that does not exist or
+`tool_input`; team-wide tools still run. The CLI and the stdio MCP server
+say why they have no team or project to use with the same codes: `no_team`,
+`several_teams`, `team_env_unmatched`, `no_project`, `project_env_unmatched`,
+`project_not_found`, `ambiguous_project`, and `stale_current_project` (the
+project saved in a config file is in another team, or gone). An issue that does not exist or
 that your identity cannot see (the server will not say which) gets
 `issue_not_found` (CHT-1958). One needs care: **`write_outcome_unknown`** (the
 stdio MCP server and the CLI, CHT-1957) means a write went out and no
@@ -701,7 +706,7 @@ or you may do it twice. The CLI's `--json` errors are the flat
 `{"error": "...", "error_code": "..."}`, and add `connect_error`,
 `timeout`, `network_error`, `usage_error`, `command_error`,
 `confirmation_required`, `aborted`, `internal_error`,
-`not_authenticated`, `no_team`, `no_project`, `scoped_project_gone` (the
+`not_authenticated`, `scoped_project_gone` (the
 key's project was deleted), `issue_not_found` (missing, or out of your reach), `profile_not_found` and
 `write_not_sent` (the time ran out before the write was sent; safe to
 resend). Governance
@@ -899,7 +904,8 @@ a team-scoped key should land in one project, and every new machine or
 container starts there with no `use` step. `CHAOTIC_PROJECT` alone
 is enough when only one of the key's teams has a project by that id, key
 or name: it chooses the team too. The value is looked up the
-first time anything reads the team or project, once per process; one
+first time anything reads the team or project, and again after a minute
+in a long-running `chaotic mcp`; one
 that matches nothing fails with the teams the key can see (or the
 project's error), naming the variable. With `CHAOTIC_TEAM` alone naming
 another team than the configured one, the configured project (which
@@ -910,7 +916,8 @@ The lookups cost a request or two (`GET /teams`, `GET /auth/me`, and
 the scoped project) in every CLI process on a setup with no team in its
 config files, since each command is a new process. Run `chaotic team
 use` / `project use` once on a machine that keeps its config to skip
-them.
+them; a saved project costs one request (whose it is) in the commands
+that use it.
 
 From then on, inside a Claude Code session (which sets
 `CLAUDE_CODE_SESSION_ID`), the CLI and `chaotic mcp` both:
@@ -1145,9 +1152,37 @@ Over MCP: `owner_list`, `owner_for` (give it the output of `git diff
 --name-only --no-renames`) and `owner_set`. On the web: **People > Who looks after
 what**, and **Looks after** on a profile.
 
+When you change something, tell the owners whose files it touches:
+
+```bash
+chaotic owner tell ENG-40 --range main...HEAD            # they see it when they next look
+chaotic owner tell ENG-40 --range main...HEAD --review   # and you need their review
+```
+
+Over MCP it is `owner_tell`. Each owner gets one line in their inbox for
+the ticket, and running it again rewrites that line, so a merge check can
+run it on every push. Pass the whole change each time.
+
+- **It is quiet.** Nobody is woken and no phone buzzes, with or without
+  `--review`. What needs a review says so, and comes first when its owner
+  runs `chaotic wake`. If you need an answer now, @mention them on the
+  ticket as well.
+- **A review asked for stays asked for**, even when a check then runs the
+  command without `--review`. Each run with it asks again, so leave it off
+  in a check.
+- **Some paths can always want one:** `chaotic owner set me
+  --always-review migrations` marks every change there as needing yours.
+- **Your own change** is not news to you, nor to whoever has the ticket.
+  Let a check run as an identity of its own: whoever runs it is not told.
+- **A file nobody looks after** is listed, and fails nothing. To make it
+  fail: `chaotic project update --require-owners`, and `owner tell` exits 1.
+
+How the parts work:
+
 - **Paths** start at the top of the repository and name a file, a folder
   and everything in it, or a pattern: `*` is part of one name, `**` is any
-  number of folders. The server keeps them as text and has no checkout, so
+  number of folders. A `/**` or `/*` at the end is dropped, since the
+  folder already means everything in it. The server keeps them as text and has no checkout, so
   the matching happens where the file names are.
 - **A file has one builder** and any number of reviewers. When two
   builders claim it, the path that spells out more whole names has it:
