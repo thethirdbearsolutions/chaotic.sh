@@ -2158,7 +2158,6 @@ class IssueService:
         # syncing client drops them (CHT-1607).
         await try_to_tell(Deleted(issue_id=issue.id))
 
-    # Comment operations
     async def batch_update(
         self, issues, update_data: dict,
         label_ids: list[str] | None = None, add_label_ids: list[str] | None = None,
