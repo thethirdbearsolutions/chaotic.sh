@@ -392,6 +392,31 @@ class TestDecision:
         await _decide(client, web, design, test_issue, "reject", note="No.")
         assert (await _row(test_issue)).assignee_id is None
 
+    async def test_rejecting_unassigns_the_last_holder_and_not_one_before(
+        self, client, claimed, agent, other_agent, design, web, test_issue,
+    ):
+        """An earlier claim ran out; the one after it was put back by hand."""
+        await _lapse(client, agent, test_issue)
+        assert (await _claim(client, other_agent, test_issue)).status_code == 200
+        await _patch(client, _headers(other_agent), test_issue, status="todo")
+        assert (await _row(test_issue)).assignee_id == other_agent.id
+        await _decide(client, web, design, test_issue, "reject", note="No.")
+        assert (await _row(test_issue)).assignee_id is None
+        assert await OxydeInboxEntry.objects.filter(recipient_user_id=other_agent.id, kind="GATE_REJECTED").count() == 1
+
+    @pytest.mark.parametrize("at_once", [True, False])
+    async def test_rejecting_leaves_one_given_it_after_it_was_put_back(
+        self, client, claimed, agent, other_agent, design, web, test_issue, at_once,
+    ):
+        if at_once:
+            await _patch(client, web, test_issue, status="todo", assignee_id=other_agent.id)
+        else:
+            await _patch(client, _headers(agent), test_issue, status="todo")
+            await _patch(client, web, test_issue, assignee_id=other_agent.id)
+        await _decide(client, web, design, test_issue, "reject", note="No.")
+        row = await _row(test_issue)
+        assert row.assignee_id == other_agent.id and row.claimed_at is None
+
     async def test_rejecting_a_canceled_one_leaves_it_canceled(self, client, claimed, agent, design, web, test_issue):
         await _patch(client, _headers(agent), test_issue, status="canceled")
         await _decide(client, web, design, test_issue, "reject", note="No.")

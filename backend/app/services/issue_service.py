@@ -1186,11 +1186,34 @@ class IssueService:
             ended.append((intent, ActivityType.INTENT_CLEARED))
         return ended
 
+    @staticmethod
+    async def _held_when_work_stopped(issue) -> str | None:
+        """Who had ``issue`` when it last left in_progress or in_review
+        (CHT-2432): its assignee now, taken back through each assignment
+        since. Not always who claimed it: a ticket can be handed over
+        while the work goes on."""
+        under_way = {activity_value(IssueStatus.IN_PROGRESS), activity_value(IssueStatus.IN_REVIEW)}
+        held_by = issue.assignee_id
+        for row in await execute_raw(
+            "SELECT activity_type, user_id, old_value, new_value FROM issue_activities WHERE issue_id = ? "
+            "AND activity_type IN ('LEASE_EXPIRED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED') "
+            "ORDER BY created_at DESC, rowid DESC",
+            [issue.id],
+        ):
+            if row["activity_type"] == "LEASE_EXPIRED":
+                return row["user_id"]
+            if row["activity_type"] != "STATUS_CHANGED":
+                held_by = row["old_value"]
+            elif row["old_value"] in under_way and row["new_value"] not in under_way:
+                return held_by
+        return issue.assignee_id
+
     async def undo_claim(self, issue_id: str, actor_id: str) -> UndoneClaim | None:
         """Undo a claim whose review was rejected (CHT-1379): the ticket
         goes back to todo, unassigned, as if never claimed, so its claim
         rituals are asked again. One already back there (its lease ran
-        out) is unassigned too, unless it was given to someone else since. Inside the reject's transaction; the
+        out, or it was put back by hand) is unassigned too, unless it was
+        given to someone else since. Inside the reject's transaction; the
         caller runs ``after_claim_undone`` once it commits. None when the
         ticket was closed: only its claim marker goes then."""
         issue = await OxydeIssue.objects.get_or_none(id=issue_id)
@@ -1211,15 +1234,11 @@ class IssueService:
             await self._cancel_intent(intent, actor_id, reason=CLAIM_REJECTED_REASON)
         under_way = status in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
         if not under_way and holder_id:
-            # The lapse names whoever held it then, which need not be the
-            # one who claimed it.
-            lapse = await OxydeIssueActivity.objects.filter(
-                issue_id=issue_id, activity_type=ActivityType.LEASE_EXPIRED,
-            ).order_by("-created_at").first()
-            if lapse is not None and lapse.user_id != holder_id:
+            held_by = await self._held_when_work_stopped(issue)
+            if held_by != holder_id:
                 await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
                 return UndoneClaim(
-                    issue=await OxydeIssue.objects.get(id=issue_id), holder_id=lapse.user_id, intents=tuple(intents),
+                    issue=await OxydeIssue.objects.get(id=issue_id), holder_id=held_by, intents=tuple(intents),
                 )
         await OxydeIssue.objects.filter(id=issue_id).update(
             status=IssueStatus.TODO if under_way else status, assignee_id=None, lease_expires_at=None, status_pinned=False,
