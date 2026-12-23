@@ -124,7 +124,8 @@ async def login(user_in: UserLogin, request: Request, response: Response):
             headers={"WWW-Authenticate": "Bearer"},
         )
     try:
-        attempt = sign_in_limits.Attempt(user_in.email, request.client.host if request.client else None, request.cookies)
+        attempt = await sign_in_limits.Attempt.start(
+            user_in.email, request.client.host if request.client else None, request.cookies)
     except VerificationRefused as refused:
         raise _refusal(refused) from refused
     try:
@@ -134,7 +135,7 @@ async def login(user_in: UserLogin, request: Request, response: Response):
         raise
     if user:
         attempt.take_back()
-        sign_in_limits.remember_device(response, user_in.email, secure=request.url.scheme == "https")
+        sign_in_limits.remember_device(response, user, secure=request.url.scheme == "https")
     else:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -267,6 +268,7 @@ async def change_email(
 @writes("account.manage")
 async def change_password(
     body: PasswordChange, current_user: CurrentUser, _app_session: NotAppSession,
+    request: Request, response: Response,
 ) -> UserResponse:
     """Change the signed-in person's own password (CHT-2136), confirmed
     with the current one, and return the account.
@@ -288,6 +290,8 @@ async def change_password(
         raise HTTPException(
             status_code=refused.status_code, detail=refused.detail(), headers=refused.headers,
         ) from refused
+    # The old password's device cookies are void now (CHT-2349).
+    sign_in_limits.remember_device(response, user, secure=request.url.scheme == "https")
     return UserResponse.model_validate(user)
 
 

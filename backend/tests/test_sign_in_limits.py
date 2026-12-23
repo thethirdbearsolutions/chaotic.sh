@@ -1,5 +1,6 @@
 """CHT-2349: how often a password sign-in may fail."""
 import asyncio
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -7,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.config import get_settings
 from app.main import app
+from app.oxyde_models.user import OxydeUser
 from app.services import sign_in_limits
 from app.services.user_service import UserService
 
@@ -97,7 +99,7 @@ async def test_the_cookie(sign_in, monkeypatch):
     assert "set-cookie" not in (await sign_in()).headers
     name, value = next(iter(answer.cookies.items()))
     account = "test@example.com"
-    assert sign_in_limits._device({name: value}, account)
+    assert await sign_in_limits._device({name: value}, account)
     device, expires, signature = value.split(".")
     other = sign_in_limits._cookie_name("other@example.com")
     for cookies, whose in [
@@ -105,9 +107,35 @@ async def test_the_cookie(sign_in, monkeypatch):
         ({name: f"{device}.{int(expires) + 1}.{signature}"}, account),
         ({other: value}, "other@example.com"),  # good for its own account only
     ]:
-        assert sign_in_limits._device(cookies, whose) is None
+        assert await sign_in_limits._device(cookies, whose) is None
     monkeypatch.setattr(sign_in_limits.time, "time", lambda: int(expires))
-    assert sign_in_limits._device({name: value}, account) is None
+    assert await sign_in_limits._device({name: value}, account) is None
+
+
+async def test_a_cookie_is_void_for_another_password_or_account(sign_in, test_user):
+    """Else cookies collected while someone could sign in would each bring
+    30 guesses an hour at whoever has the address later."""
+    cookies = dict((await sign_in(RIGHT)).cookies)
+    row = await OxydeUser.objects.get(id=test_user.id)
+    assert await sign_in_limits._device(cookies, row.email)
+    await OxydeUser.objects.filter(id=row.id).update(hashed_password="$2b$04$changed")
+    assert await sign_in_limits._device(cookies, row.email) is None
+    # The same address and password hash, another account.
+    await OxydeUser.objects.filter(id=row.id).update(email="moved@example.com", email_folded="moved@example.com")
+    await OxydeUser.objects.create(id=str(uuid4()), email=row.email, name="Next", hashed_password=row.hashed_password)
+    assert await sign_in_limits._device(cookies, row.email) is None
+
+
+async def test_changing_the_password_gives_this_browser_a_new_cookie(client, sign_in, test_user, auth_headers):
+    changed = await client.post(
+        "/api/auth/password", json={"current_password": RIGHT, "new_password": "another-good-one"}, headers=auth_headers)
+    assert changed.status_code == 200, changed.text
+    assert await sign_in_limits._device(_set(changed), test_user.email)
+
+
+def _set(answer):
+    name, _, value = answer.headers["set-cookie"].split(";")[0].partition("=")
+    return {name: value}
 
 
 async def test_success_is_never_counted(sign_in):

@@ -10,8 +10,11 @@ nothing about it.
 On their own, both let a stranger keep the owner out: by using up the
 account's cap, or the cap of an address they share. So a browser that
 signs in gets a device cookie, signed with SECRET_KEY and good for that
-account only. A sign-in that brings one is held to a cap of its own and to
-no other. It is not a credential: without the password it opens nothing.
+account only, at that address and with that password: otherwise an account
+made first with someone else's address, or a password they have since
+changed, would leave behind cookies that each bring guesses of their own.
+A sign-in that brings one is held to a cap of its own and to no other. It
+is not a credential: without the password it opens nothing.
 Whoever is signed in already, and every API key and app session, is not
 affected at all.
 
@@ -31,9 +34,11 @@ from collections.abc import Mapping
 from fastapi import Response
 
 from app.config import get_settings
+from app.oxyde_models.user import OxydeUser
 from app.oauth.ratelimit import SlidingWindowLimiter, address_bucket
 from app.services.email_verification_service import VerificationRefused
 from app.services.signup_claim_service import _is_local, _warn_throttled
+from app.services.user_service import UserService
 from app.utils.email_address import fold_email
 
 failures_by_ip = SlidingWindowLimiter(3600)
@@ -55,20 +60,28 @@ def _cookie_name(account: str) -> str:
     return f"chaotic_device_{_sign('name', account)[:16]}"
 
 
-def remember_device(response: Response, email: str, *, secure: bool) -> None:
-    """Give this browser the cookie for ``email``, which it signed in to."""
-    account = fold_email(email)
+def _sign_device(claim: str, account: str, user: OxydeUser) -> str:
+    return _sign("device", f"{claim}|{account}|{user.id}|{user.hashed_password}")
+
+
+def remember_device(response: Response, user: OxydeUser, *, secure: bool) -> None:
+    """Give this browser the cookie for the account it signed in to."""
+    account = fold_email(user.email)
     claim = f"{secrets.token_hex(16)}.{int(time.time()) + _COOKIE_DAYS * 86400}"
     response.set_cookie(
-        _cookie_name(account), f"{claim}.{_sign('device', f'{claim}|{account}')}",
+        _cookie_name(account), f"{claim}.{_sign_device(claim, account, user)}",
         max_age=_COOKIE_DAYS * 86400, path=_COOKIE_PATH, httponly=True, samesite="strict", secure=secure,
     )
 
 
-def _device(cookies: Mapping[str, str], account: str) -> str | None:
-    """The id in a valid cookie for ``account``, else None."""
+async def _device(cookies: Mapping[str, str], email: str) -> str | None:
+    """The id in a valid cookie for the account at ``email``, else None.
+    Looks the account up only for a caller who has its cookie's name, which
+    takes SECRET_KEY to make: nobody else can time the difference."""
+    account = fold_email(email)
     claim, _, signature = cookies.get(_cookie_name(account), "").rpartition(".")
-    if not claim or not hmac.compare_digest(signature.encode(), _sign("device", f"{claim}|{account}").encode()):
+    user = await UserService().get_by_email_ignoring_case(email) if claim else None
+    if user is None or not hmac.compare_digest(signature.encode(), _sign_device(claim, account, user).encode()):
         return None
     device, _, expires = claim.partition(".")
     return device if int(expires) > time.time() else None
@@ -79,12 +92,16 @@ class Attempt:
     cannot slip past the cap while the passwords are being checked; taken
     back unless the password was wrong."""
 
-    def __init__(self, email: str, source_ip: str | None, cookies: Mapping[str, str]):
+    @classmethod
+    async def start(cls, email: str, source_ip: str | None, cookies: Mapping[str, str]) -> "Attempt":
+        return cls(email, source_ip, await _device(cookies, email))
+
+    def __init__(self, email: str, source_ip: str | None, device: str | None):
         settings = get_settings()
         account = fold_email(email)
         per_ip = settings.sign_in_failures_max_per_ip_per_hour
         bucket = address_bucket(source_ip) if source_ip and not _is_local(source_ip) else None
-        if device := _device(cookies, account):
+        if device:
             caps = [(failures_by_device, device, per_ip, "SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR")]
         else:
             caps = [(failures_by_account, account, settings.sign_in_failures_max_per_account_per_hour,

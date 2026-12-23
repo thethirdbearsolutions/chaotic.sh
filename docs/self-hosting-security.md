@@ -189,8 +189,9 @@ Failed sign-ins are capped per hour (CHT-2349). Successful ones never count.
   brings a cookie that says so. It has a cap of its own (30 again) and
   neither of the others, so strangers cannot keep the owner out of a browser
   they use, whatever its network address and after a server restart too.
-  The cookie opens nothing without the password. Changing `SECRET_KEY`
-  voids it.
+  The cookie opens nothing without the password. A new address or password
+  voids it, and so does a new `SECRET_KEY`; the next sign-in sets another. A
+  browser that signed in before this existed has none until then.
 
 While strangers go on guessing at an account, its owner cannot sign in with
 the password in a new browser, or with `chaotic auth login`. API keys, app
