@@ -41,6 +41,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.project import OxydeProject
+from app.services import epics
 from app.services.claim_review import held_issue_ids
 from app.services.issue_numbers import count_up_to, last_number_counted, next_free_number
 from app.services.notices import NothingToDecide, try_to_tell
@@ -193,9 +194,9 @@ async def move_issue(
     service = IssueService()
     try:
         if old_parent_id:
-            await service.rederive_parents([old_parent_id], user_id)
+            await epics.rederive_parents([old_parent_id], user_id)
         # The moved root may itself be an epic whose status is derived.
-        await service.rederive_parents([issue.id], user_id)
+        await epics.rederive_parents([issue.id], user_id)
     except Exception:
         logger.exception("Failed to re-derive parents after moving issue=%s", issue.id)
     by_id = {i.id: i for i in issues}

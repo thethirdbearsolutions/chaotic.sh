@@ -48,6 +48,7 @@ from app.schemas.document import DocumentResponse
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
 from app.schemas.ritual import RitualAttestationCreate
 from app.services import claim_review
+from app.services import epics
 from app.services import label_service
 from app.services import issue_relations
 from app.services import issue_lists
@@ -291,12 +292,7 @@ async def _close_followups(issue, old_status) -> dict:
     if issue.parent_id:
         parent = await Issue.objects.get_or_none(id=issue.parent_id)
         if parent is not None and parent.status not in _CLOSED:
-            still_open = await Issue.objects.filter(
-                parent_id=parent.id, status__in=[
-                    IssueStatus.BACKLOG, IssueStatus.TODO, IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW,
-                ],
-            ).count()
-            if still_open == 0:
+            if await epics.open_child_count(parent.id) == 0:
                 out["parent_prompt"] = ParentPrompt(
                     id=parent.id, identifier=parent.identifier, title=parent.title,
                     issue_type=parent.issue_type,
