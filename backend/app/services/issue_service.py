@@ -1231,6 +1231,8 @@ class IssueService:
             setattr(issue, field, value)
 
         async with atomic():
+            if gate_intent_id:
+                await waiting_move.take_move(gate_intent_id)
             if update_data.get("parent_id"):
                 # The API checked the new parent's project before this
                 # transaction; a move may have taken it elsewhere since
