@@ -28,7 +28,9 @@ holds that. The module does need tickets to move, and moving one is
 
 An answer and the move it lets through are two transactions, on purpose: the
 answer stands when the move is refused, as it is while the sprint is in
-arrears. `tests/test_waiting_move_stopped.py` stops both at every write.
+arrears. A server that stops between them makes the move when it starts again:
+the request says that its ticket is still to move (`move_due`, CHT-2537).
+`tests/test_waiting_move_stopped.py` stops both at every write.
 
 ## Consequences
 
@@ -36,7 +38,7 @@ arrears. `tests/test_waiting_move_stopped.py` stops both at every write.
   `supersede_rejections` with it, and `go_on` after it.
 * Importing anything from `app.services` imports `IssueService`, so it is
   always registered. A move without it raises, rather than being skipped.
-* Nothing changes for anyone using Chaotic, and no migration is needed.
+* Nothing changed for anyone using Chaotic when the module was made.
 
 ## Alternatives considered
 

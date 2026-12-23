@@ -225,7 +225,7 @@ class TestSprintRowsInTheActivityTable:
     a sprint not shown to the caller says so."""
 
     def test_named_and_unnamed_sprints(self):
-        from cli.commands.issue_cmd import activity_details
+        from cli.commands.activity_cmd import activity_details
         unseen = {"activity_type": "removed_from_sprint", "field_name": "sprint_id",
                   "old_value": "sprint-uuid-1", "sprint_name": None}
         named = {"activity_type": "moved_to_sprint", "field_name": "sprint_id",
@@ -234,20 +234,20 @@ class TestSprintRowsInTheActivityTable:
         assert activity_details(named) == "into Sprint 4"
 
     def test_other_rows_unchanged(self):
-        from cli.commands.issue_cmd import activity_details
+        from cli.commands.activity_cmd import activity_details
         assert activity_details({"field_name": "status", "old_value": "todo", "new_value": "done"}) == "status: todo \u2192 done"
         assert activity_details({"activity_type": "created"}) == ""
 
     def test_an_approval_reads_ritual_then_note(self):
         """CHT-2359: the note is in field_name, the ritual in new_value."""
-        from cli.commands.issue_cmd import activity_details
+        from cli.commands.activity_cmd import activity_details
         row = {"activity_type": "ritual_approved", "new_value": "review", "field_name": "Option B"}
         assert activity_details(row) == "review: Option B"
         assert activity_details({**row, "field_name": None}) == ""
 
     def test_intent_rows_read_as_words_not_ids(self):
         """CHT-2193: the reason, never the requester's id."""
-        from cli.commands.issue_cmd import activity_details
+        from cli.commands.activity_cmd import activity_details
         assert activity_details({"activity_type": "intent_canceled", "field_name": "ticket canceled",
                                  "old_value": "7cf29597-uuid", "new_value": "close"}) == "pending close (ticket canceled)"
         assert activity_details({"activity_type": "intent_canceled", "new_value": "claim"}) == "pending start"
