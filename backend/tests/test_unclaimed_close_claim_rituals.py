@@ -23,6 +23,7 @@ from app.mcp_server import context, tools
 from app.oxyde_models.issue import OxydeBudgetTransaction, OxydeIssue, OxydeTicketLimbo
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueCreate, IssueUpdate
+from app.services import claim_leases
 from app.services.issue_service import (
     ClaimRitualsError,
     IssueService,
@@ -243,7 +244,7 @@ class TestClaimedTicketIsNotRechecked:
         await OxydeIssue.objects.filter(id=test_issue.id).update(
             lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
         )
-        released = await IssueService().release_expired_leases(project_id=test_project.id)
+        released = await claim_leases.release_expired_leases(project_id=test_project.id)
         assert [i.id for i in released] == [test_issue.id]
         dropped = await _issue(test_issue.id)
         assert dropped.status == IssueStatus.TODO and dropped.assignee_id == test_user.id  # CHT-2009
@@ -541,7 +542,7 @@ class TestGatedTakeoverOfALapsedClaim:
         await OxydeIssue.objects.filter(id=test_issue.id).update(
             lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
         )
-        await IssueService().release_expired_leases(project_id=test_project.id)
+        await claim_leases.release_expired_leases(project_id=test_project.id)
         released = await _issue(test_issue.id)
         assert (released.status, released.assignee_id) == (IssueStatus.TODO, test_user2.id)
 
