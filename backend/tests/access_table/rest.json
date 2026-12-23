@@ -1355,6 +1355,16 @@
    "404 Issue not found": "no_team outsider sibling_agent other_team_agent"
   }
  },
+ "GET /api/issues?assignee_id={user}": {
+  "foreign": {
+   "200": "no_team outsider member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent other_team_agent registrar",
+   "401 Not authenticated": "signed_out"
+  },
+  "home": {
+   "200": "no_team outsider member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent other_team_agent registrar",
+   "401 Not authenticated": "signed_out"
+  }
+ },
  "GET /api/issues?project_id={own_project}&assignee_id={user}": {
   "foreign": {
    "200": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent registrar",

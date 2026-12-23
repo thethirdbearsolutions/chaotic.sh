@@ -429,22 +429,26 @@
    "tool_input: No document found matching 'NOPE'.": "no_team outsider member author admin owner two_teams owner_app owner_read_only team_agent project_agent sibling_agent other_team_agent registrar"
   }
  },
- "doc_update {\"document_id\": \"{document}\", \"title\": \"x\"}": {
+ "doc_update {\"document_id\": \"{document}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "cross": {
-   "ok sees @author SIB.document SIB.project TA.team": "member author admin owner two_teams owner_app team_agent sibling_agent",
+   "ok sees @author PROJ.project SIB.document TA.team": "member author admin owner owner_app team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
-   "tool_input: No document found matching '<SIB.document>'.": "no_team outsider project_agent other_team_agent"
+   "tool_input: No document found matching '<SIB.document>'.": "no_team outsider project_agent other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams"
   },
   "foreign": {
-   "ok sees @outsider QQQ.document QQQ.project TB.team": "outsider two_teams other_team_agent",
-   "tool_input: No document found matching '<QQQ.document>'.": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar"
+   "tool_input: No document found matching '<QQQ.document>'.": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams"
   },
   "home": {
-   "ok sees @author PROJ.document PROJ.project TA.team": "member author admin owner two_teams owner_app team_agent project_agent",
+   "ok sees @author PROJ.document PROJ.project TA.team": "member author admin owner owner_app team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
-   "tool_input: No document found matching '<PROJ.document>'.": "no_team outsider sibling_agent other_team_agent"
+   "tool_input: No document found matching '<PROJ.document>'.": "no_team outsider sibling_agent other_team_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams"
   }
  },
  "doc_update {\"document_id\": \"{own_doc}\", \"project\": \"{project}\"}": {
@@ -884,170 +888,205 @@
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
   }
  },
- "issue_create {\"assignee\": \"{agent_email}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{agent_email}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "foreign": {
-   "ok sees @other_team_agent @outsider QQQ.project TB.agent": "other_team_agent",
-   "ok sees @outsider QQQ.project TB.agent": "outsider",
-   "tool_input: Could not resolve assignee 'agent-<id>@agent.local' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee 'agent-<id>@agent.local' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
    "ok sees @admin @author @project_agent PROJ.project TA.agent": "project_agent",
-   "ok sees @admin @author @sibling_agent SIB.project TA.agent": "sibling_agent",
-   "tool_input: Could not resolve assignee 'agent-<id>@agent.local' to a user on this team.": "outsider other_team_agent",
+   "ok sees @admin @author @team_agent PROJ.project TA.agent": "team_agent",
+   "ok sees @admin @author PROJ.project TA.agent": "admin",
+   "ok sees @author @member PROJ.project TA.agent": "member",
+   "ok sees @author @owner PROJ.project TA.agent": "owner owner_app",
+   "ok sees @author PROJ.project TA.agent": "author",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{agent_name}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{agent_name}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "foreign": {
-   "ok sees @other_team_agent @outsider QQQ.project TB.agent": "other_team_agent",
-   "ok sees @outsider QQQ.project TB.agent": "outsider",
-   "tool_input: Could not resolve assignee 'B Bot' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee 'B Bot' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
    "ok sees @admin @author @project_agent PROJ.project TA.agent": "project_agent",
-   "ok sees @admin @author @sibling_agent SIB.project TA.agent": "sibling_agent",
-   "tool_input: Could not resolve assignee 'A Bot' to a user on this team.": "outsider other_team_agent",
+   "ok sees @admin @author @team_agent PROJ.project TA.agent": "team_agent",
+   "ok sees @admin @author PROJ.project TA.agent": "admin",
+   "ok sees @author @member PROJ.project TA.agent": "member",
+   "ok sees @author @owner PROJ.project TA.agent": "owner owner_app",
+   "ok sees @author PROJ.project TA.agent": "author",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{agent}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{agent}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "foreign": {
-   "ok sees @other_team_agent @outsider QQQ.project TB.agent": "other_team_agent",
-   "ok sees @outsider QQQ.project TB.agent": "outsider",
-   "tool_input: Could not resolve assignee '<TB.agent>' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee '<TB.agent>' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
    "ok sees @admin @author @project_agent PROJ.project TA.agent": "project_agent",
-   "ok sees @admin @author @sibling_agent SIB.project TA.agent": "sibling_agent",
-   "tool_input: Could not resolve assignee '<TA.agent>' to a user on this team.": "outsider other_team_agent",
+   "ok sees @admin @author @team_agent PROJ.project TA.agent": "team_agent",
+   "ok sees @admin @author PROJ.project TA.agent": "admin",
+   "ok sees @author @member PROJ.project TA.agent": "member",
+   "ok sees @author @owner PROJ.project TA.agent": "owner owner_app",
+   "ok sees @author PROJ.project TA.agent": "author",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{retired_agent_name}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{retired_agent_name}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "home": {
-   "tool_input: Could not resolve assignee 'Retired Bot' to a user on this team.": "outsider project_agent sibling_agent other_team_agent",
+   "tool_input: Could not resolve assignee 'Retired Bot' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{retired_agent}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{retired_agent}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "home": {
-   "tool_input: Could not resolve assignee '<@retired_agent>' to a user on this team.": "outsider project_agent sibling_agent other_team_agent",
+   "tool_input: Could not resolve assignee '<@retired_agent>' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{retired_email}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{retired_email}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "home": {
-   "tool_input: Could not resolve assignee 'retired@example.com' to a user on this team.": "outsider project_agent sibling_agent other_team_agent",
+   "tool_input: Could not resolve assignee 'retired@example.com' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{retired_name}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{retired_name}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "home": {
-   "tool_input: Could not resolve assignee 'The retired' to a user on this team.": "outsider project_agent sibling_agent other_team_agent",
+   "tool_input: Could not resolve assignee 'The retired' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{retired}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{retired}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "home": {
-   "tool_input: Could not resolve assignee '<@retired>' to a user on this team.": "outsider project_agent sibling_agent other_team_agent",
+   "tool_input: Could not resolve assignee '<@retired>' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{sib_agent_name}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{sib_agent_name}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "home": {
-   "ok sees @admin @sibling_agent SIB.project": "sibling_agent",
-   "tool_input: Could not resolve assignee 'The sibling_agent' to a user on this team.": "outsider project_agent other_team_agent",
+   "tool_input: Could not resolve assignee 'The sibling_agent' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{sib_agent}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{sib_agent}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "home": {
-   "ok sees @admin @sibling_agent SIB.project": "sibling_agent",
-   "tool_input: Could not resolve assignee '<@sibling_agent>' to a user on this team.": "outsider project_agent other_team_agent",
+   "tool_input: Could not resolve assignee '<@sibling_agent>' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{user_email}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{user_email}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "foreign": {
-   "ok sees @other_team_agent @outsider QQQ.project": "other_team_agent",
-   "ok sees @outsider QQQ.project": "outsider",
-   "tool_input: Could not resolve assignee 'outsider@example.com' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee 'outsider@example.com' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
    "ok sees @admin @author @project_agent PROJ.project": "project_agent",
-   "ok sees @admin @author @sibling_agent SIB.project": "sibling_agent",
-   "tool_input: Could not resolve assignee 'author@example.com' to a user on this team.": "outsider other_team_agent",
+   "ok sees @admin @author @team_agent PROJ.project": "team_agent",
+   "ok sees @admin @author PROJ.project": "admin",
+   "ok sees @author @member PROJ.project": "member",
+   "ok sees @author @owner PROJ.project": "owner owner_app",
+   "ok sees @author PROJ.project": "author",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{user_name}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{user_name}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "foreign": {
-   "ok sees @other_team_agent @outsider QQQ.project": "other_team_agent",
-   "ok sees @outsider QQQ.project": "outsider",
-   "tool_input: Could not resolve assignee 'The outsider' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee 'The outsider' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
    "ok sees @admin @author @project_agent PROJ.project": "project_agent",
-   "ok sees @admin @author @sibling_agent SIB.project": "sibling_agent",
-   "tool_input: Could not resolve assignee 'The author' to a user on this team.": "outsider other_team_agent",
+   "ok sees @admin @author @team_agent PROJ.project": "team_agent",
+   "ok sees @admin @author PROJ.project": "admin",
+   "ok sees @author @member PROJ.project": "member",
+   "ok sees @author @owner PROJ.project": "owner owner_app",
+   "ok sees @author PROJ.project": "author",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_create {\"assignee\": \"{user}\", \"title\": \"x\"}": {
+ "issue_create {\"assignee\": \"{user}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "foreign": {
-   "ok sees @other_team_agent @outsider QQQ.project": "other_team_agent",
-   "ok sees @outsider QQQ.project": "outsider",
-   "tool_input: Could not resolve assignee '<@outsider>' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee '<@outsider>' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
    "ok sees @admin @author @project_agent PROJ.project": "project_agent",
-   "ok sees @admin @author @sibling_agent SIB.project": "sibling_agent",
-   "tool_input: Could not resolve assignee '<@author>' to a user on this team.": "outsider other_team_agent",
+   "ok sees @admin @author @team_agent PROJ.project": "team_agent",
+   "ok sees @admin @author PROJ.project": "admin",
+   "ok sees @author @member PROJ.project": "member",
+   "ok sees @author @owner PROJ.project": "owner owner_app",
+   "ok sees @author PROJ.project": "author",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
  "issue_create {\"parent\": \"NOPE-9999\", \"team\": \"{team}\", \"title\": \"x\"}": {
@@ -1058,24 +1097,17 @@
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider member author admin owner two_teams owner_app owner_read_only team_agent project_agent sibling_agent other_team_agent registrar"
   }
  },
- "issue_create {\"parent\": \"{identifier}\", \"title\": \"x\"}": {
+ "issue_create {\"parent\": \"{identifier}\", \"project\": \"{own_project}\", \"title\": \"x\"}": {
   "cross": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider project_agent other_team_agent",
-   "ok sees @admin @sibling_agent SIB.identifier SIB.issue SIB.project": "sibling_agent",
-   "ok sees @admin @team_agent SIB.identifier SIB.issue SIB.project": "team_agent",
-   "ok sees @admin SIB.identifier SIB.issue SIB.project": "admin",
-   "ok sees @author SIB.identifier SIB.issue SIB.project": "author",
-   "ok sees @member SIB.identifier SIB.issue SIB.project": "member",
-   "ok sees @owner SIB.identifier SIB.issue SIB.project": "owner owner_app",
-   "ok sees @two_teams SIB.identifier SIB.issue SIB.project": "two_teams",
-   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
-   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+   "tool_input: Parent <SIB.identifier> is in project SIB, not <PROJ.project>: a sub-issue is created in its parent's project. Omit `project`, or pass SIB.": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams"
   },
   "foreign": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar",
-   "ok sees @other_team_agent @outsider QQQ.identifier QQQ.issue QQQ.project": "other_team_agent",
-   "ok sees @outsider QQQ.identifier QQQ.issue QQQ.project": "outsider",
-   "ok sees @two_teams QQQ.identifier QQQ.issue QQQ.project": "two_teams"
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams"
   },
   "home": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
@@ -1085,9 +1117,9 @@
    "ok sees @author PROJ.identifier PROJ.issue PROJ.project": "author",
    "ok sees @member PROJ.identifier PROJ.issue PROJ.project": "member",
    "ok sees @owner PROJ.identifier PROJ.issue PROJ.project": "owner owner_app",
-   "ok sees @two_teams PROJ.identifier PROJ.issue PROJ.project": "two_teams",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
-   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams"
   }
  },
  "issue_create {\"project\": \"{project_key}\", \"title\": \"x\"}": {
@@ -1282,155 +1314,519 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"assignee\": \"{agent_email}\"}": {
+ "issue_list {\"assignee\": \"{agent_email}\", \"project\": \"{own_project}\"}": {
   "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Could not resolve assignee 'agent-<id>@agent.local' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee 'agent-<id>@agent.local' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "ok": "project_agent sibling_agent",
-   "tool_input: Could not resolve assignee 'agent-<id>@agent.local' to a user on this team.": "outsider other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"assignee\": \"{agent_name}\"}": {
+ "issue_list {\"assignee\": \"{agent_name}\", \"project\": \"{own_project}\"}": {
   "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Could not resolve assignee 'B Bot' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee 'B Bot' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "ok": "project_agent sibling_agent",
-   "tool_input: Could not resolve assignee 'A Bot' to a user on this team.": "outsider other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"assignee\": \"{agent}\"}": {
+ "issue_list {\"assignee\": \"{agent}\", \"project\": \"{own_project}\"}": {
   "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Could not resolve assignee '<TB.agent>' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee '<TB.agent>' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "ok": "project_agent sibling_agent",
-   "tool_input: Could not resolve assignee '<TA.agent>' to a user on this team.": "outsider other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"assignee\": \"{sib_agent_name}\"}": {
+ "issue_list {\"assignee\": \"{sib_agent_name}\", \"project\": \"{own_project}\"}": {
   "home": {
-   "ok": "sibling_agent",
-   "tool_input: Could not resolve assignee 'The sibling_agent' to a user on this team.": "outsider project_agent other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Could not resolve assignee 'The sibling_agent' to a user on this team.": "project_agent",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"assignee\": \"{sib_agent}\"}": {
+ "issue_list {\"assignee\": \"{sib_agent}\", \"project\": \"{own_project}\"}": {
   "home": {
-   "ok": "sibling_agent",
-   "tool_input: Could not resolve assignee '<@sibling_agent>' to a user on this team.": "outsider project_agent other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Could not resolve assignee '<@sibling_agent>' to a user on this team.": "project_agent",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"assignee\": \"{user_email}\"}": {
+ "issue_list {\"assignee\": \"{user_email}\", \"project\": \"{own_project}\"}": {
   "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Could not resolve assignee 'outsider@example.com' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee 'outsider@example.com' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "ok": "project_agent sibling_agent",
-   "tool_input: Could not resolve assignee 'author@example.com' to a user on this team.": "outsider other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"assignee\": \"{user_name}\"}": {
+ "issue_list {\"assignee\": \"{user_name}\", \"project\": \"{own_project}\"}": {
   "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Could not resolve assignee 'The outsider' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee 'The outsider' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "ok": "project_agent sibling_agent",
-   "tool_input: Could not resolve assignee 'The author' to a user on this team.": "outsider other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"assignee\": \"{user}\"}": {
+ "issue_list {\"assignee\": \"{user}\", \"project\": \"{own_project}\"}": {
   "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Could not resolve assignee '<@outsider>' to a user on this team.": "project_agent sibling_agent",
+   "tool_input: Could not resolve assignee '<@outsider>' to a user on this team.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "ok": "project_agent sibling_agent",
-   "tool_input: Could not resolve assignee '<@author>' to a user on this team.": "outsider other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"epic\": \"{identifier}\"}": {
+ "issue_list {\"epic\": \"{identifier}\", \"project\": \"{own_project}\"}": {
   "cross": {
-   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "outsider project_agent other_team_agent",
-   "ok": "sibling_agent",
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "project_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "project_agent sibling_agent",
-   "ok": "outsider other_team_agent",
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "outsider sibling_agent other_team_agent",
-   "ok": "project_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"label\": \"{label_name}\"}": {
+ "issue_list {\"label\": \"{label_name}\", \"project\": \"{own_project}\"}": {
   "foreign": {
-   "ok": "outsider project_agent sibling_agent other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "ok": "outsider project_agent sibling_agent other_team_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"sprint\": \"{sprint_name}\"}": {
+  "cross": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"sprint\": \"{sprint}\"}": {
+  "cross": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"assignee={agent}\"}": {
+  "foreign": {
+   "None: no one on this team is '<TB.agent>'": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees TA.agent": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"assignee={sib_agent}\"}": {
+  "home": {
+   "None: no one on this team is '<@sibling_agent>'": "project_agent",
+   "ok sees @sibling_agent": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"assignee={user}\"}": {
+  "foreign": {
+   "None: no one on this team is '<@outsider>'": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees @author": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"blocked_by={identifier}\"}": {
+  "cross": {
+   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"blocked_by={old_identifier}\"}": {
+  "cross": {
+   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"blocks={identifier}\"}": {
+  "cross": {
+   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"blocks={old_identifier}\"}": {
+  "cross": {
+   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"creator={user_email}\"}": {
+  "foreign": {
+   "None: no one on this team is 'outsider@example.com'": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"label=\\\"{label_name}\\\"\"}": {
+  "foreign": {
+   "None: no label 'TB label' in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"parent={identifier}\"}": {
+  "cross": {
+   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"parent={old_identifier}\"}": {
+  "cross": {
+   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"project={project_key}\"}": {
+  "cross": {
+   "None: no project 'SIB' in this team": "project_agent",
+   "ok": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no project 'QQQ' in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"related={identifier}\"}": {
+  "cross": {
+   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "ok sees PROJ.identifier SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"related={old_identifier}\"}": {
+  "cross": {
+   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "ok sees PROJ.identifier SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok sees PROJ.identifier": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "issue_list {\"project\": \"{own_project}\", \"where\": \"sprint=\\\"{sprint_name}\\\"\"}": {
+  "cross": {
+   "None: no sprint 'SIB sprint' here (use a sprint name, id, or `current`)": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "None: no sprint 'QQQ sprint' here (use a sprint name, id, or `current`)": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
  "issue_list {\"project\": \"{project_key}\"}": {
@@ -1481,58 +1877,6 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "issue_list {\"sprint\": \"{sprint_name}\"}": {
-  "cross": {
-   "ok": "sibling_agent",
-   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "ok": "project_agent",
-   "tool_input: Sprint 'PROJ sprint' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: Sprint 'PROJ sprint' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"sprint\": \"{sprint}\"}": {
-  "cross": {
-   "ok": "sibling_agent",
-   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "ok": "project_agent",
-   "tool_input: Sprint '<PROJ.sprint>' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: Sprint '<PROJ.sprint>' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
  "issue_list {\"team\": \"{team}\"}": {
   "foreign": {
    "ok sees PROJ.identifier": "project_agent",
@@ -1549,310 +1893,6 @@
    "tool_input: This API key is scoped to team 'Team B'; '<TA.team>' is not accessible to it.": "other_team_agent",
    "tool_input: This API key's user has no accessible team.": "no_team",
    "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner two_teams owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"assignee={agent}\"}": {
-  "foreign": {
-   "None: no one on this team is '<TB.agent>'": "project_agent sibling_agent",
-   "ok sees TB.agent": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no one on this team is '<TA.agent>'": "outsider other_team_agent",
-   "ok sees TA.agent": "project_agent sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"assignee={sib_agent}\"}": {
-  "home": {
-   "None: no one on this team is '<@sibling_agent>'": "outsider project_agent other_team_agent",
-   "ok sees @sibling_agent": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"assignee={user}\"}": {
-  "foreign": {
-   "None: no one on this team is '<@outsider>'": "project_agent sibling_agent",
-   "ok sees @outsider": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no one on this team is '<@author>'": "outsider other_team_agent",
-   "ok sees @author": "project_agent sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"blocked_by={identifier}\"}": {
-  "cross": {
-   "None: no issue <SIB.identifier> in this team": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no issue <PROJ.identifier> in this team": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"blocked_by={old_identifier}\"}": {
-  "cross": {
-   "None: no issue <SIB.identifier> in this team": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no issue <PROJ.identifier> in this team": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"blocks={identifier}\"}": {
-  "cross": {
-   "None: no issue <SIB.identifier> in this team": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no issue <PROJ.identifier> in this team": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"blocks={old_identifier}\"}": {
-  "cross": {
-   "None: no issue <SIB.identifier> in this team": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no issue <PROJ.identifier> in this team": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"creator={user_email}\"}": {
-  "foreign": {
-   "None: no one on this team is 'outsider@example.com'": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no one on this team is 'author@example.com'": "outsider other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"label=\\\"{label_name}\\\"\"}": {
-  "foreign": {
-   "None: no label 'TB label' in this team": "project_agent sibling_agent",
-   "ok": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no label 'TA label' in this team": "outsider other_team_agent",
-   "ok": "project_agent sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"parent={identifier}\"}": {
-  "cross": {
-   "None: no issue <SIB.identifier> in this team": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no issue <PROJ.identifier> in this team": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"parent={old_identifier}\"}": {
-  "cross": {
-   "None: no issue <SIB.identifier> in this team": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no issue <PROJ.identifier> in this team": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"project={project_key}\"}": {
-  "cross": {
-   "None: no project 'SIB' in this team": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no project 'QQQ' in this team": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no project 'PROJ' in this team": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"related={identifier}\"}": {
-  "cross": {
-   "None: no issue <SIB.identifier> in this team": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no issue <PROJ.identifier> in this team": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"related={old_identifier}\"}": {
-  "cross": {
-   "None: no issue <SIB.identifier> in this team": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no issue <PROJ.identifier> in this team": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "issue_list {\"where\": \"sprint=\\\"{sprint_name}\\\"\"}": {
-  "cross": {
-   "None: no sprint 'SIB sprint' here (use a sprint name, id, or `current`)": "outsider project_agent other_team_agent",
-   "ok": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: no sprint 'QQQ sprint' here (use a sprint name, id, or `current`)": "project_agent sibling_agent",
-   "ok": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: no sprint 'PROJ sprint' here (use a sprint name, id, or `current`)": "outsider sibling_agent other_team_agent",
-   "ok": "project_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
   }
  },
  "issue_list {}": {
@@ -2088,11 +2128,15 @@
  "issue_start {\"attest\": {\"{ritual_name}\": \"x\"}, \"identifier\": \"{own_identifier}\"}": {
   "cross": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
-   "tool_input: Ritual 'SIB-review' is not a pending ticket ritual for PROJ-2. Pending: PROJ-claim_review, PROJ-gate, PROJ-own_doc_gate, PROJ-own_doc_review, PROJ-pending, PROJ-review.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "ritual_not_pending: Ritual 'SIB-review' is not a pending ticket ritual for PROJ-2. Pending: PROJ-claim_review, PROJ-gate, PROJ-own_doc_gate, PROJ-own_doc_review, PROJ-pending, PROJ-review. No attestation or field was recorded.": "member author admin owner two_teams owner_app team_agent project_agent"
   },
   "foreign": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
-   "tool_input: Ritual 'QQQ-review' is not a pending ticket ritual for PROJ-2. Pending: PROJ-claim_review, PROJ-gate, PROJ-own_doc_gate, PROJ-own_doc_review, PROJ-pending, PROJ-review.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "ritual_not_pending: Ritual 'QQQ-review' is not a pending ticket ritual for PROJ-2. Pending: PROJ-claim_review, PROJ-gate, PROJ-own_doc_gate, PROJ-own_doc_review, PROJ-pending, PROJ-review. No attestation or field was recorded.": "member author admin owner two_teams owner_app team_agent project_agent"
   },
   "home": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
@@ -2327,11 +2371,15 @@
  "issue_update {\"attest\": {\"{ritual_name}\": \"x\"}, \"identifier\": \"{own_identifier}\"}": {
   "cross": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
-   "tool_input: Ritual 'SIB-review' is not a pending ticket ritual for PROJ-2. Pending: PROJ-claim_review, PROJ-gate, PROJ-own_doc_gate, PROJ-own_doc_review, PROJ-pending, PROJ-review.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "ritual_not_pending: Ritual 'SIB-review' is not a pending ticket ritual for PROJ-2. Pending: PROJ-claim_review, PROJ-gate, PROJ-own_doc_gate, PROJ-own_doc_review, PROJ-pending, PROJ-review. No attestation or field was recorded.": "member author admin owner two_teams owner_app team_agent project_agent"
   },
   "foreign": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
-   "tool_input: Ritual 'QQQ-review' is not a pending ticket ritual for PROJ-2. Pending: PROJ-claim_review, PROJ-gate, PROJ-own_doc_gate, PROJ-own_doc_review, PROJ-pending, PROJ-review.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "ritual_not_pending: Ritual 'QQQ-review' is not a pending ticket ritual for PROJ-2. Pending: PROJ-claim_review, PROJ-gate, PROJ-own_doc_gate, PROJ-own_doc_review, PROJ-pending, PROJ-review. No attestation or field was recorded.": "member author admin owner two_teams owner_app team_agent project_agent"
   },
   "home": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
@@ -3878,27 +3926,82 @@
    "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner two_teams owner_app owner_read_only team_agent registrar"
   }
  },
- "sprint_add {\"identifiers\": [\"{identifier}\"]}": {
+ "sprint_add {\"identifiers\": [\"{identifier}\"], \"project\": \"{own_project}\"}": {
   "cross": {
-   "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"<SIB.identifier>\"}]": "outsider project_agent other_team_agent",
-   "ok sees SIB.identifier": "sibling_agent",
+   "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"<SIB.identifier>\"}]": "project_agent",
+   "failed: [{\"error\": {\"error_code\": \"policy_denied\", \"granted_scopes\": [\"chaotic:read\"], \"http_status\": 403, \"message\": \"This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.\", \"required_scopes\": [\"chaotic:write\"]}, \"identifier\": \"<SIB.identifier>\"}]": "owner_read_only",
+   "failed: [{\"error\": {\"error_code\": \"registrar_cannot_write\", \"http_status\": 403, \"message\": \"This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.\"}, \"identifier\": \"<SIB.identifier>\"}]": "registrar",
+   "failed: [{\"error\": {\"http_status\": 400, \"message\": \"Sprint does not belong to this project\"}, \"identifier\": \"<SIB.identifier>\"}]": "member author admin owner owner_app team_agent",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"<QQQ.identifier>\"}]": "project_agent sibling_agent",
-   "ok sees QQQ.identifier": "outsider other_team_agent",
+   "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"<QQQ.identifier>\"}]": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"<PROJ.identifier>\"}]": "outsider sibling_agent other_team_agent",
-   "ok sees PROJ.identifier": "project_agent",
+   "failed: [{\"error\": {\"error_code\": \"policy_denied\", \"granted_scopes\": [\"chaotic:read\"], \"http_status\": 403, \"message\": \"This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.\", \"required_scopes\": [\"chaotic:write\"]}, \"identifier\": \"<PROJ.identifier>\"}]": "owner_read_only",
+   "failed: [{\"error\": {\"error_code\": \"registrar_cannot_write\", \"http_status\": 403, \"message\": \"This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.\"}, \"identifier\": \"<PROJ.identifier>\"}]": "registrar",
+   "ok sees PROJ.identifier": "member author admin owner owner_app team_agent project_agent",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "sprint_add {\"identifiers\": [\"{own_identifier}\"], \"project\": \"{own_project}\", \"sprint\": \"{sprint_name}\"}": {
+  "cross": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "failed: [{\"error\": {\"error_code\": \"policy_denied\", \"granted_scopes\": [\"chaotic:read\"], \"http_status\": 403, \"message\": \"This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.\", \"required_scopes\": [\"chaotic:write\"]}, \"identifier\": \"PROJ-2\"}]": "owner_read_only",
+   "failed: [{\"error\": {\"error_code\": \"registrar_cannot_write\", \"http_status\": 403, \"message\": \"This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.\"}, \"identifier\": \"PROJ-2\"}]": "registrar",
+   "ok sees PROJ.sprint": "member author admin owner owner_app team_agent project_agent",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "sprint_add {\"identifiers\": [\"{own_identifier}\"], \"project\": \"{own_project}\", \"sprint\": \"{sprint}\"}": {
+  "cross": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "failed: [{\"error\": {\"error_code\": \"policy_denied\", \"granted_scopes\": [\"chaotic:read\"], \"http_status\": 403, \"message\": \"This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.\", \"required_scopes\": [\"chaotic:write\"]}, \"identifier\": \"PROJ-2\"}]": "owner_read_only",
+   "failed: [{\"error\": {\"error_code\": \"registrar_cannot_write\", \"http_status\": 403, \"message\": \"This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.\"}, \"identifier\": \"PROJ-2\"}]": "registrar",
+   "ok sees PROJ.sprint": "member author admin owner owner_app team_agent project_agent",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
  "sprint_add {\"identifiers\": [\"{own_identifier}\"], \"project\": \"{project}\"}": {
@@ -3930,58 +4033,6 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   }
  },
- "sprint_add {\"identifiers\": [\"{own_identifier}\"], \"sprint\": \"{sprint_name}\"}": {
-  "cross": {
-   "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"PROJ-2\"}]": "sibling_agent",
-   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"PROJ-2\"}]": "outsider other_team_agent",
-   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "ok sees PROJ.sprint": "project_agent",
-   "tool_input: Sprint 'PROJ sprint' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: Sprint 'PROJ sprint' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "sprint_add {\"identifiers\": [\"{own_identifier}\"], \"sprint\": \"{sprint}\"}": {
-  "cross": {
-   "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"PROJ-2\"}]": "sibling_agent",
-   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"PROJ-2\"}]": "outsider other_team_agent",
-   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "ok sees PROJ.sprint": "project_agent",
-   "tool_input: Sprint '<PROJ.sprint>' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: Sprint '<PROJ.sprint>' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
  "sprint_close {\"project\": \"FREE\"}": {
   "home": {
    "ok sees FREE.project FREE.sprint": "member author admin owner owner_app team_agent",
@@ -3990,6 +4041,56 @@
    "tool_input: Project 'FREE' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Project' (PROJ); 'FREE' is not accessible to it.": "project_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); 'FREE' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "sprint_close {\"project\": \"{own_project}\", \"sprint\": \"{sprint_name}\"}": {
+  "cross": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "None: Can only close an active sprint": "member author admin owner owner_app team_agent project_agent",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "sprint_close {\"project\": \"{own_project}\", \"sprint\": \"{sprint}\"}": {
+  "cross": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "None: Can only close an active sprint": "member author admin owner owner_app team_agent project_agent",
+   "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
    "tool_input: This API key's user has no accessible team.": "no_team"
   }
@@ -4104,58 +4205,6 @@
    "tool_input: This API key is scoped to team 'Team B'; '<TA.team>' is not accessible to it.": "other_team_agent",
    "tool_input: This API key's user has no accessible team.": "no_team",
    "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner two_teams owner_app owner_read_only team_agent registrar"
-  }
- },
- "sprint_close {\"sprint\": \"{sprint_name}\"}": {
-  "cross": {
-   "None: Can only close an active sprint": "sibling_agent",
-   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: Can only close an active sprint": "outsider other_team_agent",
-   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: Can only close an active sprint": "project_agent",
-   "tool_input: Sprint 'PROJ sprint' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: Sprint 'PROJ sprint' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "sprint_close {\"sprint\": \"{sprint}\"}": {
-  "cross": {
-   "None: Can only close an active sprint": "sibling_agent",
-   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "None: Can only close an active sprint": "outsider other_team_agent",
-   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "None: Can only close an active sprint": "project_agent",
-   "tool_input: Sprint '<PROJ.sprint>' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: Sprint '<PROJ.sprint>' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
   }
  },
  "sprint_current {\"project\": \"{project_key}\", \"team\": \"{team_key}\"}": {
@@ -4412,6 +4461,52 @@
    "ok sees PROJ.identifier": "member author admin owner two_teams owner_app team_agent project_agent"
   }
  },
+ "sprint_transactions {\"project\": \"{own_project}\", \"sprint\": \"{sprint_name}\"}": {
+  "cross": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
+ "sprint_transactions {\"project\": \"{own_project}\", \"sprint\": \"{sprint}\"}": {
+  "cross": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "foreign": {
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  },
+  "home": {
+   "ok": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
+   "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
+   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
+   "tool_input: This API key's user has no accessible team.": "no_team"
+  }
+ },
  "sprint_transactions {\"project\": \"{project_key}\"}": {
   "cross": {
    "ok": "member author admin owner owner_app owner_read_only team_agent sibling_agent registrar",
@@ -4458,58 +4553,6 @@
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
    "tool_input: This API key's user has no accessible team.": "no_team"
-  }
- },
- "sprint_transactions {\"sprint\": \"{sprint_name}\"}": {
-  "cross": {
-   "ok": "sibling_agent",
-   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint 'SIB sprint' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint 'QQQ sprint' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "ok": "project_agent",
-   "tool_input: Sprint 'PROJ sprint' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: Sprint 'PROJ sprint' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  }
- },
- "sprint_transactions {\"sprint\": \"{sprint}\"}": {
-  "cross": {
-   "ok": "sibling_agent",
-   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint '<SIB.sprint>' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "foreign": {
-   "ok": "outsider other_team_agent",
-   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: PROJ closed, PROJ sprint.": "project_agent",
-   "tool_input: Sprint '<QQQ.sprint>' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
-  },
-  "home": {
-   "ok": "project_agent",
-   "tool_input: Sprint '<PROJ.sprint>' not found in this project. Sprints here: QQQ sprint.": "outsider other_team_agent",
-   "tool_input: Sprint '<PROJ.sprint>' not found in this project. Sprints here: SIB sprint.": "sibling_agent",
-   "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
-   "tool_input: This API key's user has no accessible team.": "no_team",
-   "tool_input: This team has multiple projects (Free (FREE), Project (PROJ), Sibling (SIB)); pass `project` to disambiguate.": "member author admin owner owner_app owner_read_only team_agent registrar"
   }
  },
  "sprint_transactions {\"team\": \"{team_key}\"}": {

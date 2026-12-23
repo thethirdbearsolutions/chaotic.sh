@@ -27,6 +27,7 @@ less than before, and the pull request should say so.
 """
 import base64
 import fcntl
+import inspect
 import itertools
 import json
 import os
@@ -98,6 +99,7 @@ MORE_ROUTES = [
     ("GET", "/api/avatars/" + "0" * 64, None),
     ("POST", "/api/teams", {"name": "New", "key": "NEW"}),
     ("GET", "/api/teams", None),
+    ("GET", "/api/issues?assignee_id={user}", None),
     ("GET", "/api/teams/invitations/{invite_token}", None),
     ("POST", "/api/teams/invitations/{invite_token}/accept", None),
     ("GET", "/api/issues/query/fields", None),
@@ -519,8 +521,9 @@ def _rest_cases():
 
 def _with_project(tool, args):
     """MCP_PROBES' callers reach one project; most here reach several, and
-    would be asked which before any rule about rituals was."""
-    if tool.startswith("ritual_") and not {"project", "team"} & set(args):
+    would be asked which before any rule was."""
+    takes = inspect.signature(getattr(tools, tool)).parameters
+    if "project" in takes and not {"project", "team", "all_projects"} & set(args):
         return {**args, "project": "{own_project}"}
     return args
 
@@ -623,6 +626,7 @@ def test_every_route_and_tool_is_in_the_table():
     assert {t.__name__ for t in tools.ALL_TOOLS} <= {tool for tool, _ in _tool_cases().values()}
 
 
+@pytest.mark.skipif(WRITING, reason="reads the table while others rewrite it")
 def test_somebody_gets_through_every_write():
     """Where everybody is refused, the table cannot tell a rule that
     refuses the right people from one that refuses all of them."""
@@ -641,6 +645,7 @@ def test_somebody_gets_through_every_write():
     assert never == set(NEVER_THROUGH)
 
 
+@pytest.mark.skipif(WRITING, reason="reads the table while others rewrite it")
 @pytest.mark.parametrize("kind", ["rest", "mcp"])
 def test_a_read_only_credential_and_a_registrar_write_nothing(kind):
     """Read off the table, so it holds for every write in it."""
