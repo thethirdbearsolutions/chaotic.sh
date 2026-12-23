@@ -7,6 +7,7 @@ import click
 from rich.markup import escape
 from ..markup import Table, esc, markup
 
+from chaotic_mcp_tools import names
 from cli import session_identity
 from cli.client import APIError
 
@@ -63,19 +64,20 @@ def _require_ref(ref: str) -> str:
     return ref
 
 
-def _resolve_agent(agents: list, ref: str) -> dict:
-    """The one agent whose ID, ID prefix or exact name is `ref`."""
-    found = None
-    for a in agents:
-        if a["id"] == ref or a["id"].startswith(ref) or a["name"] == ref:
-            if found is not None:
-                # A ClickException, so handle_error answers --json with
-                # the JSON error object (CHT-2155).
-                raise click.ClickException(f"Ambiguous agent identifier '{ref}'. Please be more specific.")
-            found = a
-    if not found:
+def _resolve_agent(agents: list, ref: str, *, prefer=names.is_here) -> dict:
+    """The one agent `ref` names: an ID, an ID prefix, a name or an
+    @handle, by the rule every surface shares (CHT-2408). `prefer`: who
+    counts first; None counts every agent alike, idle ones included, for
+    a command that ends the agent."""
+    everyone = [_main().agent_teammate(a) for a in agents]
+    matches = names.find(everyone, ref, prefer=prefer, min_id_prefix=1)
+    if not matches:
         raise click.ClickException(f"Agent '{ref}' not found.")
-    return found
+    if len(matches) > 1:
+        # A ClickException, so handle_error answers --json with the JSON
+        # error object (CHT-2155).
+        raise click.ClickException(names.ambiguous_message(ref, matches, everyone))
+    return next(a for a in agents if a["id"] == matches[0].id)
 
 
 def _grouped_by_registrar(agents: list) -> list[tuple[dict, bool]]:
@@ -191,7 +193,7 @@ def register(cli):
         Allowed to the agent's creator (while in its team) and team admins.
         A registered session identity cannot be made a registrar.
 
-        AGENT can be the agent's full ID, an ID prefix, or its exact name.
+        AGENT can be the agent's full ID, an ID prefix, its name or its @handle.
 
         \b
         Examples:
@@ -426,7 +428,7 @@ def register(cli):
         team admins. Undo with `chaotic agent reactivate` (its old keys
         stay revoked).
 
-        AGENT can be the agent's full ID, an ID prefix, or its exact name.
+        AGENT can be the agent's full ID, an ID prefix, its name or its @handle.
 
         \b
         Example:
@@ -434,7 +436,11 @@ def register(cli):
         """
         m = _main()
         agent_ref = _require_ref(agent_ref)
-        agent_obj = _resolve_agent(_client().get_team_agents(m.get_current_team()), agent_ref)
+        # Its keys cannot be brought back, so a name an idle agent shares is
+        # refused rather than taken to mean the one that is here (CHT-2408).
+        agent_obj = _resolve_agent(
+            _client().get_team_agents(m.get_current_team()), agent_ref, prefer=None,
+        )
 
         if not m.confirm_action(
             f"Deactivate agent '{agent_obj['name']}'? All its API keys will be revoked "
@@ -463,7 +469,7 @@ def register(cli):
         `chaotic agent keys create`. Allowed to the agent's creator and to
         team admins.
 
-        AGENT can be the agent's full ID, an ID prefix, or its exact name.
+        AGENT can be the agent's full ID, an ID prefix, its name or its @handle.
 
         \b
         Example:
@@ -471,7 +477,10 @@ def register(cli):
         """
         m = _main()
         agent_ref = _require_ref(agent_ref)
-        agent_obj = _resolve_agent(_client().get_team_agents(m.get_current_team()), agent_ref)
+        # Only a deactivated agent can be meant, if one has the name (CHT-2294).
+        agent_obj = _resolve_agent(
+            _client().get_team_agents(m.get_current_team()), agent_ref, prefer=lambda a: not a.active,
+        )
 
         result = _client().reactivate_agent(agent_obj["id"])
         if m.is_json_output():
@@ -494,7 +503,7 @@ def register(cli):
         """Mint a new API key for an existing agent.
 
         AGENT can be the agent's full ID, an ID prefix (e.g., the first 8
-        characters), or its exact name.
+        characters), its name or its @handle.
 
         The new key is displayed only once - save it immediately! Under
         --json it is the created key object on stdout, secret in `key`.

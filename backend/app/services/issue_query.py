@@ -33,6 +33,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from functools import reduce
 from typing import get_args
 
+from chaotic_mcp_tools import names
 from oxyde import Q, execute_raw
 from pydantic import ValidationError
 
@@ -73,7 +74,7 @@ from app.schemas.issue_query import (
     QueryRow,
 )
 from app.services.issue_service import _PRIORITY_ORDER, _STATUS_ORDER, _get_order
-from app.utils.email_address import same_email
+from app.services.teammates import find_teammates
 
 MAX_WHERE_LENGTH = 4000
 MAX_ORDER_LENGTH = 200
@@ -803,17 +804,13 @@ class _Compiler:
             return self.scope.user.id
         if self._principals is None:
             self._principals = await filter_principals(self.scope.team_id, self._confined_to)
-        for u in self._principals:
-            if u.id == value:
-                return u.id
-        # ASCII case only, like every other address comparison (CHT-1804).
-        matches = [u for u in self._principals if same_email(u.email or "", value)]
-        if not matches:
-            matches = [u for u in self._principals if (u.name or "").lower() == lowered]
+        if any(u.id == value for u in self._principals):
+            return value
+        matches, everyone = await find_teammates(self._principals, self.scope.team_id, value)
         if len(matches) == 1:
             return matches[0].id
         if len(matches) > 1:
-            raise QueryError(f"'{value}' names more than one person on this team; use their email or id")
+            raise QueryError(names.ambiguous_message(value, matches, everyone))
         hint = " (for no assignee, write `assignee=` with no value)" if lowered in ("unassigned", "none") else ""
         raise QueryError(f"no one on this team is '{value}'{hint}")
 

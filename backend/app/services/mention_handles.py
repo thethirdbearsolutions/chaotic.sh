@@ -57,8 +57,13 @@ picks one and never fans out to all of them. A principal's handle is its
 first candidate that names only it, so the handle the web autocomplete,
 ``agent list`` and ``team members`` show always reaches exactly them.
 
-An idle session identity (CHT-1501) keeps its own handles but claims no
-weak word: a pile of old sessions must not make ``@claude`` ambiguous.
+A token means whoever is here now (CHT-2408, the rule for every name:
+``chaotic_mcp_tools.names``). An idle session identity (CHT-1501) claims
+no weak word, so a pile of old sessions does not make ``@claude``
+ambiguous, and it keeps a handle of its own only while nobody here claims
+the same one: a new session named "Search" takes ``@search`` over from
+last week's. A deactivated person keeps theirs on the same terms. A
+lasting owner is never idle, only asleep.
 
 Handles are derived from names and ids; all that is stored is when a
 first word last changed. A rename changes the handle, as a person's has
@@ -263,7 +268,8 @@ class Mentionable:
 class MentionDirectory:
     """The mentionable principals of one team and their handles.
 
-    `idle_ids`: idle session identities, which claim no weak word.
+    `idle_ids`: idle session identities, which claim no weak word, and
+    nothing someone here claims.
     `past_agents`: every agent the team has had, deactivated ones
     included (``team_agents_ever``). They are not mentionable, but they
     date the team's agents' claim on a first word (CHT-1740)."""
@@ -277,6 +283,8 @@ class MentionDirectory:
         # or present, that claims it (CHT-1740).
         self._agent_words: dict[str, list[tuple[object, frozenset[str]]]] = {}
         self._owners: dict[str, frozenset[str]] = {}  # agent id -> owner ids
+        users = list(users)
+        self._away = frozenset(idle_ids) | {u.id for u in users if u is not None and not u.is_active}
         by_hex8: dict[str, list] = {}
         for user in users:
             if user is None or user.id in self._people:
@@ -341,6 +349,8 @@ class MentionDirectory:
             user_id = self._by_hex.get(m.group(1))
             return {user_id} if user_id else set()
         claims = self._claims.get(handle, {})
+        here = {i: weak for i, weak in claims.items() if i not in self._away}
+        claims = here or claims
         if all(claims.values()):
             people = {i for i in claims if not self._people[i].is_agent}
             if people:
@@ -415,13 +425,10 @@ class MentionDirectory:
         return person.agent_project_id is None or person.agent_project_id == project_id
 
 
-async def team_principals(team_id: str, *, members=None) -> tuple[list, frozenset[str]]:
+async def team_users(team_id: str, *, members=None) -> list:
     """The users a team's ``MentionDirectory`` is built from: every member
     (deactivated people included; the directory keeps them), then the
-    team's active agents at either scope, oldest first; and the ids of
-    the idle session identities among them. For a caller that must filter
-    the principals before building a directory of its own
-    (``mcp_server.scope.resolve_assignee``, CHT-1839)."""
+    team's active agents at either scope, oldest first."""
     from app.oxyde_models.user import OxydeUser
     from app.services.team_service import TeamService
 
@@ -430,7 +437,13 @@ async def team_principals(team_id: str, *, members=None) -> tuple[list, frozense
     agents = await OxydeUser.objects.filter(
         is_agent=True, agent_team_id=team_id, is_active=True,
     ).order_by("created_at").all()
-    return [m.user for m in members if m.user] + list(agents), await idle_session_ids(agents)
+    return [m.user for m in members if m.user] + list(agents)
+
+
+async def team_principals(team_id: str, *, members=None) -> tuple[list, frozenset[str]]:
+    """``team_users``, and the ids of the idle session identities among them."""
+    users = await team_users(team_id, members=members)
+    return users, await idle_session_ids(users)
 
 
 async def team_agents_ever(team_id: str) -> list:
@@ -444,7 +457,7 @@ async def team_agents_ever(team_id: str) -> list:
 
 async def idle_session_ids(users) -> frozenset[str]:
     """The ids of the idle session identities among ``users`` (CHT-1501),
-    which a ``MentionDirectory`` lets claim no weak word."""
+    whose claims a ``MentionDirectory`` counts last."""
     from app.services.agent_service import AgentService, is_idle
 
     agents = [u for u in users if u.is_agent]

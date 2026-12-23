@@ -19423,6 +19423,18 @@
             ],
             "title": "Project Id"
           },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
           "idle": {
             "type": "boolean",
             "title": "Idle",

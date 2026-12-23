@@ -35,14 +35,14 @@ from __future__ import annotations
 
 from typing import Literal
 
-from chaotic_mcp_tools import ToolInputError
+from chaotic_mcp_tools import ToolInputError, names
 
 from app.oxyde_models.user import OxydeUser as User
-from app.utils.email_address import same_email
 from app.services.issue_query import filter_principals
-from app.services.mention_handles import HANDLE_RE, MentionDirectory, idle_session_ids, team_agents_ever, team_principals
+from app.services.mention_handles import team_users
 from app.services.project_service import ProjectService
 from app.services.team_service import TeamService, eligible_on_project_work
+from app.services.teammates import find_teammates
 
 
 class ToolContextError(ToolInputError):
@@ -267,10 +267,12 @@ async def resolve_assignee(
     before the value is read, so no query depends on it.
 
     Agents are named like people (CHT-1831): "Claude MCP", ``@claude-mcp``
-    and ``claude-mcp`` reach the agent. A display name or handle that
-    names more than one candidate (a person and an agent both called
-    "Ethan", or a first word two people share) is refused with the
-    handles that tell them apart; it never picks one.
+    and ``claude-mcp`` reach the agent. A name means whoever is here now
+    (``chaotic_mcp_tools.names``, CHT-2408): an idle session identity or a
+    deactivated account counts only when nobody else has the name. One
+    that still fits more than one candidate (a person and an agent both
+    called "Ethan", or a first word two people share) is refused with
+    what tells them apart; it never picks one.
     """
     lowered = assignee.strip().lower()
     if lowered == "me":
@@ -281,47 +283,20 @@ async def resolve_assignee(
     if purpose == "filter":
         confined_to = user.agent_project_id if user.is_agent and user.agent_project_id else None
         candidates = await filter_principals(team_id, confined_to)
-        idle = await idle_session_ids(candidates)
     else:
         # The members come from team_members, so a person among them is a
         # member; the rule is applied to the rows already loaded.
-        users, idle = await team_principals(team_id)
         candidates = [
-            u for u in users
+            u for u in await team_users(team_id)
             if eligible_on_project_work(
                 u, team_id, project_id if project_id is not None else u.agent_project_id,
                 is_member=not u.is_agent,
             )
         ]
-    directory = MentionDirectory(candidates, idle, await team_agents_ever(team_id))
-    value = assignee.strip()
-
-    def one(matches, kind):
-        ids = list(dict.fromkeys(u.id for u in matches))
-        if len(ids) > 1:
-            names = ", ".join(
-                f"@{handle}" if (handle := directory.handle_for(i)) else i for i in ids
-            )
-            raise ToolContextError(
-                f"Assignee {kind} '{assignee}' matches more than one teammate "
-                f"({names}); pass one of those handles, or an id or email."
-            )
-        return ids[0] if ids else None
-
-    if (hit := one([u for u in candidates if u.id == value], "id")):
-        return hit
-    if "@" in value and not value.startswith("@"):
-        # Any case (CHT-1804); an exact spelling wins over a folded one.
-        matches = [u for u in candidates if same_email(u.email or "", value)]
-        exact = [u for u in matches if u.email == value]
-        if (hit := one(exact or matches, "email")):
-            return hit
-    if (hit := one([u for u in candidates if (u.name or "").strip().lower() == lowered], "name")):
-        return hit
-    token = value.removeprefix("@")
-    if token and HANDLE_RE.fullmatch(token):
-        claimants = directory.claimants(token)
-        if (hit := one([u for u in candidates if u.id in claimants], "handle")):
-            return hit
+    matches, everyone = await find_teammates(candidates, team_id, assignee)
+    if len(matches) > 1:
+        raise ToolContextError(names.ambiguous_message(assignee, matches, everyone))
+    if matches:
+        return matches[0].id
 
     raise ToolContextError(f"Could not resolve assignee '{assignee}' to a user on this team.")

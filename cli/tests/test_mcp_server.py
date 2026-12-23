@@ -576,7 +576,8 @@ class TestIssueCreate:
         result = await mcp_mod.issue_create(title="T", assignee="sam")
 
         assert result["error"]["error_code"] == "tool_input"
-        assert "Ambiguous assignee 'sam': it matches Sam (user); sam (user)" in result["error"]["message"]
+        assert "Ambiguous: 'sam' matches more than one teammate: Sam (id u-1, person); sam (id u-2, person)." in (
+            result["error"]["message"])
         assert capsys.readouterr().out == ""
         client.create_issue.assert_not_called()
 

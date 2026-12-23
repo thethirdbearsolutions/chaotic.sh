@@ -564,10 +564,10 @@ def register(cli):
         # `me` is always the caller, even beside a teammate named "Me".
         hits = [] if who.strip().casefold() == "me" else roster_lookup(roster, who)
         if len(hits) > 1:
-            raise click.ClickException(ambiguous_message(who, hits))
+            raise click.ClickException(ambiguous_message(who, hits, roster))
         entry = hits[0] if hits else None
         if entry is None and not who.strip().startswith("@"):
-            # An email, `me` or an id prefix: the resolver knows those.
+            # An email or `me`: the resolver knows those.
             try:
                 user_id = m.resolve_assignee_id(who)
             except click.ClickException as e:

@@ -4,6 +4,9 @@ local profile (CHT-1266). Exercises the resolvers directly (no HTTP/MCP
 protocol overhead) since test_mcp_endpoint.py's end-to-end tests only
 reach the common single-team/single-project happy paths.
 """
+import re
+import uuid
+
 import pytest
 
 from app.enums import TeamRole
@@ -321,10 +324,11 @@ class TestResolveAssigneeEligibility:
         bot = await _bot(test_user, test_team, name=test_user.name)
         with pytest.raises(ToolContextError, match="more than one") as caught:
             await resolve_assignee(test_user, test_team.id, test_user.name)
-        # It names the handles that tell them apart, and each one works.
-        handles = [h.strip("@,() ") for h in str(caught.value).split("(")[1].split(")")[0].split(",")]
-        resolved = {await resolve_assignee(test_user, test_team.id, h) for h in handles}
-        assert resolved == {test_user.id, bot.id}
+        # It gives the ids and handles that tell them apart, and each works.
+        for shown in (r"id ([0-9a-f-]+)", r"(@[a-z0-9.-]+)"):
+            values = re.findall(shown, str(caught.value))
+            resolved = {await resolve_assignee(test_user, test_team.id, v) for v in values}
+            assert resolved == {test_user.id, bot.id}, values
 
     async def test_out_of_scope_answers_like_no_account(self, test_user, test_team, test_project, test_user2):
         """By id, email and name: an inactive member, an inactive agent,
@@ -390,6 +394,77 @@ class TestResolveAssigneeEligibility:
             await resolve_assignee(test_user, test_team.id, "test")
         with pytest.raises(ToolContextError, match="matches more than one teammate"):
             await resolve_assignee(test_user, test_team.id, "@test")
+
+
+async def _session(owner, team, name, *, last_used_days_ago, session_owner=False):
+    """A session identity of `team`, last used that long ago; with
+    `session_owner`, a lasting owner (a session has woken as it)."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.enums import AgentKind
+    from app.oxyde_models.api_key import OxydeAPIKey
+
+    used = datetime.now(timezone.utc) - timedelta(days=last_used_days_ago)
+    suffix = uuid.uuid4().hex
+    agent = await OxydeUser.objects.create(
+        email=f"{suffix}@agent.local", hashed_password="", name=name, is_agent=True,
+        kind=AgentKind.SESSION, parent_user_id=owner.id, agent_team_id=team.id, created_at=used,
+    )
+    await OxydeAPIKey.objects.create(
+        holder_user_id=owner.id, principal_user_id=agent.id, name="k", key_hash=suffix, key_prefix=suffix[:8],
+        created_at=used, last_used_at=used, session="s-1" if session_owner else None,
+    )
+    return agent
+
+
+class TestANameMeansWhoeverIsHere:
+    """CHT-2408: session names get used again, and a name reaches the one
+    that is here, by every road."""
+
+    async def _everywhere(self, user, team, project, who):
+        """Whom `who` means as an assignee, a filter, in `where`, and as
+        an @mention."""
+        from app.services.issue_query import QueryScope, _Compiler
+        from app.services.mention_handles import MentionDirectory
+
+        where = _Compiler(QueryScope(user, team.id, [project.id]), None)
+        return {
+            await resolve_assignee(user, team.id, who, project.id),
+            await resolve_assignee(user, team.id, who, project.id, "filter"),
+            await where._user(who),
+            (await MentionDirectory.for_team(team.id)).resolve(who.lower()),
+        }
+
+    async def test_an_idle_namesake_does_not_count(self, test_user, test_team, test_project):
+        old = await _session(test_user, test_team, "Search", last_used_days_ago=10)
+        assert await self._everywhere(test_user, test_team, test_project, "Search") == {old.id}
+        new = await _session(test_user, test_team, "Search", last_used_days_ago=0)
+        assert await self._everywhere(test_user, test_team, test_project, "Search") == {new.id}
+        assert await self._everywhere(test_user, test_team, test_project, "search") == {new.id}
+        assert await resolve_assignee(test_user, test_team.id, old.id) == old.id
+        assert await resolve_assignee(test_user, test_team.id, f"@search.{old.id[:8]}") == old.id
+
+    async def test_a_sleeping_owner_wins_over_old_sessions(self, test_user, test_team, test_project):
+        await _session(test_user, test_team, "Search", last_used_days_ago=10)
+        owner = await _session(test_user, test_team, "Search", last_used_days_ago=30, session_owner=True)
+        assert await self._everywhere(test_user, test_team, test_project, "Search") == {owner.id}
+
+    async def test_two_here_are_told_apart(self, test_user, test_team):
+        owner = await _session(test_user, test_team, "Search", last_used_days_ago=30, session_owner=True)
+        new = await _session(test_user, test_team, "Search", last_used_days_ago=0)
+        for purpose in ("assign", "filter"):
+            with pytest.raises(ToolContextError) as caught:
+                await resolve_assignee(test_user, test_team.id, "Search", None, purpose)
+            message = str(caught.value)
+            assert f"id {new.id[:8]}" in message and f"id {owner.id[:8]}" in message
+            assert message.count("last used") == 2 and message.count("asleep") == 1
+            assert f"owner {test_user.name}" in message
+
+    async def test_a_filter_prefers_an_active_namesake(self, test_user, test_team):
+        gone = await _bot(test_user, test_team, name="Search", active=False)
+        assert await resolve_assignee(test_user, test_team.id, "Search", None, "filter") == gone.id
+        new = await _session(test_user, test_team, "Search", last_used_days_ago=0)
+        assert await resolve_assignee(test_user, test_team.id, "Search", None, "filter") == new.id
 
 
 async def _retired_pair(owner, team):

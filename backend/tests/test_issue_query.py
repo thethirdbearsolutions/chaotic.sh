@@ -870,7 +870,9 @@ async def test_an_ambiguous_name_is_400(client, auth_headers, test_project, test
     await OxydeUser.objects.filter(id=test_user2.id).update(name="Test User")
     r = await _query(client, auth_headers, f"projects/{test_project.id}", where='assignee="test user"')
     assert r.status_code == 400
-    assert "more than one person" in r.json()["detail"]
+    detail = r.json()["detail"]
+    assert "matches more than one teammate" in detail
+    assert test_user.id[:8] in detail and test_user2.id[:8] in detail
 
 
 # ============================================================================
