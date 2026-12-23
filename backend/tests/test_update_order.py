@@ -10,10 +10,11 @@ from app import websocket
 from app.enums import (
     ApprovalMode, IssueStatus, IssueType, RitualTrigger, SprintStatus, UnestimatedHandling,
 )
-from app.oxyde_models.issue import OxydeIssue
+from app.oxyde_models.inbox import OxydeInboxEntry
+from app.oxyde_models.issue import OxydeIssue, OxydeTicketLimbo
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
-from app.oxyde_models.ritual import OxydeRitual
+from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueUpdate
 from app.services.issue_errors import AssigneeRequiredError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError
@@ -260,6 +261,8 @@ async def test_what_a_start_is_refused_for_first(world, test_team):
 
 
 async def test_what_a_close_is_refused_for_first(world):
+    """As for a start: the rituals last, so nobody is asked to approve a
+    close that could not happen anyway (CHT-2545)."""
     sprint = await world.sprint(budget=1, points_spent=5)
     await world.rule(require_epic_on_close=True, unestimated_handling=UnestimatedHandling.BLOCK_UNTIL_ESTIMATED)
     claim = await world.ritual(RitualTrigger.TICKET_CLAIM)
@@ -276,10 +279,31 @@ async def test_what_a_close_is_refused_for_first(world):
     await OxydeSprint.objects.filter(id=sprint.id).update(points_spent=0)
     await refused(EpicRequiredError)
     change["parent_id"] = (await world.epic()).id
+    await refused(EstimateRequiredError)
+    change["estimate"] = 1
     await refused(UnclaimedCloseRitualsError)
     await RitualService().attest_for_issue(claim, ticket.id, world.worker.id, note="ok")
     await refused(TicketRitualsError)
     await RitualService().attest_for_issue(close, ticket.id, world.worker.id, note="ok")
-    await refused(EstimateRequiredError)
-    change["estimate"] = 1
     assert (await world.update(ticket, world.worker, **change)).status == IssueStatus.DONE
+
+
+@pytest.mark.parametrize("answer", [{}, {"attest": {"ticket_close review": "done"}}])
+async def test_nobody_is_asked_to_approve_a_close_with_no_estimate(world, client, auth_headers, answer):
+    await world.rule(unestimated_handling=UnestimatedHandling.BLOCK_UNTIL_ESTIMATED, human_rituals_required=True)
+    await world.ritual(RitualTrigger.TICKET_CLOSE, ApprovalMode.REVIEW)
+    ticket = await world.ticket(estimate=None, claimed_at=world.project.created_at)
+
+    async def close(**fields):
+        return await client.patch(
+            f"/api/issues/{ticket.id}", json={"status": "done", **answer, **fields}, headers=auth_headers)
+
+    refused = await close()
+    assert refused.status_code == 400
+    assert "must be estimated" in refused.json()["detail"]
+    for asked in (OxydeTicketLimbo, OxydeRitualAttestation, OxydeInboxEntry):
+        assert not await asked.objects.filter(issue_id=ticket.id).all()
+
+    waits = await close(estimate=3)  # the estimate can come with it
+    assert waits.status_code != 400, waits.text
+    assert await OxydeTicketLimbo.objects.filter(issue_id=ticket.id, cleared_at=None).count() == 1

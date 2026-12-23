@@ -73,6 +73,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Where a project wants an estimate before a ticket is closed, closing one without it is refused at once. It used to ask people to approve the close first, and refuse it after they had. Needs an up-to-date server (CHT-2545).
 - When your claim on a ticket runs out, and one of the project's never-ready labels is on it, `chaotic issue ready --include-assigned` and `--lapsed` now list it for you, as `--mine` did: you may start it again. Nobody else sees it there, since only you can. Needs an up-to-date server (CHT-2547).
 - A project saved for one team is no longer read from or written to while another team is chosen, as could happen after `team use`, or with a hand-written `.chaotic`. The command stops, names the project, the file and both teams, and says what to type (error code `stale_current_project`). A script that had been working in the wrong team this way without anyone noticing will now fail until it is put right. The command stops too when the server can't say whose the project is. A saved project that has been deleted is told the same way (CHT-2278, CHT-2343, CHT-2287).
 - When no team or project can be chosen, `--json` and `chaotic mcp` give a code for why: `several_teams`, `team_env_unmatched`, `project_env_unmatched`, `project_not_found` and so on, instead of `command_error` (CHT-2277).
