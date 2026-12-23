@@ -193,4 +193,12 @@ for (const [title, by, type] of [['Import stops at the first blank line', 'wren'
 for (const title of ['Renew the wildcard certificate', 'Write the on-call handover', 'Move logs to the cheaper tier']) {
     await call('POST', `/projects/${ops.id}/issues`, tok.bob, { title, status: 'todo' });
 }
+// A project whose agents went their own way, and one of them has gone quiet.
+const theirs = await call('POST', `/projects/${ops.id}/issues`, tok.quill, { title: 'Tidier logs everywhere', issue_type: 'epic', status: 'backlog' });
+for (const title of ['Sort the log fields by name', 'One date format in every log line', 'Rename the log buckets', 'Colours in the local log viewer']) {
+    const i = await call('POST', `/projects/${ops.id}/issues`, tok.quill, { title, status: 'todo', parent_id: theirs.id, assignee_id: id.quill });
+    await set('quill', i, { status: 'in_progress' });
+    await set('quill', i, { status: 'done' });
+}
+await set('quill', await call('POST', `/projects/${ops.id}/issues`, tok.bob, { title: 'Alert before the disk is full', status: 'todo', assignee_id: id.quill }), { status: 'in_progress' });
 process.stdout.write(JSON.stringify({ team: team.id, project: eng.id, rotate: rotate.identifier, csv: csv.identifier, dead: dead.identifier, cookie: cookie.identifier, tok }) + '\n');

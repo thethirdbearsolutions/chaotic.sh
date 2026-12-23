@@ -34,12 +34,12 @@ export function place(key: string): Place {
     return p;
 }
 
-export interface Where { view: 'inbox' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'issue'; project?: string; key?: string }
+export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'issue'; project?: string; key?: string }
 export function where(path = screen.path): Where {
     const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map(decodeURIComponent);
     if (a === 'issue' && b) return { view: 'issue', key: b };
     if (a === 'mine') return { view: 'mine' };
-    if (a === 'inbox' || !a) return { view: 'inbox', key: b };
+    if (!a || a === 'inbox') return { view: 'desk' };
     return { view: (b as Where['view']) || 'active', project: a, key: c };
 }
 export function go(path: string, replace = false) {

@@ -19,6 +19,8 @@ export interface Entry {
     id: string; kind: string; issue_id: string | null; ritual_id: string | null; ritual_name: string | null; source_user_id: string | null; source_user_name: string | null;
     title: string; body: string | null; created_at: string; read_at: string | null; archived_at: string | null; state: string;
 }
+/** A line on the desk that you have put away, and what it said then. */
+export interface Aside { id: string; away: boolean; at: string }
 export interface Approval {
     ritual_id: string; ritual_name: string; ritual_prompt: string; trigger: string; approval_mode: 'review' | 'gate';
     requested_by_name: string; requested_at: string | null; attestation_note: string | null; rejected_at: string | null;

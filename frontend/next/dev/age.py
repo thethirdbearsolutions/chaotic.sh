@@ -33,4 +33,6 @@ for n, (id_, _) in enumerate(crafted):
     for table in ("issue_comments", "issue_activities", "inbox_entries", "ritual_attestations"):
         column = "attested_at" if table == "ritual_attestations" else "created_at"
         db.execute(f"update {table} set {column} = strftime('%Y-%m-%d %H:%M:%f', {column}, ?) where issue_id = ?", (shift, id_))
+# The agent in the other project who has gone quiet.
+db.execute("update issues set updated_at = datetime('now', '-7 hours') where status = 'IN_PROGRESS' and project_id in (select id from projects where key = 'OPS')")
 db.commit()

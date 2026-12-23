@@ -1,7 +1,8 @@
-/** One issue: on its own page, beside the inbox, beside triage, and in a peek. */
+/** One issue: on its own page, on the desk, beside triage, and in a peek. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply } from './data.ts';
 import { COMMANDS, current, decision, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus } from './commands.tsx';
+import type { Line } from './desk.ts';
 import { Prose, Writing, type Hand } from './editor.tsx';
 import { listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
@@ -10,7 +11,7 @@ import { ago, day, kindName, points, priorityName, priorityRank, statusName, sta
 
 const run = (id: string) => { const next = COMMANDS.find((c) => c.id === id)!.run(); if (next) show(next); };
 
-export function IssueView({ issue: i, quick }: { issue: Issue; quick?: boolean }) {
+export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boolean; line?: Line }) {
     // Asked again until it comes, and whenever this page has been out of touch.
     useEffect(() => {
         let t = 0;
@@ -25,21 +26,33 @@ export function IssueView({ issue: i, quick }: { issue: Issue; quick?: boolean }
     const same = born.current;
     const scroller = useRef<HTMLDivElement>(null);
     const kids = [...childrenOf(i.id)].sort((a, b) => statusRank[a.status] - statusRank[b.status] || priorityRank[a.priority] - priorityRank[b.priority]);
+    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk';
     const over = kids.filter((k) => !isOpen(k)).length;
     useEffect(() => { scroller.current!.scrollTop = 0; }, [same]);
     return (
         <article className="issue" aria-label={i.identifier} onFocus={(e) => { if (where().view !== 'issue' && (e.target.isContentEditable || e.target.tagName === 'TEXTAREA')) place(listKey(where())).hold = i.id; }}>
             <div className="scroll" ref={scroller}>
                 <div className="page">
-                    {i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}
+                    {!desk && i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}
                     <Title key={`n${same}`} issue={i} />
-                    <Decide issue={i} />
-                    <Description key={`d${same}`} issue={i} />
+                    {desk && <div className="props"><span className="key">{i.identifier}</span><Properties issue={i} /></div>}
+                    {line?.words && !wants && <section className="decide" aria-label="Said to you">
+                        <header><b>{who(line.words.by)} {line.kind === 'back' ? 'sent this back' : 'asks'}</b><time className="note">{ago(line.words.at)}</time></header>
+                        <Prose md={line.words.text} /><footer><button onClick={() => current.reply()}>Reply <Keys k="r" /></button></footer>
+                    </section>}
+                    {!wants && <Place issue={i} />}
+                    {/* What was asked for stays the same field when an approval comes or goes. */}
+                    <div className={wants ? 'beside' : undefined}>
+                        <section>{wants && <h3>What was asked for</h3>}<Description key={`d${same}`} issue={i} /></section>
+                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}><Face id={i.assignee_id} />{wants.requested_by_name} says{wants.requested_at && `, ${ago(wants.requested_at)} ago`}<span className="gap" />{wants.ritual_name}</h3>
+                            {wants.attestation_note ? <Prose md={wants.attestation_note} /> : <p className="note">Nothing yet. It waits for your word.</p>}</section>}
+                    </div>
+                    {wants && <Choice yes="Approve" no="Send back" />}
                     {kids.length > 0 && <Kids kids={kids} over={over} />}
-                    {!quick && <Thread key={`t${same}${screen.redraw}`} issue={i} />}
+                    {!quick && <Thread key={`t${same}${screen.redraw}`} issue={i} above={wants ? undefined : line?.words} />}
                 </div>
             </div>
-            {screen.details && !quick && <Details issue={i} />}
+            {screen.details && !quick && !desk && <Details issue={i} />}
         </article>
     );
 }
@@ -61,20 +74,14 @@ function Title({ issue: i }: { issue: Issue }) {
 }
 
 /** The one place that asks you for a decision, with the same two keys whatever it is. */
-function Decide({ issue: i }: { issue: Issue }) {
+export const Choice = ({ yes, no, children }: { yes: string; no?: string; children?: React.ReactNode }) => (
+    <section className="decide" aria-label="Your decision">{children}
+        <footer><button className="main" onClick={() => run('first')}>{yes} <Keys k="1" /></button>{no && <button onClick={() => run('second')}>{no} <Keys k="2" /></button>}</footer>
+    </section>
+);
+function Place({ issue: i }: { issue: Issue }) {
     const d = decision();
-    if (!d || d.issue.id !== i.id) return null;
-    const a = d.kind === 'approval' ? data.approvals.get(i.id)![0] : null;
-    return (
-        <section className="decide" aria-label="Your decision">
-            {a && <>
-                <header><b>{a.requested_by_name} asks you to approve this</b><span className="note" title={a.ritual_prompt}>{a.ritual_name}</span></header>
-                {a.attestation_note && <Prose md={a.attestation_note} />}
-            </>}
-            {!a && <p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed in the backlog. Accept moves it to Todo.'}</p>}
-            <footer><button className="main" onClick={() => run('first')}>{a ? 'Approve' : 'Accept'} <Keys k="1" /></button><button onClick={() => run('second')}>{a ? 'Send back' : 'Cancel ticket'} <Keys k="2" /></button></footer>
-        </section>
-    );
+    return d?.kind === 'triage' && d.issue.id === i.id && <Choice yes="Accept" no="Cancel ticket"><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed in the backlog. Accept moves it to Todo.'}</p></Choice>;
 }
 
 function Description({ issue: i }: { issue: Issue }) {
@@ -97,13 +104,17 @@ function Description({ issue: i }: { issue: Issue }) {
         onChange={(md, before) => { base.current = before; over.current ??= before; text.current = md; clearTimeout(timer.current); timer.current = window.setTimeout(save, 2500); }} /></div>;
 }
 
+/** A ticket in one line, on a page about something else. */
+export const Row = ({ issue: k, note, onClick }: { issue: Issue; note?: string; onClick: () => void }) => (
+    <button className="kid" onClick={onClick}><PriorityIcon is={k.priority} /><span className="key">{k.identifier}</span><StatusIcon is={k.status} /><span className="title">{k.title}</span><span className="gap" />{note && <span className="note">{note}</span>}<Face id={k.assignee_id} /></button>
+);
 function Kids({ kids, over }: { kids: Issue[]; over: number }) {
     const [every, setEvery] = useState(false);
     const list = every ? kids : kids.filter(isOpen).slice(0, 8);
     return (
         <section className="kids">
             <h2>Sub-issues <span className="note">{over} of {kids.length} finished</span></h2>
-            {list.map((k) => <button key={k.id} className="kid" onClick={() => openIssue(k.id, { ids: kids.map((x) => x.id), title: 'Sub-issues' })}><PriorityIcon is={k.priority} /><span className="key">{k.identifier}</span><StatusIcon is={k.status} /><span className="title">{k.title}</span><span className="gap" /><Face id={k.assignee_id} /></button>)}
+            {list.map((k) => <Row key={k.id} issue={k} onClick={() => openIssue(k.id, { ids: kids.map((x) => x.id), title: 'Sub-issues' })} />)}
             {list.length < kids.length && <button className="quiet" onClick={() => setEvery(true)}>Show all {kids.length}</button>}
         </section>
     );
@@ -133,7 +144,8 @@ function say(a: Activity): string | null {
 }
 type Bit = { at: string; c?: Comment; a?: Activity; text?: string };
 
-function Thread({ issue: i }: { issue: Issue }) {
+/** `above`: what somebody said that's shown already, in full. */
+function Thread({ issue: i, above }: { issue: Issue; above?: Line['words'] }) {
     const comments = data.comments.get(i.id), activity = data.activity.get(i.id);
     const [every, setEvery] = useState(false);
     const [text, setText] = useState(() => reply.get(i.id));
@@ -155,8 +167,8 @@ function Thread({ issue: i }: { issue: Issue }) {
         // Answered: the list may go on to the next one.
         place(listKey(where())).hold = null;
         (document.activeElement as HTMLElement)?.blur();
-        // Answered is dealt with: it leaves the inbox.
-        const asked = where().view === 'inbox' ? data.inbox.filter((e) => e.issue_id === i.id && ['mention', 'assignment'].includes(e.kind)) : [];
+        // Answered is dealt with: its notices are put away.
+        const asked = where().view === 'desk' ? data.inbox.filter((e) => e.issue_id === i.id && ['mention', 'assignment'].includes(e.kind)) : [];
         answerOn(i.id, say, (how === 'send+' && giver) || null, asked);
     };
     return (
@@ -164,7 +176,9 @@ function Thread({ issue: i }: { issue: Issue }) {
             <h2>Activity {bits.length > folded.length && <button className="quiet" onClick={() => setEvery(true)}>Show {bits.length - folded.length} more {bits.length - folded.length === 1 ? 'change' : 'changes'}</button>}</h2>
             {data.unread.has(i.id) && <p className="event" role="alert"><span>What was said here could not be loaded. Trying again…</span></p>}
             {!activity && !isNew(i.id) && !data.unread.has(i.id) && <p className="event loading"><span>Loading what was said…</span></p>}
-            {folded.map((b) => b.c ? (
+            {folded.map((b) => b.c && above && b.c.author_id === above.by && b.c.content.trim() === above.text.trim() ? (
+                <p key={b.c.id} className="event"><Face id={b.c.author_id} size={14} /><span><b>{who(b.c.author_id, b.c.author_name)}</b> said what’s at the top</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
+            ) : b.c ? (
                 <div key={b.c.id} className="comment" data-unsent={b.c.unsent || undefined}><header><Face id={b.c.author_id} /><b>{who(b.c.author_id, b.c.author_name)}</b><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></header><Prose md={b.c.content} /></div>
             ) : (
                 <p key={b.a!.id} className="event"><Face id={b.a!.user_id} size={14} /><span><b>{who(b.a!.user_id, b.a!.user_name)}</b> {b.text}</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>

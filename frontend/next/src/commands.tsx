@@ -3,7 +3,7 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, named, redo, signOut, toast, undo, until } from './data.ts';
+import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
 import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon } from './ui.tsx';
@@ -108,7 +108,7 @@ const display = (): MenuSpec => ({ hint: 'Group or order by…', at: document.qu
 
 // ---- commands ----------------------------------------------------------------------
 export interface Command { id: string; title: string; keys?: string[]; section: string; icon?: React.ReactNode; when?: () => boolean; run: () => MenuSpec | void; typing?: boolean; hide?: boolean }
-const inList = () => !['issue', 'inbox'].includes(where().view);
+const inList = () => !['issue', 'desk'].includes(where().view);
 const onIssue = () => where().view === 'issue';
 /** By part of a screenful, or by that many pixels. */
 const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
@@ -125,7 +125,9 @@ export function decision(): { kind: 'approval' | 'triage'; issue: Issue } | null
 }
 /** Not a new ticket any more: somebody has started on it, say. */
 const placed = () => { const on = targets().some((id) => data.issues.get(id)?.status !== 'backlog'); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
+const line = () => (where().view === 'desk' ? data.desk.find((l) => l.id === at().focus) : undefined), stopped = () => line()?.kind === 'stopped';
 const first = () => {
+    if (stopped()) return void closeSprint(line()!.sprint!);
     const d = decision();
     const ids = targets();
     if (!d && placed()) return;
@@ -152,6 +154,22 @@ gate.ask = (issue, rites, answer) => {
     if (!now) toast(`${i.identifier} needs an answer first`, { detail: 'You will be asked when you finish what you are writing.' });
     return true;
 };
+/** Off the desk, until there's something new about it. */
+export function putAway() {
+    const p = at(), l = line();
+    // It has left the desk already, and stayed only because you were writing on it.
+    if (!l) { p.hold = null; return changed(); }
+    if (l.kind === 'stopped') return void toast('This one stays', { detail: 'Nothing in the project can finish until the sprint is closed.' });
+    p.hold = null;
+    archive(l.entries, `${l.issue ? nameOf(l.issue.id) : l.title} put away`, l.stamp && `${l.id} ${l.stamp}`);
+}
+/** A line about several tickets opens on the first, and J goes on through them. */
+function openLine() {
+    const l = line(), ids = l?.sections?.flatMap((s) => s.issues.map((i) => i.id)) ?? [];
+    if (l?.kind === 'new') go(`/next/${l.project!.key}/triage`);
+    else if (ids.length) openIssue(ids[0], { ids, title: l!.title });
+    else toast('Nothing to open', { detail: 'All there is to it is on the right.' });
+}
 const triaging = () => where().view === 'triage' && targets().length > 0;
 
 const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode): Command => ({ id, title, keys: [key], section: 'Go to', icon, run: () => go(path()) });
@@ -159,7 +177,7 @@ const here = (view: string) => () => `/next/${project()?.key}/${view}`;
 const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void): Command => ({ id, title, keys, section: 'Issue', icon, when: some, run });
 
 export const COMMANDS: Command[] = [
-    { id: 'first', title: 'Approve or accept', keys: ['1'], section: 'Decide', icon: <Icon is="check" />, when: () => !!decision() || triaging(), run: first },
+    { id: 'first', title: 'Approve or accept', keys: ['1'], section: 'Decide', icon: <Icon is="check" />, when: () => !!decision() || triaging() || stopped(), run: first },
     { id: 'second', title: 'Send back or cancel', keys: ['2'], section: 'Decide', icon: <Icon is="x" />, when: () => !!decision() || triaging(), run: second },
     prop('status', 'Change status…', ['s'], <StatusIcon is="in_progress" />, pickStatus),
     prop('assign', 'Assign to…', ['a'], <Icon is="person" />, pickAssignee),
@@ -185,7 +203,7 @@ export const COMMANDS: Command[] = [
     { id: 'display', title: 'Group and order…', keys: ['shift+v'], section: 'Issues', icon: <Icon is="sliders" />, when: () => inList() && where().view !== 'triage', run: display },
 
     { id: 'close', title: 'Close this sprint', section: 'Sprint', icon: <Icon is="sprint" />, when: () => !!project() && !!activeSprint(project()!.id), run: () => { closeSprint(activeSprint(project()!.id)!); } },
-    nav('inbox', 'Inbox', 'g i', () => '/next/inbox', <Icon is="inbox" />),
+    { ...nav('desk', 'Desk', 'g d', () => '/next', <Icon is="inbox" />), keys: ['g d', 'g i'] },
     nav('mine', 'My issues', 'g m', () => '/next/mine', <Icon is="person" />),
     nav('triage', 'Triage', 'g t', here('triage'), <Icon is="triage" />),
     nav('active', 'Active issues', 'g a', here('active'), <Icon is="list" />),
@@ -195,8 +213,8 @@ export const COMMANDS: Command[] = [
     { id: 'project', title: 'Switch project…', keys: ['g p'], section: 'Go to', icon: <Icon is="list" />, run: () => ({ hint: 'Go to project…', items: () => data.projects.map((p) => ({ id: p.id, label: p.name, note: p.key, icon: <Dot c={p.color} />, checked: p.key === screen.project, run: () => go(`/next/${p.key}/active`) })) }) },
     { id: 'team', title: 'Switch team…', section: 'Go to', icon: <Icon is="person" />, when: () => data.teams.length > 1, run: () => ({ hint: 'Go to team…', items: () => data.teams.map((t) => ({ id: t.id, label: t.name, checked: t.id === data.team.id, run: () => { localStorage.setItem('chaotic_next_team', t.id); location.assign('/next'); } })) }) },
 
-    { id: 'archive', title: 'Put away', keys: ['backspace'], section: 'Inbox', icon: <Icon is="trash" />, when: () => where().view === 'inbox' && targets().length > 0, run: () => { const ids = targets(); at().hold = null; archive(data.inbox.filter((e) => ids.includes(e.issue_id!)), `${named(ids)} put away`); } },
-    { id: 'readall', title: 'Mark everything read', keys: ['alt+u'], section: 'Inbox', icon: <Icon is="inbox" />, when: () => where().view === 'inbox', run: () => markRead(data.inbox) },
+    { id: 'archive', title: 'Put away', keys: ['backspace'], section: 'Desk', icon: <Icon is="trash" />, when: () => where().view === 'desk' && !!at().focus, run: () => putAway() },
+    { id: 'readall', title: 'Mark everything read', keys: ['alt+u'], section: 'Desk', icon: <Icon is="inbox" />, when: () => where().view === 'desk', run: () => markRead(data.inbox) },
 
     { id: 'line', title: 'Scroll down a little', keys: ['down'], section: 'Moving', hide: true, when: onIssue, run: () => scroll(80) },
     { id: 'lineup', title: 'Scroll up a little', keys: ['up'], section: 'Moving', hide: true, when: onIssue, run: () => scroll(-80) },
@@ -206,7 +224,7 @@ export const COMMANDS: Command[] = [
     { id: 'pageup', title: 'Read back', keys: ['shift+space', 'pageup'], section: 'Moving', hide: true, when: () => !inList() || where().view === 'triage', run: () => scroll(-0.8) },
     { id: 'end', title: 'To the end', keys: ['end'], section: 'Moving', hide: true, run: () => scroll(1e6) },
     { id: 'home', title: 'To the top', keys: ['home'], section: 'Moving', hide: true, run: () => scroll(-1e6) },
-    { id: 'open', title: 'Open', keys: ['enter', 'o'], section: 'Moving', hide: true, when: () => !onIssue() && !!at().focus, run: () => { if (data.issues.has(at().focus!)) openIssue(at().focus!, { ids: current.ids, title: current.title }); else toast('Nothing to open', { detail: 'This line isn’t about a ticket. All there is to it is on the right.' }); } },
+    { id: 'open', title: 'Open', keys: ['enter', 'o'], section: 'Moving', hide: true, when: () => !onIssue() && !!at().focus, run: () => { if (data.issues.has(at().focus!)) openIssue(at().focus!, { ids: current.ids, title: current.title }); else openLine(); } },
     { id: 'peek', title: 'Peek', keys: ['space'], section: 'Moving', hide: true, when: () => inList() && where().view !== 'triage' && !!at().focus, run: () => { screen.peek = !screen.peek; changed(); } },
     { id: 'pick', title: 'Select', keys: ['x'], section: 'Moving', hide: true, when: inList, run: () => { if (!at().focus) current.move(1); const p = at(); if (!p.focus) return; if (!p.picked.delete(p.focus!)) p.picked.add(p.focus!); p.picked = new Set(p.picked); changed(); } },
     { id: 'grow', title: 'Select the next one too', keys: ['shift+down', 'shift+j'], section: 'Moving', hide: true, when: inList, run: () => current.move(1, true) },
@@ -233,7 +251,7 @@ export const COMMANDS: Command[] = [
 ];
 const wording = (c: Command) => {
     const d = c.section === 'Decide' ? decision() : null;
-    if (!d) return c.id === 'first' ? 'Accept' : c.id === 'second' ? 'Cancel ticket' : c.title;
+    if (!d) return c.id === 'first' ? (stopped() ? 'Close this sprint' : 'Accept') : c.id === 'second' ? 'Cancel ticket' : c.title;
     return c.id === 'first' ? (d.kind === 'approval' ? 'Approve' : 'Accept') : d.kind === 'approval' ? 'Send back…' : 'Cancel ticket';
 };
 

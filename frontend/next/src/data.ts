@@ -8,10 +8,11 @@
  */
 import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
+import { desk } from './desk.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, stillMe, token } from './server.ts';
-import type { Activity, Approval, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint } from './types.ts';
+import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint } from './types.ts';
 
 export { Refusal, api, token };
 
@@ -134,6 +135,16 @@ const entry: Kind<Entry> = {
     once: true, read: null, touched: null, hold: (to) => ('archived_at' in to ? HOLD : 0),
     send: (c, body) => api('POST', `/inbox/${c.ref}/${body.archived_at ? 'archive' : 'read'}`, undefined, { key: c.key }),
 };
+/** What you've put away that the server knows nothing of. It's kept in this browser, and undone like anything else. */
+const aside: Kind<Aside> = {
+    once: true, read: null, touched: null,
+    async send(c, { away }) {
+        const kept = asides().filter((a) => a.id !== c.ref);
+        localStorage.setItem(ASIDE + data.me, JSON.stringify(away ? [...kept, { id: c.ref, away, at: now() }] : kept));
+        return null;
+    },
+};
+const ASIDE = 'chaotic_next_aside:', asides = (): Aside[] => { try { return (JSON.parse(localStorage.getItem(ASIDE + data.me) ?? '[]') as Aside[]).filter((a) => Date.now() - Date.parse(a.at) < 60 * 864e5); } catch { return []; } };
 const over = (s: Sprint) => !!s.closing || s.limbo || s.status === 'completed';
 const sprint: Kind<Sprint> = {
     once: true, touched: null, hold: HOLD,
@@ -145,7 +156,7 @@ const now = () => new Date().toISOString();
 
 let outbox: ReturnType<typeof createOutbox> | undefined;
 export const changes = createChanges({
-    kinds: { issue, comment, decision, answer, entry, sprint },
+    kinds: { issue, comment, decision, answer, entry, sprint, aside },
     changed: learned, news,
     save: (log, closing) => void outbox?.save(log, closing), taken: () => outbox?.taken() ?? null,
     // Every kind here that can be looked at is one the server tells us about.
@@ -153,7 +164,7 @@ export const changes = createChanges({
 });
 const views = {
     issue: changes.of<Issue>('issue'), comment: changes.of<Comment>('comment'), decision: changes.of<Decision>('decision'),
-    entry: changes.of<Entry>('entry'), sprint: changes.of<Sprint>('sprint'),
+    entry: changes.of<Entry>('entry'), sprint: changes.of<Sprint>('sprint'), aside: changes.of<Aside>('aside'),
 };
 
 // ---- the data ---------------------------------------------------------------
@@ -171,6 +182,9 @@ export const data = {
     get approvals() { return derive('approvals', () => groupBy([...views.decision.view.values()].filter((d) => !d.verdict && !d.rejected_at && data.decides), (d) => d.issue_id)); },
     /** The server tells every member what waits, and takes an answer only from a person who runs the team. */
     get decides() { const i = data.people.get(data.me); return !!i && !i.is_agent && (i.role === 'owner' || i.role === 'admin'); },
+    /** When you were last here, before this time. */ since: new Date(Date.now() - 864e5).toISOString(),
+    get away() { return derive('away', () => new Set([...views.aside.view.values()].filter((a) => a.away).map((a) => a.id))); },
+    get desk() { return derive('desk', () => desk(data)); },
     get inbox() {
         return derive('inbox', () => [...views.entry.view.values()].filter((e) => !e.archived_at
             && !(['review_requested', 'gate_pending'].includes(e.kind) && views.decision.view.get(`${e.issue_id}/${e.ritual_id}`)?.verdict)));
@@ -193,7 +207,7 @@ const load = {
     },
     async people() { data.people = new Map((await api<Person[]>('GET', `/teams/${data.team.id}/roster`)).map((p) => [p.user_id, p])); },
     async labels() { data.labels = (await api<Label[]>('GET', `/teams/${data.team.id}/labels?limit=1000`)).sort((a, b) => a.name.localeCompare(b.name)); },
-    /** The inbox and what waits for approval, together: an entry goes when its question has been answered. */
+    /** Your notices and what waits for approval, together: an entry goes when its question has been answered. */
     async needs() {
         const asked = changes.ask();
         const [entries, waiting] = await Promise.all([
@@ -215,7 +229,7 @@ const load = {
         }));
         data.blockers = new Map(pairs);
     },
-    /** The newest words in the team, so the inbox can quote them without asking. */
+    /** The newest words in the team, so the desk can quote them without asking. */
     async talk() {
         const asked = changes.ask();
         for (const c of (await api<Comment[]>('GET', `/issues/comments?team_id=${data.team.id}&limit=200`)).reverse()) changes.take('comment', c, asked);
@@ -257,6 +271,8 @@ export async function start() {
         data.me = localStorage.getItem(LAST)!;
     }
     const full = () => toast('This browser has no room left', { detail: 'What you do now is lost if you close this tab before it’s saved.', bad: true, id: 'full' });
+    for (const a of asides()) changes.take('aside', a);
+    here();
     outbox = createOutbox(data.me, { full });
     drafts = createDrafts(data.me, { full });
     await drafts.look();
@@ -280,6 +296,21 @@ export async function start() {
     const was = left();
     if (was) toast(`You are no longer in ${was}`, { detail: `This is ${data.team.name}.`, bad: true });
 }
+const SEEN = 'chaotic_next_seen:', AWAY = 2 * 3600e3;
+let told = 0;
+/** You are here. After two hours without a key or a click you had been away, and what happened since is news. */
+export function here() {
+    if (!data.me || Date.now() - told < 60_000) return;
+    told = Date.now();
+    let was: { since: string; last: string } | null = null;
+    try { was = JSON.parse(localStorage.getItem(SEEN + data.me) ?? 'null'); } catch { /* As if you'd never been here. */ }
+    const since = !was ? data.since : Date.now() - Date.parse(was.last) > AWAY ? was.last : was.since;
+    try { localStorage.setItem(SEEN + data.me, JSON.stringify({ since, last: now() })); } catch { /* No room: it's news again next time. */ }
+    if (since !== data.since) { data.since = since; learned(); }
+}
+for (const what of ['keydown', 'pointerdown']) addEventListener(what, here, true);
+// “Gone quiet for 5h” goes on being true while nothing happens.
+setInterval(() => { if (data.ready && !document.hidden) learned(); }, 5 * 60_000);
 /** Wait for something on this page to come true, but not for ever. */
 export const until = (yes: () => boolean, ms: number) => new Promise<boolean>((ok) => {
     const over = (is: boolean) => { listeners.delete(look); clearTimeout(t); ok(is); }, look = () => { if (yes()) over(true); }, t = setTimeout(() => over(yes()), ms);
@@ -579,7 +610,11 @@ export function decide(id: string, a: Approval, yes: boolean, note: string) {
     const verdict = !yes ? 'reject-issue' : a.approval_mode === 'gate' ? 'complete-issue' : 'approve-issue';
     act(`${nameOf(id)} ${yes ? 'approved' : 'sent back'}`, [{ kind: 'decision', ref: `${id}/${a.ritual_id}`, set: { verdict, note: note || null } }]);
 }
-export const archive = (entries: Entry[], label: string) => act(label, entries.map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() } })));
+/** Take a line off the desk: its notices, and the line itself until there's something new about it. */
+export function archive(entries: Entry[], label: string, line?: string) {
+    if (line) changes.take('aside', { id: line, away: false, at: now() });
+    return act(label, [...entries.map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() } })), ...(line ? [{ kind: 'aside', ref: line, set: { away: true } }] : [])]);
+}
 export function markRead(entries: Entry[]) {
     changes.act('read', entries.filter((e) => !e.read_at).map((e) => ({ kind: 'entry', ref: e.id, set: { read_at: now() } })), { forget: true });
 }
