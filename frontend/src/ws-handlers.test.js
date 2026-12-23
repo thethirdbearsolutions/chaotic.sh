@@ -126,6 +126,7 @@ vi.mock('./inbox.js', () => ({
     isInboxEventAlreadyApplied: vi.fn(() => false),
     recordInboxEvent: vi.fn(),
     refreshOpenAsk: vi.fn(),
+    refreshWorkUnderWay: vi.fn(),
 }));
 
 import { getIssues, setIssues, getDetailNavContext, setDetailNavContext, getCurrentUser, getCurrentView, getCurrentDetailIssue } from './state.js';
@@ -139,7 +140,7 @@ import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './i
 import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, noteSprintChanged } from './documents.js';
 import { forgetCachedIssue } from './issue-tooltip.js';
 import { loadEpics } from './epics.js';
-import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordInboxEvent, refreshOpenAsk } from './inbox.js';
+import { loadInbox, refreshInboxUnreadCount, isInboxEventAlreadyApplied, recordInboxEvent, refreshOpenAsk, refreshWorkUnderWay } from './inbox.js';
 import { navigateTo } from './router.js';
 import { showToast } from './ui.js';
 import { api } from './api.js';
@@ -243,6 +244,17 @@ describe('ws-handlers.js', () => {
             getCurrentView.mockReturnValue('inbox');
             rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'i-1' } });
             expect(refreshOpenAsk).toHaveBeenCalledWith('i-1');
+        });
+
+        it('looks again at how far work has got on a comment or a change, only in the Inbox (CHT-2429)', () => {
+            getCurrentView.mockReturnValue('board');
+            rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'i-1' } });
+            rawDispatch({ type: 'updated', entity: 'issue', data: { id: 'i-1' } });
+            expect(refreshWorkUnderWay).not.toHaveBeenCalled();
+            getCurrentView.mockReturnValue('inbox');
+            rawDispatch({ type: 'created', entity: 'comment', data: { issue_id: 'i-1' } });
+            rawDispatch({ type: 'updated', entity: 'issue', data: { id: 'i-2' } });
+            expect(refreshWorkUnderWay.mock.calls).toEqual([['i-1'], ['i-2']]);
         });
 
         it('coalesces a burst into one refresh', async () => {

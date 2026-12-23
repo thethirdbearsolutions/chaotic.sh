@@ -4,6 +4,7 @@
  * dropdown (inline-dropdown.js) for that field.
  */
 
+import { reviewChip } from './review-chip.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { getAssigneeById, formatAssigneeName } from './assignees.js';
 import { formatEstimate, isOutOfScale } from './projects.js';
@@ -30,7 +31,8 @@ export function renderStateRows(issue, prefix) {
                             <span>${formatStatus(issue.status)}</span>`)
         + row('assignee', 'Assignee', assigneeName ? `${renderAvatar(assignee, 'avatar-small')}<span>${escapeHtml(assigneeName)}</span>` : '<span class="text-muted">Unassigned</span>')
         + row('priority', 'Priority', `${getPriorityIcon(issue.priority)}
-                            <span>${formatPriority(issue.priority)}</span>`);
+                            <span>${formatPriority(issue.priority)}</span>`)
+        + reviewChip(issue);
 }
 
 export function renderLabelChips(labels) {

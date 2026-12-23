@@ -505,6 +505,15 @@ describe('board', () => {
             expect(columnStatuses).toEqual(['backlog', 'todo', 'in_progress', 'in_review', 'done']);
         });
 
+        it('marks a card started before its approval (CHT-2429)', () => {
+            setBoardIssues([
+                { id: '1', title: 'A', status: 'in_progress', identifier: 'TEST-1', priority: 'low', claim_pending_review: true },
+                { id: '2', title: 'B', status: 'in_progress', identifier: 'TEST-2', priority: 'low' },
+            ]);
+            renderBoard();
+            expect([...document.querySelectorAll('.kanban-card')].map(c => !!c.querySelector('.review-chip'))).toEqual([true, false]);
+        });
+
         it('cards carry the list row data: priority icon, estimate, labels, assignee (CHT-1766)', () => {
             setBoardIssues([
                 { id: '1', title: 'Full', status: 'todo', identifier: 'TEST-1', priority: 'high',

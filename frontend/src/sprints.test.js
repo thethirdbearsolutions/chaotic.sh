@@ -508,6 +508,7 @@ describe('viewSprint', () => {
             { id: 'i1', identifier: 'CHT-1', title: 'Held', status: 'in_progress', lease_expires_at: soon, assignee: agent },
             { id: 'i2', identifier: 'CHT-2', title: 'Unheld', status: 'in_progress', lease_expires_at: null, assignee: agent },
             { id: 'i3', identifier: 'CHT-3', title: 'Waiting', status: 'todo' },
+            { id: 'i4', identifier: 'CHT-4', title: 'Early', status: 'in_review', claim_pending_review: true },
         ]);
         api.getSprintTransactions.mockResolvedValue([]);
         api.getDocuments.mockResolvedValue([]);
@@ -518,7 +519,8 @@ describe('viewSprint', () => {
         expect(rows[0].querySelector('.lease-held').textContent).toBe('45m left');
         expect(rows[1].querySelector('.lease-unheld')).not.toBeNull();
         expect(rows[2].querySelector('.lease-chip')).toBeNull();
-        expect(document.querySelector('#sprint-detail-view h3').textContent).toBe('Open Issues (3), 1 held');
+        expect(rows.map(r => !!r.querySelector('.review-chip'))).toEqual([false, false, false, true]);
+        expect(document.querySelector('#sprint-detail-view h3').textContent).toBe('Open Issues (4), 1 held');
     });
 
     it('says nothing about held tickets when none are', () => {

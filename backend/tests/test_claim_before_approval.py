@@ -516,6 +516,26 @@ class TestRitualChangesUnderAClaim:
             await client.delete(f"/api/rituals/{design.id}", headers=web)
         assert (await client.get(f"/api/issues/{test_issue.id}", headers=web)).json()["claim_pending_review"] is False
 
+    @pytest.mark.parametrize("change", ["auto", "deleted", "approve", "reject"])
+    async def test_open_pages_are_told_when_the_wait_ends(
+        self, client, claimed, design, web, test_issue, test_label, change, monkeypatch,
+    ):
+        """With the labels: a list replaces its row with what it is told (CHT-2429)."""
+        await _patch(client, web, test_issue, label_ids=[test_label.id])
+        told = []
+
+        async def record(team_id, event, data, **kwargs):
+            told.append((event, data["id"], data["claim_pending_review"], [label["id"] for label in data["labels"]]))
+
+        monkeypatch.setattr("app.websocket.broadcast_issue_event", record)
+        if change == "auto":
+            await client.patch(f"/api/rituals/{design.id}", headers=web, json={"approval_mode": "auto"})
+        elif change == "deleted":
+            await client.delete(f"/api/rituals/{design.id}", headers=web)
+        else:
+            assert (await _decide(client, web, design, test_issue, change, note="So.")).status_code == 200
+        assert told == [("updated", test_issue.id, False, [test_label.id])]
+
 
     @pytest.mark.parametrize("change", ["auto", "ticket_close", "inactive", "deleted"])
     @pytest.mark.parametrize("canceled", [False, True])
