@@ -291,6 +291,7 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
         ):
             raise _NumbersTaken()
         for n, i in enumerate(issues):
+            await waiting_move.none_due(i.id)
             new_number = start + n
             new_identifier = f"{target.key}-{new_number}"
             old_identifier = i.identifier

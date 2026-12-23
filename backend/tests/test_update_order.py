@@ -121,9 +121,7 @@ async def test_a_close_that_files_the_ticket_and_empties_its_epic(world):
     assert await world.order(await world.ticket(claimed_at=epic.created_at), world.worker, status="done") == [
         "begin",
         "lock",
-        "read issues",
-        "read issues",
-        "read ritual_attestations",
+        "update ticket_limbo",
         "update issues: completed_at, parent_id, status, updated_at",
         "insert issue_activities STATUS_CHANGED",
         "insert issue_activities UPDATED",
@@ -146,7 +144,7 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         label_ids=[label.id], parent_id=new.id) == [
         "begin",
         "lock",
-        "read issues",
+        "update ticket_limbo",
         "update issues: assignee_id",
         "update issues: assignee_id, claimed_at, description, lease_expires_at, parent_id, status, title, updated_at",
         "delete issue_labels",
@@ -194,6 +192,7 @@ async def test_a_claim_ahead_of_its_review(world):
     assert await world.order(ticket, world.worker, status="in_progress", assignee_id=world.worker.id) == [
         "begin",
         "lock",
+        "update ticket_limbo",
         "update issues: assignee_id",
         "update issues: assignee_id, claimed_at, lease_expires_at, status, updated_at",
         "update ritual_attestations",
@@ -217,6 +216,7 @@ async def test_canceling_what_somebody_was_asked_about(world):
     assert await world.order(ticket, status="canceled") == [
         "begin",
         "lock",
+        "update ticket_limbo",
         "update issues: status, updated_at",
         "insert issue_activities STATUS_CHANGED",
         "update ticket_limbo_blockers",

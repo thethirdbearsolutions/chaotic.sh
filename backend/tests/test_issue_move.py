@@ -255,6 +255,16 @@ async def test_canceled_intents_settle_their_decision_entries(client, auth_heade
     assert settled.project_id == target.id
 
 
+async def test_a_start_left_over_in_the_old_project_does_not_follow(client, auth_headers, test_project, target, test_user):
+    """CHT-2537: its rituals were the old project's."""
+    a = await _mk(client, auth_headers, test_project, "A")
+    left = await OxydeTicketLimbo.objects.create(
+        issue_id=a["id"], limbo_type="CLAIM", requested_by_id=test_user.id, move_due=True,
+        cleared_at="2026-01-01T00:00:00+00:00")
+    assert (await _move(client, auth_headers, a["id"], target.id)).status_code == 200
+    assert (await OxydeTicketLimbo.objects.get(id=left.id)).move_due is False
+
+
 async def test_a_default_epic_does_not_move(client, auth_headers, test_project, target):
     epic = await _mk(client, auth_headers, test_project, "Epic", issue_type="epic")
     await OxydeProject.objects.filter(id=test_project.id).update(default_epic_id=epic["id"])
