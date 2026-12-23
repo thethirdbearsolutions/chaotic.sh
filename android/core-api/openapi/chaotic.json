@@ -4473,7 +4473,7 @@
           "owners"
         ],
         "summary": "Set Owner",
-        "description": "Say what a person or an agent looks after, or change it: their\npart is made if they have none. They must be able to work in the\nproject. It refuses nobody else's changes to those files.",
+        "description": "Say what a person or an agent looks after, or change it: their\npart is made if they have none, which answers 200 too. They must be able to work in the\nproject. It refuses nobody else's changes to those files.",
         "operationId": "set_owner_api_projects__project_id__owners__user_id__patch",
         "security": [
           {
@@ -18884,7 +18884,7 @@
                   "type": "string"
                 },
                 "type": "array",
-                "maxItems": 200
+                "maxItems": 100
               },
               {
                 "type": "null"
@@ -18900,7 +18900,7 @@
                   "type": "string"
                 },
                 "type": "array",
-                "maxItems": 200
+                "maxItems": 100
               },
               {
                 "type": "null"

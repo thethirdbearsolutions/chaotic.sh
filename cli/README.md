@@ -283,7 +283,8 @@ unresolved `blocks` relation), unassigned by default, priority-sorted
 -- they're containers for work, not startable work; their sub-issues
 surface individually. A project can leave its backlog out with
 `chaotic project update --ready-statuses todo`; an empty answer then says
-how big the backlog is. `chaotic project update --never-ready-label NAME`
+how big the backlog is, and `chaotic issue claim` refuses a backlog ticket
+until someone moves it to todo. `chaotic project update --never-ready-label NAME`
 keeps a label's tickets out until someone takes the label off.
 
 ```bash

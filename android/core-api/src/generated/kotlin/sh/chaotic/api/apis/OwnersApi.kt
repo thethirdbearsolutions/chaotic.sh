@@ -148,7 +148,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * PATCH /api/projects/{project_id}/owners/{user_id}
         * Set Owner
-        * Say what a person or an agent looks after, or change it: their part is made if they have none. They must be able to work in the project. It refuses nobody else&#39;s changes to those files.
+        * Say what a person or an agent looks after, or change it: their part is made if they have none, which answers 200 too. They must be able to work in the project. It refuses nobody else&#39;s changes to those files.
          * @param projectId  
          * @param userId  
          * @param projectOwnerUpdate  
