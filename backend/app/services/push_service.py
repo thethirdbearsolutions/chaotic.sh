@@ -49,7 +49,7 @@ from app.oxyde_models.push import OxydePushDevice, OxydePushPreference
 from app.oxyde_models.oauth import OxydeHolderSession
 from app.utils import vapid
 from app.utils.vapid import b64url
-from app.services.notices import RULES, Wakes
+from app.services.notices import RULES, PushDeviceRegistered, Wakes, tell
 
 if TYPE_CHECKING:
     from app.services.credential_events import CredentialsEnded
@@ -333,8 +333,6 @@ class PushService:
         A new device, or a new endpoint for an existing one, is reported
         to the person in their inbox (PUSH_DEVICE_ADDED), so a device they
         did not register does not go unnoticed."""
-        from app.services.inbox_service import InboxService
-
         if registration.transport is not PushTransport.WEB_PUSH:  # pragma: no cover -- the only member
             raise PushRegistrationError("unsupported_push_transport", "only web_push is supported")
         if not registration.p256dh or not registration.auth:
@@ -392,19 +390,16 @@ class PushService:
                         **fields,
                     )
                     created, endpoint_changed = True, True
-                notice = None
                 if endpoint_changed:
-                    notice = await InboxService().add_push_device_entry(
-                        user_id=user_id, device=device, created=created, credential_label=credential_label,
-                    )
+                    await tell(PushDeviceRegistered(
+                        user_id=user_id, device=device, created=created, using=credential_label,
+                    ))
         except IntegrityError:
             # Two registrations of the same installation or endpoint at once.
             raise PushRegistrationError(
                 "push_registration_conflict", "a registration of this device is already in progress; retry",
                 status_code=409,
             ) from None
-        if notice is not None:
-            await InboxService().broadcast_created(notice)
         return device, created
 
     async def unregister(self, user_id: str, installation_id: str) -> bool:

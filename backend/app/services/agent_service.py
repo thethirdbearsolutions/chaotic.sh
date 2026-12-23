@@ -24,6 +24,7 @@ from app.oxyde_models.issue import (
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.enums import AgentKind
 from app.schemas.agent import AgentCreate, AgentUpdate
+from app.services.notices import AgentsReleased, AgentSwitched, try_to_tell
 from app.services.api_key_service import APIKeyService
 from app.services.credential_events import revoking
 from app.services.revocation_service import (
@@ -551,7 +552,7 @@ class AgentService:
             logger.info(
                 "agent %s (%s) %s by user %s (%s)", current.id, current.name, verb, actor.id, actor.name,
             )
-            await self._notify_parent(current, actor, verb)
+            await try_to_tell(AgentSwitched(agent=current, by=actor, on=active))
         return current, len(identities)
 
     async def _retire_identities(
@@ -636,24 +637,6 @@ class AgentService:
                 identity.id, identity.name, registrar_id, actor_id,
             )
 
-    async def _notify_parent(self, agent: OxydeUser, actor: OxydeUser, verb: str) -> None:
-        """Tell the agent's creator who changed it, unless they did it
-        themselves. Best-effort: the state change has already committed."""
-        if not agent.parent_user_id or agent.parent_user_id == actor.id:
-            return
-        from app.services.inbox_service import InboxService
-        from app.services.team_service import TeamService
-
-        # A creator who has left the agent's team hears nothing more about
-        # it: the entry names the actor and is broadcast on the team's
-        # channel (CHT-1508).
-        try:
-            if await TeamService().get_member(agent.agent_team_id, agent.parent_user_id) is None:
-                return
-            await InboxService().notify_agent_status(agent=agent, actor=actor, verb=verb)
-        except Exception:
-            logger.exception("Failed to notify the creator of agent %s that it was %s", agent.id, verb)
-
     async def notify_member_agents_released(
         self, *, team_id: str, released, removed: OxydeUser | None, actor: OxydeUser | None,
         new_owner: OxydeUser | None, what: str | None = None,
@@ -663,38 +646,17 @@ class AgentService:
         member's departure did to each agent (CHT-1510), or their demotion
         (CHT-2352) or deleted account (CHT-2353; no `actor`), which `what`
         then says. Best-effort: the change has already committed."""
-        from app.enums import TeamRole
-        from app.oxyde_models.team import OxydeTeamMember
-        from app.services.inbox_service import InboxService
-
-        try:
-            admins = await OxydeTeamMember.objects.filter(team_id=team_id).all()
-            recipients = [
-                m.user_id for m in admins
-                if m.role in (TeamRole.OWNER, TeamRole.ADMIN) and (actor is None or m.user_id != actor.id)
-            ]
-            member_ids = {m.user_id for m in admins}
-            inbox = InboxService()
-            for agent, revoked, reassigned in released:
-                logger.info(
-                    "agent %s (%s): %d key(s) revoked%s: user %s %s, team %s, by %s",
-                    agent.id, agent.name, revoked,
-                    f", owner now {new_owner.id}" if reassigned and new_owner else "",
-                    removed.id if removed else "?", what or "was removed", team_id,
-                    actor.id if actor else "themself",
-                )
-                told = list(recipients)
-                # Its creator, a plain member: their bot has just stopped.
-                creator_id = agent.parent_user_id if agent.parent_inherited_at is None else None
-                if creator_id in member_ids and creator_id not in {*recipients, actor.id if actor else None}:
-                    told.append(creator_id)
-                for recipient_id in told:
-                    await inbox.notify_agent_keys_released(
-                        recipient_user_id=recipient_id, agent=agent, actor=actor, removed=removed,
-                        revoked=revoked, new_owner=new_owner if reassigned else None, what=what,
-                    )
-        except Exception:
-            logger.exception("Failed to notify admins of team %s about released agents", team_id)
+        for agent, revoked, reassigned in released:
+            logger.info(
+                "agent %s (%s): %d key(s) revoked%s: user %s %s, team %s, by %s",
+                agent.id, agent.name, revoked,
+                f", owner now {new_owner.id}" if reassigned and new_owner else "",
+                removed.id if removed else "?", what or "was removed", team_id,
+                actor.id if actor else "themself",
+            )
+        await try_to_tell(AgentsReleased(
+            team_id=team_id, released=released, removed=removed, by=actor, new_owner=new_owner, what=what,
+        ))
 
     async def create_key(self, agent_id: str, requester_user: OxydeUser) -> tuple[str, str]:
         """Mint a new API key for an existing agent.

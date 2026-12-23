@@ -362,12 +362,12 @@ class TestCreatorIsTold:
     async def test_a_failing_notification_does_not_fail_the_deactivation(
         self, client, auth_headers2, test_user, test_user2, test_team, test_project, monkeypatch,
     ):
-        from app.services.inbox_service import InboxService
+        from app.services.notices import AgentSwitched
 
-        async def broken(self, **kwargs):
+        async def broken(self):
             raise RuntimeError("inbox down")
 
-        monkeypatch.setattr(InboxService, "notify_agent_status", broken)
+        monkeypatch.setattr(AgentSwitched, "notices", broken)
         agent, _, _ = await _agent_with_work(test_user, test_team, test_project)
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
 
