@@ -41,22 +41,22 @@ export function renderLabelChips(labels) {
         : '<span class="text-muted">No Labels</span>';
 }
 
-export function renderLabelsRow(issue) {
+export function renderLabelsRow(issue, prefix) {
     return `
                         <div class="property-row" ${opens('labels', issue)}>
-                            <span class="property-label">Labels</span>
-                            <button class="property-value property-labels-btn">
+                            <span class="property-label" id="${prefix}-labels-label">Labels</span>
+                            <button class="property-value property-labels-btn" id="${prefix}-labels" aria-labelledby="${prefix}-labels-label ${prefix}-labels">
                                 ${renderLabelChips(issue.labels)}
                             </button>
                         </div>`;
 }
 
-export function renderEstimateRow(issue) {
+export function renderEstimateRow(issue, prefix) {
     const off = isOutOfScale(issue.estimate, issue.project_id);
     return `
                         <div class="property-row" ${opens('estimate', issue)}>
-                            <span class="property-label">Estimate</span>
-                            <button class="property-value${off ? ' out-of-scale' : ''}" ${off ? 'title="Estimate outside current scale"' : ''}>
+                            <span class="property-label" id="${prefix}-estimate-label">Estimate</span>
+                            <button id="${prefix}-estimate" aria-labelledby="${prefix}-estimate-label ${prefix}-estimate" class="property-value${off ? ' out-of-scale' : ''}" ${off ? 'title="Estimate outside current scale"' : ''}>
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                                 <span>${formatEstimate(issue.estimate, issue.project_id)}</span>
                             </button>

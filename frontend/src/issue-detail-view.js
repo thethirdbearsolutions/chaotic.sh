@@ -1395,7 +1395,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                             </button>
                         </div>
 
-                        ${renderLabelsRow(issue)}
+                        ${renderLabelsRow(issue, 'issue-field')}
 
                         ${project ? `
                         <div class="property-row">
@@ -1404,7 +1404,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                         </div>
                         ` : ''}
 
-                        ${renderEstimateRow(issue)}
+                        ${renderEstimateRow(issue, 'issue-field')}
 
                         ${issue.due_date ? `
                         <div class="property-row">
@@ -1548,7 +1548,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             const shortcuts = { s: 'status', p: 'priority', a: 'assignee', l: 'labels', e: 'estimate', t: 'type' };
             const field = shortcuts[e.key];
             if (field) {
-                const row = document.querySelector(`.property-row[data-field="${field}"]`);
+                const row = document.querySelector(`#issue-detail-view .property-row[data-field="${field}"]`);
                 if (row) {
                     e.preventDefault();
                     row.click();
@@ -1773,11 +1773,13 @@ export async function editDescription(issueId, host = ticketPageHost) {
         // The header's Edit button still says "Draft" if one existed when
         // the editor opened (PR #570 review).
         syncDescriptionDraftBadge(issueId);
-        contentDiv.className = `description-content markdown-body ${!issue.description ? 'empty' : ''}`;
+        // As it is now: the page may have had a newer one since.
+        const now = host.issue()?.id === issueId ? host.issue() : issue;
+        contentDiv.className = `description-content markdown-body ${!now.description ? 'empty' : ''}`;
         contentDiv.setAttribute('data-action', host.action);
         contentDiv.setAttribute('data-issue-id', issue.id);
-        contentDiv.innerHTML = issue.description
-            ? renderDescriptionContent(issue.description)
+        contentDiv.innerHTML = now.description
+            ? renderDescriptionContent(now.description)
             : '<span class="add-description-link">Add description...</span>';
         // Restore focus to something sensible instead of leaving it on the
         // removed textarea/button (CHT-1214) — no full re-render happens on

@@ -947,6 +947,19 @@ describe('issue-detail-view', () => {
             });
         });
 
+        // The epic page stays in the document, hidden, with the same rows.
+        it('sends a field shortcut to this ticket only, never to a hidden epic', async () => {
+            await viewIssue('issue-1');
+            document.querySelector('#issue-detail-view [data-field="status"]').remove();
+            const epicRow = document.createElement('div');
+            epicRow.innerHTML = '<div class="view hidden" id="epic-detail-view"><div class="property-row" data-field="status"></div></div>';
+            document.body.append(epicRow);
+            const clicked = vi.fn();
+            epicRow.addEventListener('click', clicked);
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
+            expect(clicked).not.toHaveBeenCalled();
+        });
+
         it('fetches issue data from API', async () => {
             await viewIssue('issue-1');
 

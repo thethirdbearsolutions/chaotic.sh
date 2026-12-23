@@ -93,6 +93,9 @@ export async function viewEpic(epicId, pushHistory = true, { focus = null, pathR
 
         const state = { epic, overview, progress, inbox: inbox || [] };
         detailView._epicState = state;
+        // An editor left open here before you went elsewhere: its text is a
+        // draft now, and what it was opened on may be old.
+        detailView.querySelector('.description-inline-editor')?.remove();
         drawEpicPage(detailView);
         holdSubIssues(detailView, state);
         wireEpicPage(detailView);
@@ -182,6 +185,23 @@ export async function refreshEpic(epicId) {
     return 'rendered';
 }
 
+/**
+ * Replace everything in `root` with `fresh`'s, except `keep`, which takes the
+ * place of `standIn` and never leaves the page: an open editor taken out and
+ * put back loses the focus, and what you type next goes to the page's
+ * shortcuts (PR #756 review I1).
+ */
+function drawAround(root, fresh, keep, standIn) {
+    for (let old = keep, now = standIn; old !== root; old = old.parentElement, now = now.parentElement) {
+        while (old.previousSibling) old.previousSibling.remove();
+        while (old.nextSibling) old.nextSibling.remove();
+        const siblings = [...now.parentElement.childNodes];
+        const at = siblings.indexOf(now);
+        old.before(...siblings.slice(0, at));
+        old.after(...siblings.slice(at + 1));
+    }
+}
+
 function drawEpicPage(detailView) {
     const state = detailView._epicState;
     const content = detailView.querySelector('#epic-detail-content');
@@ -192,17 +212,16 @@ function drawEpicPage(detailView) {
     const foldKey = (d) => d.id || (d.closest('.epic-page-goal') ? 'goal' : null);
     const folds = () => [...content.querySelectorAll('details.epic-page-section, .epic-page-goal details')];
     const folded = same ? new Map(folds().map(d => [foldKey(d), d.open])) : null;
-    // A redraw (a filter chip, a changed field) leaves an open description
-    // editor, with its text and cursor, as it is.
     // The focus stays on the epic's field it was on, across a live refresh.
     const focused = same && content.contains(document.activeElement) ? document.activeElement : null;
     const focusedField = focused?.closest('.property-row')?.dataset.field;
     const focusedEdit = focused?.matches('.description-edit-btn');
     const editing = same && content.querySelector('.description-inline-editor')?.closest('.issue-detail-description');
-    content.innerHTML = renderEpicPage(state);
-    if (editing) content.querySelector('.issue-detail-description').replaceWith(editing);
-    const refocus = focusedField ? `.property-row[data-field="${focusedField}"] .property-value` : focusedEdit ? '.description-edit-btn' : null;
-    if (refocus) content.querySelector(refocus)?.focus({ preventScroll: true });
+
+    const fresh = document.createElement('div');
+    fresh.innerHTML = renderEpicPage(state);
+    if (editing) drawAround(content, fresh, editing, fresh.querySelector('.issue-detail-description'));
+    else content.replaceChildren(...fresh.childNodes);
     content.dataset.epicId = state.epic.id;
     if (folded) {
         for (const d of folds()) {
@@ -210,12 +229,17 @@ function drawEpicPage(detailView) {
             if (folded.has(key)) d.open = folded.get(key);
         }
     }
+    const refocus = focusedField ? `.property-row[data-field="${focusedField}"] .property-value` : focusedEdit ? '.description-edit-btn' : null;
+    if (refocus) content.querySelector(refocus)?.focus({ preventScroll: true });
     mountNeedsYou(state);
 }
 
 /** The epic's own row changed (CHT-1765): draw it, focus on the changed field. */
 function setEpic(detailView, state, epic) {
     const was = state.epic;
+    // An answer computed before the row already shown (a slow change that
+    // lands after a newer one) would put old values back.
+    if (time(epic.updated_at) < time(was.updated_at)) return;
     state.epic = epic;
     // The menu had the focus and is gone: give it to the field it changed.
     const free = document.activeElement === document.body;
@@ -236,7 +260,7 @@ const epicPageHost = {
     redraw: (_epicId, updated) => {
         const view = document.getElementById('epic-detail-view');
         view.querySelector('.description-inline-editor')?.remove();
-        setEpic(view, view._epicState, updated);
+        setEpic(view, view._epicState, withEditsInFlight(updated));
     },
 };
 
@@ -483,8 +507,8 @@ function renderEpicPage(state) {
                 </div>
                 <div class="sidebar-section">
                     <h4>Properties</h4>
-                    ${renderEstimateRow(epic)}
-                    ${renderLabelsRow(epic)}
+                    ${renderEstimateRow(epic, 'epic-field')}
+                    ${renderLabelsRow(epic, 'epic-field')}
                     ${project ? `
                     <div class="property-row">
                         <span class="property-label">Project</span>
@@ -578,9 +602,10 @@ registerActions({
     // again (CHT-1901).
     'epic-follow-children': async (_event, data) => {
         try {
-            await api.updateIssue(data.epicId, { status_follows_children: true });
+            const updated = await api.updateIssue(data.epicId, { status_follows_children: true });
             showToast('Status now follows its sub-issues');
-            await viewEpic(data.epicId, false);
+            const view = document.getElementById('epic-detail-view');
+            if (openEpicTree()?.epicId === data.epicId) setEpic(view, view._epicState, withEditsInFlight(updated));
         } catch (e) {
             showApiError('update epic', e);
         }

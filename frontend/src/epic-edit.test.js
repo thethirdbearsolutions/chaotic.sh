@@ -22,6 +22,8 @@ const row = (field) => $(`#epic-detail-view [data-field="${field}"] .property-va
 const option = (value) => $(`.inline-dropdown [data-value="${value}"]`);
 const flush = () => new Promise(r => setTimeout(r, 0));
 let epic;
+let clock = 0;
+const later = () => new Date(Date.UTC(2026, 1, 1, 0, 0, clock += 1)).toISOString();
 
 beforeEach(async () => {
     vi.clearAllMocks();
@@ -39,7 +41,7 @@ beforeEach(async () => {
     setCurrentDetailIssue({ id: 'other', description: 'Another ticket', labels: [], project_id: 'p2' });
     setCurrentTeam({ id: 't1' });
     api.getIssue.mockImplementation(async () => ({ ...epic }));
-    api.updateIssue.mockImplementation(async (_id, change) => { epic = { ...epic, ...change }; return { ...epic }; });
+    api.updateIssue.mockImplementation(async (_id, change) => { epic = { ...epic, ...change, updated_at: later() }; return { ...epic }; });
     api.getEpicOverview.mockResolvedValue({
         tickets: [{ id: 's1', identifier: 'ENG-2', title: 'Sub', status: 'todo', issue_type: 'task' }],
         issues: [{ id: 's1', identifier: 'ENG-2', title: 'Sub', status: 'todo', issue_type: 'task', project_id: 'p1' }],
@@ -131,6 +133,56 @@ describe('the description', () => {
         await flush();
         expect(api.updateIssue).not.toHaveBeenCalled();
         expect($('#description-draft-warning').textContent).toContain('changed by someone else');
+    });
+
+    /** Answer the next change only when told to, as the server had it then. */
+    const hold = () => {
+        let go;
+        api.updateIssue.mockImplementationOnce((_id, change) => {
+            epic = { ...epic, ...change, updated_at: later() };
+            const answer = { ...epic };
+            return new Promise(r => { go = () => r(answer); });
+        });
+        return async () => { go(); await flush(); };
+    };
+
+    it('keeps the focus while a slow change is answered', async () => {
+        const answer = hold();
+        row('priority').click();
+        option('urgent').click();
+        open();
+        const typing = box();
+        expect(document.activeElement).toBe(typing);
+        const left = vi.fn();
+        typing.addEventListener('blur', left);
+        await answer();
+        expect(box()).toBe(typing);
+        expect(document.activeElement).toBe(typing);
+        expect(left).not.toHaveBeenCalled();
+    });
+
+    it('keeps a saved text when an older change is answered after it', async () => {
+        const answer = hold();
+        row('priority').click();
+        option('urgent').click();
+        open();
+        box().value = 'New goal';
+        $('#save-description-edit').click();
+        await flush();
+        await answer();
+        expect($('.epic-page-goal').textContent).toContain('New goal');
+        expect(row('priority').textContent).toContain('Urgent');
+    });
+
+    it('is closed when you come back, and Cancel shows the newest text', async () => {
+        open();
+        epic = { ...epic, description: 'Changed meanwhile', updated_at: later() };
+        await viewEpic('e1', false);
+        expect(box()).toBeNull();
+        expect($('.epic-page-goal').textContent).toContain('Changed meanwhile');
+        open();
+        $('#cancel-description-edit').click();
+        expect($('.epic-page-goal').textContent).toContain('Changed meanwhile');
     });
 
     it('Cancel puts the text back', () => {

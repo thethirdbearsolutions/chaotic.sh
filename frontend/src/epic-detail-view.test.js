@@ -436,10 +436,12 @@ describe('epic-detail-view (CHT-2097)', () => {
     });
 
     it('unpins a hand-set status', async () => {
-        api.updateIssue.mockResolvedValue({});
+        await viewEpic('epic-1');
+        api.updateIssue.mockResolvedValue(makeEpic({ status: 'todo' }));
         await epicDetailActions['epic-follow-children']({}, { epicId: 'epic-1' });
         expect(api.updateIssue).toHaveBeenCalledWith('epic-1', { status_follows_children: true });
         expect(showToast).toHaveBeenCalledWith('Status now follows its sub-issues');
+        expect(content().querySelector('[data-field="status"]').textContent).toContain('todo');
     });
 
     // CHT-2158: Back to /epic/APP-1 (no ?project=) after switching projects
