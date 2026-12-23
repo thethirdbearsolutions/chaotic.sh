@@ -2,7 +2,8 @@
 happened while it slept. It is the same owner after a night's sleep, not
 someone taking over, so this is its own life read back to it.
 
-Only reads, all through endpoints an older server has too.
+Only reads. A part an older server cannot answer is named in
+`unread_parts`; the rest is still read.
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ from .session_identity import _parse_time
 CLOSED = "done,canceled"
 #: More than this of anything is counted, not listed.
 SHOWN = 20
+#: Tickets whose blockers are read, one request each.
+BLOCKERS_READ = 50
 FILED_UNDER_AT_MOST = 100
 
 
@@ -30,7 +33,8 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
       by anyone else (empty when that is not known);
     - `blockers`: its open tickets that something blocks or blocked, as
       `await issue ID --until-unblocked` answers (CHT-1249), so a wait
-      that the owner slept through is answered here;
+      that the owner slept through is answered here. `one_project_only`
+      is true when its key cannot see a blocker in another project;
     - `documents`: what it wrote, last changed first;
     - `unread_parts`: what could not be read, and why. It is awake either
       way, so a failed read never undoes that.
@@ -48,8 +52,8 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     def part(name, load):
         try:
             return load()
-        except APIError as exc:
-            failed[name] = str(exc)
+        except (APIError, httpx.HTTPError) as exc:
+            failed[name] = str(exc) or type(exc).__name__
             return []
 
     mine = part("tickets", lambda: client.get_issues(
@@ -68,13 +72,28 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
         return found
 
     def blockers():
-        found = client.query_issues(
-            **scope, where="assignee=me blocked_by!= status!=done,canceled type!=epic", limit=SHOWN)["issues"]
-        answers = []
-        for issue in found:
+        where = "assignee=me blocked_by!= status!=done,canceled type!=epic"
+        found = client.query_issues(**scope, where=where, limit=BLOCKERS_READ)
+        answers, why = [], None
+        for issue in found["issues"]:
             state = Blockers(issue)
-            state.look(issue, client.get_relations(issue["id"]))
-            answers.append(state.answer())
+            try:
+                state.look(issue, client.get_relations(issue["id"]))
+            except (APIError, httpx.HTTPError) as exc:
+                if getattr(exc, "status_code", None) == 404:
+                    continue  # deleted since the query
+                # Keep what was read; a server that fails is not asked 50 times.
+                why = f"stopped at {issue['identifier']}: {exc or type(exc).__name__}"
+                break
+            answer = state.answer()
+            for blocker in (*answer["done"], *answer["canceled"]):
+                del blocker["while_waiting"]  # there was no wait
+            answers.append({**answer, "one_project_only": bool(me.get("agent_project_id"))})
+        total = found.get("total") or 0
+        if why is None and total > len(found["issues"]):
+            why = f"read {len(found['issues'])} of {total} tickets"
+        if why:
+            failed["blockers"] = f"{why}. The whole list: `chaotic issue list --where '{where}'`"
         return answers
 
     documents = part("documents", lambda: client.get_documents(
@@ -169,9 +188,11 @@ def lines(life: dict) -> list[str]:
         "Waiting on other tickets", [b for b in life["blockers"] if not b["unblocked"]],
         lambda b: f"{b['issue_identifier']}  waits on {name_blockers(b['still_open'], status=True)}", "chaotic issue mine",
     )
+    if any(b["one_project_only"] for b in life["blockers"]):
+        out += ["", "Your key sees one project only: a blocker in another project does not show above."]
     section("Documents you wrote", life["documents"], lambda d: f"{d['title']}  {d['id']}", "chaotic doc list")
     for part, why in life["unread_parts"].items():
-        out += ["", f"Could not read your {part}: {why}"]
+        out += ["", f"Could not read all of your {part}: {why}" if life.get(part) else f"Could not read your {part}: {why}"]
     # Titles and bios are other people's text: no control characters reach
     # the terminal.
     return ["".join(c for c in line if c == "\n" or unicodedata.category(c) != "Cc") for line in out]

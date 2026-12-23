@@ -1,4 +1,6 @@
 """What an owner reads on waking (CHT-2358)."""
+import httpx
+
 from cli import owner_life
 from cli.client import APIError
 
@@ -145,3 +147,44 @@ def test_waking_says_which_tickets_can_go_on_and_which_still_wait():
     assert 'ENG-2  done: ENG-7 "Index"; canceled, not done: ENG-8 "Index"' in text
     assert 'ENG-6  waits on ENG-9 "Index" [in_progress]' in text
     assert [b["unblocked"] for b in owner_life.summary(life)["blockers"]] == [True, False]
+    assert "one project only" not in text and "while_waiting" not in str(life["blockers"])
+
+
+def test_waking_with_a_one_project_key_says_what_it_cannot_see():
+    class Confined(Client):
+        def get_me(self):
+            return {**super().get_me(), "agent_project_id": "p1"}
+
+    life = owner_life.read(Confined(), None)
+    assert all(b["one_project_only"] for b in life["blockers"])
+    assert "Your key sees one project only" in "\n".join(owner_life.lines(life))
+
+
+class Many(Client):
+    """60 blocked tickets, of which one page is read."""
+
+    def query_issues(self, **params):
+        return {"issues": [_issue(n, "T") for n in range(1, params["limit"] + 1)], "total": 60}
+
+
+def test_a_long_list_of_blockers_says_it_was_cut():
+    life = owner_life.read(Many(), None)
+    text = "\n".join(owner_life.lines(life))
+    assert len(life["blockers"]) == owner_life.BLOCKERS_READ
+    assert "Could not read all of your blockers: read 50 of 60 tickets" in text
+    assert "and 29 more" in text  # 49 waiting, 20 shown
+
+
+def test_a_failed_read_of_one_ticket_keeps_the_rest():
+    class Flaky(Many):
+        def get_relations(self, issue_id):
+            if issue_id == "i3":
+                raise APIError("Issue not found", status_code=404)
+            if issue_id == "i5":
+                raise httpx.ReadTimeout("slow")
+            return super().get_relations(issue_id)
+
+    life = owner_life.read(Flaky(), None)
+    assert [b["issue_identifier"] for b in life["blockers"]] == ["ENG-1", "ENG-2", "ENG-4"]
+    assert "stopped at ENG-5: slow" in life["unread_parts"]["blockers"]
+    assert life["tickets"]

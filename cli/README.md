@@ -555,7 +555,8 @@ It answers on exit 0 **and** on 124, with one JSON object under `--json`:
   "canceled": [],
   "removed": [],
   "still_open": [],
-  "one_project_only": false
+  "one_project_only": false,
+  "as_of": "2026-01-02T03:04:05+00:00"
 }
 ```
 
@@ -565,10 +566,16 @@ It answers on exit 0 **and** on 124, with one JSON object under `--json`:
   ticket, with the status last seen.
 - `still_open` is what is in the way: empty on exit 0.
 - `one_project_only` is true for a key confined to one project, which
-  cannot see a blocker in another.
+  cannot see a blocker in another, and null if that could not be read.
+- `as_of` is when the blockers were last read. On 124 it can be old: the
+  server may have been out of reach since.
 
 On 124 without having reached the server once, stdout is empty. If the
-ticket itself is done or canceled, it exits 1 and stdout is empty.
+ticket itself is done or canceled, it exits 1 and stdout is empty. It
+also exits 1 if a blocker goes where this key cannot read it (deleted, or
+moved out of the one project it sees), since it may still be in the way.
+If whatever reads the output goes away, it exits 124 unless nothing was in
+the way.
 `--type`, `--until` and `--for-me` choose events, so they are refused
 with it (exit 2), and `--include-self` changes nothing: a blocker you
 closed yourself counts.
@@ -577,10 +584,10 @@ closed yourself counts.
 
 | Code | Meaning                                                           |
 |------|-------------------------------------------------------------------|
-| 0    | Matching event received                                           |
+| 0    | Matching event received; with `--until-unblocked`, nothing is in the way |
 | 1    | Error (see "Error handling and retries")                          |
 | 2    | Usage error (invalid ID up front, missing required scope, etc.)   |
-| 124  | `--timeout` expired with no matching event                        |
+| 124  | `--timeout` expired with no matching event, or still blocked       |
 | 130  | Interrupted (SIGINT)                                              |
 | 143  | Terminated (SIGTERM) — clean exit with a stderr message, never a partial JSON object on stdout |
 

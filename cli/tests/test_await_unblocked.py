@@ -202,3 +202,81 @@ def test_sigterm_ends_it_cleanly(run):
     client = Client([[_blocker(2, "todo")]])
     client.get_relations = lambda issue_id: os.kill(os.getpid(), signal.SIGTERM)
     assert run(client).exit_code == 143
+
+
+def _pipe_run(run, monkeypatch, client, stream, *extra):
+    """Run with a reader that has gone away from stdout or stderr."""
+    def broken(*args, **kwargs):
+        raise BrokenPipeError
+    if stream == "stderr":
+        monkeypatch.setattr(await_cmd, "_stderr", broken)
+    else:
+        monkeypatch.setattr(await_cmd.json, "dumps", broken)
+    return run(client, "--json", *extra)
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_closed_pipe_never_turns_still_blocked_into_exit_0(run, monkeypatch, stream):
+    result = _pipe_run(run, monkeypatch, Client([[_blocker(2, "todo")]]), stream, "--timeout", "1m")
+    assert result.exit_code == 124
+
+
+def test_a_closed_pipe_after_the_last_blocker_closed_is_exit_0(run, monkeypatch):
+    assert _pipe_run(run, monkeypatch, Client([[]]), "stdout").exit_code == 0
+
+
+class OneProject(Client):
+    """A key that sees one project; `gone` are ids it can no longer read."""
+
+    def __init__(self, looks, gone=(), **kwargs):
+        super().__init__(looks, me={"id": "me", "agent_project_id": "p1"}, **kwargs)
+        self.gone = gone
+
+    def get_issue(self, issue_id):
+        if issue_id in self.gone:
+            raise APIError("Issue not found", status_code=404)
+        return super().get_issue(issue_id)
+
+
+def test_a_blocker_moved_out_of_sight_is_not_called_unblocked(run):
+    result = run(OneProject([[_blocker(2, "todo")], []], gone=["i2"]), "--json")
+    assert result.exit_code == 1 and result.stdout == ""
+    assert "ENG-2" in result.stderr and "may still be in the way" in result.stderr
+
+
+def test_a_blocker_unlinked_in_sight_of_a_one_project_key_is(run):
+    result = run(OneProject([[_blocker(2, "todo")], []]), "--json")
+    assert result.exit_code == 0 and json.loads(result.stdout)["removed"][0]["identifier"] == "ENG-2"
+
+
+def test_not_knowing_what_the_key_sees_is_null_not_false(run):
+    client = Client([[]])
+    client.get_me = lambda: (_ for _ in ()).throw(APIError("no", status_code=403))
+    result = run(client, "--json")
+    assert json.loads(result.stdout)["one_project_only"] is None and "could not tell" in result.stderr
+
+
+def test_a_removed_blocker_has_the_status_last_seen(run):
+    result = run(Client([
+        [_blocker(2, "in_progress"), _blocker(3, "todo")],
+        [_blocker(2, "done"), _blocker(3, "todo")],
+        [_blocker(3, "done")],
+    ]), "--json")
+    assert [(b["identifier"], b["status"]) for b in json.loads(result.stdout)["removed"]] == [("ENG-2", "done")]
+
+
+def test_a_blocker_added_and_closed_between_looks_closed_while_waiting(run):
+    result = run(Client([
+        [_blocker(2, "todo"), _blocker(4, "done")],
+        [_blocker(2, "done"), _blocker(3, "done"), _blocker(4, "done")],
+    ]), "--json")
+    assert {b["identifier"]: b["while_waiting"] for b in json.loads(result.stdout)["done"]} == {
+        "ENG-2": True, "ENG-3": True, "ENG-4": False}
+
+
+def test_a_timeout_with_the_server_gone_says_how_old_the_answer_is(run):
+    result = run(Client([[_blocker(2, "todo")], httpx.ConnectError("down")]), "--timeout", "10m", "--json")
+    assert result.exit_code == 124
+    as_of = json.loads(result.stdout)["as_of"]
+    assert as_of == "1970-01-01T00:16:40+00:00"  # the first look, at 1000 s
+    assert f"this is how it was at {as_of}" in result.stderr

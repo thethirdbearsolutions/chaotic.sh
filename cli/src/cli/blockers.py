@@ -17,11 +17,14 @@ class Blockers:
     def __init__(self, issue: dict):
         self.issue = issue
         self.now: list[dict] = []
-        self.waited_on: dict[str, dict] = {}  # every blocker seen open, by id
+        self.waited_on: dict[str, dict] = {}  # every blocker seen open, by id, as last seen
+        self.closed_before: set[str] = set()  # closed already at the first look
         self.looked = False
+        self.as_of: float | None = None  # when the last good look was, for a wait
+        self.stale = False  # whether a look has failed since
 
     def look(self, issue: dict, relations: list[dict]) -> None:
-        self.issue, self.looked = issue, True
+        first, self.issue, self.looked = not self.looked, issue, True
         self.now = [
             {
                 "id": r["related_issue_id"],
@@ -31,7 +34,9 @@ class Blockers:
             }
             for r in relations if r.get("relation_type") == "blocked_by"
         ]
-        self.waited_on.update({b["id"]: b for b in self.open})
+        if first:
+            self.closed_before = {b["id"] for b in self.now if b["status"] in CLOSED}
+        self.waited_on.update({b["id"]: b for b in self.now if b["status"] not in CLOSED or b["id"] in self.waited_on})
 
     @property
     def open(self) -> list[dict]:
@@ -39,7 +44,7 @@ class Blockers:
 
     def closed(self, status: str) -> list[dict]:
         return [
-            {**b, "while_waiting": b["id"] in self.waited_on}
+            {**b, "while_waiting": b["id"] in self.waited_on or b["id"] not in self.closed_before}
             for b in self.now if b["status"] == status
         ]
 

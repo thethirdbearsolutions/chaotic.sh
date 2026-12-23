@@ -472,8 +472,9 @@ chaotic await issue ENG-42 --until-unblocked --timeout 25m --json
   deleted while you waited.
 - Exit **124**: the timeout passed. `still_open` says what is left. Run
   the same command again to keep waiting.
-- Exit **1**: the ticket itself was closed or deleted, or the request was
-  refused. Look at stderr, and don't re-arm.
+- Exit **1**: the ticket itself was closed or deleted, a blocker went
+  where your key cannot see it, or the request was refused. Look at
+  stderr, and don't re-arm.
 
 Blockers added while you wait are waited for too, and one that is
 reopened is in the way again.

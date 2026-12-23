@@ -4,6 +4,7 @@ import threading
 import time
 from unittest.mock import patch
 
+import httpx
 from click.testing import CliRunner
 
 from conftest import TEST_BASE_URL
@@ -22,7 +23,7 @@ def _cli(key, team_id, *args):
         return CliRunner().invoke(chaotic_cli, list(args))
 
 
-def test_it_wakes_when_the_last_blocker_closes(api_client, test_team, test_project):
+def test_it_wakes_when_the_last_blocker_closes(api_client, auth_token, test_team, test_project):
     key = api_client.create_project_agent(test_project["id"], "Lane")["api_key"]
     mine, first, second = (api_client.create_issue(test_project["id"], t) for t in ("Mine", "First", "Second"))
     api_client.create_relation(first["id"], mine["id"], "blocks")
@@ -34,12 +35,16 @@ def test_it_wakes_when_the_last_blocker_closes(api_client, test_team, test_proje
     assert left.exit_code == 124, left.output
     assert [b["identifier"] for b in json.loads(left.stdout)["still_open"]] == [first["identifier"]]
 
+    # Over plain HTTP: _cli patches the credentials of every Client in the
+    # process, so another person's changes cannot go through one.
     def others():
-        time.sleep(0.5)
-        api_client.create_relation(second["id"], mine["id"], "blocks")
-        api_client.update_issue(first["id"], status="done")
-        time.sleep(0.5)
-        api_client.update_issue(second["id"], status="canceled")
+        with httpx.Client(base_url=TEST_BASE_URL, headers={"Authorization": f"Bearer {auth_token}"}) as person:
+            time.sleep(0.5)
+            person.post(f"/issues/{second['id']}/relations", json={
+                "related_issue_id": mine["id"], "relation_type": "blocks"}).raise_for_status()
+            person.patch(f"/issues/{first['id']}", json={"status": "done"}).raise_for_status()
+            time.sleep(0.5)
+            person.patch(f"/issues/{second['id']}", json={"status": "canceled"}).raise_for_status()
 
     with patch("cli.commands.await_cmd._UNBLOCKED_INTERVAL", 0.1):
         thread = threading.Thread(target=others)
