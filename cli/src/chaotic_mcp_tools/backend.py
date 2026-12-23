@@ -315,6 +315,18 @@ class Backend(Protocol):
         """``DELETE /users/me/avatar``: remove the caller's uploaded
         picture (CHT-2045). Returns the caller's user row."""
 
+    # -- weekly quota (CHT-2371) --------------------------------------------------
+
+    async def get_quota(self) -> dict:
+        """``GET /users/me/quota``: how the caller's (for an agent, its
+        owner's) weekly AI quota stands. ``line`` is None with no reading."""
+
+    async def report_quota(
+        self, used_percent: float, resets_at: str | int | None, free_reset_until: str | int | None,
+    ) -> dict:
+        """``POST /users/me/quota``: one new reading. Returns the standing
+        as ``get_quota`` does. Either time None: as last reported."""
+
     # -- inbox (CHT-1338) ------------------------------------------------------
 
     async def list_inbox(self, team_id: str | None, *, unread: bool, limit: int) -> list: ...

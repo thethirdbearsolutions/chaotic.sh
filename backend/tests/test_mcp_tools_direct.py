@@ -1793,6 +1793,7 @@ class TestSweepCoverage:
         "sprint_add", "sprint_remove", "sprint_close",
         "ritual_attest", "ritual_complete", "ritual_reject",
         "inbox_mark_read", "inbox_mark_all_read",  # swept via inbox_list
+        "quota_report",  # test_quota.py; its output is QuotaStatus, with no enum in it
         "profile_update",  # swept via team_member, and for fields in TestNoLeakedInternalFields
         # read tools whose shape is asserted in their own tests
         "issue_view", "sprint_transactions",

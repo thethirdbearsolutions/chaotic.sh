@@ -145,6 +145,8 @@ def mock_client_module():
     """Create a mock client module with APIError attached."""
     mock_mod = MagicMock()
     mock_mod.APIError = _FakeAPIError
+    # No quota reading (CHT-2371): `issue ready` and `issue start` add no line.
+    mock_mod.client.get_quota.return_value = {"line": None, "stale": False}
     return mock_mod
 
 
