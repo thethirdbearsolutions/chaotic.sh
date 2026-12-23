@@ -1191,9 +1191,10 @@ class IssueService:
         """Who had ``issue`` when it last left in_progress or in_review
         (CHT-2432): its assignee now, taken back through each assignment
         since. Not always who claimed it: a ticket can be handed over
-        while the work goes on."""
+        while the work goes on. When several rows in a row say it stopped
+        (a write that raced the lapse adds one), the first of them did."""
         under_way = {activity_value(IssueStatus.IN_PROGRESS), activity_value(IssueStatus.IN_REVIEW)}
-        held_by = issue.assignee_id
+        held_by = stopped_with = issue.assignee_id
         for row in await execute_raw(
             "SELECT activity_type, user_id, old_value, new_value FROM issue_activities WHERE issue_id = ? "
             "AND activity_type IN ('LEASE_EXPIRED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED') "
@@ -1201,12 +1202,14 @@ class IssueService:
             [issue.id],
         ):
             if row["activity_type"] == "LEASE_EXPIRED":
-                return row["user_id"]
-            if row["activity_type"] != "STATUS_CHANGED":
+                stopped_with = row["user_id"]
+            elif row["activity_type"] != "STATUS_CHANGED":
                 held_by = row["old_value"]
+            elif row["old_value"] not in under_way and row["new_value"] in under_way:
+                break
             elif row["old_value"] in under_way and row["new_value"] not in under_way:
-                return held_by
-        return issue.assignee_id
+                stopped_with = held_by
+        return stopped_with
 
     async def undo_claim(self, issue_id: str, actor_id: str) -> UndoneClaim | None:
         """Undo a claim whose review was rejected (CHT-1379): the ticket
@@ -1233,7 +1236,7 @@ class IssueService:
         for intent in intents:
             await self._cancel_intent(intent, actor_id, reason=CLAIM_REJECTED_REASON)
         under_way = status in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
-        if not under_way and holder_id:
+        if not under_way:
             held_by = await self._held_when_work_stopped(issue)
             if held_by != holder_id:
                 await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)

@@ -417,6 +417,33 @@ class TestDecision:
         row = await _row(test_issue)
         assert row.assignee_id == other_agent.id and row.claimed_at is None
 
+    @pytest.mark.parametrize("given_on", [True, False])
+    async def test_rejecting_tells_who_had_it_when_work_stopped(
+        self, client, claimed, agent, other_agent, design, web, test_team, test_user, test_issue, given_on,
+    ):
+        """Handed over mid-work, put back, then given on or left with nobody."""
+        await _patch(client, web, test_issue, assignee_id=other_agent.id)
+        third = await _agent("Cedar", test_team, test_user) if given_on else None
+        await _patch(client, web, test_issue, status="todo")
+        await _patch(client, web, test_issue, assignee_id=third.id if third else None)
+        await _decide(client, web, design, test_issue, "reject", note="No.")
+        assert (await _row(test_issue)).assignee_id == (third.id if third else None)
+        told = await OxydeInboxEntry.objects.filter(kind="GATE_REJECTED", issue_id=test_issue.id).all()
+        told = [e.recipient_user_id for e in told]
+        assert told.count(other_agent.id) == 1 and told.count(agent.id) == 1
+        assert third is None or third.id not in told
+
+    async def test_rejecting_leaves_a_later_holder_when_a_late_write_followed_the_lapse(
+        self, client, claimed, agent, other_agent, design, web, test_user, test_issue,
+    ):
+        late = await _row(test_issue)
+        await _lapse(client, agent, test_issue)
+        await _patch(client, web, test_issue, assignee_id=other_agent.id)
+        await IssueService().update(
+            late, IssueUpdate(status=IssueStatus.TODO), user_id=test_user.id, is_human_request=True)
+        await _decide(client, web, design, test_issue, "reject", note="No.")
+        assert (await _row(test_issue)).assignee_id == other_agent.id
+
     async def test_rejecting_a_canceled_one_leaves_it_canceled(self, client, claimed, agent, design, web, test_issue):
         await _patch(client, _headers(agent), test_issue, status="canceled")
         await _decide(client, web, design, test_issue, "reject", note="No.")
