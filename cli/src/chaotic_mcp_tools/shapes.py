@@ -58,7 +58,7 @@ ISSUE_VIEW_COMMENT_CAP = 20
 # Comments are paged at this size past it (CHT-2073).
 ISSUE_VIEW_FETCH_LIMIT = 10_000
 # issue_list sort keys the service orders in Python AFTER a SQL
-# `LIMIT ... ORDER BY created_at DESC` (IssueService._SORT_PYTHON_KEYS).
+# `LIMIT ... ORDER BY created_at DESC` (issue_lists._SORT_PYTHON_KEYS).
 # Over-fetching limit+1 for these would let the re-sort drop the wrong
 # row, so the truncation probe is a second query at offset=limit instead.
 OFFSET_PROBE_SORT_KEYS = ("priority", "status")

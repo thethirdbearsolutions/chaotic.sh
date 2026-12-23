@@ -29,12 +29,13 @@ Two guards now hold it:
   job, which is why ``IssueService.batch_update`` refuses the body
   column outright rather than relying on its callers.
 """
-from app.services import issue_history
 import ast
 import pathlib
 import re
 
 import pytest
+
+from app.services import issue_history
 
 APP = pathlib.Path(__file__).resolve().parents[1] / "app"
 
