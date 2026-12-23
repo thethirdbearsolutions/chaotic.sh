@@ -19,7 +19,7 @@ from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, Ri
 from app.services import claim_review
 from app.services.notices import (
     GateCompleted, RejectionAnswered, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
-    RitualRejected, SprintRitualsDecided, SprintWaitsOn, tell, tickets_asked_about, try_to_tell,
+    RitualRejected, SprintRitualApproved, SprintRitualsDecided, SprintWaitsOn, tell, tickets_asked_about, try_to_tell,
 )
 from app.services.ritual_selection import Selection, pointer_after_removal, select
 from app.services.sprint_service import SprintService
@@ -1808,12 +1808,8 @@ class RitualService:
              "attestation_id": attestation.id},
         )
 
-        sprint = await OxydeSprint.objects.get_or_none(id=attestation.sprint_id)
-        project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
-        if sprint is not None and project is not None:
-            await try_to_tell(RitualApproved(
-                ritual=ritual, attestation=attestation, team_id=project.team_id, sprint=sprint,
-            ))
+        if note:
+            await try_to_tell(SprintRitualApproved(ritual=ritual, attestation=attestation))
 
         return attestation
 

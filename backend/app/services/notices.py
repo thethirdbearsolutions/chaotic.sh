@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -88,9 +88,10 @@ RULES: dict[InboxEntryKind, Rule] = {
     InboxEntryKind.GATE_REJECTED: Rule("whoever asked, an agent's owner, and whoever lost their claim by it", Wakes.YES),
     InboxEntryKind.REVIEW_APPROVED: Rule("whoever asked, and an agent's owner, when the approver left a note", Wakes.YES),
     # Someone turned to them.
-    InboxEntryKind.MENTION: Rule("everyone the text @mentions, at most 25, never its author", Wakes.YES),
+    InboxEntryKind.MENTION: Rule("everyone the text @mentions, up to a limit, never its author", Wakes.YES),
     InboxEntryKind.ASSIGNMENT: Rule("the new assignee, unless they took it themselves", Wakes.YES),
     # Something of theirs changed.
+    # (Of an @handle, InboxService.write_handle_notice keeps one open notice.)
     InboxEntryKind.CHILDREN_CLOSED: Rule(
         "the parent's assignee, else its creator, and that agent's owner", Wakes.YES, Again.SKIP,
     ),
@@ -191,7 +192,15 @@ async def try_to_tell(event: Event, *, wake: bool = True) -> None:
     try:
         await tell(event, wake=wake)
     except Exception:
-        logger.exception("Failed to tell anyone of %s", type(event).__name__)
+        logger.exception("Failed to tell anyone of %s (%s)", type(event).__name__, _ids(event))
+
+
+def _ids(event: Event) -> str:
+    """What ``event`` is about, for the log: ids only, never a row, which
+    may hold a password hash, or what somebody wrote."""
+    about = {f.name: getattr(event, f.name) for f in fields(event)}
+    ids = {name: v if name.endswith("_id") else getattr(v, "id", None) for name, v in about.items()}
+    return ", ".join(f"{name}={i}" for name, i in ids.items() if i is not None)
 
 
 async def _broadcast(event: TeamEvent) -> None:
@@ -257,7 +266,9 @@ async def _ask_anew(entry: OxydeInboxEntry, notice: Notice) -> OxydeInboxEntry |
     Guarded on resolved_at: a decision that settled the entry since it was
     read wins, and nothing is reopened or sent (PR #608 re-review)."""
     fields = {
-        name: value for name, value in (("source_user_id", notice.source_id), ("body", notice.body))
+        name: value for name, value in (
+            ("source_user_id", notice.source_id), ("title", notice.title), ("body", notice.body),
+        )
         if getattr(entry, name) != value
     }
     asks_already = entry.read_at is None and entry.archived_at is None
@@ -440,9 +451,10 @@ class Deleted(Event):
     document_id: str | None = None
 
     async def settles(self) -> Sequence[dict]:
-        if self.issue_id is not None:
+        # Never by a missing id: that would settle every entry without one.
+        if self.issue_id:
             return [{"issue_id": self.issue_id}]
-        return [{"document_id": self.document_id}]
+        return [{"document_id": self.document_id}] if self.document_id else ()
 
 
 # --- rituals -----------------------------------------------------------------
@@ -565,33 +577,54 @@ class GateCompleted(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class RitualApproved(Event):
-    """A review of ``ritual`` was approved, on ``issue`` or for ``sprint``.
-    A plain approval tells nobody; a note goes to whoever attested, and
-    that agent's owner (CHT-2359)."""
+    """A review of ``ritual`` was approved on ``issue``. A plain approval
+    tells nobody; a note goes to whoever attested, and that agent's owner
+    (CHT-2359)."""
+
+    ritual: object
+    issue: object
+    team_id: str
+    attestation: object
+
+    async def settles(self) -> Sequence[dict]:
+        return [_asked(self.ritual.id, self.issue.id)]
+
+    async def notices(self) -> Sequence[Notice]:
+        return await _approval_note(
+            self.ritual, self.attestation, f"on {self.issue.identifier}", team_id=self.team_id, issue=self.issue,
+        )
+
+    def live(self) -> TeamEvent:
+        return _on_ticket("ritual_approved", self.ritual, self.issue, self.team_id, attestation_id=self.attestation.id)
+
+
+@dataclass(frozen=True, kw_only=True)
+class SprintRitualApproved(Event):
+    """The same for a sprint's ritual. What waited on it is settled by
+    ``SprintRitualsDecided``."""
 
     ritual: object
     attestation: object
-    team_id: str
-    issue: object | None = None
-    sprint: object | None = None
-
-    async def settles(self) -> Sequence[dict]:
-        return [_asked(self.ritual.id, self.issue.id)] if self.issue is not None else ()
 
     async def notices(self) -> Sequence[Notice]:
-        if not self.attestation.approval_note:
-            return ()
-        about = f"on {self.issue.identifier}" if self.issue is not None else f"for {self.sprint.name}"
-        return await _answer(
-            InboxEntryKind.REVIEW_APPROVED, "approved", "review", f"{self.ritual.name} {about}",
-            ritual=self.ritual, issue=self.issue, team_id=self.team_id, asked_by_id=self.attestation.attested_by,
-            decided_by_id=self.attestation.approved_by, note=self.attestation.approval_note,
-        )
+        from app.oxyde_models.project import OxydeProject
+        from app.oxyde_models.sprint import OxydeSprint
 
-    def live(self) -> TeamEvent | None:
-        if self.issue is None:
-            return None
-        return _on_ticket("ritual_approved", self.ritual, self.issue, self.team_id, attestation_id=self.attestation.id)
+        sprint = await OxydeSprint.objects.get_or_none(id=self.attestation.sprint_id)
+        project = await OxydeProject.objects.get_or_none(id=self.ritual.project_id)
+        if sprint is None or project is None:
+            return ()
+        return await _approval_note(self.ritual, self.attestation, f"for {sprint.name}", team_id=project.team_id)
+
+
+async def _approval_note(ritual, attestation, where: str, *, team_id: str, issue=None) -> Sequence[Notice]:
+    if not attestation.approval_note:
+        return ()
+    return await _answer(
+        InboxEntryKind.REVIEW_APPROVED, "approved", "review", f"{ritual.name} {where}",
+        ritual=ritual, issue=issue, team_id=team_id, asked_by_id=attestation.attested_by,
+        decided_by_id=attestation.approved_by, note=attestation.approval_note,
+    )
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -105,7 +105,6 @@ class TestNotifyGatePending:
     async def test_dedupes_repeated_notify_for_same_open_entry(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
-        service = InboxService()
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
@@ -118,7 +117,6 @@ class TestNotifyGatePending:
         resolved, the same (ritual, issue) can gate again (e.g. reopened +
         reclaimed) (CHT-1623).
         """
-        service = InboxService()
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         await tell(GateCompleted(ritual_id=gate_close_ritual.id, issue_id=test_issue.id))
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
@@ -135,7 +133,6 @@ class TestNotifyGatePending:
         unread again (PR #608 review)."""
         from datetime import datetime, timezone
 
-        service = InboxService()
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=datetime.now(timezone.utc))
         before = (await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()).updated_at
@@ -153,7 +150,6 @@ class TestNotifyGatePending:
         there (CHT-1623 private loop). Asked again, it comes back."""
         from datetime import datetime, timezone
 
-        service = InboxService()
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         now = datetime.now(timezone.utc)
         await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=now, archived_at=now)
@@ -171,7 +167,6 @@ class TestNotifyGatePending:
         from unittest.mock import patch
 
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
-        service = InboxService()
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
         await OxydeInboxEntry.objects.filter(
             issue_id=test_issue.id, recipient_user_id=test_user2.id,
@@ -188,7 +183,6 @@ class TestNotifyGatePending:
     ):
         from unittest.mock import patch
 
-        service = InboxService()
         await tell(ReviewRequested(
             ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested("first"),
         ))
@@ -207,7 +201,6 @@ class TestNotifyGatePending:
         reopen wins: the row stays settled and read, and nothing is sent."""
         from datetime import datetime, timezone
 
-        service = InboxService()
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
         now = datetime.now(timezone.utc)
         await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=now)
@@ -225,7 +218,6 @@ class TestNotifyGatePending:
     ):
         from datetime import datetime, timezone
 
-        service = InboxService()
         await tell(ReviewRequested(
             ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested("first"),
         ))
@@ -587,7 +579,6 @@ class TestResolveGateOrReview:
     async def test_resolves_gate_pending_only_for_matching_ritual_issue(
         self, db, test_project, test_issue, gate_close_ritual, review_close_ritual,
     ):
-        service = InboxService()
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         await tell(ReviewRequested(
             ritual=review_close_ritual, issue=test_issue, team_id=test_project.team_id, attestation=attested(None),
@@ -603,7 +594,6 @@ class TestResolveGateOrReview:
     async def test_does_not_touch_mention_or_assignment_entries(
         self, db, test_project, test_issue, test_user, gate_close_ritual,
     ):
-        service = InboxService()
         await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         mention = await OxydeInboxEntry.objects.create(
             recipient_user_id=test_user.id, kind=InboxEntryKind.MENTION,
