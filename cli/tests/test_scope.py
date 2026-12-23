@@ -279,3 +279,46 @@ def test_mcp_tools_can_name_a_project_while_the_saved_one_is_wrong(ask):
     assert refused.value.error_code == "stale_current_project"
     assert str(refused.value).endswith("Or pass `project` with one of this team's.")
     assert asyncio.run(backend.resolve_project("APP", None)) == ("p-app", "team-eng")
+
+
+@pytest.mark.parametrize("row", [
+    [("CHAOTIC_TEAM", ("team-eng", None)), ("folder", ("team-eng", "p-app"))],
+    [("folder", (None, "p-app"))],
+])
+@pytest.mark.parametrize("answer", [
+    httpx.Response(503, json={"detail": "Busy"}), httpx.Response(404, json={"detail": "Not Found"}),
+    httpx.ReadTimeout("slow"),
+])
+def test_a_failed_check_stops_only_what_uses_the_project(ask, monkeypatch, row, answer):
+    """CHT-2571: `project use`, the way out, among the others."""
+    from test_scope_table import Server
+
+    real = Server.__call__
+
+    def serve(self, request):
+        if request.url.path != "/api/projects/p-app":
+            return real(self, request)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(Server, "__call__", serve)
+    caller = "in ENG only"
+    for args in (["doc", "list", "--all"], ["project", "list"], ["team", "show"], ["project", "use", "OTH"],
+                 ["doc", "list", "--project", "OTH"]):
+        ask(row, *args, caller=caller)
+        assert ask.result.exit_code == 0, (args, ask.result.output)
+    ask(row, "issue", "list", caller=caller)
+    assert ask.result.exit_code == 1 and ask.server.listed == []
+
+
+def test_status_says_what_a_server_error_is_about(ask, monkeypatch):
+    def busy(*a, **kw):
+        raise ask.main.APIError("Busy", 503)
+
+    monkeypatch.setattr(ask.main.client, "get_project", busy, raising=False)
+    monkeypatch.setattr(ask.main.client, "get_me", lambda **kw: {"id": "u-1", "name": "Ada", "email": "a@example.com"},
+                        raising=False)
+    ask.world("in both teams", [("folder", ("team-eng", "p-app"))])
+    said = CliRunner().invoke(ask.main.cli, ["status"])
+    assert "Project: could not be looked up. Busy" in said.output
