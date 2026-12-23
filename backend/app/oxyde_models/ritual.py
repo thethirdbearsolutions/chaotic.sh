@@ -50,6 +50,11 @@ class OxydeRitual(Model):
     # The artifact an attestation has to carry, verified at attest time
     # (CHT-1359); None means a note is the whole attestation.
     artifact: DbEnum(RitualArtifact) | None = Field(default=None)
+    # A TICKET_CLAIM ritual in REVIEW mode only (CHT-1379): once it is
+    # attested the ticket can be claimed, before anyone approves. The
+    # claim then waits for the review (app.services.claim_review). Only a
+    # person signed in to the web app turns it on.
+    claim_before_approval: bool = Field(default=False)
     conditions: str | None = Field(default=None)
     group: OxydeRitualGroup | None = Field(default=None, db_on_delete="SET NULL")
     weight: float = Field(default=1.0)
@@ -86,6 +91,9 @@ class OxydeRitualAttestation(Model):
     # What the approver said when approving a REVIEW attestation, if
     # anything (CHT-2359). `note` is the attester's.
     approval_note: str | None = Field(default=None)
+    # When the ticket was claimed on this attestation ahead of its
+    # approval (CHT-1379); None for one nobody claimed on.
+    claimed_unapproved_at: DateTimeUTC | None = Field(default=None)
 
     @property
     def attester(self):
@@ -115,6 +123,9 @@ class OxydeRitualAttestation(Model):
                   where="issue_id IS NOT NULL"),
             Index(("ritual_id", "sprint_id"), unique=True, name="uq_ritual_attestation_per_sprint",
                   where="sprint_id IS NOT NULL"),
+            # The claims waiting for review (CHT-1379), few at any time.
+            Index(("issue_id",), name="ix_ritual_attestation_claim_waiting",
+                  where="claimed_unapproved_at IS NOT NULL AND approved_at IS NULL"),
         ]
 
 

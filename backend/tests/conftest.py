@@ -535,6 +535,7 @@ async def make_ritual(db, test_project):
         note_required: bool = True,
         conditions: str | None = None,
         is_active: bool = True,
+        **fields,
     ):
         counter["n"] += 1
         return await OxydeRitual.objects.create(
@@ -546,6 +547,7 @@ async def make_ritual(db, test_project):
             note_required=note_required,
             conditions=conditions,
             is_active=is_active,
+            **fields,
         )
 
     return _make
