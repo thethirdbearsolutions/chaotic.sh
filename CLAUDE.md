@@ -281,7 +281,8 @@ gate. Run `just ci` locally before every push: GitHub Actions CI runs
 only by hand (`gh workflow run CI --ref <branch>`) and at releases, not
 on pushes or PRs (CHT-2140), so the local run is the gate. Add
 `just ci-android` when a change touches `android/`. The cli suite takes
-about a minute on four cores (`-n 0` for a serial run there too), e2e about a minute, frontend under two.
+about a minute on four cores (serial with `-n 0`, like the backend's), e2e
+about a minute, frontend under two.
 
 ## Project Structure
 

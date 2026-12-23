@@ -8,7 +8,9 @@ Provides composable fixtures that eliminate duplicated setup across test files:
 - patched_auth: Patches get_token, get_current_team, get_api_key
 - patched_project: Patches config.get_current_project
 """
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -22,7 +24,11 @@ from click.testing import CliRunner
 # CHAOTIC_* variables may name a server and a key. Point HOME at an empty
 # directory before any cli module computes a path from it, and drop every
 # one of those variables, so no test reads (or writes) them.
-os.environ["HOME"] = tempfile.mkdtemp(prefix="chaotic-cli-tests-home-")
+_temp = tempfile.mkdtemp(prefix="chaotic-cli-tests-")  # one in each xdist worker
+_pid = os.getpid()  # not a fork's to remove
+atexit.register(lambda: os.getpid() == _pid and shutil.rmtree(_temp, ignore_errors=True))
+os.environ["HOME"] = os.path.join(_temp, "home")
+os.mkdir(os.environ["HOME"])
 for _name in [n for n in os.environ if n.startswith("CHAOTIC_")]:
     del os.environ[_name]
 
@@ -32,7 +38,7 @@ _GUARD_DIR = str(Path(__file__).parent / "network_guard")
 sys.path.insert(0, _GUARD_DIR)
 import network_guard  # noqa: E402
 
-network_guard.install(tempfile.mkstemp(prefix="chaotic-cli-tests-refused-")[1])
+network_guard.install(os.path.join(_temp, "refused"))
 os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [_GUARD_DIR, os.environ.get("PYTHONPATH")]))
 
 
@@ -61,12 +67,25 @@ def _no_forgotten_mock(request):
         pytest.fail(f"this test tried to {tried}: mock the call (CHT-2413)", pytrace=False)
 
 
+_late_in_workers = []
+
+
 def pytest_sessionfinish(session):
-    """What was refused after the last test looked."""
-    late = _refused()
-    if late:
-        print(f"\nafter the last test, something tried to {late}: mock the call (CHT-2413)", file=sys.stderr)
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    """What was refused after the last test looked. xdist ignores the exit
+    status of a worker, so a worker hands it on and the run fails."""
+    late = ", ".join(filter(None, [_refused(), *_late_in_workers]))
+    if not late:
+        return
+    if hasattr(session.config, "workeroutput"):
+        session.config.workeroutput["refused_late"] = late
+        return
+    print(f"\nafter the last test, something tried to {late}: mock the call (CHT-2413)", file=sys.stderr)
+    session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.hookimpl(optionalhook=True)  # xdist's
+def pytest_testnodedown(node):
+    _late_in_workers.append(getattr(node, "workeroutput", {}).get("refused_late"))
 
 
 @pytest.fixture(autouse=True)
