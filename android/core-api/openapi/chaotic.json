@@ -19718,6 +19718,18 @@
             ],
             "title": "Project Id"
           },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
           "idle": {
             "type": "boolean",
             "title": "Idle",
@@ -20563,6 +20575,11 @@
               }
             ],
             "title": "User Email"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
           },
           "mention_handle": {
             "anyOf": [

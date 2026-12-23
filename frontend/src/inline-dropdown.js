@@ -249,7 +249,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         const detail = getCurrentDetailIssue();
         const issue = getIssues().find(i => i.id === issueId) || getMyIssues().find(i => i.id === issueId)
             || (detail?.id === issueId ? detail : null) || extraIssue(issueId);
-        const assigneeOptions = getAssigneeOptionList({ keepId: issue?.assignee_id || null });
+        const assigneeOptions = getAssigneeOptionList({ keepId: issue?.assignee_id || null, toAssign: true });
         dropdown.innerHTML = `
             <div class="dropdown-header">Assign to...</div>
             ${renderAssigneeOptions(assigneeOptions, (value) => `data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="assignee_id" data-value="${escapeAttr(value ?? '__null__')}"`)}

@@ -86,9 +86,9 @@ def _alike(name: str) -> str:
 
 
 def same_name(client, me: dict) -> list[dict]:
-    """The other active agents on the team with this owner's name, as
-    {id, handle}, for a new owner to be told of: none of them can then be
-    mentioned by the plain name. Best effort: [] when it cannot be read."""
+    """The other agents on the team who are here (active, not idle) with
+    this owner's name, as {id, handle}, for a new owner to be told of:
+    none of them can then be named by the plain name (CHT-2408). Best effort: [] when it cannot be read."""
     if not me.get("name") or not me.get("agent_team_id"):
         return []
     try:
@@ -97,7 +97,7 @@ def same_name(client, me: dict) -> list[dict]:
         return []
     return [
         {"id": a["id"], "handle": a.get("mention_handle")} for a in agents
-        if a["id"] != me.get("id") and a.get("is_active", True) and _alike(a["name"]) == _alike(me["name"])
+        if a["id"] != me.get("id") and a.get("is_active", True) and not a.get("idle") and _alike(a["name"]) == _alike(me["name"])
     ]
 
 

@@ -73,7 +73,7 @@ from app.schemas.issue_query import (
     QueryRow,
 )
 from app.services.issue_service import _PRIORITY_ORDER, _STATUS_ORDER, _get_order
-from app.utils.email_address import same_email
+from app.services.teammates import TeammateLookup
 
 MAX_WHERE_LENGTH = 4000
 MAX_ORDER_LENGTH = 200
@@ -702,6 +702,7 @@ class _Compiler:
         self.scope = scope
         self.now = now
         self._principals = None
+        self._teammates: TeammateLookup | None = None
         self._projects = None
         self._sprints = None
         self._labels = None
@@ -751,7 +752,7 @@ class _Compiler:
         if kind == "enum":
             ids = [spec.enum(v) for v in vals]  # members: the filter stores .name
         elif kind == "user":
-            ids = [await self._user(v) for v in vals]
+            ids = [await self._user(v) for v in dict.fromkeys(vals)]
         elif kind == "project":
             ids = [await self._project(v) for v in vals]
         elif kind == "sprint":
@@ -803,17 +804,16 @@ class _Compiler:
             return self.scope.user.id
         if self._principals is None:
             self._principals = await filter_principals(self.scope.team_id, self._confined_to)
-        for u in self._principals:
-            if u.id == value:
-                return u.id
-        # ASCII case only, like every other address comparison (CHT-1804).
-        matches = [u for u in self._principals if same_email(u.email or "", value)]
-        if not matches:
-            matches = [u for u in self._principals if (u.name or "").lower() == lowered]
+        if any(u.id == value for u in self._principals):
+            return value
+        if self._teammates is None:
+            # Once per query: it works out the whole team's handles.
+            self._teammates = await TeammateLookup.load(self._principals, self.scope.team_id)
+        matches = self._teammates.find(value)
         if len(matches) == 1:
             return matches[0].id
         if len(matches) > 1:
-            raise QueryError(f"'{value}' names more than one person on this team; use their email or id")
+            raise QueryError(self._teammates.ambiguous(value, matches))
         hint = " (for no assignee, write `assignee=` with no value)" if lowered in ("unassigned", "none") else ""
         raise QueryError(f"no one on this team is '{value}'{hint}")
 

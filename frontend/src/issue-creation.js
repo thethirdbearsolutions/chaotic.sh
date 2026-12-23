@@ -399,7 +399,7 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
         }
     } else if (type === 'assignee') {
         const currentAssignee = document.getElementById('create-issue-assignee').value;
-        const assigneeOptions = getAssigneeOptionList({ keepId: currentAssignee });
+        const assigneeOptions = getAssigneeOptionList({ keepId: currentAssignee, toAssign: true });
         dropdown.innerHTML = `
             <div class="dropdown-header">Assignee</div>
             ${renderAssigneeOptions(assigneeOptions, (id, name) => `data-action="set-create-field" data-field="assignee" data-value="${escapeAttr(id || '')}" data-label="${escapeAttr(id ? name : 'Assignee')}"`, currentAssignee)}

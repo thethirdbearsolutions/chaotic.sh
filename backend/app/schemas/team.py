@@ -75,6 +75,8 @@ class TeamMemberResponse(BaseModel):
     joined_at: DateTimeUTC
     user_name: str | None = None
     user_email: str | None = None
+    # False for a deactivated account, which stays a member.
+    is_active: bool = True
     # The @handle that mentions exactly this member in the team (CHT-1731);
     # null where not computed.
     mention_handle: str | None = None
@@ -108,7 +110,9 @@ class RosterEntry(BaseModel):
     owner_id: str | None = None
     owner_name: str | None = None
     project_id: str | None = None
-    # A session identity's key unused for 7 days (CHT-1501).
+    # A session identity's: when its keys were last used, and whether that
+    # is 7 days ago or more (CHT-1501). Null and false for everyone else.
+    last_used_at: DateTimeUTC | None = None
     idle: bool = False
     # A lasting owner no session is awake as now (CHT-2358). Never idle.
     asleep: bool = False
