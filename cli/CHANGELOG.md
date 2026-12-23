@@ -67,6 +67,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Taking a database back to an older version (`oxyde migrate <name>`) no longer stops halfway when one of the steps cannot be undone: it says which one, and changes nothing. Going back far no longer fails when a ticket is waiting for an approval, and upgrading a database from before the first release keeps what each ticket was waiting for. The fix is in the server (CHT-2392).
 - A backup that was cut off halfway, by a power cut say, is no longer listed as if it were whole, and the next backup clears it away. `chaotic system backup --restore` also checks a backup before it replaces your database, and refuses one that is damaged (CHT-2397).
 - Two backups made in the same second no longer overwrite each other (CHT-2449).
 - When an upgrade fails and the old version can't be put back completely, the message now says that your data is safe and where it is, and gives the one command to run next: `chaotic system upgrade --yes`. The steps by hand are all there too, including the one that was missing (CHT-2448).
