@@ -150,6 +150,36 @@ describe('assignees', () => {
         });
     });
 
+    describe('two of one name (CHT-2408)', () => {
+        const labels = (opts) => getAssigneeOptionList(opts).map(o => formatAssigneeOptionLabel(o.assignee));
+        const session = (id, extra = {}) => ({
+            id, name: 'Search', parent_user_name: 'Alice', kind: 'session', mention_handle: `search.${id}`, ...extra,
+        });
+        const build = (...agents) => buildAssignees(() => [{ user_id: 'u1', user_name: 'Alice' }], () => agents);
+
+        it('those here are told apart by handle, and a sleeping one says so', () => {
+            build(session('a1'), session('b2', { asleep: true }));
+            expect(labels()).toEqual([
+                'Alice', 'Search · @search.a1', 'Search · @search.b2 · asleep',
+            ]);
+        });
+
+        it('an idle or deactivated one does not make the one here look ambiguous', () => {
+            build(session('a1'), session('b2', { idle: true }), session('c3', { is_active: false }));
+            expect(labels({ toAssign: true })).toEqual(['Alice', 'Search (Alice)']);
+            expect(labels({ toAssign: true, keepId: 'b2' })).toEqual([
+                'Alice', 'Search (Alice)', 'Search · @search.b2',
+            ]);
+        });
+
+        it('a deactivated agent is offered to filter by, not to assign to', () => {
+            build(session('c3', { is_active: false }));
+            expect(labels()).toEqual(['Alice', 'Search (Alice)']);
+            expect(labels({ toAssign: true })).toEqual(['Alice']);
+            expect(labels({ toAssign: true, keepId: 'c3' })).toEqual(['Alice', 'Search (Alice)']);
+        });
+    });
+
     describe('idle identities in the assignee filter (CHT-1501)', () => {
         const agents = [
             { id: 'a1', name: 'Bot One', parent_user_id: 'u1' },

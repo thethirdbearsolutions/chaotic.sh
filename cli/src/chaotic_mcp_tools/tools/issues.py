@@ -377,7 +377,8 @@ async def issue_create(
     """Create a new issue (optionally as a sub-issue of `parent`).
 
     An `estimate` off the project's declared estimate_scale is stored as
-    given and reported back in `warnings` (absent otherwise).
+    given and reported back in `warnings` (absent otherwise), as is an
+    @handle in the description that reached nobody.
     """
     resolved_type = _resolve_issue_type(issue_type)
     parent_row = await backend.get_issue(parent) if parent else None
@@ -400,7 +401,7 @@ async def issue_create(
         parent_id=parent_row["id"] if parent_row else None,
         assignee_id=assignee_id,
     )
-    return await _with_estimate_warning(backend, created, project_id, estimate)
+    return await _with_estimate_warning(backend, _without_empty_warnings(created), project_id, estimate)
 
 
 async def _project_for_new_issue(
@@ -434,6 +435,13 @@ async def _project_for_new_issue(
             f"its parent's project. Omit `project`, or pass {parent_key}."
         )
     return project_id
+
+
+def _without_empty_warnings(row: dict) -> dict:
+    """`row`, saying nothing about warnings when there are none."""
+    if "warnings" in row and not row["warnings"]:
+        return {k: v for k, v in row.items() if k != "warnings"}
+    return row
 
 
 async def _with_estimate_warning(backend: Backend, result: dict, project_id: str | None, estimate: int | None) -> dict:
@@ -574,7 +582,8 @@ async def issue_update(
     and sprint membership through sprint_add/sprint_remove.
 
     An `estimate` off the project's declared estimate_scale is stored as
-    given and reported back in `warnings` (absent otherwise).
+    given and reported back in `warnings` (absent otherwise), as is an
+    @handle this adds to the description that reached nobody.
 
     Only fields explicitly passed are changed. Returns the updated issue.
     Pass `attest` to satisfy pending close/claim rituals in the same call.
@@ -650,7 +659,9 @@ async def issue_update(
     for key in ("parent_prompt", "open_children"):
         if key in updated and updated[key] is None:
             updated = {k: v for k, v in updated.items() if k != key}
-    return await _with_estimate_warning(backend, updated, iss.get("project_id"), estimate)
+    return await _with_estimate_warning(
+        backend, _without_empty_warnings(updated), iss.get("project_id"), estimate,
+    )
 
 
 async def _resolve_new_assignee(backend: Backend, iss: dict, value: str) -> str | None:
@@ -883,8 +894,7 @@ async def issue_comment(
         removed, left = await _remove_uploaded(backend, uploaded)
         note = "; ".join(filter(None, [removal_note(removed, left), assigned]))
         raise _with_note(e, "The comment was not posted: ", note) from e
-    if "warnings" in comment and not comment["warnings"]:
-        comment = {k: v for k, v in comment.items() if k != "warnings"}
+    comment = _without_empty_warnings(comment)
     if uploaded:
         comment = {**comment, "attachments": uploaded}
     # Assigning it to whoever holds it changes nothing, so nobody is told
@@ -920,9 +930,11 @@ async def issue_start(
     Equivalent to `chaotic issue start` (itself an alias for `issue
     claim`). Re-claiming a ticket you already hold extends the lease.
 
-    `quota`, when present, says how your owner's weekly AI quota stands.
-    It never blocks: carry on with this ticket and let it decide what you
-    start after it.
+    `quota`, when present, says how fast your owner wants work here to go,
+    in their words, and how their weekly AI quota stands. It never blocks:
+    carry on with this ticket and let it decide what you start after it.
+    The wish comes before the quota's numbers. Nothing measures whether it
+    is kept, so don't report that it is.
     """
     iss = await backend.get_issue(identifier)
 
@@ -933,15 +945,16 @@ async def issue_start(
     if lease_seconds is not None:
         fields["lease_seconds"] = int(lease_seconds)
     started = await backend.update_issue(iss["id"], **fields)
-    return {**started, **await _quota(backend)}
+    return {**started, **await _quota(backend, iss.get("project_id"))}
 
 
-async def _quota(backend: Backend) -> dict:
-    """The ``quota`` key issue_start and issue_ready add (CHT-2371).
-    Nothing when no reading is known or it cannot be had: it only informs,
-    so it must not fail the call it rides on."""
+async def _quota(backend: Backend, project_id: str | None) -> dict:
+    """The ``quota`` key issue_start and issue_ready add (CHT-2371,
+    CHT-2372). Nothing when nobody has said a pace or a reading, or it
+    cannot be had: it only informs, so it must not fail the call it rides
+    on."""
     try:
-        line = quota_line(await backend.get_quota(), ASK_AGENT)
+        line = quota_line(await backend.get_quota(project_id), ASK_AGENT)
     except (BackendError, TransportError):  # an older server, or a lost answer
         return {}
     except Exception:  # noqa: BLE001 - the ticket is already claimed, or the list already made
@@ -994,9 +1007,10 @@ async def issue_ready(
     project this refuses and says so, rather than answering with the
     whole team's work. Pass `all_projects=true` to ask for that.
 
-    `quota`, when present, says how your owner's weekly AI quota stands:
-    weigh it before you pick up more. When it asks for a fresh reading,
-    see quota_report.
+    `quota`, when present, says how fast your owner wants work here to go,
+    in their words, and how their weekly AI quota stands: weigh it before
+    you pick up more, the wish before the numbers. When it asks for a
+    fresh reading, see quota_report; to pass on a new wish, pace_set.
     """
     if mine and include_assigned:
         raise ToolInputError("Pass either `mine` or `include_assigned`, not both.")
@@ -1024,7 +1038,7 @@ async def issue_ready(
         result.update(await _nothing_ready(
             backend, project_id, team_id, mine=mine, include_assigned=include_assigned,
         ))
-    result.update(await _quota(backend))
+    result.update(await _quota(backend, project_id))
     return result
 
 

@@ -265,7 +265,7 @@ export function showToast(message, type = 'success') {
  * Server text goes through showToast, which sets textContent, so it is
  * never parsed as HTML. A profile save's `warnings` (a new name that moved
  * an @handle, CHT-1778) are shown the same way.
- * @param {Object|null|undefined} created - The comment-create or profile-save response
+ * @param {Object|null|undefined} created - What the server answered to a comment, an issue or a profile save
  * @returns {number} How many warnings were shown
  */
 export function showMentionWarnings(created) {

@@ -97,6 +97,7 @@
       "issue_list",
       "issue_ready",
       "label_list",
+      "pace_set",
       "project_list",
       "ritual_attest",
       "ritual_complete",
@@ -693,7 +694,7 @@
       }
     },
     "issue_create": {
-      "description": "Create a new issue (optionally as a sub-issue of `parent`).\n\nAn `estimate` off the project's declared estimate_scale is stored as\ngiven and reported back in `warnings` (absent otherwise).",
+      "description": "Create a new issue (optionally as a sub-issue of `parent`).\n\nAn `estimate` off the project's declared estimate_scale is stored as\ngiven and reported back in `warnings` (absent otherwise), as is an\n@handle in the description that reached nobody.",
       "inputSchema": {
         "properties": {
           "assignee": {
@@ -1083,7 +1084,7 @@
       }
     },
     "issue_ready": {
-      "description": "List issues that are open, unblocked, and unclaimed -- what you can start right now.\n\nOpen + not-started only: backlog and todo, or just todo in a project\nwhose `ready_statuses` is `todo` (see project_list). There the backlog\nis a memory, not a queue: with nothing chosen the list is empty and\n`message` says so with `backlog_count`. Report that rather than\npicking from the backlog yourself; a ticket you were asked for by name\ncan still be started with issue_start. Excludes anything already\nin_progress/in_review/done/canceled, and excludes issues with an\nunresolved blocking relation. Priority-sorted (urgent first), then\noldest first. Unassigned by default -- `mine` restricts to your own\nassigned-but-not-started work, `include_assigned` widens to every\nnot-started issue regardless of assignee.\n\nPrefer this over issue_list when the question is \"what should I pick\nup\"; issue_list can filter by status and assignee but cannot express\n\"has no unresolved blocker\".\n\nScope is never widened silently: with no `project` and no current\nproject this refuses and says so, rather than answering with the\nwhole team's work. Pass `all_projects=true` to ask for that.\n\n`quota`, when present, says how your owner's weekly AI quota stands:\nweigh it before you pick up more. When it asks for a fresh reading,\nsee quota_report.",
+      "description": "List issues that are open, unblocked, and unclaimed -- what you can start right now.\n\nOpen + not-started only: backlog and todo, or just todo in a project\nwhose `ready_statuses` is `todo` (see project_list). There the backlog\nis a memory, not a queue: with nothing chosen the list is empty and\n`message` says so with `backlog_count`. Report that rather than\npicking from the backlog yourself; a ticket you were asked for by name\ncan still be started with issue_start. Excludes anything already\nin_progress/in_review/done/canceled, and excludes issues with an\nunresolved blocking relation. Priority-sorted (urgent first), then\noldest first. Unassigned by default -- `mine` restricts to your own\nassigned-but-not-started work, `include_assigned` widens to every\nnot-started issue regardless of assignee.\n\nPrefer this over issue_list when the question is \"what should I pick\nup\"; issue_list can filter by status and assignee but cannot express\n\"has no unresolved blocker\".\n\nScope is never widened silently: with no `project` and no current\nproject this refuses and says so, rather than answering with the\nwhole team's work. Pass `all_projects=true` to ask for that.\n\n`quota`, when present, says how fast your owner wants work here to go,\nin their words, and how their weekly AI quota stands: weigh it before\nyou pick up more, the wish before the numbers. When it asks for a\nfresh reading, see quota_report; to pass on a new wish, pace_set.",
       "inputSchema": {
         "properties": {
           "all_projects": {
@@ -1203,7 +1204,7 @@
       }
     },
     "issue_start": {
-      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nEquivalent to `chaotic issue start` (itself an alias for `issue\nclaim`). Re-claiming a ticket you already hold extends the lease.\n\n`quota`, when present, says how your owner's weekly AI quota stands.\nIt never blocks: carry on with this ticket and let it decide what you\nstart after it.",
+      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nEquivalent to `chaotic issue start` (itself an alias for `issue\nclaim`). Re-claiming a ticket you already hold extends the lease.\n\n`quota`, when present, says how fast your owner wants work here to go,\nin their words, and how their weekly AI quota stands. It never blocks:\ncarry on with this ticket and let it decide what you start after it.\nThe wish comes before the quota's numbers. Nothing measures whether it\nis kept, so don't report that it is.",
       "inputSchema": {
         "properties": {
           "attest": {
@@ -1293,7 +1294,7 @@
       }
     },
     "issue_update": {
-      "description": "Update an issue's status, priority, estimate, assignee, title, description, type, and/or parent.\n\n`parent` re-parents an existing issue (or makes it a sub-issue);\n`no_parent` detaches it. `issue_type` changes the type, e.g. to\npromote a task with children to an epic (CHT-1885). Labels go\nthrough issue_label, relations through issue_block/issue_unblock,\nand sprint membership through sprint_add/sprint_remove.\n\nAn `estimate` off the project's declared estimate_scale is stored as\ngiven and reported back in `warnings` (absent otherwise).\n\nOnly fields explicitly passed are changed. Returns the updated issue.\nPass `attest` to satisfy pending close/claim rituals in the same call.\n\nClosing a ticket can add `parent_prompt`: it was the last open child\nof an open parent, which never closes itself, so ask the user whether\nto close that parent or add more. `open_children` means the closed\nticket still has open sub-issues. An epic's status follows its\nchildren until set by hand; `follow_children` undoes that.",
+      "description": "Update an issue's status, priority, estimate, assignee, title, description, type, and/or parent.\n\n`parent` re-parents an existing issue (or makes it a sub-issue);\n`no_parent` detaches it. `issue_type` changes the type, e.g. to\npromote a task with children to an epic (CHT-1885). Labels go\nthrough issue_label, relations through issue_block/issue_unblock,\nand sprint membership through sprint_add/sprint_remove.\n\nAn `estimate` off the project's declared estimate_scale is stored as\ngiven and reported back in `warnings` (absent otherwise), as is an\n@handle this adds to the description that reached nobody.\n\nOnly fields explicitly passed are changed. Returns the updated issue.\nPass `attest` to satisfy pending close/claim rituals in the same call.\n\nClosing a ticket can add `parent_prompt`: it was the last open child\nof an open parent, which never closes itself, so ask the user whether\nto close that parent or add more. `open_children` means the closed\nticket still has open sub-issues. An epic's status follows its\nchildren until set by hand; `follow_children` undoes that.",
       "inputSchema": {
         "properties": {
           "assignee": {
@@ -1478,6 +1479,70 @@
       "inputSchema": {
         "properties": {},
         "title": "label_listArguments",
+        "type": "object"
+      }
+    },
+    "pace_set": {
+      "description": "Pass on how fast your owner wants work to go, for one project or\nfor everything, until a time. Only when they said so: use their words,\nnot yours, and never set one on your own judgement.\n\nAll of their agents then read it in `quota` when they call issue_ready\nor issue_start there; nobody else does. It informs and blocks nothing,\nand nothing measures whether it is kept. It is gone when it ends.\n\nSaying it again replaces it. The last one said counts: one for\neverything covers a project's earlier one while it lasts, and one for\na project said later is an exception. Tell your owner what `note`\nsays, when present, and when it ends.",
+      "inputSchema": {
+        "properties": {
+          "all_projects": {
+            "default": false,
+            "description": "It is for everything they have work in.",
+            "title": "All Projects",
+            "type": "boolean"
+          },
+          "clear": {
+            "default": false,
+            "description": "Take back the one for `project`, or for everything.",
+            "title": "Clear",
+            "type": "boolean"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project id, key, or name it is for. Pass this or `all_projects`.",
+            "title": "Project"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When it ends: a length from now such as 8h, 3d or 1w, ISO 8601 (UTC; a bare date means its first moment, so \"through Sunday\" is Monday's date) or Unix seconds. Left out, it ends when the week's quota resets, if a reading has said when that is.",
+            "title": "Until"
+          },
+          "words": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What your owner said, in their own words, such as \"30% of my usage per day\". Leave it out to only list what is set.",
+            "title": "Words"
+          }
+        },
+        "title": "pace_setArguments",
         "type": "object"
       }
     },

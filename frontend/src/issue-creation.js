@@ -9,7 +9,7 @@ import { getCreateIssueDraft, setCreateIssueDraft, clearCreateIssueDraft } from 
 import { api } from './api.js';
 import { getProjects, getEstimateOptions, ZERO_ESTIMATE_HINT } from './projects.js';
 import { getCurrentView, getLabels, setLabels, getCurrentTeam, getCurrentProject } from './state.js';
-import { showModal, closeModal, showToast, showApiError, closeAllDropdowns, registerDropdownClickOutside, markModalDirty, clearModalDirty, setModalDraftKeeps } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, showMentionWarnings, closeAllDropdowns, registerDropdownClickOutside, markModalDirty, clearModalDirty, setModalDraftKeeps } from './ui.js';
 import { viewIssue } from './issue-detail-view.js';
 import { loadIssues } from './issues-view.js';
 import { loadMyIssues } from './dashboard.js';
@@ -311,6 +311,7 @@ export async function handleCreateSubIssue(parentId, projectId) {
 
         const files = await dialog.take();
         showToast(createdMessage(`sub-issue ${issue.identifier}`, files), 'success');
+        showMentionWarnings(issue);
         sendNewIssueFiles(issue, files);
         // Another dialog opened meanwhile stays, with the page behind it.
         if (dialog.isReplaced()) return;
@@ -399,7 +400,7 @@ export async function toggleCreateIssueDropdown(type, event, anchorEl) {
         }
     } else if (type === 'assignee') {
         const currentAssignee = document.getElementById('create-issue-assignee').value;
-        const assigneeOptions = getAssigneeOptionList({ keepId: currentAssignee });
+        const assigneeOptions = getAssigneeOptionList({ keepId: currentAssignee, toAssign: true });
         dropdown.innerHTML = `
             <div class="dropdown-header">Assignee</div>
             ${renderAssigneeOptions(assigneeOptions, (id, name) => `data-action="set-create-field" data-field="assignee" data-value="${escapeAttr(id || '')}" data-label="${escapeAttr(id ? name : 'Assignee')}"`, currentAssignee)}
@@ -590,6 +591,7 @@ async function submitCreateIssue({ keepOpen = false } = {}) {
 
         const files = await dialog.take();
         showToast(createdMessage(issue.identifier, files), 'success');
+        showMentionWarnings(issue);
         const sent = sendNewIssueFiles(issue, files);
 
         if (getCurrentView() === 'issues') {

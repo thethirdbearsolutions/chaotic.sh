@@ -28,6 +28,7 @@ from .quota_cmd import print_quota_line
 from .ritual_cmd import print_approval_note
 from .shared import (
     _warn_off_scale_estimate,
+    _warn_unreached_mentions,
     _report_close_followups,
     _client,
     apply_ritual_attestations,
@@ -723,12 +724,12 @@ def register(cli):
             if nothing_chosen:
                 console.print(f"[yellow]{esc(nothing_chosen)}[/yellow]")  # stderr under --json
             m.output_json(issues)
-            print_quota_line(_client())
+            print_quota_line(_client(), scope.get("project_id"))
             return
 
         if not issues:
             console.print(f"[yellow]{esc(nothing_chosen or 'No ready issues.')}[/yellow]")
-            print_quota_line(_client())
+            print_quota_line(_client(), scope.get("project_id"))
             return
 
         project_keys = {}
@@ -763,7 +764,7 @@ def register(cli):
             table.add_row(*row)
 
         console.print(table)
-        print_quota_line(_client())
+        print_quota_line(_client(), scope.get("project_id"))
 
     @issue.command("search")
     @click.argument("query")
@@ -913,6 +914,7 @@ def register(cli):
                 data["sprint_id"] = m.resolve_sprint_id(sprint, project_id)
         result = _client().create_issue(project_id, title, **data)
         _warn_off_scale_estimate(project_id, data.get("estimate"))
+        _warn_unreached_mentions(result)
 
         if parent:
             console.print(f"[green]Sub-issue created: {esc(result['identifier'])} - {esc(result['title'])} (parent: {esc(parent)})[/green]")
@@ -1362,7 +1364,9 @@ def register(cli):
 
         if data:
             try:
-                _report_close_followups(_client().update_issue(iss["id"], **data))
+                updated = _client().update_issue(iss["id"], **data)
+                _report_close_followups(updated)
+                _warn_unreached_mentions(updated)
             except m.APIError as e:
                 # Say what already happened, and that no relation was sent.
                 done = [w for w, did in (("rituals were attested", attested), ("labels changed", labels_modified)) if did]
@@ -1415,8 +1419,10 @@ def register(cli):
             })
 
         if m.is_json_output():
-            updated = _client().get_issue_by_identifier(identifier)
-            m.output_json(updated)
+            shown = _client().get_issue_by_identifier(identifier)
+            if data and updated.get("warnings"):
+                shown["warnings"] = updated["warnings"]  # said once, to the write (CHT-2270)
+            m.output_json(shown)
             return
         console.print(f"[green]Issue {esc(identifier)} updated.[/green]")
 
@@ -2221,7 +2227,7 @@ def register(cli):
             kwargs["lease_seconds"] = int(lease_seconds)
         _client().update_issue(iss["id"], **kwargs)
         console.print(f"[green]Issue {esc(identifier)} claimed and moved to In Progress.[/green]")
-        print_quota_line(_client())
+        print_quota_line(_client(), iss.get("project_id"))
 
     @issue.command("start")
     @click.argument("identifier")

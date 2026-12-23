@@ -44,6 +44,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param joinedAt 
  * @param userName 
  * @param userEmail 
+ * @param isActive 
  * @param mentionHandle 
  */
 @Serializable
@@ -70,6 +71,9 @@ data class TeamMemberResponse (
 
     @SerialName(value = "user_email")
     val userEmail: kotlin.String? = null,
+
+    @SerialName(value = "is_active")
+    val isActive: kotlin.Boolean? = true,
 
     @SerialName(value = "mention_handle")
     val mentionHandle: kotlin.String? = null

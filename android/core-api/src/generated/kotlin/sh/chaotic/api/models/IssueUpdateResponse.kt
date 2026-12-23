@@ -41,7 +41,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * PATCH /issues/{id}: the issue, plus what closing it leaves for the caller to decide. Both are null unless this update closed it.
+ * PATCH /issues/{id}: the issue, plus what closing it leaves for the caller to decide. Both are null unless this update closed it. `warnings` names each @handle this update added to the description that reached nobody (CHT-2270).
  *
  * @param id 
  * @param projectId 
@@ -71,6 +71,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param leaseExpiresAt 
  * @param statusPinned 
  * @param labels 
+ * @param warnings 
  * @param parentPrompt 
  * @param openChildren 
  */
@@ -161,6 +162,9 @@ data class IssueUpdateResponse (
 
     @SerialName(value = "labels")
     val labels: kotlin.collections.List<LabelResponse>? = null,
+
+    @SerialName(value = "warnings")
+    val warnings: kotlin.collections.List<kotlin.String>? = null,
 
     @SerialName(value = "parent_prompt")
     val parentPrompt: ParentPrompt? = null,

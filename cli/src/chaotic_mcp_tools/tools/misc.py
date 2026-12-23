@@ -7,6 +7,7 @@ from pydantic import Field
 
 from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
+from ..errors import ToolInputError
 from ..shapes import COMPACT_PROJECT_FIELDS, DETAIL_PROJECT_DESC, listing, preview
 
 
@@ -72,6 +73,53 @@ async def server_info(backend: Backend) -> dict:
     result["client_tool_count"] = len(ALL_TOOLS)
     result["client_version"] = client_version
     return result
+
+
+async def pace_set(
+    backend: Backend,
+    words: Annotated[
+        str | None,
+        Field(description="What your owner said, in their own words, such as \"30% of my usage per day\". "
+                          "Leave it out to only list what is set.", max_length=300)
+    ] = None,
+    project: Annotated[
+        str | None, Field(description="Project id, key, or name it is for. Pass this or `all_projects`.")
+    ] = None,
+    all_projects: Annotated[bool, Field(description="It is for everything they have work in.")] = False,
+    until: Annotated[
+        str | int | None,
+        Field(description="When it ends: a length from now such as 8h, 3d or 1w, ISO 8601 (UTC; a bare date means "
+                          "its first moment, so \"through Sunday\" is Monday's date) or Unix seconds. Left out, it "
+                          "ends when the week's quota resets, if a reading has said when that is.")
+    ] = None,
+    clear: Annotated[bool, Field(description="Take back the one for `project`, or for everything.")] = False,
+    team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
+) -> dict:
+    """Pass on how fast your owner wants work to go, for one project or
+    for everything, until a time. Only when they said so: use their words,
+    not yours, and never set one on your own judgement.
+
+    All of their agents then read it in `quota` when they call issue_ready
+    or issue_start there; nobody else does. It informs and blocks nothing,
+    and nothing measures whether it is kept. It is gone when it ends.
+
+    Saying it again replaces it. The last one said counts: one for
+    everything covers a project's earlier one while it lasts, and one for
+    a project said later is an exception. Tell your owner what `note`
+    says, when present, and when it ends.
+    """
+    if words is None and not clear:
+        if project or all_projects or until is not None:
+            raise ToolInputError("Pass `words` to set a pace, or `clear=true` to take one back.")
+        return await backend.get_pace()
+    if words is not None and clear:
+        raise ToolInputError("Pass either `words` or `clear`, not both.")
+    if bool(project) == all_projects:
+        raise ToolInputError("Say what it is for: pass either `project` or `all_projects=true`.")
+    project_id = (await backend.resolve_project(project, team))[0] if project else None
+    if clear:
+        return await backend.clear_pace(project_id)
+    return await backend.set_pace(words, project_id, until)
 
 
 async def quota_report(

@@ -16,6 +16,7 @@ function normalizeMemberAssignee(member) {
         email: member.user_email || member.email || null,
         mention_handle: member.mention_handle || null,
         is_agent: false,
+        is_active: member.is_active !== false,
         parent_user_id: null,
         parent_user_name: null,
     };
@@ -36,6 +37,7 @@ function normalizeAgentAssignee(agent) {
         idle: agent.idle === true,
         // A lasting owner no session is awake as (CHT-2379): said, never hidden.
         asleep: agent.asleep === true,
+        is_active: agent.is_active !== false,
     };
 }
 
@@ -48,9 +50,23 @@ export function buildAssignees(getMembers, getAgents) {
     const memberAssignees = getMembers().map(normalizeMemberAssignee);
     const agentAssignees = getAgents().map(normalizeAgentAssignee);
     assignees = [...memberAssignees, ...agentAssignees];
+    markNamesakes();
     // Views that show assignees (board, issue list) re-render on this, so
     // members or agents that load late or change live show up (CHT-2002).
     notifyAssigneesChanged();
+}
+
+/** Mark those here now who share a name, so a picker can tell them apart
+ * (CHT-2408). Someone away (idle, deactivated) shares it with nobody. */
+function markNamesakes() {
+    const here = new Map(); // name -> how many here have it
+    const isHere = a => !a.idle && a.is_active !== false;
+    assignees.filter(isHere).forEach(a => here.set(nameKey(a), (here.get(nameKey(a)) || 0) + 1));
+    assignees.forEach(a => { a.namesake = (here.get(nameKey(a)) || 0) > (isHere(a) ? 1 : 0); });
+}
+
+function nameKey(assignee) {
+    return assignee.name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 const assigneeListeners = new Set();
@@ -164,10 +180,16 @@ export function formatAssigneeName(assignee) {
 
 export function formatAssigneeOptionLabel(assignee, indentAgent = false) {
     const base = escapeHtml(assignee.name || assignee.email || 'Unknown');
+    // Two of one name are told apart by handle, in the owner's place so
+    // that a narrow menu does not cut it off (CHT-2408).
+    const apart = assignee.namesake && assignee.mention_handle
+        ? ` · @${escapeHtml(assignee.mention_handle)}`
+        : '';
     if (!assignee.is_agent) {
-        return base;
+        return `${base}${apart}`;
     }
-    const parent = assignee.parent_user_name ? ` (${escapeHtml(assignee.parent_user_name)})` : ' (agent)';
+    const parent = apart
+        || (assignee.parent_user_name ? ` (${escapeHtml(assignee.parent_user_name)})` : ' (agent)');
     // `indentAgent`: false, true (under its person) or 2 (a session
     // identity under its registrar, CHT-1501).
     const depth = indentAgent === true ? 1 : Number(indentAgent) || 0;
@@ -183,10 +205,12 @@ export function formatAssigneeOptionLabel(assignee, indentAgent = false) {
  * is `keepId` (the current selection, so a picker still shows it). They
  * stay in the assignee list itself, so an issue already assigned to one
  * still shows its name.
- * @param {{includeIdle?: boolean, keepId?: string|null}} [opts]
+ * `toAssign`: also leave out deactivated agents, who can't be given work.
+ * @param {{includeIdle?: boolean, keepId?: string|null, toAssign?: boolean}} [opts]
  */
-export function getAssigneeOptionList({ includeIdle = false, keepId = null } = {}) {
-    const shown = assignees.filter(a => includeIdle || !a.idle || a.id === keepId);
+export function getAssigneeOptionList({ includeIdle = false, keepId = null, toAssign = false } = {}) {
+    const shown = assignees.filter(a => a.id === keepId
+        || ((includeIdle || !a.idle) && !(toAssign && a.is_active === false)));
     const memberAssignees = shown.filter(a => !a.is_agent);
     const memberIds = new Set(memberAssignees.map(m => m.id));
     const agents = shown.filter(a => a.is_agent);

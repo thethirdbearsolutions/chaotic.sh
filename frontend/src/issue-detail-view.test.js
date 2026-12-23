@@ -2971,6 +2971,16 @@ describe('issue-detail-view', () => {
         // CHT-1214: no equivalent of the comment form's commentSubmitting guard
         // existed for description Save — a fast double-click fired two
         // api.updateIssue() calls.
+        it('says which @handles reached nobody (CHT-2270)', async () => {
+            setCurrentDetailIssue({ id: 'i1', description: 'Current desc' });
+            const saved = { id: 'i1', description: '@nobody', warnings: ['@nobody matches nobody'] };
+            api.updateIssue.mockResolvedValue(saved);
+            await editDescription('i1');
+            document.getElementById('edit-description').value = '@nobody';
+            document.getElementById('save-description-edit').click();
+            await vi.waitFor(() => expect(showMentionWarnings).toHaveBeenCalledWith(saved));
+        });
+
         describe('double-submit guard on Save (CHT-1214)', () => {
             it('ignores a second click while the first save is in flight', async () => {
                 setCurrentDetailIssue({ id: 'i1', description: 'Current desc' });

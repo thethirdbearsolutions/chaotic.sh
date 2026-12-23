@@ -1,15 +1,19 @@
 """User API routes."""
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, HTTPException, Request, status
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from app.auth.access import reads, writes
 from app.api.deps import CurrentUser, NotAppSession
 from app.enums import AgentKind
+from app.schemas.pace import PaceList, PaceSet
 from app.schemas.quota import QuotaReport, QuotaStatus
 from app.schemas.user import ProfileUpdated, UserLookupResponse, UserUpdate, UserResponse
+from app.services.pace_service import PaceService
 from app.services.quota_service import QuotaService
 from app.services.user_service import SoleOwnerDeletionRefused, UserDeletionRefusedError, UserService
-from app.api.visibility import visible_user
+from app.api.visibility import visible_project, visible_user
 
 router = APIRouter()
 
@@ -91,12 +95,19 @@ async def update_me(user_in: UserUpdate, current_user: CurrentUser, _app_session
 
 @router.get("/me/quota", response_model=QuotaStatus)
 @reads
-async def get_my_quota(current_user: CurrentUser) -> QuotaStatus:
+async def get_my_quota(
+    current_user: CurrentUser,
+    project_id: Annotated[str | None, Query(description="The project work is about to start in.")] = None,
+) -> QuotaStatus:
     """How your weekly AI quota stands, from the readings you and your
     agents reported (CHT-2371). An agent gets its owner's: the quota is
-    the person's account's. `line` is null when nobody has reported a
-    reading in the last two weeks."""
-    return await QuotaService().status(current_user)
+    the person's account's. `line` starts with the pace the person asked
+    for, if any (CHT-2372): the one that counts for `project_id`, or
+    without it every one that counts somewhere. It is null with neither a
+    pace nor a reading in the last two weeks."""
+    if project_id is not None:
+        await visible_project(current_user, project_id)
+    return await QuotaService().status(current_user, project_id=project_id)
 
 
 @router.post("/me/quota", response_model=QuotaStatus)
@@ -105,6 +116,39 @@ async def report_my_quota(reading: QuotaReport, current_user: CurrentUser) -> Qu
     """Report how much of the week's quota is used now, and get how it
     stands. An agent reports for its owner."""
     return await QuotaService().report(current_user, reading)
+
+
+@router.get("/me/pace", response_model=PaceList)
+@reads
+async def get_my_pace(current_user: CurrentUser) -> PaceList:
+    """How fast you asked for work to go, in your own words (CHT-2372).
+    Only you and your agents see it; an agent gets its owner's, for the
+    projects it can see. One that has ended is gone."""
+    return PaceList(paces=await PaceService().current(current_user))
+
+
+@router.put("/me/pace", response_model=PaceList)
+@writes("pace.set")
+async def set_my_pace(pace: PaceSet, current_user: CurrentUser) -> PaceList:
+    """Say how fast you want work to go, for one project or for
+    everything, until a time. Replaces what you last said about the same.
+    Whoever of your agents picks up a ticket there reads it; it blocks
+    nothing, and nothing measures it. An agent passes on its owner's
+    words."""
+    project = await visible_project(current_user, pace.project_id) if pace.project_id is not None else None
+    return await PaceService().set(current_user, pace, project)
+
+
+@router.delete("/me/pace", response_model=PaceList)
+@writes("pace.set")
+async def clear_my_pace(
+    current_user: CurrentUser,
+    project_id: Annotated[str | None, Query(description="Left out: the one for everything.")] = None,
+) -> PaceList:
+    """Take back what you said about one project's pace, or about
+    everything's. Fine when there is none."""
+    project = await visible_project(current_user, project_id) if project_id is not None else None
+    return await PaceService().clear(current_user, project)
 
 
 @router.put("/me/avatar", response_model=UserResponse)

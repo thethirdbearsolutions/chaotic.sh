@@ -35,6 +35,8 @@ from .config import (  # noqa: F401 - re-exported for late-binding command modul
     get_profile, list_profiles, non_file_profiles, profile_loads, ProfileError,
     not_a_file_error,
 )
+from chaotic_mcp_tools import names
+
 from . import __version__
 from .client import client, APIError
 from .system import system
@@ -781,12 +783,17 @@ def resolve_project_id(identifier: str) -> str:
 def resolve_assignee_id(assignee_value: str, team_id: str | None = None) -> str:
     """Resolve an assignee string to a user/agent ID, among the members
     and agents of ``team_id`` (the current team when not given)."""
+    return resolve_teammate(assignee_value, team_id).id
+
+
+def resolve_teammate(assignee_value: str, team_id: str | None = None) -> names.Teammate:
+    """``resolve_assignee_id``, with who it is, to name them in a prompt."""
     if not assignee_value:
         raise click.ClickException("Assignee is required.")
 
     if assignee_value.lower() == "me":
         user = client.get_me()
-        return user["id"]
+        return names.Teammate(id=user["id"], name=user.get("name") or "", email=user.get("email"))
 
     team_id = team_id or get_current_team()
     if not team_id:
@@ -794,52 +801,37 @@ def resolve_assignee_id(assignee_value: str, team_id: str | None = None) -> str:
             "No team selected. Run 'chaotic team use <team_id>' first."
         )
 
-    value_lower = assignee_value.lower()
-    candidates: list[tuple[str, str]] = []
-
-    def matches(candidate_id: str, *fields: str | None) -> bool:
-        if assignee_value == candidate_id:
-            return True
-        if len(assignee_value) >= 4 and candidate_id.startswith(assignee_value):
-            return True
-        for field in fields:
-            if field and field.lower() == value_lower:
-                return True
-        return False
-
-    members = client.get_team_members(team_id)
-    for member in members:
-        user_id = member.get("user_id") or member.get("id")
-        name = member.get("user_name") or member.get("name") or ""
-        email = member.get("user_email") or member.get("email") or ""
-        if matches(user_id, name, email):
-            label = name or email or user_id
-            candidates.append((user_id, f"{label} (user)"))
-
-    agents = client.get_team_agents(team_id)
-    for agent in agents:
-        agent_id = agent["id"]
-        name = agent.get("name") or ""
-        parent = agent.get("parent_user_name") or "Unknown"
-        if matches(agent_id, name):
-            label = name or agent_id
-            candidates.append((agent_id, f"{label} (agent, parent: {parent})"))
-
-    if not candidates:
-        raise click.ClickException(
-            f"Assignee not found: '{assignee_value}'. Use a user/agent ID, name, email, or 'me'."
+    everyone = [
+        names.Teammate(
+            id=member.get("user_id") or member.get("id"),
+            name=member.get("user_name") or member.get("name") or "",
+            email=member.get("user_email") or member.get("email"),
+            handle=member.get("mention_handle"),
+            active=member.get("is_active", True),
         )
-
-    if len(candidates) > 1:
+        for member in client.get_team_members(team_id)
+    ] + [agent_teammate(agent) for agent in client.get_team_agents(team_id)]
+    # The rule every surface shares: whoever is here now (CHT-2408).
+    matches = names.find(everyone, assignee_value)
+    if not matches:
+        raise click.ClickException(
+            f"Assignee not found: '{assignee_value}'. Use a user/agent ID, name, @handle, email, or 'me'."
+        )
+    if len(matches) > 1:
         # In the message, not printed: `chaotic mcp` calls this too, and its
         # stdout is the protocol channel (CHT-1951).
-        raise click.ClickException(
-            f"Ambiguous assignee '{assignee_value}': it matches "
-            + "; ".join(label for _, label in candidates)
-            + ". Please be more specific: pass an ID or an email."
-        )
+        raise click.ClickException(names.ambiguous_message(assignee_value, matches, everyone))
+    return matches[0]
 
-    return candidates[0][0]
+
+def agent_teammate(agent: dict) -> names.Teammate:
+    """An agent off ``GET /teams/{id}/agents``, as a name is looked up."""
+    return names.Teammate(
+        id=agent["id"], name=agent.get("name") or "", handle=agent.get("mention_handle"),
+        is_agent=True, owner=agent.get("parent_user_name"),
+        active=agent.get("is_active", True), idle=bool(agent.get("idle")),
+        asleep=bool(agent.get("asleep")), last_used=agent.get("last_used_at"),
+    )
 
 
 class ProfileGroup(click.Group):
@@ -2097,6 +2089,7 @@ from .commands import await_cmd as _await_mod
 from .commands import mcp_cmd as _mcp_mod
 from .commands import inbox_cmd as _inbox_mod
 from .commands import quota_cmd as _quota_mod
+from .commands import pace_cmd as _pace_mod
 from .commands import template_cmd as _template_mod
 from .commands import wake_cmd as _wake_mod
 
@@ -2116,6 +2109,7 @@ _await_mod.register(cli)
 _mcp_mod.register(cli)
 _inbox_mod.register(cli)
 _quota_mod.register(cli)
+_pace_mod.register(cli)
 _template_mod.register(cli)
 _wake_mod.register(cli)
 
