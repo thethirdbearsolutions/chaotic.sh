@@ -445,7 +445,9 @@ class InboxService:
             issue_id=entry.issue_id, author_id=entry.source_user_id,
             created_at__gt=entry.created_at - timedelta(seconds=2), created_at__lte=entry.created_at,
         ).all()
-        return any(entry.body in (mention_body(c.content), (c.content or "")[:280]) for c in comments)
+        same = [c.id for c in comments if entry.body in (mention_body(c.content), (c.content or "")[:280])]
+        # One that an entry names is linked, so this one is not its.
+        return bool(same) and not await OxydeInboxEntry.objects.filter(comment_id__in=same).exists()
 
     async def _reword(
         self, said: list[tuple[OxydeInboxEntry, str | None]], project_id: str | None, *, gone: str,

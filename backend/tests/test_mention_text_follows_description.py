@@ -92,6 +92,15 @@ async def test_an_old_comment_with_the_same_words(write, zara, test_user):
     assert await _bodies(user) == [DESCRIPTION_GONE, f"@{handle} ping"]
 
 
+async def test_a_comment_with_the_same_words_a_moment_before(write, zara, test_user):
+    user, handle = zara
+    issue = await write("one")
+    await IssueService().create_comment(issue.id, IssueCommentCreate(content=f"@{handle} ping"), test_user.id)
+    await write(f"@{handle} ping", issue)
+    await write(None, issue)
+    assert await _bodies(user) == [f"@{handle} ping", DESCRIPTION_GONE]
+
+
 async def test_a_comment_is_left_alone(write, zara, test_user):
     user, handle = zara
     issue = await write("one")
