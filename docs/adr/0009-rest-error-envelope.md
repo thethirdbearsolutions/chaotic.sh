@@ -1,4 +1,4 @@
-# ADR-0009: Every REST error carries the MCP envelope, beside `detail` (CHT-2475)
+# ADR-0009: Every API error carries the MCP envelope, beside `detail` (CHT-2475)
 
 * **Status**: Accepted
 * **Date**: 2026-12-23
@@ -15,7 +15,7 @@ read it, and some match its text.
 
 ## Decision
 
-Every REST error has a second key, `error`, with the inner shape of
+Every error under `/api` has a second key, `error`, with the inner shape of
 ADR-0006:
 
 ```json
@@ -29,9 +29,11 @@ ADR-0006:
 * `detail` is exactly what it was. What a refusal carries beyond the two
   (`pending_rituals`, `arrears_by`, a validation error's `loc`) stays
   there.
-* An unknown GET under `/api` is a 404 `no_such_route` in this shape. It
-  was the web app's page with a 200.
-* OAuth's endpoints answer in OAuth's own shape.
+* An unknown path under `/api` is a 404 `no_such_route`, whatever the
+  method. A GET used to get the web app's page with a 200, a write a 405.
+* Outside `/api` nothing changes. OAuth and `/mcp` have shapes of their
+  own, and a released command line compares the web app's whole 405 body
+  to tell that its API URL is wrong.
 
 A name, once given, does not change, even if the words do.
 

@@ -171,7 +171,7 @@ def _is_web_app_refusing_a_write(response) -> bool:
         body = response.json()
     except Exception:
         return False
-    return allow == "GET" and body == {"detail": "Method Not Allowed"}
+    return allow == "GET" and isinstance(body, dict) and body.get("detail") == "Method Not Allowed"
 
 
 def _web_app_message(api_url: str, method: str, path: str, response) -> str:

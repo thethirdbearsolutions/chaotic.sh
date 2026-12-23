@@ -10540,7 +10540,7 @@
     "/{full_path}": {
       "get": {
         "summary": "Spa Fallback",
-        "description": "Serve the SPA for all non-API routes.\n\nExcept ``/.well-known/*`` (CHT-1550): clients probing for discovery\ndocuments (OAuth, OIDC, security.txt, ...) expect JSON or a 404, and\nwould try to parse the SPA's HTML. The documents this server does\nserve are routed ahead of this catch-all.",
+        "description": "Serve the SPA for all non-API routes.\n\nExcept ``/.well-known/*`` (CHT-1550): clients probing for discovery\ndocuments (OAuth, OIDC, security.txt, ...) expect JSON or a 404, and\nwould try to parse the SPA's HTML. The documents this server does\nserve are routed ahead of this catch-all. ``/api/*`` likewise\n(CHT-2475): a client would read the page as an empty answer.",
         "operationId": "spa_fallback__full_path__get",
         "parameters": [
           {
@@ -13868,6 +13868,9 @@
             },
             "type": "array",
             "title": "Detail"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ErrorSummary"
           }
         },
         "type": "object",
@@ -22808,6 +22811,25 @@
         ],
         "title": "VapidPublicKeyResponse",
         "description": "The server's VAPID public key, for the app to pass to its push\ndistributor: the uncompressed P-256 point, base64url (Web Push's\napplicationServerKey)."
+      },
+      "ErrorSummary": {
+        "description": "What every API error says: a sentence, and a name that does not change.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "error_code"
+        ],
+        "title": "ErrorSummary",
+        "type": "object"
       }
     },
     "securitySchemes": {

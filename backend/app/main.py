@@ -18,7 +18,7 @@ from app.config import Settings, get_settings
 from app.db import write_queue
 from app.oxyde_db import init_oxyde, close_oxyde, bootstrap_if_empty, verify_migrations_current
 from app.api import api_router
-from app.api.errors import error_body, http_exception_handler, no_such_route
+from app.api.errors import error_response, http_exception_handler, is_api_path, no_such_route
 from app.websocket import SocketOwner, manager
 from app.services import credential_events, email_service, push_sender
 from app.services.attachment_service import run_sweeper as run_attachment_sweeper, sqlite_path
@@ -219,6 +219,13 @@ class SanitizedValidationError(BaseModel):
     msg: str = Field(title="Message")
 
 
+class ErrorSummary(BaseModel):
+    """What every API error says: a sentence, and a name that does not change."""
+
+    message: str = Field(title="Message")
+    error_code: str = Field(title="Error Code")
+
+
 def _openapi_with_sanitized_validation_errors() -> dict:
     """FastAPI's schema, with `ValidationError` replaced by the shape the
     sanitizing 422 handler actually returns."""
@@ -227,6 +234,9 @@ def _openapi_with_sanitized_validation_errors() -> dict:
         schemas = schema.get("components", {}).get("schemas", {})
         if "ValidationError" in schemas:
             schemas["ValidationError"] = SanitizedValidationError.model_json_schema()
+            # Optional: servers before CHT-2475 don't send it.
+            schemas["HTTPValidationError"]["properties"]["error"] = {"$ref": "#/components/schemas/ErrorSummary"}
+            schemas["ErrorSummary"] = ErrorSummary.model_json_schema()
     return app.openapi_schema
 
 
@@ -250,7 +260,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         SanitizedValidationError(loc=list(err.get("loc", ())), msg=err.get("msg", "")).model_dump()
         for err in exc.errors()
     ]
-    return JSONResponse(status_code=422, content=error_body(422, sanitized))
+    return error_response(request, 422, sanitized)
 
 
 @app.exception_handler(Exception)
@@ -269,7 +279,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         "Unhandled exception on %s %s",
         request.method, log_redaction.redact_request_target(request.url.path),
     )
-    return JSONResponse(status_code=500, content=error_body(500, "Internal server error"))
+    return error_response(request, 500, "Internal server error")
 
 
 @app.exception_handler(write_queue.WriterBusy)
@@ -280,9 +290,8 @@ async def busy_exception_handler(request: Request, exc: write_queue.WriterBusy):
     logger.warning(
         "Busy: %s %s: %s", request.method, log_redaction.redact_request_target(request.url.path), exc,
     )
-    return JSONResponse(
-        status_code=503, content=error_body(503, write_queue.BUSY_DETAIL),
-        headers={"Retry-After": str(write_queue.RETRY_AFTER_SECONDS)},
+    return error_response(
+        request, 503, write_queue.BUSY_DETAIL, {"Retry-After": str(write_queue.RETRY_AFTER_SECONDS)},
     )
 
 
@@ -300,7 +309,15 @@ app.include_router(oauth_discovery_router)
 # The authorization server's own endpoints (CHT-1518..), same gating.
 app.include_router(oauth_router)
 app.add_exception_handler(OAuthHTTPError, oauth_error_handler)
-app.add_exception_handler(HTTPException, http_exception_handler)
+
+
+@app.exception_handler(HTTPException)
+async def api_exception_handler(request: Request, exc: HTTPException):
+    # A write to an unknown path reaches the web app's GET-only catch-all.
+    if exc.status_code == 405 and request.scope.get("endpoint") is spa_fallback and is_api_path(request.url.path):
+        exc = no_such_route()
+    return await http_exception_handler(request, exc)
+
 
 # /api responses are never cached (CHT-1874); an endpoint that sets its
 # own Cache-Control keeps it.
@@ -603,8 +620,8 @@ async def spa_fallback(request: Request, full_path: str):
     """
     if full_path == ".well-known" or full_path.startswith(".well-known/"):
         return JSONResponse({"detail": "Not Found"}, status_code=404)
-    if full_path == "api" or full_path.startswith("api/"):
-        raise no_such_route(request.method, request.url.path)
+    if is_api_path(request.url.path):
+        raise no_such_route()
     response = _render_index(request)
     if full_path == "invite" or full_path.startswith("invite/"):
         # The invitation landing page (CHT-1265): its path carries the

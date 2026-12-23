@@ -1,4 +1,4 @@
-"""Every REST error says the same two things beside ``detail``
+"""Every error under ``/api`` says the same two things beside ``detail``
 (CHT-2475, ADR-0009; app/api/errors.py)."""
 import re
 from pathlib import Path
@@ -26,7 +26,8 @@ ROW_NAMES = {
 
 
 def _source() -> str:
-    return "\n".join(p.read_text() for folder in ("api", "services") for p in (API / folder).glob("*.py"))
+    return "\n".join(p.read_text() for folder in ("api", "services") for p in (API / folder).glob("*.py")
+                     if p.name != "errors.py")
 
 
 def test_each_row_that_can_be_missing_has_its_name():
@@ -43,6 +44,10 @@ def test_the_texts_given_a_name_are_still_sent():
 @pytest.mark.parametrize("status, detail, expected", [
     (404, "Issue not found", {"message": "Issue not found", "error_code": "issue_not_found"}),
     (400, "Parent issue not found", {"message": "Parent issue not found", "error_code": "parent_issue_not_found"}),
+    (400, "Labels not found: a, b\nc", {"message": "Labels not found: a, b\nc", "error_code": "label_not_found"}),
+    (400, "Project not found in this team", {"message": "Project not found in this team", "error_code": "project_not_found"}),
+    (400, "Ritual group 'x y' not found in this project",
+     {"message": "Ritual group 'x y' not found in this project", "error_code": "ritual_group_not_found"}),
     (400, "Something else", {"message": "Something else", "error_code": "bad_request"}),
     (409, {"error_code": "sprint_in_arrears", "message": "Over budget.", "arrears_by": 2},
      {"message": "Over budget.", "error_code": "sprint_in_arrears"}),
@@ -81,9 +86,15 @@ class TestOverHttp:
 
     @pytest.mark.parametrize("path", ["/api", "/api/", "/api/nothing/here", "/api/teams/"])
     async def test_an_unknown_path_is_not_the_web_app(self, client, auth_headers, path):
-        error = await self._error(await client.get(path, headers=auth_headers), 404)
-        assert error["error_code"] == "no_such_route"
-        assert path in error["message"]
+        for method in ("GET", "POST", "PATCH", "DELETE"):
+            response = await client.request(method, path, headers=auth_headers)
+            assert (await self._error(response, 404))["error_code"] == "no_such_route"
+
+    async def test_outside_the_api_nothing_changed(self, client):
+        """A CLI with a wrong API URL knows it by this exact answer."""
+        response = await client.post("/projects/p/issues", json={})
+        assert (response.status_code, response.headers["Allow"]) == (405, "GET")
+        assert response.json() == {"detail": "Method Not Allowed"}
 
     async def test_the_web_app_still_answers_its_own_paths(self, client):
         for path in ("/apiary", "/issue/ENG-1"):

@@ -1,4 +1,4 @@
-"""What every REST error says (CHT-2475, ADR-0009).
+"""What every error under ``/api`` says (CHT-2475, ADR-0009).
 
 ``{"detail": <as it always was>, "error": {"message": str, "error_code": str}}``
 
@@ -10,6 +10,10 @@ on every error, and the same envelope MCP answers with (ADR-0006):
 There is no top-level ``error_code``: released phone apps take one on a
 403 or 404 to mean the refusal is not about the team, and would keep the
 data of a team the person has left.
+
+Outside ``/api`` an error stays as it was: OAuth and MCP have shapes of
+their own, and a released CLI compares the web app's whole 405 body to
+tell that its API URL is wrong.
 """
 from __future__ import annotations
 
@@ -32,8 +36,11 @@ CODE_BY_DETAIL = {
     "Project key already exists in this team": "key_taken",
 }
 # "Issue not found" is issue_not_found, and so on: for a row named in the
-# path (404) or in the body (400).
-_ROW_NOT_FOUND = re.compile(r"([A-Z][A-Za-z]*(?: [a-z]+)*) not found")
+# path (404) or in the body (400). Also "Labels not found: a, b" and
+# "Ritual group 'x' not found in this project".
+_ROW_NOT_FOUND = re.compile(
+    r"([A-Z][A-Za-z]*?(?: [a-z]+)*?)s?(?: '[^']*')? not found(?: in this [a-z]+)?\.?(?:: .*)?", re.DOTALL,
+)
 # Any other, by status.
 CODE_BY_STATUS = {
     400: "bad_request",
@@ -76,17 +83,27 @@ def error_body(status_code: int, detail) -> dict:
     }
 
 
-async def http_exception_handler(_request: Request, exc: HTTPException) -> Response:
+def error_response(request: Request, status_code: int, detail, headers=None) -> JSONResponse:
+    body = error_body(status_code, detail) if is_api_path(request.scope["path"]) else {"detail": detail}
+    return JSONResponse(body, status_code=status_code, headers=headers)
+
+
+async def http_exception_handler(request: Request, exc: HTTPException) -> Response:
     headers = getattr(exc, "headers", None)
     if exc.status_code in (204, 304) or exc.status_code < 200:  # these carry no body
         return Response(status_code=exc.status_code, headers=headers)
-    return JSONResponse(error_body(exc.status_code, exc.detail), status_code=exc.status_code, headers=headers)
+    return error_response(request, exc.status_code, exc.detail, headers)
 
 
-def no_such_route(method: str, path: str) -> HTTPException:
+def is_api_path(path: str) -> bool:
+    return path == "/api" or path.startswith("/api/")
+
+
+def no_such_route() -> HTTPException:
     """An ``/api`` path this server does not have: often a client newer
-    than the server, which must not get the web app's page for an answer."""
+    than the server, which must not get the web app's page for an answer.
+    The path is not repeated: it can hold a token."""
     return HTTPException(404, {
         "error_code": "no_such_route",
-        "message": f"This server has no {method} {path}. It may be older than the client that asked.",
+        "message": "This server has no such API route. It may be older than the client that asked.",
     })
