@@ -67,6 +67,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- A backup that was cut off halfway, by a power cut say, no longer looks like a good one: `chaotic system backup --list` leaves it out, `--restore latest` never picks it, and the next backup clears it away. Half backups an older version left are not deleted: `--list` names them and says what to do. SQLite's own files beside a backup are no longer listed as backups either (CHT-2397).
 - A request cut off at the wrong moment could make the server lose other people's changes: they were answered as saved, but never reached the database. That can no longer happen. The fix is in the server (CHT-2389).
 - Attesting a ticket's ritual, completing its gate or approving its review is now saved whole or not at all. Before, part of it could be lost while the answer said it had worked. The fix is in the server (CHT-2391).
 - In the web app, an answer you were writing in **Answer and reassign** is no longer lost when the ticket is closed or given to someone else meanwhile: it is kept in the ticket's comment box, and a message says so (CHT-2410).
