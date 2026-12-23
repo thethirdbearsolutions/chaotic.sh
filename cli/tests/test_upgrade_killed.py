@@ -522,7 +522,7 @@ class TestNoWriteIsLost:
                              health_check=dict(return_value=False), **_STOPPED)
         output = _flat(result.output)
         assert "nothing to restore" not in output and "Rolled back" not in output
-        assert "there is no backup from before them" in output
+        assert "this upgrade took no backup" in output
 
     def test_and_does_not_say_the_data_is_back_when_it_is_not(self, database, backup):
         result, _ = _upgrade(args=(), create_backup=dict(return_value=backup), restore_backup=dict(return_value=False),

@@ -151,7 +151,7 @@ def _roll_back(
         console.print("[red]The previous version's code is back, but its database is not: see above.[/red]")
     elif checked_out and backup_path is None and _has_newer_changes(ops, current_commit):
         console.print("[red]The previous version's code is back, but the database still has the new version's changes, "
-                      "and there is no backup from before them. The previous version cannot start on it.[/red]")
+                      "and this upgrade took no backup. The previous version cannot start on it.[/red]")
         console.print("[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it tries the new version again. Or put an "
                       "older backup back, if there is one: 'chaotic system backup --list'.")
     elif not checkout_failed:
