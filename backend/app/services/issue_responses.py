@@ -10,7 +10,7 @@ from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueResponse, LabelResponse
-from app.services import claim_review
+from app.services import claim_review, issue_lookup
 from app.services.principals import load_principals
 from app.utils import ensure_utc
 
@@ -123,3 +123,11 @@ async def broadcast_issue_updated(issue) -> None:
         logger.exception(
             "Failed to broadcast issue update for issue=%s", issue.id,
         )
+
+
+async def show(issue_id: str, instead: OxydeIssue | None = None) -> None:
+    """Tell open pages how the ticket reads now, with its labels: a list
+    replaces its row with this. `instead`, if it is gone."""
+    issue = await issue_lookup.get_by_id(issue_id) or instead
+    if issue is not None:
+        await broadcast_issue_updated(issue)

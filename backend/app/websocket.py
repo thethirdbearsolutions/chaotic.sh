@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # The close codes of app.ws_auth, repeated here so this module does not
-# import the auth stack (ws_auth imports app.api.deps).
+# import the auth stack (ws_auth imports app.auth.reach).
 CLOSE_UNAUTHENTICATED = 4001
 CLOSE_FORBIDDEN = 4003
 
@@ -25,7 +25,7 @@ class SocketOwner:
     the moment that credential ends, and what it may receive (CHT-1840).
 
     ``project_id`` is the socket's reach: the one project its principal
-    is confined to (``app.api.deps.confined_project_id``), or None for a
+    is confined to (``app.auth.reach.confined_project_id``), or None for a
     principal that reads all of ``team_id``'s data. It has no default, so
     nothing builds an owner without saying which; ``of`` derives it from
     the principal. A confined socket receives only the broadcasts tagged
@@ -43,7 +43,7 @@ class SocketOwner:
     def of(cls, team_id: str, principal: Principal) -> SocketOwner:
         # Imported here, like the close codes above: this module stays
         # out of the auth stack's import graph.
-        from app.api.deps import confined_project_id
+        from app.auth.reach import confined_project_id
 
         user = principal.user
         project_id = confined_project_id(user)

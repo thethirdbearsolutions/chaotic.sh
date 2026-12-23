@@ -72,12 +72,9 @@ def _project_or_current(identifier: str | None) -> dict:
     m = _main()
     if identifier:
         return m.resolve_project(identifier)
-    project_id = m.get_current_project()
-    if not project_id:
-        raise m.no_project_error(
-            "No current project set. Use 'chaotic project use <key>' or provide an identifier."
-        )
-    return _client().get_project(project_id)
+    return _client().get_project(m.need_project(
+        "No current project set. Use 'chaotic project use <key>' or provide an identifier."
+    ))
 
 
 def register(cli):
@@ -103,7 +100,7 @@ def register(cli):
             console.print("[yellow]No projects found. Create one with 'chaotic project create'[/yellow]")
             return
 
-        current = m.get_current_project()
+        current = m.usable_project()
         table = Table(title="Projects")
         table.add_column("ID", style="dim", overflow="fold")
         table.add_column("Key")
@@ -257,7 +254,7 @@ def register(cli):
         budget = p.get('default_sprint_budget')
         budget_str = str(budget) if budget is not None else "Unlimited"
         unest = p.get('unestimated_handling', 'default_one_point').replace('_', ' ').title()
-        is_current = " (current)" if project_id == m.get_current_project() else ""
+        is_current = " (current)" if project_id == m.usable_project() else ""
         console.print(Panel(
             f"[bold]{esc(p['name'])}[/bold]{esc(is_current)}\n"
             f"Key: {esc(p['key'])}\n"
