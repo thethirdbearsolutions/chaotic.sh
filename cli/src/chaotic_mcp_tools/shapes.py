@@ -142,21 +142,20 @@ def listing(key: str, rows, limit: int, fields, detail: bool) -> dict:
 
 
 def with_budget_state(sprint: dict) -> dict:
-    """Annotate a sprint with its derived budget state.
+    """The sprint with its budget state: ``in_arrears``, ``arrears_by``
+    and ``points_remaining``, which decide whether a ticket can move to
+    in_progress/done/canceled at all.
 
-    ``budget``/``points_spent`` are stored; "am I in arrears" is not --
-    it's the comparison between them, and it's the thing that decides
-    whether issue_update can move a ticket to in_progress/done/canceled
-    at all. An agent that has to derive that itself will usually not
-    think to, so spell it out.
-    """
-    budget = sprint.get("budget")
-    spent = sprint.get("points_spent") or 0
-    over = (spent - budget) if budget is not None else 0
+    The server says them (CHT-2510). A server from before that does not,
+    and only for one of those are they worked out here."""
     sprint = dict(sprint)
-    sprint["in_arrears"] = over > 0
-    sprint["arrears_by"] = max(over, 0)
-    sprint["points_remaining"] = None if budget is None else budget - spent
+    if sprint.get("in_arrears") is None:
+        budget = sprint.get("budget")
+        spent = sprint.get("points_spent") or 0
+        remaining = None if budget is None else budget - spent
+        sprint["in_arrears"] = remaining is not None and remaining < 0
+        sprint["arrears_by"] = -remaining if sprint["in_arrears"] else 0
+        sprint["points_remaining"] = remaining
     # Whether a planned sprint's budget follows the project default or was
     # set by hand (CHT-1701), spelled out for the same reason. Only a
     # planned sprint follows the default, so it is null for the others,

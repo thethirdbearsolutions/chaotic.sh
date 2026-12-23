@@ -278,14 +278,12 @@ export function renderSprintBurndown(sprint) {
     }
 
     const total = sprint.budget;
-    const spent = sprint.points_spent || 0;
-    const remaining = Math.max(total - spent, 0);
     // describeSprintBudget handles a budget of 0 (0/0 is no NaN, CHT-2035).
-    const { pct } = describeSprintBudget(sprint);
-    const stateClass = spent > total ? ' arrears' : (sprint.limbo ? ' limbo' : '');
-    const stateNote = spent > total
-        ? `in arrears by ${spent - total} pt${spent - total === 1 ? '' : 's'}: close the sprint to continue`
-        : (sprint.limbo ? 'closed, waiting on sprint rituals' : `${remaining} of ${total} pts remaining`);
+    const { spent, pct, overBudget, overBy, left } = describeSprintBudget(sprint);
+    const stateClass = overBudget ? ' arrears' : (sprint.limbo ? ' limbo' : '');
+    const stateNote = overBudget
+        ? `in arrears by ${overBy} pt${overBy === 1 ? '' : 's'}: close the sprint to continue`
+        : (sprint.limbo ? 'closed, waiting on sprint rituals' : `${left} of ${total} pts remaining`);
 
     return `
         <div class="sprint-burndown-card">
