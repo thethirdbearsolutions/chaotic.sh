@@ -36,6 +36,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Changed
 
+- In the web app, the New issue and New sub-issue dialogs are redrawn: one header line with the project, a title and description without boxes around them, and quieter chips for status, priority and the rest that show their value once set. On a phone the dialog fits the screen and its menus stay on it (CHT-2099).
 - `-p default` (the profile flag) now always uses your original login in `~/.chaotic/config.json`, as `chaotic profile list` shows; it no longer reads `~/.chaotic/default.json`. If that file holds a login you still use, rename it to `old-default.json` and use `-p old-default`. Until you do, `-p default` refuses to run (CHT-2185, CHT-2318).
 
 ### Fixed

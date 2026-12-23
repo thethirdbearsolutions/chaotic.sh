@@ -6,6 +6,7 @@ vi.mock('./inline-dropdown.js', () => ({
     setCreateIssueLabelIds: vi.fn(),
     updateCreateIssueLabelsLabel: vi.fn(),
     renderCreateIssueLabelDropdown: vi.fn(),
+    positionDropdown: vi.fn(),
 }));
 
 vi.mock('./storage.js', () => ({
@@ -110,7 +111,7 @@ import {
     applyIssueTemplate,
 } from './issue-creation.js';
 
-import { getCreateIssueLabelIds, setCreateIssueLabelIds, updateCreateIssueLabelsLabel, renderCreateIssueLabelDropdown } from './inline-dropdown.js';
+import { getCreateIssueLabelIds, setCreateIssueLabelIds, updateCreateIssueLabelsLabel, renderCreateIssueLabelDropdown, positionDropdown } from './inline-dropdown.js';
 import { getCreateIssueDraft, setCreateIssueDraft, clearCreateIssueDraft } from './storage.js';
 import { api } from './api.js';
 import { getCurrentView, getLabels, setLabels, getCurrentTeam, getCurrentProject } from './state.js';
@@ -282,6 +283,82 @@ describe('issue-creation', () => {
             }
         });
 
+        // CHT-2099: the chip used to say "TASK Task"
+        it('names the type once, with its dot', () => {
+            showCreateIssueModal();
+            const chip = document.querySelector('.toolbar-btn[data-dropdown-type="type"]');
+            expect(chip.textContent.trim()).toBe('Task');
+            setCreateIssueField('type', 'bug', 'Bug');
+            expect(chip.textContent.trim()).toBe('Bug');
+            expect(chip.querySelector('.state-dot.is-over')).toBeTruthy();
+        });
+
+        it('marks a chip that holds a choice, and unmarks it when cleared', () => {
+            showCreateIssueModal();
+            const chip = document.querySelector('.toolbar-btn[data-dropdown-type="assignee"]');
+            expect(chip.classList.contains('is-set')).toBe(false);
+            setCreateIssueField('assignee', 'user-1', 'Alice');
+            expect(chip.classList.contains('is-set')).toBe(true);
+            setCreateIssueField('assignee', '', 'Assignee');
+            expect(chip.classList.contains('is-set')).toBe(false);
+            setCreateIssueField('priority', 'high', 'High');
+            setCreateIssueField('priority', 'no_priority', 'Priority');
+            expect(document.querySelector('.toolbar-btn[data-dropdown-type="priority"]').classList.contains('is-set')).toBe(false);
+        });
+
+        it.each([['ctrlKey'], ['metaKey']])('presses Create issue on Enter with %s, once', (mod) => {
+            showCreateIssueModal();
+            const pressed = vi.fn();
+            document.getElementById('btn-create-issue').addEventListener('click', pressed);
+            const press = (init) => document.getElementById('create-issue-description')
+                .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }));
+            press({});
+            expect(pressed).not.toHaveBeenCalled();
+            press({ [mod]: true, isComposing: true });
+            expect(pressed).not.toHaveBeenCalled();
+            press({ [mod]: true });
+            expect(pressed).toHaveBeenCalledTimes(1);
+        });
+
+        it('sends once from "Create & new", and not again while the keys are held', () => {
+            showCreateIssueModal();
+            const pressed = vi.fn();
+            document.getElementById('btn-create-issue').addEventListener('click', pressed);
+            const press = (repeat) => {
+                const e = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, repeat, bubbles: true, cancelable: true });
+                document.getElementById('btn-create-and-new').dispatchEvent(e);
+                return e;
+            };
+            // Prevented, so the browser does not click the focused button too.
+            expect(press(false).defaultPrevented).toBe(true);
+            expect(press(true).defaultPrevented).toBe(true);
+            expect(pressed).toHaveBeenCalledTimes(1);
+        });
+
+        it('clears the sprint chip when the project changes', () => {
+            showCreateIssueModal();
+            setCreateIssueField('sprint', 's-1', 'A sprint with a long name');
+            const chip = document.getElementById('create-issue-sprint-btn');
+            expect(chip.title).toBe('A sprint with a long name');
+            updateCreateIssueProject();
+            expect(chip.classList.contains('is-set')).toBe(false);
+            expect(chip.hasAttribute('title')).toBe(false);
+        });
+
+        it('leaves a chip muted when the default is chosen again', () => {
+            showCreateIssueModal();
+            setCreateIssueField('status', 'backlog', 'Backlog');
+            expect(document.getElementById('create-issue-status-btn').classList.contains('is-set')).toBe(false);
+        });
+
+        it('names the template picker, and its label focuses it', () => {
+            showCreateIssueModal();
+            const button = document.querySelector('[data-picker-for="create-issue-template"]');
+            expect(button.getAttribute('aria-label')).toContain('Template');
+            document.querySelector('label[for="create-issue-template"]').click();
+            expect(document.activeElement).toBe(button);
+        });
+
         it('keeps only template and due date behind the disclosure', () => {
             showCreateIssueModal();
             const panel = document.getElementById('create-issue-options-panel');
@@ -353,6 +430,19 @@ describe('issue-creation', () => {
     });
 
     describe('handleCreateSubIssue', () => {
+        it('cannot be sent twice while it saves', async () => {
+            showCreateSubIssueModal('parent-1', 'proj-1');
+            document.getElementById('create-issue-title').value = 'Sub';
+            let fail;
+            api.createIssue.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+            const sending = handleCreateSubIssue('parent-1', 'proj-1');
+            const button = document.querySelector('.create-issue-footer .btn-primary');
+            expect(button.disabled).toBe(true);
+            fail(new Error('down'));
+            await sending;
+            expect(button.disabled).toBe(false);
+        });
+
         beforeEach(() => {
             showCreateSubIssueModal('parent-1', 'proj-1');
         });
@@ -877,7 +967,7 @@ describe('issue-creation', () => {
         it('updates type button with badge', () => {
             setCreateIssueField('type', 'bug', 'Bug');
             const btn = document.getElementById('create-issue-type-btn');
-            expect(btn.innerHTML).toContain('type-bug');
+            expect(btn.querySelector('.state-dot')).toBeTruthy();
             expect(document.getElementById('create-issue-type').value).toBe('bug');
         });
 
@@ -1167,8 +1257,8 @@ describe('issue-creation', () => {
             await toggleCreateIssueDropdown('status', {}, anchor);
 
             const dropdown = document.querySelector('.inline-dropdown');
-            expect(dropdown.style.top).toBe('92px'); // 100 - 8
-            expect(dropdown.style.left).toBe('200px');
+            // Kept on screen by the shared helper (CHT-2149), not by hand
+            expect(positionDropdown).toHaveBeenCalledWith(dropdown, { top: 100, left: 200 });
         });
     });
 });

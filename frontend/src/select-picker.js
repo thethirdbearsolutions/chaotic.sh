@@ -99,6 +99,8 @@ export function enhanceSelect(select) {
     button.setAttribute('aria-expanded', 'false');
     if (select.id) button.dataset.pickerFor = select.id;
     button.innerHTML = `<span class="picker-label"></span>${CHEVRON}`;
+    // Its <label> pointed at the select, which is hidden now.
+    for (const label of select.labels || []) label.addEventListener('click', (e) => { e.preventDefault(); button.focus(); });
     select.classList.add('picker-native');
     select.setAttribute('aria-hidden', 'true');
     select.tabIndex = -1;
