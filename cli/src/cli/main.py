@@ -20,17 +20,15 @@ from .config import (
     load_config, get_global_config_file, DEFAULT_PORT,
     set_profile, get_effective_profile,
     check_profile_ambiguity,
-    ProfileAmbiguityError,
-    ProfileAmbiguousError,
-    defer_profile_ambiguity_check,
+    defer_profile_ambiguity_check, require_profile_choice, missing_profile,
 )
 # Not used in this module, but command modules late-bind them through
 # `sys.modules['cli.main']` (and tests patch them there), so they are part
 # of this module's surface.
 from .config import (  # noqa: F401 - re-exported for late-binding command modules
     load_global_config, save_global_config,
-    get_profile, list_profiles, non_file_profiles, profile_loads, ProfileError,
-    not_a_file_error,
+    get_profile, list_profiles, non_file_profiles, profile_loads, profile_source, ProfileError,
+    ProfileAmbiguityError, not_a_file_error,
 )
 from .scope import get_current_team, get_current_project, default_team, default_project, need_project
 # The command modules' too, through cli.main (see above).
@@ -120,12 +118,19 @@ def has_credential() -> bool:
     return session_identity.has_proxied_identity()
 
 
+def not_authenticated() -> click.ClickException:
+    """Why there is no credential: a profile that isn't there (CHT-2336),
+    or nobody logged in."""
+    return missing_profile() or Fail(
+        "Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key', "
+        "or 'chaotic quickstart' to get set up.", "not_authenticated")
+
+
 def require_auth(f):
     """Decorator to require authentication."""
     def wrapper(*args, **kwargs):
         if not has_credential():
-            raise Fail("Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key', "
-                       "or 'chaotic quickstart' to get set up.", "not_authenticated")
+            raise not_authenticated()
         return f(*args, **kwargs)
     functools.update_wrapper(wrapper, f)
     return wrapper
@@ -359,7 +364,6 @@ class ProfileGroup(click.Group):
     """
 
     _profile_from_args = None  # set by parse_args, read by cli()
-    _help_requested = False  # set by parse_args, read by cli()
 
     def parse_args(self, ctx, args):
         # Per run: a previous in-process run's --profile must not outlive
@@ -380,11 +384,6 @@ class ProfileGroup(click.Group):
             else:
                 new_args.append(args[i])
                 i += 1
-        # A --help anywhere before `--` asks only for help text, which needs
-        # no identity: the ambiguity check waits until a config is read
-        # (CHT-2185).
-        head = new_args[:new_args.index('--')] if '--' in new_args else new_args
-        ProfileGroup._help_requested = '--help' in head
         if profile_val:
             set_profile(profile_val)
             # Stash so cli() knows not to override with envvar fallback
@@ -441,26 +440,19 @@ def cli(ctx, profile, json_output, yes):
         # fallback (which Click puts in `profile`) override the explicit flag.
         pass
     elif profile:
-        set_profile(profile)
+        by_flag = ctx.get_parameter_source("profile") == click.core.ParameterSource.COMMANDLINE
+        set_profile(profile, "--profile" if by_flag else "CHAOTIC_PROFILE")
 
-    # Check for profile ambiguity (fail closed when multiple profiles exist)
-    # Skip check for profile management and upgrade commands
-    # `system` acts on this machine's server, not as anyone: like --help, it
-    # is asked to choose only if it reads a profile after all (CHT-1461: a
-    # nightly upgrade has no one to pass --profile).
-    deferred = (ProfileGroup._help_requested or ctx.invoked_subcommand == "system") and not get_profile()
+    # With several profiles and none chosen, a command refuses before its
+    # own code runs (ask_for_profile_first), but not before its command
+    # line is known to make sense (CHT-2339). `profile` and `upgrade` need
+    # no choice, and bare `chaotic` is a command itself.
+    deferred = ctx.invoked_subcommand not in (None, "profile", "upgrade") and not get_profile()
     defer_profile_ambiguity_check(deferred)
     # The deferral lasts for this run only (PR #715 review 3).
     ctx.call_on_close(lambda: defer_profile_ambiguity_check(False))
-    if not deferred and ctx.invoked_subcommand not in ("profile", "upgrade"):
-        try:
-            check_profile_ambiguity()
-        except ProfileAmbiguityError as e:
-            # A ClickException, so main() reports it the same with --json
-            # before or after the subcommand: one JSON object on stdout,
-            # the explanation on stderr (CHT-2153). This runs before the
-            # subcommand parses its own --json, so ctx cannot tell.
-            raise ProfileAmbiguousError(str(e)) from e
+    if ctx.invoked_subcommand is None:
+        check_profile_ambiguity()
 
     if ctx.invoked_subcommand is None:
         # No subcommand - check auth status and show appropriate message
@@ -767,7 +759,7 @@ def _run_quickstart_wizard():
     project_key = None
 
     try:
-        projects = client.get_projects(team_id, limit=1000)
+        projects = client.get_projects(team_id)
     except Exception:
         projects = []
 
@@ -1248,7 +1240,8 @@ def status():
             # Which server, and what named it (CHT-2237).
             "api_url": server_in_use()[0],
             "api_url_source": server_in_use()[1],
-            "authenticated": has_credential(),
+            # Not a credential the server refuses (CHT-2284).
+            "authenticated": has_credential() and getattr(user_error, "status_code", None) != 401,
             "user": user,
             "team_id": scope["team_id"],
             # What supplied each (CHT-1954), see effective_scope: "env",
@@ -1266,6 +1259,9 @@ def status():
         }
         if user_error is not None:
             result["user_error"] = str(user_error)
+            result["user_error_code"] = error_fields(user_error)["error_code"]
+        elif not has_credential() and (missing := _quiet(missing_profile)):
+            result["user_error"], result["user_error_code"] = str(missing), missing.error_code
         # Why the team or project could not be chosen (CHT-1954), with
         # error_fields' code.
         for kind in ("team", "project"):
@@ -1318,7 +1314,10 @@ def status():
                 console.print(f"  [green]✓[/green] Logged in as: [bold]{esc(user['name'])}[/bold] ({esc(user['email'])})")
         else:
             e = user_error
-            console.print("  [yellow]![/yellow] Auth token set but unable to verify")
+            if getattr(e, "status_code", None) == 401:
+                console.print(f"  [red]✗[/red] The server refused your key or login: {esc(str(e))}")
+            else:
+                console.print("  [yellow]![/yellow] Auth token set but unable to verify")
             # A wrong API URL is the likeliest cause, and `status` is where
             # a person looks first: say so (CHT-1688). An unreachable
             # server is said here, once (CHT-1954).
@@ -1327,7 +1326,8 @@ def status():
             elif isinstance(e, httpx.HTTPError):
                 console.print(f"    [dim]↳ {esc(error_fields(e)['error'])}[/dim]")
     else:
-        console.print("  [red]✗[/red] Not logged in")
+        missing = _quiet(missing_profile)
+        console.print(f"  [red]✗[/red] {esc(missing or 'Not logged in')}")
 
     # Team status
     team_id = scope["team_id"]
@@ -1488,6 +1488,35 @@ _wake_mod.register(cli)
 cli.add_command(system)
 
 give_every_command_json(cli)
+
+
+def ask_for_profile_first(group):
+    """Have every command under `group` refuse, before its own code runs,
+    when there are several profiles and none was chosen. A group that is
+    itself a command (`chaotic inbox`) does when run as one."""
+    for cmd in group.commands.values():
+        if isinstance(cmd, click.Group):
+            ask_for_profile_first(cmd)
+            if not cmd.invoke_without_command:
+                continue
+        cmd.callback = _profile_first(cmd.callback)
+
+
+def _profile_first(callback):
+    @functools.wraps(callback)
+    def run(*args, **kwargs):
+        if not click.get_current_context().invoked_subcommand:
+            require_profile_choice()
+        return callback(*args, **kwargs)
+    return run
+
+
+# `profile` and `upgrade` need none. `system` acts on this machine's server,
+# not as anyone: it asks only if it reads a profile after all (CHT-1461: a
+# nightly upgrade has no one to pass --profile).
+for _name, _command in cli.commands.items():
+    if _name not in ("profile", "upgrade", "system"):
+        ask_for_profile_first(click.Group(commands={_name: _command}))
 
 
 if __name__ == "__main__":

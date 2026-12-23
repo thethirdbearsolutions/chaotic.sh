@@ -411,7 +411,7 @@ def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | Non
         if project_id:
             projects = [_client().get_project(project_id)]
         else:
-            projects = _client().get_projects(scope["team_id"], limit=1000)
+            projects = _client().get_projects(scope["team_id"])
         everywhere = projects
         projects = [p for p in projects if todo_only(p)]
         if not projects:

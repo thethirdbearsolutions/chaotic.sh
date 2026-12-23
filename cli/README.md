@@ -129,10 +129,14 @@ Under `--json`:
   `conflict`, `validation_error`, `rate_limited`, `server_error`); or the
   CLI's own, such as `connect_error`, `timeout`, `network_error`, `usage_error`,
   `command_error`, `confirmation_required`, `aborted`, `internal_error`,
-  `not_authenticated`, `no_team`, `no_project`, `stale_current_project`
-  (`doc list`: the current project is not in the current team), `scoped_project_gone`
+  `not_authenticated`, `no_team`, `several_teams` (say which), `no_project`,
+  `stale_current_project` (the project saved in a config file is in another
+  team, or gone), `team_env_unmatched` / `project_env_unmatched` (what
+  `CHAOTIC_TEAM` / `CHAOTIC_PROJECT` names isn't there), `project_not_found`,
+  `ambiguous_project`, `scoped_project_gone`
   (a project-scoped key whose project was deleted), `issue_not_found` (an issue that is
-  missing or that your identity cannot see), `profile_not_found`,
+  missing or that your identity cannot see), `profile_not_found`, `profile_ambiguous`
+  (several profiles, none chosen),
   `write_not_sent` and `write_outcome_unknown` (below). A batch command's failed items
   (`sprint add`, `sprint remove`) carry the same fields.
 - This holds even for errors Click raises before your command runs — an
@@ -222,6 +226,21 @@ Resolution rules:
 
 Stdin can only be consumed once per command; if multiple flags pass `-`,
 the second sees EOF.
+
+## Which team and project a command is for
+
+The first of these that names one is used:
+
+1. `--project`, on the commands that take it
+2. `CHAOTIC_TEAM`, `CHAOTIC_PROJECT` (a key, name or id)
+3. `.chaotic` in this directory or one above it
+4. your profile's config file, which `team use` and `project use` write
+5. your only team, and, for a project-scoped key, its own project
+
+`chaotic status` shows both and where each came from. A project is used only
+in its own team: one saved for another team, or since deleted, is refused
+(`stale_current_project`) with what to type, rather than read or written.
+`await` and `chaotic mcp` choose the same way.
 
 ## Teams
 

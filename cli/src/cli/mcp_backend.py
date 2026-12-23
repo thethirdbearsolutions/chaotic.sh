@@ -146,10 +146,8 @@ class RestBackend:
     def _require_auth() -> None:
         m = _main()
         if not m.has_credential():
-            raise ToolInputError(
-                "Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key' "
-                "first, or 'chaotic quickstart' to get set up."
-            )
+            why = m.not_authenticated()
+            raise ToolInputError(why.format_message(), why.error_code)
 
     async def _require_team(self) -> str:
         """The configured current team, else the key's only accessible

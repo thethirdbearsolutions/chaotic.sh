@@ -136,6 +136,7 @@ def _no_process_team(monkeypatch):
     monkeypatch.setattr(scope, "_env_failures", {})
     monkeypatch.setattr(scope, "_saved_projects", {})
     monkeypatch.setattr(scope, "_key_projects_gone", {})
+    monkeypatch.setattr(config, "_profile_source", None)
     # A --help run's deferred profile check (CHT-2185) never outlives it.
     monkeypatch.setattr(config, "_ambiguity_deferred", False)
     monkeypatch.delenv(scope.TEAM_ENV, raising=False)

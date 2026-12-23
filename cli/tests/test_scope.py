@@ -20,7 +20,7 @@ def ask(world):  # noqa: F811
         run.result = CliRunner().invoke(world.main.cli, [*args, "--json"])
         return json.loads(run.result.stdout)
 
-    run.main = world.main
+    run.main, run.world = world.main, world
     return run
 
 
@@ -128,3 +128,57 @@ def test_a_gone_scoped_project_is_not_asked_about_on_every_call(ask, monkeypatch
     with pytest.raises(ask.main.ScopedProjectGone):
         scope.key_project()
     assert len(asked) == 2
+
+
+@pytest.fixture
+def waits(ask, monkeypatch):
+    """Runs an `await` command: where it waits, or how it ends."""
+    from cli.commands import await_cmd
+
+    def run(row, *args, caller="in both teams"):
+        waited = []
+        monkeypatch.setattr(await_cmd, "_await_event", lambda **kw: waited.append((kw["team_id"], kw["project_id"])))
+        ask.server, _ = ask.world(caller, row)
+        result = CliRunner().invoke(ask.main.cli, ["await", *args])
+        return waited[0] if waited else (result.exit_code, result.stderr.strip())
+
+    return run
+
+
+@pytest.mark.parametrize("row,args,caller,expected", [
+    # Nothing chosen: what any other command would use, else a usage error.
+    ([], ["team"], "in ENG only", ("team-eng", None)),
+    ([], ["issues"], "agent of APP", ("team-eng", "p-app")),
+    ([], ["team"], "agent of APP", ("team-eng", "p-app")),
+    ([("CHAOTIC_PROJECT", (None, "p-run"))], ["project"], "in both teams", ("team-ops", "p-run")),
+    ([("folder", ("team-eng", None))], ["issues"], "in both teams",
+     (2, "await: No current project. Run 'chaotic project use <key>' first.")),
+    ([], ["team"], "in both teams",
+     (2, "await: No team selected, and this key has access to several teams (Engineering (ENG), Operations (OPS)). "
+         "Run 'chaotic team use <key>', or set CHAOTIC_TEAM=<key>.")),
+])
+def test_await_waits_where_other_commands_work(waits, row, args, caller, expected):
+    assert waits(row, *args, caller=caller) == expected
+
+
+def test_await_refuses_a_choice_that_cant_be_used(waits):
+    code, said = waits(RUN_IN_ENG, "issues")
+    assert code == 1 and said.startswith("await: Your saved project, Runbooks (RUN) in ./.chaotic, is in team")
+
+
+def test_await_signed_out(waits, monkeypatch):
+    from cli import main
+    monkeypatch.setattr(main, "has_credential", lambda: False)
+    code, said = waits([("folder", ("team-eng", "p-app"))], "issues")
+    assert code == 1 and said.startswith("await: Not authenticated.")
+
+
+@pytest.mark.parametrize("status,signed_in,code", [(401, False, "unauthorized"), (503, True, "server_error")])
+def test_status_does_not_call_a_refused_key_signed_in(ask, monkeypatch, status, signed_in, code):
+    """CHT-2284."""
+    def refuse(**kw):
+        raise ask.main.APIError("Invalid API key", status)
+
+    monkeypatch.setattr(ask.main.client, "get_me", refuse, raising=False)
+    said = ask([("folder", ("team-eng", "p-app"))], "status")
+    assert (said["authenticated"], said["user"], said["user_error_code"]) == (signed_in, None, code)

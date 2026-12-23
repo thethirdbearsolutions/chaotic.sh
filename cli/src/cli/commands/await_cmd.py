@@ -37,8 +37,8 @@ This module deliberately does NOT use the CLI's standard
 json_option / require_team / handle_error decorator stack: await's
 contract is exit-code-driven (0/1/2/124/130/143) and stderr-only for
 chatter, which the shared error handler (rich-rendered, exit 1 for
-everything) would flatten. The scope helpers below re-implement the
-require-team/project checks with await's exit-code semantics.
+everything) would flatten. The scope helpers below ask for the
+CLI's choice of team and project with await's exit-code semantics.
 """
 import contextlib
 import functools
@@ -807,28 +807,33 @@ def _key_project_id(team_id: str) -> str | None:
     return None
 
 
-def _require_current_team() -> str:
-    """Return the configured current team_id, or exit 2 if unset."""
+_NOTHING_CHOSEN = ("no_team", "several_teams", "no_project")
+
+
+def _chosen(choose, what: str) -> str:
+    """The team or project `choose()` gives. Nothing to go by is a usage
+    error, exit 2; one that can't be used is exit 1."""
     m = _main()
-    team_id = m.get_current_team()
-    if not team_id:
-        _stderr(
-            "await: no current team. Run `chaotic team use <team_id>` first."
-        )
-        raise SystemExit(2)
-    return team_id
+    if not m.has_credential():
+        _stderr(f"await: {m.not_authenticated().format_message()}")
+        raise SystemExit(1)
+    try:
+        return _retrying(choose, what)
+    except click.ClickException as exc:
+        _stderr(f"await: {exc.format_message()}")
+        raise SystemExit(2 if getattr(exc, "error_code", None) in _NOTHING_CHOSEN else 1) from exc
+
+
+def _require_current_team() -> str:
+    """The team any other command would use."""
+    m = _main()
+    return _chosen(lambda: m.get_current_team() or m.default_team(), "choosing the team")
 
 
 def _require_current_project() -> str:
-    m = _main()
-    project_id = m.get_current_project()
-    if not project_id:
-        _stderr(
-            "await: no current project. Run "
-            "`chaotic project use <project_id>` first."
-        )
-        raise SystemExit(2)
-    return project_id
+    """The project any other command would use."""
+    return _chosen(lambda: _main().need_project(
+        "No current project. Run 'chaotic project use <key>' first."), "choosing the project")
 
 
 def _resolve_project_arg(value: str) -> str:

@@ -1049,8 +1049,9 @@ class Client:
         return self._request("POST", f"/teams/{team_id}/projects", data)
 
     def get_projects(
-        self, team_id: str, limit: int | None = None, skip: int | None = None, *, as_configured: bool = False,
+        self, team_id: str, limit: int | None = 1000, skip: int | None = None, *, as_configured: bool = False,
     ) -> list:
+        """All of them: the server sends 100 unless asked for more (CHT-2292)."""
         path = self._with_query(f"/teams/{team_id}/projects", skip=skip, limit=limit)
         return self._request("GET", path, **({"as_configured": True} if as_configured else {}))
 

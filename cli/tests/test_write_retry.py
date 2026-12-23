@@ -655,6 +655,8 @@ class TestAwaitSurvivesReadTimeout:
         monkeypatch.setattr(await_cmd, "_main", lambda: type("M", (), {
             "get_current_team": staticmethod(lambda: "team1"),
             "get_current_project": staticmethod(lambda: "proj1"),
+            "need_project": staticmethod(lambda message: "proj1"),
+            "has_credential": staticmethod(lambda: True),
         }))
         monkeypatch.setattr(await_cmd.time, "sleep", lambda s: None)
         monkeypatch.setattr(await_cmd, "_poll", lambda fetch, **kw: {

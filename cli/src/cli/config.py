@@ -24,20 +24,32 @@ import click
 
 # Module-level profile setting (set by CLI --profile flag)
 _current_profile: str | None = None
+# What chose it: "--profile", "CHAOTIC_PROFILE" or "only_profile".
+_profile_source: str | None = None
 
-# Set when a --help run skipped the profile-ambiguity check (CHT-2185).
+# Set until a command's own code runs: usage, --help and a mistyped command
+# line need no profile (CHT-2185, CHT-2339).
 _ambiguity_deferred: bool = False
 
 
-def set_profile(profile: str | None):
-    """Set the current profile (called by CLI --profile flag)."""
-    global _current_profile
+def set_profile(profile: str | None, source: str = "--profile"):
+    """Set the current profile, and what chose it."""
+    global _current_profile, _profile_source
     _current_profile = profile
+    _profile_source = source if profile else None
 
 
 def get_profile() -> str | None:
     """Get current profile from module state or environment."""
     return _current_profile or os.environ.get("CHAOTIC_PROFILE")
+
+
+def profile_source() -> str:
+    """What chose the profile: `--profile`, `CHAOTIC_PROFILE`,
+    `only_profile` (there is just the one), or `default` when nothing did."""
+    if _current_profile and _profile_source:
+        return _profile_source
+    return "CHAOTIC_PROFILE" if get_profile() else "default"
 
 
 def get_chaotic_home() -> Path:
@@ -580,7 +592,7 @@ def profile_loads(name: str) -> bool:
     """Whether profile `name` loads: its file, if any, is a readable JSON
     object (CHT-2156). `default` is config.json, the file the CLI uses
     when no profile is chosen. Leaves the chosen profile as it was."""
-    saved = get_profile()
+    saved, source = _current_profile, _profile_source
     # By name, `default` included, so a left-over default.json that makes
     # `-p default` refuse reads as unusable here too (PR #715 re-review 9).
     set_profile(name)
@@ -590,7 +602,7 @@ def profile_loads(name: str) -> bool:
     except (ConfigFileError, ProfileError):
         return False
     finally:
-        set_profile(saved)
+        set_profile(saved, source)
 
 
 def get_effective_profile() -> str:
@@ -603,16 +615,19 @@ def get_effective_profile() -> str:
     return profile if profile else "default"
 
 
-class ProfileAmbiguityError(Exception):
-    """Raised when multiple profiles exist but none is selected."""
+class ProfileAmbiguityError(click.ClickException):
+    """Several profiles and none chosen (CHT-2153): exit 1, with
+    error_code profile_ambiguous under --json. A ClickException, not a
+    UsageError: that would make it exit 2 with error_code usage_error."""
+
+    error_code = "profile_ambiguous"
 
     def __init__(self, profiles: list[str]):
         self.profiles = profiles
-        profiles_str = ", ".join(profiles)
         super().__init__(
-            f"Multiple profiles found but CHAOTIC_PROFILE not set.\n"
-            f"Available profiles: {profiles_str}\n"
-            f"Set CHAOTIC_PROFILE=<name> or use --profile <name>"
+            "Multiple profiles found but CHAOTIC_PROFILE not set.\n"
+            f"Available profiles: {', '.join(profiles)}\n"
+            "Set CHAOTIC_PROFILE=<name> or use --profile <name>"
         )
 
 
@@ -642,35 +657,50 @@ def check_profile_ambiguity():
     # the same as selecting none)
     if len(profiles) == 1:
         if profiles[0] != "default":
-            set_profile(profiles[0])
+            set_profile(profiles[0], "only_profile")
         return
 
     # Multiple profiles without explicit selection - fail closed
     raise ProfileAmbiguityError(profiles)
 
 
-class ProfileAmbiguousError(click.ClickException):
-    """Several profiles and none chosen (CHT-2153): exit 1, with
-    error_code profile_ambiguous under --json. A ClickException, not a
-    UsageError: that would make it exit 2 with error_code usage_error."""
-
-    error_code = "profile_ambiguous"
-
-
 def defer_profile_ambiguity_check(deferred: bool = True):
-    """Skip the up-front ambiguity check for a --help run (CHT-2185).
+    """Leave the ambiguity check until a command runs.
 
-    Printing help needs no identity, so `chaotic issue --help` must work
-    with several profiles and none chosen. If anything reads the global
-    config anyway, get_global_config_file() runs the check then, so an
-    unchosen identity is still never used."""
+    Help and usage errors need no identity, so `chaotic issue --help` and
+    `chaotic issue` must answer the same with several profiles and none
+    chosen (CHT-2185, CHT-2339). If anything reads the global config first,
+    get_global_config_file() runs the check then, so an unchosen identity
+    is never used."""
     global _ambiguity_deferred
     _ambiguity_deferred = deferred
 
 
+class ProfileNotFound(click.ClickException):
+    """The chosen profile has no file (CHT-2336)."""
+
+    error_code = "profile_not_found"
+
+
+def missing_profile() -> ProfileNotFound | None:
+    """The error to give when the chosen profile has no file, else None.
+    For what is about to fail for want of a login: `auth login` and
+    `auth set-key` make the file, and CHAOTIC_API_KEY needs none."""
+    name = get_profile()
+    if not name or name == "default" or os.path.lexists(get_global_config_file()):
+        return None
+    source = profile_source()
+    named = f"--profile {name}" if source == "--profile" else f"{source}={name}"
+    available = ", ".join(list_profiles()) or "none"
+    return ProfileNotFound(
+        f"Profile '{name}' not found ({named}). Available profiles: {available}. "
+        f"To make it, run 'chaotic profile create {name}'."
+    )
+
+
 def require_profile_choice():
-    """Run a deferred check now: for a command that writes a profile's
-    config at its end, so it is refused before it changes anything."""
+    """Run a deferred check now: every command does before its own code
+    (`ask_for_profile_first`), so it is refused before it changes anything."""
     if _ambiguity_deferred and not get_profile():
         _check_deferred_ambiguity()
 
@@ -679,10 +709,7 @@ def _check_deferred_ambiguity():
     """Run the deferred check. The flag stays set until it passes, so a
     caller that swallows the error cannot then read config.json."""
     global _ambiguity_deferred
-    try:
-        check_profile_ambiguity()
-    except ProfileAmbiguityError as e:
-        raise ProfileAmbiguousError(str(e)) from e
+    check_profile_ambiguity()
     _ambiguity_deferred = False
 
 

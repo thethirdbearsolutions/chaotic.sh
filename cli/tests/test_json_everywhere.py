@@ -170,7 +170,8 @@ class TestProfiles:
     def test_current_json_never_prints_the_token(self, cli_runner):
         from cli.main import cli
         with patch("cli.main.get_effective_profile", return_value="default"), \
-             patch("cli.main.get_profile", return_value=None), \
+             patch("cli.main.profile_source", return_value="default"), \
+             patch("cli.main.missing_profile", return_value=None), \
              patch("cli.main.load_config", return_value={"token": "eyJsecret"}):
             result = cli_runner.invoke(cli, ["profile", "current", "--json"])
         assert result.exit_code == 0, result.output

@@ -353,7 +353,7 @@ def _team_of_env_project(teams: list) -> str:
 
 def _projects_of(team: dict) -> list:
     try:
-        return _main().client.get_projects(team["id"], limit=1000, as_configured=_as_configured()) or []
+        return _main().client.get_projects(team["id"], as_configured=_as_configured()) or []
     except _main().APIError as exc:
         if getattr(exc, "status_code", None) not in (403, 404):
             raise
@@ -510,7 +510,7 @@ def resolve_project(identifier: str) -> dict:
     the start of an id) means. A team must be chosen already."""
     identifier = identifier.strip()
     team_id = _main().get_current_team()
-    projects = _main().client.get_projects(team_id, limit=1000)
+    projects = _main().client.get_projects(team_id)
     try:
         if projects:
             return lookup.find_project(projects, identifier)
