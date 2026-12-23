@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+"""b PORT CMD ARGS..."""
+import json, sys, urllib.request
+print(urllib.request.urlopen(f"http://127.0.0.1:{sys.argv[1]}/", json.dumps(sys.argv[2:]).encode()).read().decode())
