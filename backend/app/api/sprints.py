@@ -1,6 +1,7 @@
 """Sprint API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.paging import LimitParam, SkipParam
 from app.api.deps import CurrentUser
 from app.api.visibility import visible_project, visible_sprint
@@ -13,7 +14,8 @@ from app.enums import SprintStatus
 from app.oxyde_models.issue import OxydeBudgetTransaction
 from app.websocket import broadcast_sprint_event
 
-router = APIRouter()
+# Idempotency-Key (CHT-2548): the @idempotent route.
+router = APIRouter(route_class=IdempotentRoute)
 
 
 @reads
@@ -142,6 +144,7 @@ async def update_sprint(
 
 @router.post("/{sprint_id}/close", response_model=SprintResponse)
 @writes("sprint.modify")
+@idempotent
 async def close_sprint(sprint_id: str, current_user: CurrentUser) -> SprintResponse:
     """Close the current sprint.
 
