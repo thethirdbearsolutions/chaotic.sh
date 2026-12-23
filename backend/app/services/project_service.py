@@ -60,7 +60,7 @@ class ProjectService:
         A DB-level UNIQUE(team_id, key) index (migration 0008) backstops
         that race: on IntegrityError, re-check and return the winner's
         row instead of surfacing a 500 -- mirrors
-        IssueService.create_relation's fallback.
+        issue_relations.create_relation's fallback.
         """
         never_ready = await self._never_ready_labels(team_id, project_in.never_ready_labels)
         try:

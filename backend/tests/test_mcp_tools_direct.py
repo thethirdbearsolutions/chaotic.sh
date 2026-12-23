@@ -13,6 +13,8 @@ import re
 
 import pytest
 
+from app.services import issue_relations
+from app.services import label_service
 from app.mcp_server import context, tools
 from .mcp_principal import api_key_principal
 
@@ -376,17 +378,15 @@ class TestIssueReady:
         """The whole reason this tool exists rather than an issue_list filter."""
         from app.oxyde_models.issue import OxydeIssue
         from app.schemas.issue import IssueRelationCreate
-        from app.services.issue_service import IssueService
 
         blocker = await tools.issue_create(title="Do this first", status="todo")
         blocked = await tools.issue_create(title="Waits on the other", status="todo")
 
-        svc = IssueService()
         blocked_row = await OxydeIssue.objects.get(identifier=blocked["identifier"])
         blocker_row = await OxydeIssue.objects.get(identifier=blocker["identifier"])
         # Direction matters: a BLOCKS relation runs blocker -> blocked,
         # and list_ready_issues filters on the *incoming* edge.
-        await svc.create_relation(
+        await issue_relations.create_relation(
             blocker_row.id,
             IssueRelationCreate(
                 issue_id=blocker_row.id,
@@ -562,8 +562,7 @@ class TestIssueRelationTools:
 class TestLabelTools:
     async def _make_label(self, team_id, name):
         from app.schemas.issue import LabelCreate
-        from app.services.issue_service import IssueService
-        return await IssueService().create_label(LabelCreate(name=name), team_id)
+        return await label_service.create_label(LabelCreate(name=name), team_id)
 
     async def test_label_list(self, test_team):
         await self._make_label(test_team.id, "triage")
@@ -1326,10 +1325,9 @@ class TestNoLeakedEnumNames:
         from app.enums import RitualTrigger
         from app.schemas.issue import LabelCreate
         from app.schemas.ritual import RitualCreate
-        from app.services.issue_service import IssueService
         from app.services.ritual_service import RitualService
 
-        await IssueService().create_label(LabelCreate(name="sweep"), test_team.id)
+        await label_service.create_label(LabelCreate(name="sweep"), test_team.id)
         await RitualService().create(
             RitualCreate(name="gate", prompt="?", trigger=RitualTrigger.TICKET_CLOSE),
             test_project.id,
@@ -1773,7 +1771,6 @@ class TestOutputMatchesResponseSchema:
         from app.enums import RitualTrigger
         from app.schemas.issue import LabelCreate
         from app.schemas.ritual import RitualCreate, RitualGroupCreate
-        from app.services.issue_service import IssueService
         from app.services.ritual_service import RitualService
 
         # A ritual IN A GROUP, so the `group` relation is populated -- an
@@ -1785,7 +1782,7 @@ class TestOutputMatchesResponseSchema:
                          group_id=group.id),
             test_project.id,
         )
-        await IssueService().create_label(LabelCreate(name="shape"), test_team.id)
+        await label_service.create_label(LabelCreate(name="shape"), test_team.id)
         await tools.sprint_current()
         a = await tools.issue_create(title="Shape A")
         b = await tools.issue_create(title="Shape B")
@@ -2086,8 +2083,7 @@ class TestCompactListing:
 
     async def test_issue_rows_are_exactly_the_compact_fields(self, test_project, test_team):
         from app.schemas.issue import LabelCreate
-        from app.services.issue_service import IssueService
-        label = await IssueService().create_label(LabelCreate(name="compact"), test_team.id)
+        label = await label_service.create_label(LabelCreate(name="compact"), test_team.id)
         created = await tools.issue_create(title="Compact me", description="x" * 3000)
         await tools.issue_label(identifier=created["identifier"], add=["compact"])
 
@@ -2167,7 +2163,7 @@ class TestCompactListing:
     async def test_python_sorted_keys_probe_by_offset(self, test_project):
         """priority/status are re-sorted in Python after SQL LIMIT; the page
         must be the same rows as before the truncation probe existed."""
-        from app.services.issue_service import _SORT_PYTHON_KEYS
+        from app.services.issue_lists import _SORT_PYTHON_KEYS
         assert set(tools.OFFSET_PROBE_SORT_KEYS) == set(_SORT_PYTHON_KEYS), (
             "OFFSET_PROBE_SORT_KEYS must name exactly the service's Python-sorted keys"
         )

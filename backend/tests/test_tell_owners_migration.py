@@ -1,4 +1,4 @@
-"""migrations/0074_tell_owners.py (CHT-2455): one open line per owner and
+"""migrations/0075_tell_owners.py (CHT-2455): one open line per owner and
 ticket, and a downgrade that leaves nothing older code cannot read."""
 import sqlite3
 import subprocess
@@ -10,7 +10,7 @@ import pytest
 from .test_api_key_hash_migration import _ROLLBACK
 from .test_parent_user_fk_migration import BACKEND, _migrate
 
-THIS = "0074_tell_owners"
+THIS = "0075_tell_owners"
 _ENTRY = (
     "INSERT INTO inbox_entries (id, recipient_user_id, kind, team_id, title, created_at, updated_at, issue_id) "
     "VALUES (?, 'u1', ?, 't1', 'x', '2026-10-01', '2026-10-01', 'i1')"

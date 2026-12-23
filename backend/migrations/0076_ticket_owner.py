@@ -12,7 +12,7 @@ Created: 2026-12-23 14:07:38
 changes_existing_data = False
 
 
-depends_on = "0074_tell_owners"
+depends_on = "0075_tell_owners"
 
 
 def upgrade(ctx):

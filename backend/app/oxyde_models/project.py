@@ -48,7 +48,7 @@ class OxydeProject(Model):
     # labels are (NULL: none). A ticket with one of them is in no ready
     # list and cannot be started. Names, so that a client can show the
     # setting as it reads it; renaming or deleting a label follows here
-    # (IssueService.update_label, delete_label).
+    # (label_service.update_label, delete_label).
     never_ready_labels: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))

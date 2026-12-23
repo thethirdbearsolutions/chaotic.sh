@@ -48,6 +48,12 @@ from app.schemas.document import DocumentResponse
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
 from app.schemas.ritual import RitualAttestationCreate
 from app.services import claim_review
+from app.services import label_service
+from app.services import issue_relations
+from app.services import issue_lists
+from app.services import issue_history
+from app.services import claim_leases
+from app.services import ready_rules
 from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
@@ -61,19 +67,15 @@ from app.services.ritual_service import held_intents
 from app.services.document_service import DocumentService
 from app.api import rituals as rituals_api
 from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
+from app.services.issue_relations import RelationConflictError, RelationCycleError
+from app.services.issue_errors import RequirementMissingError
 from app.services.issue_service import (
     IssueService,
-    RelationConflictError,
-    RelationCycleError,
-    SprintInArrearsError,
-    SprintInLimboError,
-    limbo_heal_failed_message,
     TicketRitualsError,
     ClaimRitualsError,
     ClaimUnreviewedError,
     UnclaimedCloseRitualsError,
     IntentInFlightError,
-    RequirementMissingError,
     ParentProjectChangedError,
     IssueAlreadyClaimedError,
     AssigneeChangedError,
@@ -81,6 +83,7 @@ from app.services.issue_service import (
 from app.services.principals import fill_principals, load_principals
 from app.services.owner_service import OwnerService
 from app.services.project_service import ProjectService
+from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError, limbo_heal_failed_message
 from app.services.sprint_service import SprintService
 from app.services.team_service import TeamService
 from app.oxyde_models.user import OxydeUser
@@ -678,7 +681,7 @@ async def create_issue(
 
     # Auto-link cross-referenced issues (CHT-133)
     try:
-        await issue_service.create_cross_references(
+        await issue_relations.create_cross_references(
             issue.id, issue_in.description, project_id=confined_project_id(current_user),
         )
     except Exception:
@@ -720,8 +723,6 @@ async def list_ready_issues(
             detail="Use only one of mine, include_assigned and lapsed",
         )
 
-    issue_service = IssueService()
-
     if project_id:
         await visible_project(current_user, project_id)
     elif team_id:
@@ -737,7 +738,7 @@ async def list_ready_issues(
     else:
         assignee_filter = None
 
-    issues = await issue_service.list_ready_issues(
+    issues = await ready_rules.list_ready_issues(
         project_id=project_id, team_id=team_id,
         assignee_id=assignee_filter, limit=limit, lapsed=lapsed,
     )
@@ -790,13 +791,12 @@ async def query_issues(
     except issue_query.QueryError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
-    issue_service = IssueService()
     # Lazy auto-release of expired claim leases (CHT-1246), as list_issues does.
     if project_id:
-        await issue_service.release_expired_leases(project_id=project_id)
+        await claim_leases.release_expired_leases(project_id=project_id)
         project_ids = [project_id]
     else:
-        await issue_service.release_expired_leases(team_id=scope_team_id)
+        await claim_leases.release_expired_leases(team_id=scope_team_id)
         project_ids = [p.id for p in await OxydeProject.objects.filter(team_id=scope_team_id).all()]
 
     scope = issue_query.QueryScope(user=current_user, team_id=scope_team_id, project_ids=project_ids)
@@ -866,7 +866,6 @@ async def list_issues(
 
     All filter parameters work consistently whether querying by project_id or team_id.
     """
-    issue_service = IssueService()
     team_service = TeamService()
 
     # Validate access and determine scope
@@ -876,10 +875,10 @@ async def list_issues(
         # Lazy auto-release of expired claim leases (CHT-1246) before
         # listing, so a just-expired lease's issue shows up correctly
         # released rather than still IN_PROGRESS in this same response.
-        await issue_service.release_expired_leases(project_id=project_id)
+        await claim_leases.release_expired_leases(project_id=project_id)
 
         # Use unified list_issues with project scope
-        issues = await issue_service.list_issues(
+        issues = await issue_lists.list_issues(
             project_id=project_id,
             skip=skip,
             limit=limit,
@@ -904,10 +903,10 @@ async def list_issues(
         await _check_list_scope(current_user, team_id=team_id)
 
         # Lazy auto-release of expired claim leases (CHT-1246), team-wide.
-        await issue_service.release_expired_leases(team_id=team_id)
+        await claim_leases.release_expired_leases(team_id=team_id)
 
         # Use unified list_issues with team scope
-        issues = await issue_service.list_issues(
+        issues = await issue_lists.list_issues(
             team_id=team_id,
             skip=skip,
             limit=limit,
@@ -934,8 +933,8 @@ async def list_issues(
         # Lazy lease sweep (CHT-1246, PR #217 review finding 3): the web
         # UI's sprint board queries by sprint_id alone, so without this a
         # stale claim could sit on the board indefinitely.
-        await issue_service.release_expired_leases(project_id=sprint.project_id)
-        issues = await issue_service.list_by_sprint(
+        await claim_leases.release_expired_leases(project_id=sprint.project_id)
+        issues = await issue_lists.list_by_sprint(
             sprint_id, skip, limit, issue_type=issue_type, sort_by=sort_by, order=order
         )
     elif assignee_id:
@@ -958,11 +957,11 @@ async def list_issues(
             # whose lease already lapsed server-side (it is still its,
             # back in todo: CHT-2009).
             if confine_to:
-                await issue_service.release_expired_leases(project_id=confine_to)
+                await claim_leases.release_expired_leases(project_id=confine_to)
             else:
                 for tid in team_ids:
-                    await issue_service.release_expired_leases(team_id=tid)
-            issues = await issue_service.list_by_assignee(
+                    await claim_leases.release_expired_leases(team_id=tid)
+            issues = await issue_lists.list_by_assignee(
                 assignee_id, skip, limit,
                 statuses=statuses, priorities=priorities, issue_type=issue_type, team_ids=team_ids,
                 sort_by=sort_by, order=order, project_id=confine_to,
@@ -1012,8 +1011,6 @@ async def search_issues(
     If project_id is provided, only search within that project.
     Otherwise, search across all projects in the team.
     """
-    issue_service = IssueService()
-
     # With project_id this is a project search, which project access
     # covers (a project-scoped agent's own, CHT-1780), pinned to the URL's
     # team (CHT-1807); without one it is team-wide.
@@ -1025,7 +1022,7 @@ async def search_issues(
         raise await team_data_refused(current_user, team_id)
 
     wanted = statuses or ([issue_status] if issue_status else None)
-    issues = await issue_service.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted)
+    issues = await issue_lists.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted)
     return await issues_to_responses(issues)
 
 
@@ -1181,7 +1178,7 @@ async def list_team_activities(
     # LEASE_EXPIRED activity appear *because* something is waiting for
     # it, with no third-party issue reads required. Cheap: the scan is
     # backed by migration 0011's partial index and capped by scan_limit.
-    await issue_service.release_expired_leases(team_id=team_id)
+    await claim_leases.release_expired_leases(team_id=team_id)
 
     # Fetch both issue and document activities (CHT-639), merge, sort,
     # then page. Each source must supply its first skip + limit rows: the
@@ -1197,7 +1194,7 @@ async def list_team_activities(
         )
 
     window = skip + limit
-    issue_rows = [] if document_id else await issue_service.list_team_activities(
+    issue_rows = [] if document_id else await issue_history.list_team_activities(
         team_id, 0, window, project_id=project_id, issue_id=issue_id, since=since,
         addressed_to=current_user.id if for_me else None, user_id=user_id,
     )
@@ -1371,8 +1368,6 @@ async def get_issue_by_identifier(
     identifier: str, current_user: CurrentUser
 ) -> IssueResponse:
     """Get issue by identifier (e.g., PRJ-123)."""
-    issue_service = IssueService()
-
     # Out of scope answers like missing: no identifier oracle (CHT-809,
     # CHT-1785).
     issue, _project = await visible_issue_by_identifier(current_user, identifier)
@@ -1380,7 +1375,7 @@ async def get_issue_by_identifier(
     # Lazy auto-release of an expired claim lease (CHT-1246): an issue
     # read is one of the surfaces that must never keep surfacing a
     # crashed agent's stale claim.
-    issue = await issue_service.release_lease_if_expired(issue)
+    issue = await claim_leases.release_lease_if_expired(issue)
 
     return await issue_response(issue)
 
@@ -1389,12 +1384,10 @@ async def get_issue_by_identifier(
 @reads
 async def get_issue(issue_id: str, current_user: CurrentUser) -> IssueResponse:
     """Get issue by ID."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     # Lazy auto-release of an expired claim lease (CHT-1246).
-    issue = await issue_service.release_lease_if_expired(issue)
+    issue = await claim_leases.release_lease_if_expired(issue)
 
     return await issue_response(issue)
 
@@ -1676,7 +1669,7 @@ async def _update_issue(
     # Auto-link cross-referenced issues when description changes (CHT-133)
     if issue_in.description is not None:
         try:
-            await issue_service.create_cross_references(
+            await issue_relations.create_cross_references(
                 issue.id, issue_in.description, project_id=confined_project_id(current_user),
             )
         except Exception:
@@ -1745,12 +1738,10 @@ async def add_label_to_issue(
     current_user: CurrentUser,
 ) -> IssueResponse:
     """Add a label to an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     # Another team's label answers like a missing one (CHT-1785).
-    label = await issue_service.get_label_by_id(body.label_id)
+    label = await label_service.get_label_by_id(body.label_id)
     if not await can_see_label(current_user, label):
         raise not_found("Label not found")
 
@@ -1760,7 +1751,7 @@ async def add_label_to_issue(
             detail="Label does not belong to this team",
         )
 
-    issue = await issue_service.add_label_to_issue(issue, label)
+    issue = await label_service.add_label_to_issue(issue, label)
     response = await issue_response(issue)
     await broadcast_issue_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
     return response
@@ -1774,12 +1765,10 @@ async def remove_label_from_issue(
     current_user: CurrentUser,
 ) -> IssueResponse:
     """Remove a label from an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     # Another team's label answers like a missing one (CHT-1785).
-    label = await issue_service.get_label_by_id(label_id)
+    label = await label_service.get_label_by_id(label_id)
     if not await can_see_label(current_user, label):
         raise not_found("Label not found")
 
@@ -1789,7 +1778,7 @@ async def remove_label_from_issue(
             detail="Label does not belong to this team",
         )
 
-    issue = await issue_service.remove_label_from_issue(issue, label)
+    issue = await label_service.remove_label_from_issue(issue, label)
     response = await issue_response(issue)
     await broadcast_issue_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
     return response
@@ -1868,11 +1857,9 @@ async def list_activities(
     limit: LimitParam = 50,
 ):
     """List activities for an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
-    activities = await issue_service.list_activities(issue_id, skip, limit)
+    activities = await issue_history.list_activities(issue_id, skip, limit)
     return await _activity_responses(current_user, activities)
 
 
@@ -1982,7 +1969,7 @@ async def list_description_revisions(
     limit = min(limit, 10000)
     await _get_issue_checked(issue_id, current_user)
 
-    revisions = await IssueService().list_description_revisions(issue_id, skip, limit)
+    revisions = await issue_history.list_description_revisions(issue_id, skip, limit)
     return await fill_principals([
         IssueDescriptionRevisionListItem(
             id=rev.id,
@@ -2009,7 +1996,7 @@ async def get_description_revision(
     """Get a single description-revision snapshot by version number."""
     await _get_issue_checked(issue_id, current_user)
 
-    rev = await IssueService().get_description_revision(issue_id, version)
+    rev = await issue_history.get_description_revision(issue_id, version)
     if not rev:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2037,11 +2024,9 @@ async def list_sub_issues(
     limit: LimitParam = 100,
 ) -> list[IssueResponse]:
     """List sub-issues for an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
-    sub_issues = await issue_service.list_sub_issues(issue_id, skip, limit)
+    sub_issues = await issue_lists.list_sub_issues(issue_id, skip, limit)
     return await issues_to_responses(sub_issues)
 
 
@@ -2069,7 +2054,7 @@ async def create_comment(
 
     # Auto-link cross-referenced issues (CHT-133)
     try:
-        await issue_service.create_cross_references(
+        await issue_relations.create_cross_references(
             issue_id, comment_in.content, project_id=confined_project_id(current_user),
         )
     except Exception:
@@ -2216,7 +2201,7 @@ async def update_comment(
     # creation and description updates -- editing a comment to add a
     # "CHT-123" reference should auto-link it too. Idempotent: existing
     # relations are a no-op (see create_cross_references).
-    await issue_service.create_cross_references(
+    await issue_relations.create_cross_references(
         issue_id, comment.content, project_id=confined_project_id(current_user),
     )
     response = IssueCommentResponse(
@@ -2286,8 +2271,6 @@ async def create_relation(
     current_user: CurrentUser,
 ) -> IssueRelationResponse:
     """Create a relation between two issues."""
-    issue_service = IssueService()
-
     # Both issues must exist and be visible to the caller; one it cannot
     # see answers like a missing one (CHT-1785).
     issue, project = await visible_issue(current_user, issue_id)
@@ -2314,7 +2297,7 @@ async def create_relation(
     # behind the writer lock, so two concurrent inverse edges cannot both
     # pass it (CHT-1311).
     try:
-        relation = await issue_service.create_relation(issue_id, relation_in)
+        relation = await issue_relations.create_relation(issue_id, relation_in)
     except RelationCycleError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except RelationConflictError as e:
@@ -2364,11 +2347,9 @@ async def list_relations(
     limit: LimitParam = 1000,
 ) -> list[IssueRelationResponse]:
     """List all relations for an issue."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
-    relations = await issue_service.list_relations(
+    relations = await issue_relations.list_relations(
         issue_id, team_id=project.team_id, project_id=confined_project_id(current_user),
     )
     return [IssueRelationResponse.model_validate(r) for r in relations[skip:skip + limit]]
@@ -2388,7 +2369,7 @@ async def delete_relation(
 
     issue, project = await visible_issue(current_user, issue_id)
 
-    relation = await issue_service.get_relation_by_id(relation_id)
+    relation = await issue_relations.get_relation_by_id(relation_id)
     if not relation:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2409,7 +2390,7 @@ async def delete_relation(
     other_id = relation.related_issue_id if relation.issue_id == issue_id else relation.issue_id
     other = await issue_service.get_by_id(other_id)
     projects = {issue_id: project.id, other_id: other.project_id if other else None}
-    await issue_service.delete_relation(relation)
+    await issue_relations.delete_relation(relation)
     await broadcast_relation_event(
         project.team_id, "deleted", relation_data,
         project_ids=[projects[relation.issue_id], projects[relation.related_issue_id]],  # source, target

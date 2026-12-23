@@ -18,7 +18,7 @@ Created: 2026-12-23 13:44:17
 changes_existing_data = False
 
 
-depends_on = "0073_project_owners"
+depends_on = "0074_inbox_entry_comment"
 
 
 def upgrade(ctx):

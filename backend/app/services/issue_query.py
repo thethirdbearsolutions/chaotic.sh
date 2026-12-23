@@ -74,7 +74,7 @@ from app.schemas.issue_query import (
     QueryOrder,
     QueryRow,
 )
-from app.services.issue_service import _PRIORITY_ORDER, _STATUS_ORDER, _get_order
+from app.services.issue_lists import _PRIORITY_ORDER, _STATUS_ORDER, _get_order
 from app.services.teammates import TeammateLookup
 
 MAX_WHERE_LENGTH = 4000
