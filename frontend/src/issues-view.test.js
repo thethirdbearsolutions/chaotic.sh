@@ -2,6 +2,7 @@
  * Tests for issues-view.js module (CHT-783)
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { served } from './sprint.fixture.js';
 
 // Mock state.js
 vi.mock('./state.js', () => ({
@@ -1260,11 +1261,11 @@ describe('issues-view', () => {
         });
 
         it('shows budget progress when sprint has budget', () => {
-            updateSprintBudgetBar({
+            updateSprintBudgetBar(served({
                 name: 'Sprint 1',
                 points_spent: 5,
                 budget: 10,
-            });
+            }));
             const bar = document.getElementById('sprint-budget-bar');
             expect(bar.classList.contains('hidden')).toBe(false);
             expect(bar.innerHTML).toContain('Sprint 1');
@@ -1272,33 +1273,32 @@ describe('issues-view', () => {
         });
 
         it('shows arrears badge when over budget', () => {
-            updateSprintBudgetBar({
+            updateSprintBudgetBar(served({
                 name: 'Sprint 2',
                 points_spent: 15,
                 budget: 10,
-                in_arrears: true,
-            });
+            }));
             const bar = document.getElementById('sprint-budget-bar');
             expect(bar.innerHTML).toContain('In Arrears');
             expect(bar.classList.contains('arrears')).toBe(true);
         });
 
         it('shows no budget message for unlimited budget', () => {
-            updateSprintBudgetBar({
+            updateSprintBudgetBar(served({
                 name: 'Sprint 3',
                 points_spent: 5,
                 budget: null,
-            });
+            }));
             const bar = document.getElementById('sprint-budget-bar');
             expect(bar.innerHTML).toContain('no budget');
         });
 
         it('shows warning class at 80%+ usage', () => {
-            updateSprintBudgetBar({
+            updateSprintBudgetBar(served({
                 name: 'Sprint 4',
                 points_spent: 8,
                 budget: 10,
-            });
+            }));
             const bar = document.getElementById('sprint-budget-bar');
             expect(bar.innerHTML).toContain('budget-warning');
         });

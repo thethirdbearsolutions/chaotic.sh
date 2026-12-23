@@ -746,7 +746,7 @@ export function updateSprintBudgetBar(activeSprint) {
         return;
     }
 
-    const { spent, budget, hasBudget, overBudget, pct } = describeSprintBudget(activeSprint);
+    const { spent, budget, hasBudget, overBudget, fill } = describeSprintBudget(activeSprint);
 
     if (!hasBudget) {
         bar.classList.remove('hidden', 'arrears');
@@ -757,14 +757,14 @@ export function updateSprintBudgetBar(activeSprint) {
         return;
     }
 
-    const fillClass = overBudget ? 'budget-over' : pct >= 80 ? 'budget-warning' : '';
+    const fillClass = overBudget ? 'budget-over' : fill >= 80 ? 'budget-warning' : '';
 
     bar.classList.remove('hidden');
     bar.classList.toggle('arrears', overBudget);
     bar.innerHTML = `
         <span class="budget-label">${escapeHtml(activeSprint.name)}</span>
         <div class="budget-progress">
-            <div class="budget-progress-fill ${fillClass}" style="width: ${pct}%"></div>
+            <div class="budget-progress-fill ${fillClass}" style="width: ${fill}%"></div>
         </div>
         <span class="budget-text">${spent} / ${budget} points</span>
         ${overBudget ? '<span class="arrears-badge">In Arrears</span>' : ''}

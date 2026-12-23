@@ -16,7 +16,8 @@ export function describeSprintBudget(sprint) {
     const overBudget = !!sprint.in_arrears;
     const overBy = sprint.arrears_by || 0;
     const left = sprint.points_remaining ?? null;
-    const pct = hasBudget ? (budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : (spent > 0 ? 100 : 0)) : null;
+    const fill = hasBudget ? (budget > 0 ? Math.min(100, (spent / budget) * 100) : (spent > 0 ? 100 : 0)) : null;
+    const pct = hasBudget ? Math.round(fill) : null;
     const state = sprint.limbo ? 'limbo' : overBudget ? 'arrears' : (hasBudget && pct >= 80) ? 'near' : '';
-    return { spent, budget, hasBudget, overBudget, overBy, left, pct, state };
+    return { spent, budget, hasBudget, overBudget, overBy, left, fill, pct, state };
 }

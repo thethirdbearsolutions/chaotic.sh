@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { served } from './sprint.fixture.js';
 
 // Mock dependencies
 vi.mock('./api.js', () => ({
@@ -457,7 +458,7 @@ describe('dashboard module', () => {
 
     // CHT-2027: one project gets a card, several get compact rows.
     describe('sprint panel layout', () => {
-        const sprint = (id, extra = {}) => ({ id, name: `Sprint ${id}`, budget: 20, points_spent: 0, limbo: false, ...extra });
+        const sprint = (id, extra = {}) => served({ id, name: `Sprint ${id}`, budget: 20, points_spent: 0, limbo: false, ...extra });
         const many = (n) => Array.from({ length: n }, (_, i) => ({
             project: { id: `p${i}`, name: `Project ${i}` },
             sprint: sprint(`s${i}`, { points_spent: i }),
@@ -473,7 +474,7 @@ describe('dashboard module', () => {
         it('uses a singular heading and says what is left for one project', () => {
             renderSprintStatus([{
                 project: { id: 'p1', name: 'Project 1' },
-                sprint: sprint('a', { points_spent: 15, points_remaining: 5, activated_at: new Date(Date.now() - 2 * 86400000).toISOString() }),
+                sprint: sprint('a', { points_spent: 15, activated_at: new Date(Date.now() - 2 * 86400000).toISOString() }),
                 statusCounts: { done: 3, in_progress: 1 },
             }], { single: true });
             const html = document.getElementById('dashboard-sprint-status').innerHTML;
@@ -486,7 +487,7 @@ describe('dashboard module', () => {
         });
 
         it('tells the reader to close an over-budget sprint', () => {
-            renderSprintStatus([{ project: { id: 'p1', name: 'P' }, sprint: sprint('a', { points_spent: 23, in_arrears: true, arrears_by: 3 }), statusCounts: {} }], { single: true });
+            renderSprintStatus([{ project: { id: 'p1', name: 'P' }, sprint: sprint('a', { points_spent: 23 }), statusCounts: {} }], { single: true });
             const html = document.getElementById('dashboard-sprint-status').innerHTML;
             expect(html).toContain('<strong>3</strong> pts over budget');
             expect(html).toContain('badge badge-danger');
@@ -604,7 +605,7 @@ describe('dashboard module', () => {
             const sorted = sortSprintsByAttention([
                 row('first', { points_spent: 10 }),
                 row('second', { points_spent: 10 }),
-                row('over', { points_spent: 90, in_arrears: true, arrears_by: 70 }),
+                row('over', { points_spent: 90 }),
                 row('limbo', { limbo: true }),
             ]).map(d => d.project.id);
             expect(sorted).toEqual(['limbo', 'over', 'first', 'second']);
@@ -612,7 +613,7 @@ describe('dashboard module', () => {
 
         it('puts limbo and arrears first and counts them', () => {
             const data = many(3);
-            data.push({ project: { id: 'x', name: 'Over' }, sprint: sprint('x', { points_spent: 30, in_arrears: true, arrears_by: 10 }), statusCounts: {} });
+            data.push({ project: { id: 'x', name: 'Over' }, sprint: sprint('x', { points_spent: 30 }), statusCounts: {} });
             data.push({ project: { id: 'y', name: 'Stuck' }, sprint: sprint('y', { limbo: true }), statusCounts: {} });
             renderSprintStatus(data, { single: false });
             const rows = [...document.querySelectorAll('.sprint-row-project')].map(e => e.textContent);
@@ -654,7 +655,7 @@ describe('dashboard module', () => {
         });
 
         it('renders sprint cards for projects with an active sprint', async () => {
-            api.getCurrentSprint.mockResolvedValue({ id: 'sprint-1', name: 'Sprint 1', budget: 10, points_spent: 2 });
+            api.getCurrentSprint.mockResolvedValue(served({ id: 'sprint-1', name: 'Sprint 1', budget: 10, points_spent: 2 }));
             api.getIssues.mockResolvedValue([{ status: 'todo' }]);
 
             await loadSprintStatus();
@@ -677,7 +678,7 @@ describe('dashboard module', () => {
         it('logs when the per-sprint issue-count fetch fails but still renders the sprint card', async () => {
             getCurrentProject.mockReturnValue('proj-1');
             const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            api.getCurrentSprint.mockResolvedValue({ id: 'sprint-1', name: 'Sprint 1', budget: 10, points_spent: 2 });
+            api.getCurrentSprint.mockResolvedValue(served({ id: 'sprint-1', name: 'Sprint 1', budget: 10, points_spent: 2 }));
             api.getIssues.mockRejectedValue(new Error('boom'));
 
             await loadSprintStatus();

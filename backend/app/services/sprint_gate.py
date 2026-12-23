@@ -1,8 +1,8 @@
 """Whether a project's sprint stops you, and what a close costs it.
 
-The other half of sprint_rotation, which ends sprints (CHT-2510). Three
-moves ask it, claiming, closing and canceling a ticket, and it answers
-the same for everyone:
+The other half of sprint_rotation, which ends sprints (CHT-2510). Claiming,
+closing and canceling a ticket ask it, and so does creating one already
+claimed, closed or canceled. It answers the same for everyone:
 
 * `refuse_if_stopped`: refused while the sprint waits on its rituals
   (SprintInLimboError) or has spent more than its budget
@@ -13,7 +13,7 @@ the same for everyone:
 "Over budget" is `OxydeSprint.in_arrears`; `charge` says it again in SQL,
 because there the check and the write must be one statement. The sprint's
 response carries it, with how far over and how much is left, so clients
-show it and do not work it out.
+show it and do not work it out (the phone app still does: CHT-2544).
 
 IssueService calls this module, which knows nothing of tickets' own rules:
 what an unestimated ticket costs, or that it may not close at all, is
@@ -121,8 +121,8 @@ async def _warn_if_no_active_sprint(project_id: str, consequence: str) -> None:
 async def refuse_if_stopped(project_id: str) -> None:
     """Raise if the project's sprint stops a claim, a close or a cancel.
 
-    Limbo is asked about first: a sprint over budget and in limbo is
-    already closed, and only its rituals stand in the way.
+    Limbo is asked about first: a sprint over budget and in limbo has been
+    asked to close already, and only its rituals stand in the way.
     """
     await _refuse_in_limbo(project_id)
     await _refuse_in_arrears(project_id)

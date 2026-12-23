@@ -500,7 +500,7 @@ export function sortSprintsByAttention(sprintData) {
     const rank = ({ sprint }) => {
         const b = describeSprintBudget(sprint);
         if (sprint.limbo) return [0, 0];
-        if (b.overBudget) return [1, -(b.spent - b.budget)];
+        if (b.overBudget) return [1, -b.overBy];
         if (b.hasBudget) return [2, -b.pct];
         return [3, -b.spent];
     };

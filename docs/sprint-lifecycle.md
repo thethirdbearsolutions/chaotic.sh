@@ -74,11 +74,12 @@ is ignored with a warning (CHT-2212).
 ## What stops you, and what a close costs
 
 `backend/app/services/sprint_gate.py` answers both (CHT-2510).
-`refuse_if_stopped(project_id)` refuses a claim, a close or a cancel while
-the sprint waits on its rituals or is over budget, and `charge` puts a
+`refuse_if_stopped(project_id)` refuses a claim, a close or a cancel (and
+creating a ticket already in one of those states) while the sprint waits on its rituals or is over budget, and `charge` puts a
 closed ticket's points on the active sprint, unless it is over budget by
 then. A sprint's response says the same thing in `in_arrears`, `arrears_by`
-and `points_remaining`, so a client shows it and does not work it out.
+and `points_remaining`, so a client shows it and does not work it out (the phone app still does:
+CHT-2544).
 
 ## Advancing: `close`, not `complete`
 

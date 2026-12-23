@@ -19,8 +19,8 @@ def test_it_does_not_load_the_service_that_calls_it():
     imported = {
         name
         for node in ast.walk(ast.parse((SERVICES / "sprint_gate.py").read_text()))
-        if isinstance(node, ast.ImportFrom)
-        for name in (node.module or "", *(a.name for a in node.names))
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for name in (getattr(node, "module", None) or "", *(a.name for a in node.names))
     }
     assert not {n for n in imported if "issue_service" in n or "ritual_service" in n}
 
