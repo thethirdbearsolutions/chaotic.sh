@@ -1,5 +1,5 @@
 /** Every list of issues: active, backlog, everything, mine, a sprint, an epic, triage. */
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { activeSprint, changed, data, isOpen, openBlockers } from './data.ts';
 import { COMMANDS, current, pickAssignee, pickPriority, pickStatus } from './commands.tsx';
 import { IssueView } from './issue.tsx';
@@ -97,8 +97,10 @@ export function List({ version }: { version: number }) {
     let stuck: Line | undefined;
     for (let n = Math.floor((ref.current?.scrollTop ?? p.scroll) / TALL); n >= 0 && !stuck; n--) if (lines[n] && 'head' in lines[n]) stuck = lines[n];
     const head = (l: Head) => <button key={`h${l.head}`} className="group" onClick={() => { p.shut = new Set(p.shut); if (!p.shut.delete(l.head)) p.shut.add(l.head); changed(); }}><Icon is={l.shut ? 'right' : 'down'} />{l.icon}<b>{l.name}</b><span className="note">{l.count}</span></button>;
+    // Titles line up whatever the numbers: the column fits the longest one.
+    const longest = useMemo(() => ids.reduce((was, id) => { const k = data.issues.get(id)?.identifier ?? ''; return k.length > was.length ? k : was; }, ''), [ids]);
     const rows = (
-        <div className="rows" ref={ref} role="grid" aria-label={title} data-split={split || undefined} onScroll={() => { p.scroll = ref.current!.scrollTop; onScroll(); }}>
+        <div className="rows" ref={ref} role="grid" aria-label={title} data-split={split || undefined} style={{ '--longest': JSON.stringify(longest) } as CSSProperties} onScroll={() => { p.scroll = ref.current!.scrollTop; onScroll(); }}>
             {stuck && <div className="stuck">{head(stuck as Head)}</div>}
             <div style={{ height: lines.length * TALL + (split ? 0 : 48), position: 'relative' }}>
                 <div style={{ transform: `translateY(${from * TALL}px)` }}>

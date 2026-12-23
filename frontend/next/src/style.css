@@ -52,6 +52,8 @@ button.main { height: 28px; padding: 0 12px; border-radius: 6px; font-weight: 55
 .est { width: 14px; text-align: right; color: var(--quiet); font-size: var(--s); font-variant-numeric: tabular-nums; } .when { width: 42px; text-align: right; color: var(--quiet); font-size: var(--s); white-space: nowrap; }
 .box { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--faint); opacity: 0; flex: none; justify-content: center; } .row:hover .box { opacity: 1; } .row[data-picked] .box { opacity: 1; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .slim { padding: 0 16px; } .slim .key { min-width: 0; }
+/* Every number takes the width of the longest, so titles line up. */
+.row:not(.slim) .key::before { content: var(--longest, ''); display: block; height: 0; overflow: hidden; visibility: hidden; }
 .letter { display: flex; gap: 12px; width: 100%; padding: 9px 16px; text-align: left; align-items: center; height: 56px; } .letter .text { flex: 1; min-width: 0; display: grid; } .letter .title, .letter .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .letter .title { color: var(--soft); font-weight: 500; } .letter .line { color: var(--quiet); font-size: var(--s); } .letter[data-fresh] .title { color: var(--ink); font-weight: 600; } .letter .end { display: grid; justify-items: end; gap: 3px; } .letter[data-fresh] time { color: var(--accent); }
 .letters .group { background: none; padding: 0 16px; font-size: var(--s); } .letters .group b { color: var(--quiet); }
 .empty { margin: 22vh auto; text-align: center; max-width: 300px; color: var(--quiet); display: grid; gap: 4px; width: 100%; }
