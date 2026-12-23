@@ -38,6 +38,26 @@ class IssueCreate(BaseModel):
     label_ids: list[str] = []
 
 
+class IssueExpect(BaseModel):
+    """What the sender last saw in the fields it names, null for one that
+    was empty (CHT-2549). An unknown name is refused: ignored, it would
+    save what the sender asked to have checked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = None
+    description: str | None = None
+    status: IssueStatus | None = None
+    priority: IssuePriority | None = None
+    issue_type: IssueType | None = None
+    estimate: int | None = None
+    assignee_id: str | None = None
+    sprint_id: str | None = None
+    parent_id: str | None = None
+    due_date: datetime | None = None
+    label_ids: list[str] | None = None  # in any order
+
+
 class IssueUpdate(PartialUpdate):
     """Schema for updating an issue."""
 
@@ -69,6 +89,10 @@ class IssueUpdate(PartialUpdate):
     # CHT-1472: ritual name -> note, attested in the same transaction as
     # the update (app.api.issues.update_issue). Not a column.
     attest: dict[str, str] | None = None
+    # CHT-2549: save only if these fields still hold these values, else
+    # 409 `changed_since`. They need not be the ones being changed. Not a
+    # column; the route checks it, so the service never sees it.
+    expect: IssueExpect | None = None
 
     @model_validator(mode="after")
     def _follow_or_set_status(self):
@@ -103,7 +127,7 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     # Resolved companions for the UUID foreign keys (CHT-1371). Every tool
     # *input* addresses things by name/identifier; without these, output
     # handed a model a UUID it had no tool to look up. Populated by
-    # app.api.issues.issues_to_responses (batched); None when unset.
+    # app.services.issue_responses.issues_to_responses (batched); None when unset.
     assignee_name: str | None = None
     sprint_name: str | None = None
     parent_identifier: str | None = None
@@ -119,7 +143,7 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     status_pinned: bool = False
     # Claimed on an attestation nobody has approved yet (CHT-1379): it
     # cannot close until a person approves, and a rejection undoes the
-    # claim. Filled in by app.api.issues.issues_to_responses.
+    # claim. Filled in by app.services.issue_responses.issues_to_responses.
     claim_pending_review: bool = False
     created_at: DateTimeUTC
     updated_at: DateTimeUTC

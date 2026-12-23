@@ -147,7 +147,7 @@ closed while this sprint was active (unestimated = 1)"* before suspecting a bug.
 
 An open epic's status is **derived from its children** (CHT-1901):
 `in_progress` once any child is in progress, in review or done; `todo` when
-any child is todo; else `backlog`. `IssueService.rederive_parents` runs
+any child is todo; else `backlog`. `epics.rederive_parents` runs
 after every child create, status or parent change, delete and lease expiry.
 It **never closes an epic**: when a close leaves an open parent with no open
 children, the PATCH response carries `parent_prompt` and the CLI, MCP and
@@ -284,8 +284,9 @@ rest across cores. Coverage is combined across workers before the 90%
 gate. Run `just ci` locally before every push: GitHub Actions CI runs
 only by hand (`gh workflow run CI --ref <branch>`) and at releases, not
 on pushes or PRs (CHT-2140), so the local run is the gate. Add
-`just ci-android` when a change touches `android/`. The cli suite is ~15
-seconds, e2e about a minute, frontend under two.
+`just ci-android` when a change touches `android/`. The cli suite takes
+about a minute on four cores (serial with `-n 0`, like the backend's), e2e
+about a minute, frontend under two.
 
 ## Project Structure
 

@@ -867,7 +867,7 @@ class _Compiler:
         missing = [v for v in values if v not in known and v.upper() not in known]
         if missing:
             # An identifier an issue had before it moved (CHT-2127), as
-            # IssueService.find_id_by_identifier_in_scope resolves it.
+            # issue_lookup.find_id_by_identifier_in_scope resolves it.
             moved = await self._moved_issues([v.upper() for v in missing])
             ids += [i for i in moved.values() if i not in ids]
             missing = [v for v in missing if v.upper() not in moved]

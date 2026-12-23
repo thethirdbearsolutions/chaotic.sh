@@ -35,8 +35,8 @@ import { viewDocument } from './documents.js';
 import { navigateTo, runNavigationCleanup, saveScrollPosition } from './router.js';
 import { followDetailProject } from './projects.js';
 import { keepEntryProject } from './url-helpers.js';
+import { CHAT_PAGE } from './page-sizes.js';
 
-const PAGE = 1000;
 // Ticket events shown between the messages: the newest this many.
 const EVENT_PAGE = 200;
 // Messages by one author this close together share one header.
@@ -93,12 +93,12 @@ function isOpen() {
 /** Every comment, oldest first, paged by offset (any server allows it). */
 async function loadAll(kind, id) {
     const out = [];
-    for (let skip = 0; ; skip += PAGE) {
+    for (let skip = 0; ; skip += CHAT_PAGE) {
         const page = kind === 'issue'
-            ? await api.getCommentsPage(id, { skip, limit: PAGE })
-            : await api.getDocumentCommentsPage(id, { skip, limit: PAGE });
+            ? await api.getCommentsPage(id, { skip, limit: CHAT_PAGE })
+            : await api.getDocumentCommentsPage(id, { skip, limit: CHAT_PAGE });
         out.push(...(page || []));
-        if (!page || page.length < PAGE) return out;
+        if (!page || page.length < CHAT_PAGE) return out;
     }
 }
 
@@ -610,9 +610,9 @@ async function catchUp() {
         const fresh = [];
         let after = last.id;
         for (;;) {
-            const page = await api.getCommentsPage(open.id, { after, limit: PAGE });
+            const page = await api.getCommentsPage(open.id, { after, limit: CHAT_PAGE });
             fresh.push(...(page || []));
-            if (!page || page.length < PAGE) break;
+            if (!page || page.length < CHAT_PAGE) break;
             after = page[page.length - 1].id;
         }
         if (channel === open) addComments(fresh);

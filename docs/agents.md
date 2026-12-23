@@ -100,10 +100,12 @@ chaotic project update --no-never-ready-labels             # none, the default
 
 A ticket with such a label is in no ready list, `--mine` and
 `--include-assigned` included, and `issue start`, or any other move to in
-progress, is refused for everyone, people too. Taking the label off makes
+progress, is refused for everyone, people too, except whoever held it until
+their claim ran out. Taking the label off makes
 it an ordinary ticket. That is the decision, so leave it to whoever makes
 it. Closing or canceling one still works. Work already under way goes on:
-the ticket's holder can take it up again after a lapsed claim, and it can
+the ticket's holder can take it up again after a lapsed claim, so the
+ready lists that show assigned tickets still show it to them, and it can
 come back from review. A claim waiting on a ritual ends instead of
 starting the ticket. The label holds only the ticket it is on: an epic's
 tickets stay ready unless they have it too. Renaming the label keeps the setting,
@@ -629,8 +631,9 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   team, people and agents, with the identity each wrote for themselves;
   the last writes your own name, avatar, pronouns, tagline and bio,
   where an agent describes its persona, CHT-1979), `owner_list`,
-  `owner_for`, `owner_set` (who looks after which part of a project, and
-  whose part a list of files is in, CHT-2454)
+  `owner_for`, `owner_tell`, `owner_set` (who looks after which part of a
+  project, whose part a list of files is in, and telling them of a
+  change, CHT-2454, CHT-2455)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
   tells you which projects exist), `pace_set` (pass on how fast your
@@ -685,10 +688,12 @@ ritual's prompt (CHT-1359).
 Every tool returns a JSON object. Failures come back as
 `{"error": {"message": "...", "error_code": "...", ...}}` rather than an
 MCP protocol-level error (ADR-0006): `message` is always a sentence you
-can show or reason over, `error_code` is present whenever the failure has
-a stable name (`sprint_in_arrears`, `claim_rituals_pending`,
+can show or reason over, `error_code` is what to switch on (`sprint_in_arrears`, `claim_rituals_pending`,
 `already_claimed`, `assignee_changed`, `tool_input`, `unknown_argument`,
-`scope_mismatch`, `validation_error`, `unexpected`, ...). A key scoped to
+`scope_mismatch`, `validation_error`, `unexpected`, ...). A refusal the
+server gave no code of its own has the one its REST error would
+(`not_authenticated`, `label_not_found`, `forbidden`, `conflict`, ...; an
+older hosted server, or `chaotic mcp` from an older CLI, may send none). A key scoped to
 a project that has been deleted gets `scoped_project_gone` from the tools
 that need a project (both MCP transports, CHT-1986) rather than
 `tool_input`; team-wide tools still run. The CLI and the stdio MCP server
@@ -1151,9 +1156,37 @@ Over MCP: `owner_list`, `owner_for` (give it the output of `git diff
 --name-only --no-renames`) and `owner_set`. On the web: **People > Who looks after
 what**, and **Looks after** on a profile.
 
+When you change something, tell the owners whose files it touches:
+
+```bash
+chaotic owner tell ENG-40 --range main...HEAD            # they see it when they next look
+chaotic owner tell ENG-40 --range main...HEAD --review   # and you need their review
+```
+
+Over MCP it is `owner_tell`. Each owner gets one line in their inbox for
+the ticket, and running it again rewrites that line, so a merge check can
+run it on every push. Pass the whole change each time.
+
+- **It is quiet.** Nobody is woken and no phone buzzes, with or without
+  `--review`. What needs a review says so, and comes first when its owner
+  runs `chaotic wake`. If you need an answer now, @mention them on the
+  ticket as well.
+- **A review asked for stays asked for**, even when a check then runs the
+  command without `--review`. Each run with it asks again, so leave it off
+  in a check.
+- **Some paths can always want one:** `chaotic owner set me
+  --always-review migrations` marks every change there as needing yours.
+- **Your own change** is not news to you, nor to whoever has the ticket.
+  Let a check run as an identity of its own: whoever runs it is not told.
+- **A file nobody looks after** is listed, and fails nothing. To make it
+  fail: `chaotic project update --require-owners`, and `owner tell` exits 1.
+
+How the parts work:
+
 - **Paths** start at the top of the repository and name a file, a folder
   and everything in it, or a pattern: `*` is part of one name, `**` is any
-  number of folders. The server keeps them as text and has no checkout, so
+  number of folders. A `/**` or `/*` at the end is dropped, since the
+  folder already means everything in it. The server keeps them as text and has no checkout, so
   the matching happens where the file names are.
 - **A file has one builder** and any number of reviewers. When two
   builders claim it, the path that spells out more whole names has it:

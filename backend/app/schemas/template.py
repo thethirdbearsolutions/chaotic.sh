@@ -106,6 +106,7 @@ class TemplateSettings(BaseModel):
     require_estimate_on_claim: bool | None = None
     require_assignee_on_claim: bool | None = None
     require_epic_on_close: bool | None = None
+    require_owners: bool | None = None
     ready_statuses: ReadyStatuses | None = None
 
     @field_validator("estimate_scale", mode="before")

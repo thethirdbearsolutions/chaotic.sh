@@ -6,7 +6,7 @@ import pytest
 
 from app.enums import InboxEntryKind, IssueStatus, LimboType
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.services import waiting_move
+from app.services import epics, issue_lookup, waiting_move
 from app.services.inbox_service import InboxService
 from app.services.issue_service import IssueService
 from app.services.notices import SubIssuesDone, tell
@@ -127,7 +127,7 @@ async def test_a_read_entry_still_counts_until_resolved(client, auth_headers, te
     epic, child = await _epic_with_child(client, auth_headers, test_project)
     await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     await OxydeInboxEntry.objects.filter(issue_id=epic["id"]).update(read_at=datetime.now(timezone.utc))
-    await IssueService().notify_children_closed(epic["id"], agent_user.id, "was closed when its gate cleared")
+    await epics.notify_children_closed(epic["id"], agent_user.id, "was closed when its gate cleared")
     assert len(await _entries(epic["id"])) == 1
 
 
@@ -167,7 +167,7 @@ async def test_one_open_entry_per_recipient(client, auth_headers, test_project, 
     epic, child = await _epic_with_child(client, auth_headers, test_project)
     await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)
     # Reopen and close again by intent: still one open entry.
-    issue = await IssueService().get_by_id(child["id"])
+    issue = await issue_lookup.get_by_id(child["id"])
     from app.schemas.issue import IssueUpdate
     await IssueService().update(issue, IssueUpdate(status=IssueStatus.TODO), user_id=test_user.id)
     await waiting_move.apply(child["id"], LimboType.CLOSE, agent_user.id)

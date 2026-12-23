@@ -194,7 +194,8 @@ async def list_project_ready_issues(
 ):
     """What can I start right now, project-scoped (CHT-1245): only `todo`
     in a project whose `ready_statuses` is `todo` (CHT-2357), and nothing
-    with one of its `never_ready_labels` (CHT-2150). `lapsed` lists only
+    with one of its `never_ready_labels` (CHT-2150), unless the caller
+    held it until their claim ran out (CHT-2547). `lapsed` lists only
     tickets still assigned to someone whose claim ran out (CHT-2010). New
     endpoint, path-nested from the start per CHT-1223's convention --
     see module docstring."""

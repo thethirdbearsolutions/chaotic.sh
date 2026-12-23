@@ -13,7 +13,10 @@ from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRi
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.issue import OxydeTicketLimbo
 from app.schemas.document import DocumentCommentCreate
+from app.schemas.ritual import RitualUpdate
 from app.schemas.issue import IssueCommentCreate, IssueCreate, IssueUpdate
+from app.services import issue_lookup
+from app.services import issue_comments
 from app.services.document_service import DocumentService
 from app.services.inbox_service import _member_handle
 from app.services.issue_service import IssueService, TicketRitualsError
@@ -61,11 +64,11 @@ async def test_a_comment(test_issue, test_user, zara, inbox_down):
     say = IssueCommentCreate(content=f"@{handle} can you look?")
     warnings: list[str] = []
     with inbox_down, pytest.raises(InboxDown):
-        await IssueService().create_comment(test_issue.id, say, test_user.id, warnings=warnings)
+        await issue_comments.create_comment(test_issue.id, say, test_user.id, warnings=warnings)
     assert await OxydeIssueComment.objects.count() == 0
     assert await OxydeIssueActivity.objects.filter(issue_id=test_issue.id).count() == 0
 
-    await IssueService().create_comment(test_issue.id, say, test_user.id)
+    await issue_comments.create_comment(test_issue.id, say, test_user.id)
     assert await OxydeIssueComment.objects.count() == 1
     assert await _told(user.id, InboxEntryKind.MENTION) == 1
 
@@ -99,11 +102,11 @@ async def test_a_new_issue(test_project, test_user, zara, inbox_down, how):
 async def test_an_edited_issue(test_issue, test_user, zara, inbox_down, how):
     user, handle = zara
     edit = IssueUpdate(**({"assignee_id": user.id} if how == "assigned" else {"description": f"@{handle}"}))
-    before = await IssueService().get_by_id(test_issue.id)
+    before = await issue_lookup.get_by_id(test_issue.id)
     revisions = await OxydeIssueDescriptionRevision.objects.filter(issue_id=test_issue.id).count()
     with inbox_down, pytest.raises(InboxDown):
-        await IssueService().update(await IssueService().get_by_id(test_issue.id), edit, test_user.id)
-    after = await IssueService().get_by_id(test_issue.id)
+        await IssueService().update(await issue_lookup.get_by_id(test_issue.id), edit, test_user.id)
+    after = await issue_lookup.get_by_id(test_issue.id)
     assert (after.assignee_id, after.description) == (before.assignee_id, before.description)
     assert await OxydeIssueDescriptionRevision.objects.filter(issue_id=test_issue.id).count() == revisions
 
@@ -114,7 +117,7 @@ async def test_an_edited_issue(test_issue, test_user, zara, inbox_down, how):
 
 async def _close(issue, user_id):
     await IssueService().update(
-        await IssueService().get_by_id(issue.id), IssueUpdate(status="done"), user_id, is_human_request=False,
+        await issue_lookup.get_by_id(issue.id), IssueUpdate(status="done"), user_id, is_human_request=False,
     )
 
 
@@ -217,7 +220,7 @@ async def test_a_rejection_that_undoes_a_claim(test_project, test_issue, agent, 
     rituals = RitualService()
     await rituals.attest_for_issue(ritual=ritual, issue_id=test_issue.id, user_id=agent.id, note="one column")
     await IssueService().update(
-        await IssueService().get_by_id(test_issue.id), IssueUpdate(status="in_progress", assignee_id=agent.id),
+        await issue_lookup.get_by_id(test_issue.id), IssueUpdate(status="in_progress", assignee_id=agent.id),
         agent.id, is_human_request=False,
     )
     with inbox_down, pytest.raises(InboxDown):
@@ -260,6 +263,46 @@ async def test_a_sprint_approval_stands_when_its_note_is_not_delivered(
     with inbox_down:
         await RitualService().approve(attestation, owner.id, note="good")
     assert (await OxydeRitualAttestation.objects.get(id=attestation.id)).approved_at is not None
+
+
+async def _sprint_ritual(project, mode) -> OxydeRitual:
+    return await OxydeRitual.objects.create(
+        project_id=project.id, name="demo", prompt="?", trigger=RitualTrigger.EVERY_SPRINT, approval_mode=mode,
+    )
+
+
+@pytest.mark.parametrize("mode", [ApprovalMode.GATE, ApprovalMode.REVIEW])
+async def test_a_close_that_waits_on_an_admin(test_project, agent, owner, inbox_down, mode):  # noqa: F811
+    """A review attested before the close is asked about by the close
+    alone (CHT-2497)."""
+    ritual = await _sprint_ritual(test_project, mode)
+    sprint = await OxydeSprint.objects.create(project_id=test_project.id, name="Sprint 1", status=SprintStatus.ACTIVE)
+    if mode is ApprovalMode.REVIEW:
+        await RitualService().attest(ritual, sprint.id, agent.id, note="recorded")
+    with inbox_down, pytest.raises(InboxDown):
+        await SprintService().close_sprint(await OxydeSprint.objects.get(id=sprint.id))
+    assert (await OxydeSprint.objects.get(id=sprint.id)).limbo is False
+    assert await OxydeSprint.objects.filter(project_id=test_project.id).count() == 1
+
+    await SprintService().close_sprint(await OxydeSprint.objects.get(id=sprint.id))
+    assert (await OxydeSprint.objects.get(id=sprint.id)).limbo is True
+    assert await _told(owner.id, InboxEntryKind.SPRINT_RITUAL) == 1
+
+
+async def test_a_sprint_ritual_that_changes_mode(test_project, agent, owner, inbox_down):  # noqa: F811
+    ritual, sprint = await _sprint_in_limbo(test_project)
+    await RitualService().attest(ritual, sprint.id, agent.id, note="recorded")
+    with inbox_down, pytest.raises(InboxDown):
+        await RitualService().update(ritual, RitualUpdate(approval_mode=ApprovalMode.GATE))
+    ritual = await OxydeRitual.objects.get(id=ritual.id)
+    assert ritual.approval_mode == ApprovalMode.REVIEW
+    # Still asked as before, not left with nothing.
+    open_ = await OxydeInboxEntry.objects.filter(recipient_user_id=owner.id, resolved_at=None).all()
+    assert [e.kind for e in open_] == [InboxEntryKind.SPRINT_RITUAL]
+
+    await RitualService().update(ritual, RitualUpdate(approval_mode=ApprovalMode.GATE))
+    [entry] = await OxydeInboxEntry.objects.filter(recipient_user_id=owner.id, resolved_at=None).all()
+    assert entry.title.startswith("Sign-off needed")
 
 
 async def test_a_keyed_comment_can_be_sent_again(client, auth_headers, test_issue, zara, inbox_down):
@@ -324,11 +367,11 @@ async def test_an_edit_that_landed_meanwhile_is_not_told_twice(test_issue, test_
         if not raced:
             raced.append(True)
             await IssueService().update(
-                await IssueService().get_by_id(test_issue.id), IssueUpdate(description=f"First @{handle}"), test_user.id,
+                await issue_lookup.get_by_id(test_issue.id), IssueUpdate(description=f"First @{handle}"), test_user.id,
             )
         return read
 
-    issue = await IssueService().get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     monkeypatch.setattr(IssueService, "_description_mentions", and_another_edit)
     await IssueService().update(issue, IssueUpdate(description=f"Second @{handle}"), test_user.id)
     assert raced and await _told(user.id, InboxEntryKind.MENTION) == 1
@@ -361,10 +404,10 @@ async def test_nothing_is_announced_for_what_was_not_saved(test_issue, test_user
     monkeypatch.setattr(OxydeInboxEntry.objects, "create", second_fails)
     say = IssueCommentCreate(content=f"@{handle} @{_member_handle(second.name, second.email)} hello")
     with pytest.raises(InboxDown):
-        await IssueService().create_comment(test_issue.id, say, test_user.id)
+        await issue_comments.create_comment(test_issue.id, say, test_user.id)
     assert len(calls) == 2 and sent == []
 
-    await IssueService().create_comment(test_issue.id, say, test_user.id)
+    await issue_comments.create_comment(test_issue.id, say, test_user.id)
     assert await _told(user.id, InboxEntryKind.MENTION) == 1
     assert len(sent) == 3  # an event each, one push batch
 

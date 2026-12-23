@@ -16,12 +16,13 @@ from app.api.visibility import (
     team_data_refused,
     can_see_label, can_see_project, not_found, project_filter_in_team, shown_emails, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
 )
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from app.utils import ensure_utc
 
 logger = logging.getLogger(__name__)
 from app.schemas.issue import (
     IssueCreate,
+    IssueExpect,
     IssueUpdate,
     IssueCreateResponse,
     IssueResponse,
@@ -42,15 +43,17 @@ from app.schemas.issue import (
     TeamCommentResponse,
     IssueRelationCreate,
     IssueRelationResponse,
-    LabelResponse,
 )
 from app.schemas.document import DocumentResponse
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
 from app.schemas.ritual import RitualAttestationCreate
-from app.services import claim_review
+from app.services import issue_lookup
+from app.services import epics
 from app.services import label_service
 from app.services import issue_relations
+from app.services.issue_responses import issue_response, issue_to_response, issues_to_responses
 from app.services import issue_lists
+from app.services import issue_comments
 from app.services import issue_history
 from app.services import claim_leases
 from app.services import ready_rules
@@ -83,7 +86,7 @@ from app.services.issue_service import (
     IssueAlreadyClaimedError,
     AssigneeChangedError,
 )
-from app.services.principals import fill_principals, load_principals
+from app.services.principals import fill_principals
 from app.services.project_service import ProjectService
 from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError, limbo_heal_failed_message
 from app.services.sprint_service import SprintService
@@ -91,7 +94,6 @@ from app.services.team_service import TeamService
 from app.oxyde_models.user import OxydeUser
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
-from app.oxyde_models.sprint import OxydeSprint
 from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, ActivityType, LimboType
 from app.enums import DocumentActivityType
 
@@ -209,8 +211,7 @@ async def _validate_parent(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="An issue cannot be its own parent",
         )
-    issue_service = IssueService()
-    parent = await issue_service.get_by_id(parent_id)
+    parent = await issue_lookup.get_by_id(parent_id)
     parent_project = await ProjectService().get_by_id(parent.project_id) if parent else None
     if not await can_see_project(current_user, parent_project):
         raise not_found("Parent issue not found", status.HTTP_400_BAD_REQUEST)
@@ -237,37 +238,9 @@ async def _validate_parent(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Parent chain too deep (possible pre-existing cycle)",
                 )
-            ancestor = await issue_service.get_by_id(ancestor_id)
+            ancestor = await issue_lookup.get_by_id(ancestor_id)
             ancestor_id = ancestor.parent_id if ancestor else None
             depth += 1
-
-
-def issue_to_response(issue: Issue) -> IssueResponse:
-    """Convert Issue model to IssueResponse with creator_name."""
-    return IssueResponse(
-        id=issue.id,
-        project_id=issue.project_id,
-        identifier=issue.identifier,
-        number=issue.number,
-        title=issue.title,
-        description=issue.description,
-        status=issue.status,
-        priority=issue.priority,
-        issue_type=issue.issue_type,
-        estimate=issue.estimate,
-        assignee_id=issue.assignee_id,
-        creator_id=issue.creator_id,
-        creator_name=issue.creator.name if issue.creator else None,
-        sprint_id=issue.sprint_id,
-        parent_id=issue.parent_id,
-        due_date=ensure_utc(issue.due_date),
-        completed_at=ensure_utc(issue.completed_at),
-        lease_expires_at=ensure_utc(issue.lease_expires_at),
-        status_pinned=bool(getattr(issue, "status_pinned", False)) and _is_epic(issue),
-        created_at=ensure_utc(issue.created_at),
-        updated_at=ensure_utc(issue.updated_at),
-        labels=[LabelResponse.model_validate(label) for label in issue.labels] if issue.labels else [],
-    )
 
 
 def _is_epic(issue) -> bool:
@@ -294,12 +267,7 @@ async def _close_followups(issue, old_status) -> dict:
     if issue.parent_id:
         parent = await Issue.objects.get_or_none(id=issue.parent_id)
         if parent is not None and parent.status not in _CLOSED:
-            still_open = await Issue.objects.filter(
-                parent_id=parent.id, status__in=[
-                    IssueStatus.BACKLOG, IssueStatus.TODO, IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW,
-                ],
-            ).count()
-            if still_open == 0:
+            if await epics.open_child_count(parent.id) == 0:
                 out["parent_prompt"] = ParentPrompt(
                     id=parent.id, identifier=parent.identifier, title=parent.title,
                     issue_type=parent.issue_type,
@@ -324,67 +292,6 @@ async def _close_followups(issue, old_status) -> dict:
             ),
         )
     return out
-
-
-async def issues_to_responses(issues) -> list[IssueResponse]:
-    """Build IssueResponses with the UUID foreign keys resolved to names
-    (CHT-1371): assignee_name, sprint_name, parent_identifier, project_key.
-
-    Five batched lookups for the whole list, however long it is, so
-    list_issues at limit=500 costs the same as one issue. Every tool
-    input on the MCP surface addresses assignees, sprints, parents and
-    projects by name/identifier, so this is what makes a row's output
-    usable as the next call's input.
-    """
-    issues = list(issues or [])
-    if not issues:
-        return []
-
-    async def _lookup(model, ids, attr):
-        ids = [i for i in ids if i]
-        if not ids:
-            return {}
-        # Two columns, not whole rows: the parent lookup would otherwise
-        # load every parent's description to read one identifier.
-        rows = await model.objects.filter(id__in=list(set(ids))).values("id", attr).all()
-        return {
-            (row["id"] if isinstance(row, dict) else row.id):
-            (row[attr] if isinstance(row, dict) else getattr(row, attr))
-            for row in rows
-        }
-
-    # Creators and assignees as principal summaries (CHT-1500): two
-    # queries for both roles, and the assignee name is read off them.
-    principals = await load_principals(
-        {i.assignee_id for i in issues} | {i.creator_id for i in issues}
-    )
-    sprints = await _lookup(OxydeSprint, {i.sprint_id for i in issues}, "name")
-    parents = await _lookup(Issue, {i.parent_id for i in issues}, "identifier")
-    projects = await _lookup(OxydeProject, {i.project_id for i in issues}, "key")
-    pending_review = await claim_review.waiting_issue_ids(i.id for i in issues)
-
-    return [
-        issue_to_response(issue).model_copy(update={
-            "assignee_name": _principal_name(principals, issue.assignee_id),
-            "creator": principals.get(issue.creator_id) if issue.creator_id else None,
-            "assignee": principals.get(issue.assignee_id) if issue.assignee_id else None,
-            "sprint_name": sprints.get(issue.sprint_id),
-            "parent_identifier": parents.get(issue.parent_id),
-            "project_key": projects.get(issue.project_id),
-            "claim_pending_review": issue.id in pending_review,
-        })
-        for issue in issues
-    ]
-
-
-def _principal_name(principals, user_id):
-    principal = principals.get(user_id) if user_id else None
-    return principal.name if principal else None
-
-
-async def issue_response(issue: Issue) -> IssueResponse:
-    """One issue, with companions resolved -- see issues_to_responses."""
-    return (await issues_to_responses([issue]))[0]
 
 
 def _arrears_detail(e: SprintInArrearsError) -> dict:
@@ -692,7 +599,8 @@ async def list_ready_issues(
     """What can I start right now (CHT-1245) -- the agent's first
     shell-out. A project's ``ready_statuses`` decides whether its backlog
     counts (CHT-2357), and its ``never_ready_labels`` keep tickets with
-    one of them out (CHT-2150). Not directly routed here: canonical routes are the
+    one of them out (CHT-2150), except from whoever held it until their
+    claim ran out (CHT-2547). Not directly routed here: canonical routes are the
     path-nested ``GET /projects/{project_id}/issues/ready`` and
     ``GET /teams/{team_id}/issues/ready`` in nested.py (CHT-1223's
     convention for new endpoints -- see nested.py's module docstring).
@@ -725,7 +633,7 @@ async def list_ready_issues(
 
     issues = await ready_rules.list_ready_issues(
         project_id=project_id, team_id=team_id,
-        assignee_id=assignee_filter, limit=limit, lapsed=lapsed,
+        assignee_id=assignee_filter, limit=limit, lapsed=lapsed, viewer_id=current_user.id,
     )
     return await issues_to_responses(issues)
 
@@ -1142,7 +1050,6 @@ async def list_team_activities(
         )
     if since is not None and since.tzinfo is None:
         since = since.replace(tzinfo=timezone.utc)
-    issue_service = IssueService()
     sprint_service = SprintService()
     document_service = DocumentService()
 
@@ -1224,7 +1131,7 @@ async def list_team_activities(
     # now: rows of comments edited or deleted before CHT-2255 still have
     # the first text (PR #645 review 5). A poll asks for neither.
     comment_ids = [a.comment_id for a in issue_activities if a.comment_id] if user_id else []
-    reached = await issue_service.comment_recipients(comment_ids) if comment_ids else {}
+    reached = await issue_comments.comment_recipients(comment_ids) if comment_ids else {}
     live = {
         c["id"]: c["content"] for c in await OxydeIssueComment.objects.filter(id__in=comment_ids)
         .values("id", "content").all()
@@ -1290,7 +1197,6 @@ async def list_team_comments(
     project the caller sees in another team answers 404, as on the
     activity feed beside it.
     """
-    issue_service = IssueService()
     document_service = DocumentService()
 
     if project_id:
@@ -1303,7 +1209,7 @@ async def list_team_comments(
     # Fetch skip + limit from each source to handle worst case where
     # all top results come from one source
     fetch_count = skip + limit
-    issue_comments = await issue_service.list_team_comments(team_id, 0, fetch_count, project_id=project_id)
+    on_issues = await issue_comments.list_team_comments(team_id, 0, fetch_count, project_id=project_id)
     doc_comments = await document_service.list_team_comments(team_id, 0, fetch_count, project_id=project_id)
 
     # Convert to unified response format
@@ -1320,7 +1226,7 @@ async def list_team_comments(
             created_at=ensure_utc(c.created_at),
             updated_at=ensure_utc(c.updated_at),
         )
-        for c, issue in issue_comments
+        for c, issue in on_issues
     ]
 
     doc_responses = [
@@ -1396,7 +1302,65 @@ async def update_issue(
     attestations, naming them in its ``attested``: when all that is left
     is for a person to approve or complete, since that request is what
     the person answers.
+
+    ``expect`` (CHT-2549) saves only if the fields it names still hold
+    what the caller last saw. If one does not, nothing is saved, and the
+    409 ``changed_since`` has ``changed``, their names, and ``issue``, the
+    ticket as it is now. A server from before CHT-2549 ignores ``expect``
+    and saves.
     """
+    expect = issue_in.expect
+    issue_in = issue_in.model_copy(update={"expect": None})
+    issue_in.model_fields_set.discard("expect")
+    if expect is None:
+        return await _attest_or_update(issue_id, issue_in, current_user)
+    refusal = None
+    # One transaction, so nobody changes the ticket between the look and
+    # the write.
+    async with atomic():
+        await take_writer_lock()
+        issue, _project = await visible_issue(current_user, issue_id)
+        try:
+            # As a read does, so it is compared as the caller would see it.
+            await _refuse_if_changed(await claim_leases.release_lease_if_expired(issue), expect)
+            response = await _attest_or_update(issue_id, issue_in, current_user)
+        except HTTPException as e:
+            if e.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+                raise
+            # What a refusal leaves behind stays, as without `expect`: the
+            # request for an approval, say, or a lapsed claim let go.
+            refusal = e
+    if refusal is not None:
+        raise refusal
+    return response
+
+
+async def _refuse_if_changed(issue, expect: IssueExpect) -> None:
+    now = issue_to_response(issue)
+    holds, saw = now.model_dump(), expect.model_dump(exclude_unset=True)
+    holds["label_ids"] = {label.id for label in now.labels}
+    if "label_ids" in saw:
+        saw["label_ids"] = set(saw["label_ids"] or [])
+    if "due_date" in saw:
+        saw["due_date"] = ensure_utc(saw["due_date"])
+    changed = sorted(field for field, value in saw.items() if value != holds[field])
+    if not changed:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "error_code": "changed_since",
+            "message": (
+                f"{issue.identifier} has changed since you last saw it "
+                f"({', '.join(changed)}). Nothing was saved."
+            ),
+            "changed": changed,
+            "issue": (await issue_response(issue)).model_dump(mode="json"),
+        },
+    )
+
+
+async def _attest_or_update(issue_id: str, issue_in: IssueUpdate, current_user) -> IssueUpdateResponse:
     if not issue_in.attest:
         return await _update_issue(issue_id, issue_in, current_user)
     try:
@@ -2027,12 +1991,10 @@ async def create_comment(
 ) -> IssueCommentCreated:
     """Create a comment on an issue. `warnings` names each @handle that
     reached nobody (CHT-1735)."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     warnings: list[str] = []
-    comment = await issue_service.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
+    comment = await issue_comments.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
 
     # Auto-link cross-referenced issues (CHT-133)
     try:
@@ -2053,7 +2015,7 @@ async def create_comment(
         warnings=warnings,
     )
     await fill_principals(response)
-    await _with_recipients(issue_service, [response])
+    await _with_recipients([response])
     # The warnings are the author's alone.
     await broadcast_comment_event(
         project.team_id, "created", response.model_dump(mode="json", exclude={"warnings"}),
@@ -2068,10 +2030,10 @@ async def create_comment(
 MAX_COMMENT_CURSOR_PAGE = 1000
 
 
-async def _with_recipients(issue_service: IssueService, responses: list) -> list:
+async def _with_recipients(responses: list) -> list:
     """Fill each comment response's `recipients` (CHT-2251): one query
     per list."""
-    found = await issue_service.comment_recipients([r.id for r in responses])
+    found = await issue_comments.comment_recipients([r.id for r in responses])
     for r in responses:
         r.recipients = [CommentRecipient(id=i, name=n) for i, n in found.get(r.id, [])]
     return responses
@@ -2106,8 +2068,6 @@ async def list_comments(
     of this issue, ever, is a 404 here, which is how a client tells the
     two apart.
     """
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     if (after is not None or since is not None) and limit > MAX_COMMENT_CURSOR_PAGE:
@@ -2119,7 +2079,7 @@ async def list_comments(
         since = since.replace(tzinfo=timezone.utc)
     cursor = None
     if after is not None:
-        cursor = await issue_service.get_comment_by_id(after)
+        cursor = await issue_comments.get_comment_by_id(after)
         if cursor is not None and cursor.issue_id != issue.id:
             cursor = None
         elif cursor is None:
@@ -2127,17 +2087,17 @@ async def list_comments(
             # history row survives with the id, so start from about when
             # it was posted. The second of slack may repeat a comment or
             # two, never skip one; readers dedupe by id.
-            row = await issue_service.get_comment_activity(issue.id, after)
+            row = await issue_comments.get_comment_activity(issue.id, after)
             if row is not None:
                 bound = ensure_utc(row.created_at) - timedelta(seconds=1)
                 since = bound if since is None else max(since, bound)
                 after = None
         if after is not None and cursor is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-    comments = await issue_service.list_comments(
+    comments = await issue_comments.list_comments(
         issue.id, skip, limit, after=cursor, since=since, newest=newest,
     )
-    return await _with_recipients(issue_service, await fill_principals([
+    return await _with_recipients(await fill_principals([
         IssueCommentResponse(
             id=c.id,
             issue_id=c.issue_id,
@@ -2160,12 +2120,11 @@ async def update_comment(
     current_user: CurrentUser,
 ):
     """Update a comment."""
-    issue_service = IssueService()
     project_service = ProjectService()
 
     issue, project = await visible_issue(current_user, issue_id)
 
-    comment = await issue_service.get_comment_by_id(comment_id)
+    comment = await issue_comments.get_comment_by_id(comment_id)
     if not comment or comment.issue_id != issue_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2178,7 +2137,7 @@ async def update_comment(
             detail="Can only update own comments",
         )
 
-    comment = await issue_service.update_comment(comment, comment_in)
+    comment = await issue_comments.update_comment(comment, comment_in)
     # CHT-803: re-run cross-referencing on edit, consistent with comment
     # creation and description updates -- editing a comment to add a
     # "CHT-123" reference should auto-link it too. Idempotent: existing
@@ -2196,7 +2155,7 @@ async def update_comment(
         updated_at=ensure_utc(comment.updated_at),
     )
     await fill_principals(response)
-    await _with_recipients(issue_service, [response])
+    await _with_recipients([response])
     project = await project_service.get_by_id(issue.project_id)
     if project:
         await broadcast_comment_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)
@@ -2213,11 +2172,9 @@ async def delete_comment(
     current_user: CurrentUser,
 ):
     """Delete a comment."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
-    comment = await issue_service.get_comment_by_id(comment_id)
+    comment = await issue_comments.get_comment_by_id(comment_id)
     if not comment or comment.issue_id != issue_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2230,7 +2187,7 @@ async def delete_comment(
             detail="Can only delete own comments",
         )
 
-    await issue_service.delete_comment(comment)
+    await issue_comments.delete_comment(comment)
     if project:
         await broadcast_comment_event(
             project.team_id,
@@ -2347,8 +2304,6 @@ async def delete_relation(
     current_user: CurrentUser,
 ) -> None:
     """Delete a relation."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     relation = await issue_relations.get_relation_by_id(relation_id)
@@ -2370,7 +2325,7 @@ async def delete_relation(
     # (CHT-1840); one whose issue is gone is unknown (None), which no
     # confined socket matches.
     other_id = relation.related_issue_id if relation.issue_id == issue_id else relation.issue_id
-    other = await issue_service.get_by_id(other_id)
+    other = await issue_lookup.get_by_id(other_id)
     projects = {issue_id: project.id, other_id: other.project_id if other else None}
     await issue_relations.delete_relation(relation)
     await broadcast_relation_event(

@@ -71,10 +71,10 @@
       ],
       "error_envelope": {
         "always": [
-          "message"
+          "message",
+          "error_code"
         ],
         "when_known": [
-          "error_code",
           "http_status"
         ]
       },
@@ -1091,7 +1091,7 @@
       }
     },
     "issue_ready": {
-      "description": "List issues that are open, unblocked, and unclaimed: what you can start now.\nUse this, not issue_list, to choose work.\n\nBacklog and todo, or only todo where the project's `ready_statuses` is\n`todo`. There an empty list comes with a `message` and `backlog_count`:\nreport that rather than picking from the backlog yourself. Leaves out\nissues with a `never_ready_labels` label (see project_list): don't take\nthe label off yourself. Urgent first, then oldest.\n\nUnassigned by default. `mine` is your own assigned, not-started work.\n`include_assigned` adds everyone's, which may be assigned on purpose.\n`lapsed` lists only those whose holder let the claim run out. They may\ncome back, so prefer unassigned work, and read the comments before you\ntake one over.\n\nWith no `project` and no current project this refuses rather than answer\nfor the whole team; all_projects=true asks for that.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands: weigh it before you\npick up more, the wish before the numbers. If it asks for a fresh\nreading, report one with quota_report; pace_set passes on a new wish.",
+      "description": "List issues that are open, unblocked, and unclaimed: what you can start now.\nUse this, not issue_list, to choose work.\n\nBacklog and todo, or only todo where the project's `ready_statuses` is\n`todo`. There an empty list comes with a `message` and `backlog_count`:\nreport that rather than picking from the backlog yourself. Leaves out\nissues with a `never_ready_labels` label (see project_list), unless your\nown claim on one ran out: don't take the label off yourself. Urgent first, then oldest.\n\nUnassigned by default. `mine` is your own assigned, not-started work.\n`include_assigned` adds everyone's, which may be assigned on purpose.\n`lapsed` lists only those whose holder let the claim run out. They may\ncome back, so prefer unassigned work, and read the comments before you\ntake one over.\n\nWith no `project` and no current project this refuses rather than answer\nfor the whole team; all_projects=true asks for that.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands: weigh it before you\npick up more, the wish before the numbers. If it asks for a fresh\nreading, report one with quota_report; pace_set passes on a new wish.",
       "inputSchema": {
         "properties": {
           "all_projects": {
@@ -1217,7 +1217,7 @@
       }
     },
     "issue_start": {
-      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nRefused while the issue has one of its project's `never_ready_labels`\n(see project_list): don't take the label off yourself to get past this.\nRefused too, where the project's `ready_statuses` is `todo`, while the\nissue is in the backlog: nobody has chosen it. Moving it to todo chooses\nit, so do that only for a ticket you were asked to work on.\n\nClaiming a ticket you already hold extends the lease.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands. Carry on with this\nticket; let it decide what you start next, the wish before the numbers.\nNothing measures whether it is kept, so don't report that it is.",
+      "description": "Claim an issue: assign it to yourself and move it to in_progress.\n\nRefused while the issue has one of its project's `never_ready_labels`\n(see project_list), unless you held it until your claim ran out: don't\ntake the label off yourself to get past this.\nRefused too, where the project's `ready_statuses` is `todo`, while the\nissue is in the backlog: nobody has chosen it. Moving it to todo chooses\nit, so do that only for a ticket you were asked to work on.\n\nClaiming a ticket you already hold extends the lease.\n\n`quota`, when present, is how fast your owner wants work here to go, in\ntheir words, and how their weekly AI quota stands. Carry on with this\nticket; let it decide what you start next, the wish before the numbers.\nNothing measures whether it is kept, so don't report that it is.",
       "inputSchema": {
         "properties": {
           "attest": {
@@ -1496,7 +1496,7 @@
       }
     },
     "owner_for": {
-      "description": "Say who looks after these files: whose part you are in, before or\nafter you change it.\n\n`builds` and `reviews` have a row for each owner with their files.\n`nobody` lists files no one builds, and `shared` files that two\nbuilders claim equally. `files` counts each list: one longer than 50\nis shortened, with `docs/` for every file you gave there. Tells nobody\nand changes nothing.",
+      "description": "Say who looks after these files: whose part you are in.\n\n`builds` and `reviews` have a row for each owner with their files, and\n`always_review` for files whose changes always need that owner's review.\n`nobody` lists files no one builds, and `shared` files that two\nbuilders claim equally. `files` counts each list: one longer than 50\nis shortened, with `docs/` for every file you gave there. Tells nobody\nand changes nothing: owner_tell does.",
       "inputSchema": {
         "properties": {
           "paths": {
@@ -1532,7 +1532,7 @@
       }
     },
     "owner_list": {
-      "description": "List who looks after what in a project: each owner's rule (the one\nthing they decide), the paths they build and the paths they review.\n\nAn owner is a person or an agent. They have the last word on their\npart, but nobody is locked out of changing it. `here` false: they have\nleft, so nobody looks after that part now. `overlaps` lists paths\ninside another builder's: `name` has it, unless `shared`, when both\nclaim it equally and one should let go. Two patterns can also meet in\na file without being listed; owner_for finds those.",
+      "description": "List who looks after what in a project: each owner's rule (the one\nthing they decide), the paths they build and the paths they review.\n\nAn owner is a person or an agent. They have the last word on their\npart, but nobody is locked out of changing it. `here` false: they have\nleft or gone idle, so nobody looks after that part now. `overlaps` lists paths\ninside another builder's: `name` has it, unless `shared`, when both\nclaim it equally and one should let go. Two patterns can also meet in\na file without being listed; owner_for finds those.",
       "inputSchema": {
         "properties": {
           "project": {
@@ -1554,9 +1554,25 @@
       }
     },
     "owner_set": {
-      "description": "Say what a person or an agent looks after in a project, or change\nit. Only the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`. `overlaps`, when present, says where the\n`builds` you gave meet another builder's (see owner_list): agree with\nthem who has it.\n\nYours to say for yourself; for someone else, ask them first. It locks\nnobody out of those files.",
+      "description": "Say what a person or an agent looks after in a project, or change\nit. Only the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`. `overlaps`, when present, says where the\n`builds` you gave meet another builder's (see owner_list): agree with\nthem who has it.\n\nA path is a file, a folder, or a pattern (`*` part of one name, `**` any\nfolders), from the top of the repository. A list you pass replaces the\nwhole list; [] empties it.\n\nYours to say for yourself; for someone else, ask them first. It locks\nnobody out of those files.",
       "inputSchema": {
         "properties": {
+          "always_review": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Paths whose changes need their review without being asked.",
+            "title": "Always Review"
+          },
           "builds": {
             "anyOf": [
               {
@@ -1570,7 +1586,7 @@
               }
             ],
             "default": null,
-            "description": "What they build. Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any folders. Replaces the whole list; [] empties it.",
+            "description": "Paths they build.",
             "title": "Builds"
           },
           "clear": {
@@ -1605,7 +1621,7 @@
               }
             ],
             "default": null,
-            "description": "What they review when someone else changes it. Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any folders. Replaces the whole list; [] empties it.",
+            "description": "Paths they review when someone else changes them.",
             "title": "Reviews"
           },
           "rule": {
@@ -1632,6 +1648,41 @@
           "who"
         ],
         "title": "owner_setArguments",
+        "type": "object"
+      }
+    },
+    "owner_tell": {
+      "description": "Tell the owners whose files your change touches. Each gets one line\nin their inbox about this ticket, which waits for them quietly; telling\nthem again rewrites it. Pass every file of the change.\n\nSet `review` when you need their review: they see it first. `owners`\nsays who was told (`told` false: their own change) and whose `review`\nis needed; `nobody` lists files no one looks after, and with\n`require_owners` the project wants an owner for each.",
+      "inputSchema": {
+        "properties": {
+          "identifier": {
+            "description": "The ticket the change is for, e.g. CHT-123.",
+            "title": "Identifier",
+            "type": "string"
+          },
+          "paths": {
+            "description": "Files from the top of the repository, such as the output of `git diff --name-only --no-renames main...HEAD`.",
+            "items": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Paths",
+            "type": "array"
+          },
+          "review": {
+            "default": false,
+            "description": "Ask everyone it tells for a review.",
+            "title": "Review",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identifier",
+          "paths"
+        ],
+        "title": "owner_tellArguments",
         "type": "object"
       }
     },

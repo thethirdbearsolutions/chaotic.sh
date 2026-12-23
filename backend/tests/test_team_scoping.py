@@ -7,8 +7,8 @@ Verifies that:
 """
 import pytest
 import pytest_asyncio
+from app.services import issue_lookup
 from app.services import issue_relations
-from app.services.issue_service import IssueService
 from app.services.document_service import DocumentService
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueComment, OxydeIssueRelation
 from app.oxyde_models.project import OxydeProject
@@ -45,15 +45,14 @@ async def other_team(db, test_user):
 
 
 class TestFindByIdentifierTeamScoping:
-    """IssueService.find_id_by_identifier_in_scope() with a team scope."""
+    """issue_lookup.find_id_by_identifier_in_scope() with a team scope."""
 
     @pytest.mark.asyncio
     async def test_find_by_identifier_with_team_id(
         self, db, test_issue, test_team
     ):
         """Verifies team-scoped lookup returns same-team issues."""
-        service = IssueService()
-        result = await service.find_id_by_identifier_in_scope(
+        result = await issue_lookup.find_id_by_identifier_in_scope(
             test_issue.identifier, "p.team_id = ?", [test_team.id]
         )
         assert result == test_issue.id
@@ -63,8 +62,7 @@ class TestFindByIdentifierTeamScoping:
         self, db, test_issue, other_team
     ):
         """Verifies cross-team lookup returns None."""
-        service = IssueService()
-        result = await service.find_id_by_identifier_in_scope(
+        result = await issue_lookup.find_id_by_identifier_in_scope(
             test_issue.identifier, "p.team_id = ?", [other_team["team"].id]
         )
         assert result is None
