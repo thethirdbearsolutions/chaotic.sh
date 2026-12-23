@@ -893,7 +893,7 @@ def register(cli):
             console.print(f"[green]Ritual '{esc(ritual_name)}' approved for {esc(ticket_id)}.[/green]")
             print_warnings(approval)
             print_note_outcome(approval, note)
-            return
+            return approval
         if ticket_id:
             console.print("[yellow]Note: --ticket ignored for sprint rituals.[/yellow]")
 
