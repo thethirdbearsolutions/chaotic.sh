@@ -121,6 +121,7 @@ from app.auth.actor import INTERACTIVE_HEADER
 from app.auth.authorize import PolicyDenied
 from app.api.deps import CurrentPrincipal, check_sign_in_again
 from app.db.transactions import atomic, run_to_end
+from app.db.write_guard import system_work
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.db import write_queue
 
@@ -284,6 +285,7 @@ def _digest(request: Request, method: str, path: str, query: str, body) -> str:
     return digest.hexdigest()
 
 
+@system_work("an Idempotency-Key's own record")
 async def _take(claim: _Claim, method: str, path: str, digest: str) -> None:
     """Claim the key for this request, in a transaction of its own (step
     1 of the module docstring); or raise what the resend gets instead."""
@@ -389,6 +391,7 @@ async def _settle_refusal(claim: _Claim, exc: HTTPException) -> None:
         raise _ClaimLost(claim.token) from exc
 
 
+@system_work("an Idempotency-Key's own record")
 async def _release(claim: _Claim) -> bool:
     """Drop this request's claim (a resend is then a fresh attempt).
     False when it was no longer this request's."""
@@ -413,6 +416,7 @@ async def _release_now(claim: _Claim) -> None:
         logger.exception("could not release idempotency claim %s; it will go stale", claim.token)
 
 
+@system_work("old Idempotency-Key records")
 async def sweep(now: datetime | None = None) -> None:
     """Clear answers past the replay window, and delete rows past the
     tombstone's retention (and claims that old)."""

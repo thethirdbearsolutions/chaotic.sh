@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from oxyde import execute_raw
 
 from app.db.transactions import atomic
+from app.db.write_guard import system_work
 from app.enums import ActivityType, IssueStatus
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.services import issue_lookup, issue_responses
@@ -20,6 +21,7 @@ from app.services.issue_service import IssueService
 logger = logging.getLogger(__name__)
 
 
+@system_work("a claim whose time ran out")
 async def release_expired_leases(
     project_id: str | None = None, team_id: str | None = None,
     scan_limit: int = 50,
@@ -94,6 +96,7 @@ async def release_expired_leases(
     return released
 
 
+@system_work("a claim whose time ran out")
 async def release_lease_if_expired(issue: OxydeIssue | None) -> OxydeIssue | None:
     """Single-issue variant of the lazy release check (CHT-1246),
     for read paths keyed on one issue (GET /issues/{id}, GET by
