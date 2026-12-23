@@ -95,6 +95,8 @@ export function Menu({ spec }: { spec: MenuSpec }) {
     const [at, setAt] = useState(0);
     const box = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
     const items = useMemo(() => { const all = spec.items(q); return spec.ranked ? all : rank(all, q); }, [spec, q]);
+    // Focus goes back to where it was, so the next key lands where you expect.
+    useLayoutEffect(() => { const was = document.activeElement as HTMLElement | null; return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body) was.focus(); }); }, []);
     useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(Math.max(0, on)); }, [spec.hint, spec.about]);
     useLayoutEffect(() => { box.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }); }, [at, items]);
     const pick = (item?: Item) => {

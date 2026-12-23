@@ -33,11 +33,11 @@ export function match(i: Issue, words: string[]) {
     for (const w of words) {
         if (key === w || key.endsWith(`-${w}`)) score += 100;
         else if (key.startsWith(w)) score += 12;
-        else if (title.startsWith(w)) score += 14;
+        else if (title.startsWith(w)) score += 11;
         else if (title.includes(` ${w}`)) score += 10;
         else if (title.includes(w)) score += 5;
         else if (body.includes(w)) score += 1;
         else return 0;
     }
-    return score + (i.status === 'done' || i.status === 'canceled' ? 0 : 3) + Math.max(0, 1 - (Date.now() - +new Date(i.updated_at)) / 864e5 / 120);
+    return score + (i.status === 'done' || i.status === 'canceled' ? 0 : 4) + 3 * Math.max(0, 1 - (Date.now() - +new Date(i.updated_at)) / 864e5 / 120);
 }

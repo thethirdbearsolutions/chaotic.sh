@@ -22,4 +22,14 @@ for id_, number, status in rows:
         "completed_at = case when completed_at is null then null else datetime('now', ?) end where id = ?",
         (f"-{age:.4f} days", f"-{touched:.4f} days", f"-{touched:.4f} days", id_),
     )
+# The hand-written ones happened over the last day, each thread in its own order.
+crafted = db.execute(
+    "select i.id, i.number from issues i join projects p on p.id = i.project_id where p.key = 'ENG' "
+    "and i.number > (select max(number) - 21 from issues where project_id = p.id) order by i.number desc"
+).fetchall()
+for n, (id_, _) in enumerate(crafted):
+    shift = f"-{20 + n * 47} minutes"
+    for table in ("issue_comments", "issue_activities", "inbox_entries", "ritual_attestations"):
+        column = "attested_at" if table == "ritual_attestations" else "created_at"
+        db.execute(f"update {table} set {column} = strftime('%Y-%m-%d %H:%M:%f', {column}, ?) where issue_id = ?", (shift, id_))
 db.commit()
