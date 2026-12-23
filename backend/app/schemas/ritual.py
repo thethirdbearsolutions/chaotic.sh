@@ -2,6 +2,7 @@
 from typing import ClassVar
 import json
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.partial import PartialUpdate
 from app.enums import RitualTrigger, ApprovalMode, RitualArtifact, SelectionMode
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.web_link import HasWebLink
@@ -130,8 +131,10 @@ class RitualGroupCreate(BaseModel):
     selection_mode: SelectionMode = SelectionMode.RANDOM_ONE
 
 
-class RitualGroupUpdate(BaseModel):
+class RitualGroupUpdate(PartialUpdate):
     """Schema for updating a ritual group."""
+
+    never_empty: ClassVar[frozenset[str]] = frozenset({"name", "selection_mode"})
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     selection_mode: SelectionMode | None = None
@@ -209,8 +212,13 @@ class RitualCreate(BaseModel):
         return validate_conditions(v)
 
 
-class RitualUpdate(BaseModel):
+class RitualUpdate(PartialUpdate):
     """Schema for updating a ritual."""
+
+    never_empty: ClassVar[frozenset[str]] = frozenset({
+        "name", "prompt", "trigger", "approval_mode", "note_required", "claim_before_approval",
+        "weight", "is_active",
+    })
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     prompt: str | None = None

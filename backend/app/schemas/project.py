@@ -1,7 +1,9 @@
 """Project schemas."""
 import json
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.partial import PartialUpdate
 from app.enums import EstimateScale, ReadyStatuses, UnestimatedHandling
 from app.utils import DateTimeUTC
 
@@ -26,8 +28,14 @@ class ProjectCreate(BaseModel):
     never_ready_labels: list[str] = Field(default=[], max_length=50)
 
 
-class ProjectUpdate(BaseModel):
+class ProjectUpdate(PartialUpdate):
     """Schema for updating a project."""
+
+    never_empty: ClassVar[frozenset[str]] = frozenset({
+        "name", "color", "estimate_scale", "unestimated_handling", "human_rituals_required",
+        "require_estimate_on_claim", "require_assignee_on_claim", "require_epic_on_close",
+        "ready_statuses",
+    })
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None

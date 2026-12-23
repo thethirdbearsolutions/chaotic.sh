@@ -208,6 +208,8 @@ USER_FKS_ALLOWED_TO_CASCADE = {
     ("push_devices", "user_id"),
     ("quota_readings", "user_id"),
     ("paces", "user_id"),
+    # What someone looks after is about them: with nobody, it is no part (CHT-2454, 0073).
+    ("project_owners", "user_id"),
     ("push_preferences", "user_id"),
     # Stored answers to a user's own keyed writes, for their replay: a
     # cache, not a record of who did what (CHT-1621, 0029).

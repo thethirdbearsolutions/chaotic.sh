@@ -172,7 +172,7 @@ def as_scoped(monkeypatch):
 class TestRest:
     async def test_read_scope_reads_and_cannot_write(self, client, auth_headers, test_user, test_project, as_scoped):
         as_scoped(test_user, READ)
-        listed = await client.get(f"/api/projects/{test_project.id}/issues", headers=auth_headers)
+        listed = await client.get(f"/api/issues?project_id={test_project.id}", headers=auth_headers)
         assert listed.status_code == 200, listed.text
         assert (await client.get("/api/auth/me", headers=auth_headers)).status_code == 200
 

@@ -2587,28 +2587,9 @@ def upgrade(ctx):
     ctx.execute('CREATE UNIQUE INDEX IF NOT EXISTS "uq_issue_relation" ON "issue_relations" ("issue_id", "related_issue_id")')
 
 
-def downgrade(ctx):
-    """Revert migration."""
-    ctx.drop_table("issue_labels")
-    ctx.drop_table("projects")
-    ctx.drop_table("document_labels")
-    ctx.drop_table("ritual_attestations")
-    ctx.drop_table("issue_comments")
-    ctx.drop_table("rituals")
-    ctx.drop_table("sprints")
-    ctx.drop_table("issues")
-    ctx.drop_table("document_comments")
-    ctx.drop_table("ticket_limbo")
-    ctx.drop_table("documents")
-    ctx.drop_table("labels")
-    ctx.drop_table("ritual_groups")
-    ctx.drop_table("budget_transactions")
-    ctx.drop_table("issue_relations")
-    ctx.drop_table("team_invitations")
-    ctx.drop_table("api_keys")
-    ctx.drop_table("issue_activities")
-    ctx.drop_table("teams")
-    ctx.drop_table("document_issues")
-    ctx.drop_table("users")
-    ctx.drop_table("team_members")
-    ctx.drop_table("document_activities")
+# Not a downgrade(): app/oxyde_fixes/whole_rollback.py reads this (CHT-2392).
+cannot_be_undone = (
+    "it made the database, and undoing it would delete everything in it. "
+    "To start again with an empty one, stop the server and move the database file away, "
+    "together with the -wal and -shm files beside it: the newest changes can be in those."
+)

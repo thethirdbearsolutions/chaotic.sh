@@ -1,7 +1,6 @@
 """Ritual service for managing rituals and attestations."""
 import json
 import logging
-import time
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
@@ -17,9 +16,8 @@ from app.enums import (
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
-from app.services import claim_review
-from app.services.ritual_selection import Selection, pointer_after_removal, select
-from app.services.sprint_service import SprintService
+from app.services import claim_review, sprint_rotation
+from app.services.ritual_selection import Selection, is_pending, pointer_after_removal, select
 from app.oxyde_models.sprint import OxydeSprint
 from urllib.parse import urlsplit
 
@@ -36,40 +34,6 @@ from app.oxyde_models.issue import OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.oxyde_models.user import OxydeUser
 
 logger = logging.getLogger(__name__)
-
-# check_limbo's self-heal retries a failed limbo completion on every read
-# (CHT-1721), and every ritual endpoint reads it. A persistent failure
-# would otherwise write a stack trace per request, so a sprint's failure
-# is logged in full at most once per interval; repeats go to DEBUG.
-# Keyed by project, holding (limbo sprint id, when its traceback was last
-# logged): a project has at most one limbo sprint, so check_limbo drops
-# the entry as soon as it finds the project out of that limbo, however
-# the limbo cleared (self-heal, attest, approve, force-clear, a deleted
-# sprint), not only after a successful self-heal (CHT-1724).
-SELF_HEAL_LOG_INTERVAL = 60.0
-_self_heal_failure_logged_at: dict[str, tuple[str, float]] = {}
-
-
-def _self_heal_failure_should_log(project_id: str, sprint_id: str) -> bool:
-    now = time.monotonic()
-    entry = _self_heal_failure_logged_at.get(project_id)
-    if entry is not None and entry[0] == sprint_id and now - entry[1] < SELF_HEAL_LOG_INTERVAL:
-        return False
-    _self_heal_failure_logged_at[project_id] = (sprint_id, now)
-    return True
-
-
-def _self_heal_failure_is_retry(project_id: str, sprint_id: str) -> bool:
-    entry = _self_heal_failure_logged_at.get(project_id)
-    return entry is not None and entry[0] == sprint_id
-
-
-def _forget_self_heal_failure(project_id: str, sprint_id: str | None) -> None:
-    """Drop the project's entry unless it is for ``sprint_id``, the
-    sprint still in limbo (None: no sprint is)."""
-    entry = _self_heal_failure_logged_at.get(project_id)
-    if entry is not None and entry[0] != sprint_id:
-        del _self_heal_failure_logged_at[project_id]
 
 
 class PersonRequiredError(Exception):
@@ -527,8 +491,6 @@ class RitualService:
         update a ritual may turn ``claim_before_approval`` off."""
         update_data = ritual_in.model_dump(exclude_unset=True)
 
-        if update_data.get("claim_before_approval") is None:
-            update_data.pop("claim_before_approval", None)
         trigger = update_data.get("trigger") or ritual.trigger
         mode = update_data.get("approval_mode") or ritual.approval_mode
         if update_data.get("claim_before_approval") and not ritual.claim_before_approval:
@@ -584,8 +546,6 @@ class RitualService:
             # to life among active siblings. A member of a group that
             # already mixes triggers stays editable (prompt, weight, name);
             # `chaotic ritual group list` flags such groups (CHT-1403).
-            if "trigger" in update_data and update_data["trigger"] is None:
-                raise ValueError("trigger cannot be null")
             new_trigger = update_data.get("trigger", ritual.trigger)
             joining = new_group_id != ritual.group_id
             retriggering = new_trigger != ritual.trigger
@@ -894,18 +854,6 @@ class RitualService:
     # Group Selection (the computation is pure, in ritual_selection.py)
     # =========================================================================
 
-    async def _load_groups(self, rituals: list[OxydeRitual]) -> dict[str, OxydeRitualGroup]:
-        """Every group the rituals belong to, in one query."""
-        group_ids = sorted({r.group_id for r in rituals if r.group_id})
-        if not group_ids:
-            return {}
-        return {g.id: g for g in await OxydeRitualGroup.objects.filter(id__in=group_ids).all()}
-
-    async def _select(self, rituals: list[OxydeRitual], seed: str | None) -> Selection:
-        """The selection for `seed` (a sprint id or an issue id). Reads
-        only; see record_sprint_rotation for the one write."""
-        return select(rituals, await self._load_groups(rituals), seed)
-
     async def _select_for_issue(
         self, rituals: list[OxydeRitual], issue_id: str, trigger: RitualTrigger,
         *, intent_id: str | None = None,
@@ -924,7 +872,7 @@ class RitualService:
         been cleared and is now being applied, which the open-intent
         lookup would no longer see.
         """
-        groups = await self._load_groups(rituals)
+        groups = await sprint_rotation.load_groups(rituals)
         pins = await self._pinned_members(rituals, groups, issue_id, trigger, intent_id)
         if not pins:
             return select(rituals, groups, issue_id)
@@ -985,34 +933,6 @@ class RitualService:
                 pins.setdefault(ritual.group_id, ritual.id)
         return pins
 
-    def _is_ritual_pending(self, ritual: OxydeRitual, attestation: OxydeRitualAttestation | None) -> bool:
-        """Check if a ritual is still pending based on its attestation state."""
-        if attestation is None:
-            return True
-        if ritual.approval_mode == ApprovalMode.REVIEW and attestation.approved_at is None:
-            return True
-        if ritual.approval_mode == ApprovalMode.GATE and attestation.approved_at is None:
-            return True
-        return False
-
-    async def record_sprint_rotation(self, project_id: str, sprint_id: str) -> None:
-        """Advance every ROUND_ROBIN sprint group past the ritual that gated
-        `sprint_id`, so the next sprint's close selects its sibling
-        (CHT-1280).
-
-        Selection is pure while a sprint is open: get_pending_rituals
-        computes "the ritual after last_selected" without writing, so the
-        same ritual is offered by every listing, attestation and validation
-        until the sprint rotates. The pointer moves exactly once, here, when
-        the rotation actually happens (close_sprint's no-limbo path and
-        complete_limbo's winner), and lands on the ritual this sprint was
-        gated on, which is what the next selection advances from. Nothing
-        else may advance it, or listing and validation drift apart.
-        """
-        rituals = await self.list_by_project(project_id)
-        sprint_rituals = [r for r in rituals if r.trigger == RitualTrigger.EVERY_SPRINT]
-        await self._apply_advances(await self._select(sprint_rituals, sprint_id))
-
     async def prepare_ticket_rotation(
         self, project_id: str, issue_id: str, trigger: RitualTrigger, *, intent_id: str | None = None,
     ) -> Selection:
@@ -1042,11 +962,7 @@ class RitualService:
         """Commit the pointer moves `prepare_ticket_rotation` computed.
         Called by IssueService.update inside the transition's transaction,
         after the status is saved."""
-        await self._apply_advances(selection)
-
-    async def _apply_advances(self, selection: Selection) -> None:
-        for group_id, ritual_id in selection.round_robin_advances.items():
-            await OxydeRitualGroup.objects.filter(id=group_id).update(last_selected_ritual_id=ritual_id)
+        await sprint_rotation.apply_advances(selection)
 
     async def _repoint_group_past(self, ritual: OxydeRitual) -> None:
         """A member is leaving its group (deleted, deactivated, regrouped):
@@ -1065,65 +981,20 @@ class RitualService:
         group.last_selected_ritual_id = pointer_after_removal(siblings, ritual)
         await group.save(update_fields={"last_selected_ritual_id"})
 
-    async def notify_sprint_limbo(self, sprint: OxydeSprint) -> None:
-        """The sprint just entered limbo: put each pending sprint ritual an
-        admin can act on in the admins' inboxes (CHT-2032). Best-effort,
-        after commit: a failure here must not fail the close.
-
-        Any entry still open from an earlier limbo of the project is
-        settled first: only one sprint is ever in limbo, so it asks about
-        nothing, and left open it would stand in for this limbo's entry
-        under the earlier sprint's title (PR #549 review)."""
-        await self.settle_sprint_ritual_entries(sprint.project_id)
-        try:
-            project = await OxydeProject.objects.get_or_none(id=sprint.project_id)
-            if project is None:
-                return
-            for ritual in await self.get_pending_rituals(sprint.project_id, sprint.id):
-                await self._notify_sprint_ritual(ritual, sprint, project)
-        except Exception:
-            logger.exception("Failed to write sprint ritual inbox entries for sprint=%s", sprint.id)
-
-    async def _notify_sprint_ritual(self, ritual: OxydeRitual, sprint: OxydeSprint, project) -> None:
-        """One pending sprint ritual's entry, if an admin is what it waits
-        on: a GATE always, a REVIEW once attested. AUTO waits on whoever
-        attests, which is not a decision."""
-        from app.services.inbox_service import InboxService
-
-        if ritual.approval_mode == ApprovalMode.GATE:
-            await InboxService().notify_sprint_ritual(ritual=ritual, sprint=sprint, project=project)
-        elif ritual.approval_mode == ApprovalMode.REVIEW:
-            attestation = await self.get_attestation(ritual.id, sprint.id)
-            if attestation is not None and attestation.approved_at is None:
-                await InboxService().notify_sprint_ritual(
-                    ritual=ritual, sprint=sprint, project=project, attestation=attestation,
-                )
-
-    async def settle_sprint_ritual_entries(self, project_id: str, ritual_id: str | None = None) -> None:
-        """Settle SPRINT_RITUAL inbox entries (CHT-2032), best-effort."""
-        try:
-            from app.services.inbox_service import InboxService
-            await InboxService().resolve_sprint_rituals(project_id, ritual_id)
-        except Exception:
-            logger.exception(
-                "Failed to settle sprint ritual inbox entries for project=%s ritual=%s",
-                project_id, ritual_id,
-            )
-
     async def _resync_sprint_ritual_entries(self, ritual: OxydeRitual) -> None:
         """A sprint ritual changed mode: what its entries offer no longer
         fits (a gate is signed off, a review approved). Settle them, and
         if the project is in limbo on it, ask again in the new mode."""
-        await self.settle_sprint_ritual_entries(ritual.project_id, ritual.id)
+        await sprint_rotation.settle_ritual_entries(ritual.project_id, ritual.id)
         try:
-            sprint = await OxydeSprint.objects.filter(project_id=ritual.project_id, limbo=True).first()
+            sprint = await sprint_rotation.limbo_sprint(ritual.project_id)
             if sprint is None:
                 return
             pending = await self.get_pending_rituals(ritual.project_id, sprint.id)
             if any(r.id == ritual.id for r in pending):
                 project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
                 if project is not None:
-                    await self._notify_sprint_ritual(ritual, sprint, project)
+                    await sprint_rotation.ask_admins_about(ritual, sprint, project)
         except Exception:
             logger.exception("Failed to re-ask sprint ritual=%s after a mode change", ritual.id)
 
@@ -1131,28 +1002,22 @@ class RitualService:
         """A ritual stopped being a sprint ritual: the project's limbo may
         have been waiting on nothing else. Best-effort, after commit."""
         try:
-            sprint = await OxydeSprint.objects.filter(project_id=project_id, limbo=True).first()
-            if sprint is not None:
-                await self._maybe_clear_limbo(sprint.id)
+            await sprint_rotation.finish_project_limbo_if_done(project_id)
         except Exception:
             logger.exception("Failed to recheck limbo for project=%s", project_id)
 
-    async def get_pending_rituals(
-        self, project_id: str, sprint_id: str
-    ) -> list[OxydeRitual]:
+    async def get_pending_rituals(self, project_id: str, sprint_id: str) -> list[OxydeRitual]:
         """Get EVERY_SPRINT rituals that haven't been completed for a sprint."""
-        rituals = await self.list_by_project(project_id)
+        return await sprint_rotation.pending_rituals(project_id, sprint_id)
 
-        sprint_rituals = [r for r in rituals if r.trigger == RitualTrigger.EVERY_SPRINT]
-        selected_rituals = (await self._select(sprint_rituals, sprint_id)).chosen
+    async def maybe_clear_limbo_for_project(self, project_id: str) -> None:
+        """Check if project's limbo should be cleared."""
+        await sprint_rotation.finish_project_limbo_if_done(project_id)
 
-        pending = []
-        for ritual in selected_rituals:
-            attestation = await self.get_attestation(ritual.id, sprint_id)
-            if self._is_ritual_pending(ritual, attestation):
-                pending.append(ritual)
-
-        return pending
+    async def check_limbo(self, project_id: str) -> tuple[bool, OxydeSprint | None, list[OxydeRitual]]:
+        """Whether the project is in limbo, the sprint, and the rituals it
+        waits on: see sprint_rotation.check_limbo."""
+        return await sprint_rotation.check_limbo(project_id)
 
     CONDITION_FIELDS = {"estimate", "priority", "issue_type", "status", "labels"}
     CONDITION_OPERATORS = {"eq", "in", "gte", "lte", "contains", "isnull"}
@@ -1280,7 +1145,7 @@ class RitualService:
         pending = []
         for ritual in selected:
             attestation = await self.get_issue_attestation(ritual.id, issue_id)
-            if self._is_ritual_pending(ritual, attestation):
+            if is_pending(ritual, attestation):
                 pending.append(ritual)
         return pending
 
@@ -1302,7 +1167,7 @@ class RitualService:
         held = [r for r in await claim_review.rituals_waiting_on(issue_id) if r.id not in listed]
         # Its group asked for that one, so for no other member.
         taken = {
-            g.id for g in (await self._load_groups(held)).values() if g.selection_mode != SelectionMode.PERCENTAGE
+            g.id for g in (await sprint_rotation.load_groups(held)).values() if g.selection_mode != SelectionMode.PERCENTAGE
         }
         return [r for r in pending if r.group_id not in taken] + held
 
@@ -1355,9 +1220,7 @@ class RitualService:
         self, ritual_id: str, sprint_id: str
     ) -> OxydeRitualAttestation | None:
         """Get attestation for a ritual/sprint combo."""
-        return await OxydeRitualAttestation.objects.filter(
-            ritual_id=ritual_id, sprint_id=sprint_id,
-        ).first()
+        return await sprint_rotation.get_attestation(ritual_id, sprint_id)
 
     async def attest(
         self,
@@ -1414,7 +1277,7 @@ class RitualService:
                     sprint = await OxydeSprint.objects.get_or_none(id=sprint_id)
                     project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
                     if sprint is not None and sprint.limbo and project is not None:
-                        await self._notify_sprint_ritual(ritual, sprint, project)
+                        await sprint_rotation.ask_admins_about(ritual, sprint, project)
         except IntegrityError:
             # Race condition — check if another request created it
             existing = await self.get_attestation(ritual_id, sprint_id)
@@ -1424,7 +1287,7 @@ class RitualService:
 
         # Check if this clears limbo
         try:
-            await self._maybe_clear_limbo(sprint_id)
+            await sprint_rotation.finish_limbo_if_done(sprint_id)
         except Exception:
             logger.exception(
                 "Failed to check/clear limbo for sprint=%s after attestation",
@@ -1910,9 +1773,9 @@ class RitualService:
 
         await self._approve_atomic(attestation, approver_id, note)
 
-        await self.settle_sprint_ritual_entries(ritual.project_id, ritual.id)
+        await sprint_rotation.settle_ritual_entries(ritual.project_id, ritual.id)
 
-        await self._maybe_clear_limbo(attestation.sprint_id)
+        await sprint_rotation.finish_limbo_if_done(attestation.sprint_id)
 
         await self._broadcast_sprint_event(
             ritual, attestation.sprint_id, "ritual_approved",
@@ -2566,10 +2429,10 @@ class RitualService:
                 return existing
             raise
 
-        await self.settle_sprint_ritual_entries(ritual.project_id, ritual_id)
+        await sprint_rotation.settle_ritual_entries(ritual.project_id, ritual_id)
 
         try:
-            await self._maybe_clear_limbo(sprint_id)
+            await sprint_rotation.finish_limbo_if_done(sprint_id)
         except Exception:
             logger.exception(
                 "Failed to check/clear limbo for sprint=%s after gate completion",
@@ -2583,89 +2446,6 @@ class RitualService:
         )
 
         return attestation
-
-    async def _maybe_clear_limbo(self, sprint_id: str) -> None:
-        """Clear limbo if all rituals are complete."""
-        sprint = await OxydeSprint.objects.get_or_none(id=sprint_id)
-        if not sprint or not sprint.limbo:
-            return
-
-        pending = await self.get_pending_rituals(sprint.project_id, sprint_id)
-        if not pending:
-            sprint_service = SprintService()
-            await sprint_service.complete_limbo(sprint)
-
-    async def maybe_clear_limbo_for_project(self, project_id: str) -> None:
-        """Check if project's limbo should be cleared."""
-        limbo_sprint = await OxydeSprint.objects.filter(
-            project_id=project_id, limbo=True,
-        ).first()
-        if limbo_sprint:
-            await self._maybe_clear_limbo(limbo_sprint.id)
-
-    async def check_limbo(self, project_id: str) -> tuple[bool, OxydeSprint | None, list[OxydeRitual]]:
-        """Check if project is in limbo and get pending rituals.
-
-        Self-heals a limbo with nothing to attest (CHT-1278): a sprint
-        can be flagged limbo=True with zero pending EVERY_SPRINT rituals
-        -- e.g. it entered limbo via the old has_rituals-counts-any-ritual
-        bug (a project with only TICKET_CLOSE/TICKET_CLAIM rituals), or
-        every sprint ritual was attested/approved without any caller
-        happening to re-check afterward. Either way there is nothing
-        left to gate on, so this read path clears it via the same
-        `_maybe_clear_limbo` the attest/approve paths already call --
-        reusing that rule rather than re-implementing it here. This
-        means a stuck sprint recovers loudly on the very next status
-        check (`GET /rituals/limbo`, `chaotic ritual pending`, etc.)
-        instead of requiring force-clear-limbo.
-        """
-        limbo_sprint = await OxydeSprint.objects.filter(
-            project_id=project_id, limbo=True,
-        ).first()
-        _forget_self_heal_failure(project_id, limbo_sprint.id if limbo_sprint else None)
-
-        if not limbo_sprint:
-            return False, None, []
-
-        pending = await self.get_pending_rituals(project_id, limbo_sprint.id)
-        if not pending:
-            retrying = _self_heal_failure_is_retry(project_id, limbo_sprint.id)
-            (logger.debug if retrying else logger.warning)(
-                "Sprint %s (project %s) was in limbo with zero pending "
-                "sprint rituals; self-healing by completing limbo "
-                "(CHT-1278).",
-                limbo_sprint.id, project_id,
-            )
-            try:
-                await self._maybe_clear_limbo(limbo_sprint.id)
-                _forget_self_heal_failure(project_id, None)
-            except Exception:
-                # Same wrap as the attest/gate-complete callers. If the
-                # heal itself fails, report the real limbo state instead
-                # of raising: every ritual endpoint (including
-                # force-clear-limbo, the recovery path of last resort)
-                # calls check_limbo first, and an unhandled error here
-                # would 500 them all -- bricking the escape hatch behind
-                # the very mutation that's failing (PR #223 review).
-                # Rate-limited (PR #404 review L1): a stuck limbo is
-                # retried on every read, see SELF_HEAL_LOG_INTERVAL.
-                if _self_heal_failure_should_log(project_id, limbo_sprint.id):
-                    logger.exception(
-                        "Self-heal failed for limbo sprint=%s (project %s); "
-                        "reporting limbo as-is so force-clear-limbo can still "
-                        "reach complete_limbo directly. Repeats are logged at "
-                        "DEBUG for %ss.",
-                        limbo_sprint.id, project_id, int(SELF_HEAL_LOG_INTERVAL),
-                    )
-                else:
-                    logger.debug(
-                        "Self-heal failed again for limbo sprint=%s (project %s)",
-                        limbo_sprint.id, project_id, exc_info=True,
-                    )
-                return True, limbo_sprint, []
-            return False, None, []
-
-        return True, limbo_sprint, pending
 
     async def get_issues_with_pending_gates(self, project_id: str) -> list[dict]:
         """Get issues in limbo — waiting for GATE ritual approval."""
