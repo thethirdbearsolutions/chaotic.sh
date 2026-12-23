@@ -19,6 +19,7 @@ import { formatAssigneeName, formatAssigneeOptionLabel, getAssigneeOptionList } 
 import { registerActions } from './event-delegation.js';
 import { BOARD_STATUSES, PRIORITY_OPTIONS } from './constants.js';
 import { enhanceSelect } from './select-picker.js';
+import { renderAttachChip, renderNewIssueFiles, setupNewIssueFiles, takeNewIssueFiles, sendNewIssueFiles } from './new-issue-files.js';
 
 const ISSUE_TEMPLATES = [
     {
@@ -101,7 +102,7 @@ function renderCreateChips({ sprint = false, more = '' } = {}) {
                         ${icon}
                         <span id="create-issue-${type}-label">${label}</span>
                     </button>`;
-    return `
+    return `${renderNewIssueFiles()}
             <div class="create-issue-toolbar">
                 <div class="toolbar-buttons">
                     ${chip('status', getStatusIcon('backlog'), 'Backlog')}
@@ -111,6 +112,7 @@ function renderCreateChips({ sprint = false, more = '' } = {}) {
                     ${chip('assignee', CHIP_ICON.assignee, 'Assignee')}
                     ${chip('estimate', CHIP_ICON.estimate, 'Estimate')}
                     ${sprint ? chip('sprint', CHIP_ICON.sprint, 'Sprint') : ''}
+                    ${renderAttachChip()}
                     ${more}
                 </div>
             </div>`;
@@ -194,6 +196,7 @@ export function showCreateIssueModal(preselectedProjectId = null) {
     enhanceSelect(document.getElementById('create-issue-template'));
     showModal();
     submitOnCmdEnter();
+    setupNewIssueFiles();
     updateCreateIssueLabelsLabel();
 
     // Restore draft title/description if available (CHT-1041)
@@ -267,6 +270,7 @@ export function showCreateSubIssueModal(parentId, projectId) {
     `;
     showModal();
     submitOnCmdEnter();
+    setupNewIssueFiles();
     updateCreateIssueLabelsLabel();
     document.getElementById('create-issue-title').focus();
 }
@@ -301,8 +305,10 @@ export async function handleCreateSubIssue(parentId, projectId) {
             parent_id: parentId
         });
 
+        const files = takeNewIssueFiles();
         closeModal();
         showToast(`Created sub-issue ${issue.identifier}`, 'success');
+        sendNewIssueFiles(issue, files);
         viewIssue(parentId);
     } catch (e) {
         showApiError('create sub-issue', e);
@@ -550,6 +556,7 @@ async function submitCreateIssue({ keepOpen = false } = {}) {
 
         showToast(`Created ${issue.identifier}`, 'success');
         clearCreateIssueDraft();
+        const files = takeNewIssueFiles();
 
         if (getCurrentView() === 'issues') {
             loadIssues();
@@ -564,9 +571,12 @@ async function submitCreateIssue({ keepOpen = false } = {}) {
             // saved, so Escape may close it again (CHT-1231).
             clearModalDirty();
             document.getElementById('create-issue-title').focus();
+            sendNewIssueFiles(issue, files);
         } else {
             closeModal();
-            viewIssue(issue.id);
+            // The page first, so its Attachments list shows them arrive.
+            const shown = viewIssue(issue.id);
+            if (files.length) Promise.resolve(shown).catch(() => {}).then(() => sendNewIssueFiles(issue, files));
         }
     } catch (e) {
         showApiError('create issue', e);

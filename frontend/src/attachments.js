@@ -27,7 +27,7 @@ import { showModal, showToast, showApiError } from './ui.js';
 
 export const INLINE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
-const ICON = {
+export const ATTACHMENT_ICON = {
     file: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
     clip: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
     remove: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>',
@@ -104,7 +104,7 @@ function downloadLink(id, name) {
     link.setAttribute('data-action', 'open-attachment');
     link.setAttribute('data-attachment-ref', id);
     if (name) link.setAttribute('data-filename', name);
-    link.innerHTML = ICON.clip;
+    link.innerHTML = ATTACHMENT_ICON.clip;
     link.append(` ${name || 'Download attachment'}`);
     return link;
 }
@@ -297,11 +297,11 @@ function renderItem(a, who) {
     return `
         <li class="attachment-item">
             <button type="button" class="attachment-open" data-action="open-attachment" data-attachment-id="${escapeAttr(a.id)}" data-filename="${escapeAttr(name)}" data-content-type="${escapeAttr(a.content_type || '')}" title="${image ? 'View' : 'Download'} ${escapeAttr(name)}">
-                <span class="attachment-thumb">${image ? `<img data-attachment-id="${escapeAttr(a.id)}" alt="">` : ICON.file}</span>
+                <span class="attachment-thumb">${image ? `<img data-attachment-id="${escapeAttr(a.id)}" alt="">` : ATTACHMENT_ICON.file}</span>
                 <span class="attachment-name">${escapeHtml(name)}</span>
                 <span class="attachment-meta">${meta}</span>
             </button>
-            ${canDelete(a, who) ? `<button type="button" class="attachment-delete" data-action="delete-attachment" data-attachment-id="${escapeAttr(a.id)}" data-filename="${escapeAttr(name)}" title="Delete" aria-label="Delete ${escapeAttr(name)}">${ICON.remove}</button>` : ''}
+            ${canDelete(a, who) ? `<button type="button" class="attachment-delete" data-action="delete-attachment" data-attachment-id="${escapeAttr(a.id)}" data-filename="${escapeAttr(name)}" title="Delete" aria-label="Delete ${escapeAttr(name)}">${ATTACHMENT_ICON.remove}</button>` : ''}
         </li>`;
 }
 
@@ -452,16 +452,19 @@ let uploadChain = Promise.resolve();
  * Upload files to an issue one at a time, then show them in the strip.
  * @param {string} issueId
  * @param {FileList|File[]} files
+ * @param {{ref?: string}} [options] - ref: the issue's identifier, named in
+ *   what is said, when the viewer may not be looking at it
  * @returns {Promise<number>} how many were attached
  */
-export function uploadAttachments(issueId, files) {
+export function uploadAttachments(issueId, files, { ref = '' } = {}) {
     const queue = [...(files || [])];
-    const run = uploadChain.then(() => uploadBatch(issueId, queue));
+    const run = uploadChain.then(() => uploadBatch(issueId, queue, ref));
     uploadChain = run.catch(() => 0);
     return run;
 }
 
-async function uploadBatch(issueId, queue) {
+async function uploadBatch(issueId, queue, ref) {
+    const to = ref ? ` to ${ref}` : '';
     if (!queue.length) return 0;
     let attached = 0;
     let unsure = false;
@@ -483,9 +486,11 @@ async function uploadBatch(issueId, queue) {
             if (e?.isNetworkError || inFlight(e)) {
                 // It may be stored after all: the list will tell.
                 unsure = true;
-                showToast(`${file.name} may not have been attached; the list shows what was`, 'error');
+                showToast(ref
+                    ? `${file.name} may not have been attached${to}; open it to see`
+                    : `${file.name} may not have been attached; the list shows what was`, 'error');
             } else {
-                showApiError(`attach ${file.name}`, e);
+                showApiError(`attach ${file.name}${to}`, e);
             }
         }
     }
@@ -495,7 +500,7 @@ async function uploadBatch(issueId, queue) {
     }
     refreshList(issueId);
     setStatus(issueId, attached ? (attached === 1 ? '1 file attached' : `${attached} files attached`) : '');
-    if (attached) showToast(attached === 1 ? 'File attached' : `${attached} files attached`, 'success');
+    if (attached) showToast(`${attached === 1 ? 'File' : `${attached} files`} attached${to}`, 'success');
     return attached;
 }
 
