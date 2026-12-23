@@ -103,7 +103,7 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     # Resolved companions for the UUID foreign keys (CHT-1371). Every tool
     # *input* addresses things by name/identifier; without these, output
     # handed a model a UUID it had no tool to look up. Populated by
-    # app.api.issues.issues_to_responses (batched); None when unset.
+    # app.services.issue_responses.issues_to_responses (batched); None when unset.
     assignee_name: str | None = None
     sprint_name: str | None = None
     parent_identifier: str | None = None
@@ -119,7 +119,7 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     status_pinned: bool = False
     # Claimed on an attestation nobody has approved yet (CHT-1379): it
     # cannot close until a person approves, and a rejection undoes the
-    # claim. Filled in by app.api.issues.issues_to_responses.
+    # claim. Filled in by app.services.issue_responses.issues_to_responses.
     claim_pending_review: bool = False
     created_at: DateTimeUTC
     updated_at: DateTimeUTC

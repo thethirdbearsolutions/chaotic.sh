@@ -32,7 +32,7 @@ from app.enums import CLOSED_STATUSES, IssueStatus, IssueType, ActivityType
 from app.enums import UnestimatedHandling
 from app.enums import LimboType
 from app.enums import ApprovalMode, RitualTrigger
-from app.services import claim_review, epics, issue_history, issue_lookup, ready_rules, sprint_gate
+from app.services import claim_review, epics, issue_history, issue_lookup, issue_responses, ready_rules, sprint_gate
 from app.services.issue_errors import (
     AssigneeRequiredError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError, NotChosenError,
     RequirementMissingError,
@@ -997,7 +997,7 @@ class IssueService:
             await epics.rederive_parents([issue.id, issue.parent_id], actor_id)
         except Exception:
             logger.exception("Failed to re-derive parents after undoing the claim of issue=%s", issue.id)
-        await self._broadcast_issue_updated(await issue_lookup.get_by_id(issue.id) or issue)
+        await issue_responses.broadcast_issue_updated(await issue_lookup.get_by_id(issue.id) or issue)
         for intent in undone.intents:
             await self._broadcast_intent_event(
                 issue, actor_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
@@ -1165,7 +1165,7 @@ class IssueService:
             gate_intent_id=intent_id,
         )
 
-        await self._broadcast_issue_updated(updated_issue)
+        await issue_responses.broadcast_issue_updated(updated_issue)
         if new_status == IssueStatus.DONE:
             # Nobody is waiting on this response to ask "close the
             # parent, or add more?", so its owner's inbox asks (CHT-1909).
@@ -1229,31 +1229,6 @@ class IssueService:
         # A close of a never-claimed ticket waits on its claim rituals first,
         # and these reasons need not hold a close (CHT-1672).
         return f"{said} Once that is settled, start it again. If it was being closed, ask for the close again."
-
-    async def _broadcast_issue_updated(self, issue) -> None:
-        """Broadcast an 'issue' updated event for a service-layer status
-        change (CHT-1225). Mirrors every direct-PATCH broadcast in
-        api/issues.py (issue_to_response + broadcast_issue_event); kept
-        best-effort/logged like every other broadcast helper in this file
-        so a transient websocket failure never fails the underlying
-        transition.
-        """
-        try:
-            from app.websocket import broadcast_issue_event
-            from app.api.issues import issue_response
-
-            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
-            if project is None:
-                return
-            response = await issue_response(issue)
-            await broadcast_issue_event(
-                project.team_id, "updated", response.model_dump(mode="json"),
-                project_id=project.id,
-            )
-        except Exception:
-            logger.exception(
-                "Failed to broadcast issue update for issue=%s", issue.id,
-            )
 
     async def _claim_rituals_for_new_issue(self, project_id: str, issue_in: IssueCreate) -> list:
         """The active claim rituals whose conditions match the issue
