@@ -165,3 +165,8 @@ Lifecycle:
   `claude/chaotic-await-cli-36tye`) consumes `INTENT_OPENED` /
   `INTENT_CLEARED` / `INTENT_CANCELED` / `RITUAL_APPROVED` events as
   its wake primitive.
+* CHT-1379: a `ticket_claim` REVIEW ritual may opt in
+  (`claim_before_approval`) to a claim that goes ahead of its review.
+  Such a claim opens no intent: the attestation carries the mark
+  (`claimed_unapproved_at`), the close is refused while it stands, and a
+  rejection undoes the claim.

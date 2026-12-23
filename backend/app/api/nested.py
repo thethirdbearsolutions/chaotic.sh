@@ -61,7 +61,7 @@ from fastapi import APIRouter, status, Query
 
 from app.auth.access import reads, writes
 from app.api.paging import LimitParam, SkipParam
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, PersonSignedIn
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.schemas.project import ProjectCreate, ProjectResponse
 from app.schemas.issue import IssueCreate, IssueCreateResponse, IssueResponse, LabelCreate, LabelResponse
@@ -329,9 +329,14 @@ async def list_project_sprints(
 
 @router.post("/projects/{project_id}/rituals", response_model=RitualResponse, status_code=status.HTTP_201_CREATED)
 @writes("ritual.configure")
-async def create_project_ritual(project_id: str, ritual_in: RitualCreate, current_user: CurrentUser):
+async def create_project_ritual(
+    project_id: str, ritual_in: RitualCreate, current_user: CurrentUser,
+    by_person: PersonSignedIn,
+):
     """Create a ritual (CHT-1223). Replaces ``POST /rituals?project_id=...``."""
-    return await _rituals.create_ritual(project_id=project_id, ritual_in=ritual_in, current_user=current_user)
+    return await _rituals.create_ritual(
+        project_id=project_id, ritual_in=ritual_in, current_user=current_user, by_person=by_person,
+    )
 
 
 @router.get("/projects/{project_id}/rituals", response_model=list[RitualResponse])
