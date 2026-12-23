@@ -221,7 +221,10 @@ class IssueUpdateResponse(IssueResponse):
     awaiting_approval: list[str] | None = None
 
 
-# How many changes one POST /issues/batch may hold (CHT-2551).
+# How many changes one POST /issues/batch may hold (CHT-2551). Each is a
+# transaction of its own, so this doesn't change how long others wait: it
+# is how long the caller does. Measured on one busy CPU: 50 closes, two
+# rituals attested in each, took 7 to 8 s; 50 edits took 3 s.
 MAX_BATCH_CHANGES = 50
 
 
