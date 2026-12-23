@@ -1,64 +1,112 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { say, type Part, type Word } from './say.ts';
 
 const w = (part: Part, ...names: string[]): Word => ({ part, names });
 const WORDS = [
-    w('status', 'backlog'), w('status', 'todo', 'to do'), w('status', 'in progress'), w('status', 'in review'), w('status', 'done'), w('status', 'canceled', 'cancelled'),
-    w('priority', 'no priority'), w('priority', 'urgent'), w('priority', 'high'), w('priority', 'medium'), w('priority', 'low'),
-    w('assignee', 'no assignee', 'nobody', 'unassigned'), w('assignee', 'ada okafor', 'ada', 'me'), w('assignee', 'bo larsen', 'bo'), w('assignee', 'bob tanaka', 'bob'), w('assignee', 'alice moreno', 'alice'), w('assignee', 'albert finch', 'albert'), w('assignee', 'mark vane', 'mark'),
-    w('label', 'api'), w('label', 'good first issue'), w('kind', 'bug'), w('kind', 'docs'), w('kind', 'tech debt'), w('kind', 'epic'),
-    w('estimate', 'no estimate'), ...[1, 2, 3, 5].map((n) => w('estimate', `${n} point${n > 1 ? 's' : ''}`, `${n}`, `${n}pt`)),
-    w('sprint', 'sprint 4', 'this sprint', 'current sprint'), w('sprint', 'sprint 5', 'next sprint'), w('sprint', 'no sprint'),
-    w('epic', 'webhooks that never drop an event', 'eng-2'), w('epic', 'audit log for every write', 'eng-3'),
+    w('status', 'Backlog'), w('status', 'Todo', 'to do'), w('status', 'In Progress'), w('status', 'In Review'), w('status', 'Done'), w('status', 'Canceled', 'cancel', 'cancelled'),
+    w('priority', 'No priority'), w('priority', 'Urgent'), w('priority', 'High'), w('priority', 'Medium'), w('priority', 'Low'),
+    w('assignee', 'No assignee', 'nobody', 'unassigned', 'unassign'), w('assignee', 'Ada Okafor', 'ada', 'me'), w('assignee', 'Bo Larsen', 'bo'), w('assignee', 'Bob Tanaka', 'bob'), w('assignee', 'Alice Moreno', 'alice'), w('assignee', 'Albert Finch', 'albert'), w('assignee', 'Mark Vane', 'mark'), w('assignee', '急'),
+    w('label', 'api'), w('label', 'perf'), w('label', 'infra'), w('label', 'docs'), w('label', 'notifications'), w('label', 'good first issue'),
+    w('kind', 'Bug'), w('kind', 'Docs'), w('kind', 'Tech debt'), w('kind', 'Epic'),
+    w('estimate', 'No estimate'), ...[1, 2, 3, 5].map((n) => w('estimate', `${n} point${n > 1 ? 's' : ''}`, `${n}`, `${n}pt`)),
+    w('sprint', 'No sprint'), w('sprint', 'Sprint 2', 'this sprint', 'current sprint'), w('sprint', 'Sprint 12', 'next sprint'),
+    w('epic', 'No epic'), w('epic', 'Webhooks that never drop an event', 'ENG-2'), w('epic', 'Audit log, for every write that anybody ever makes', 'ENG-3'), w('epic', 'Billing', 'ENG-4'),
 ];
-const all = (phrase: string) => say(phrase, WORDS).readings.map((r) => r.map((x) => (x.off ? 'not ' : '') + x.word.names[0]).join(', '));
+const all = (phrase: string, words = WORDS) => say(phrase, words).readings.map((r) => r.map((x) => (x.off ? 'not ' : '') + x.word.names[0]).join(', '));
 const first = (phrase: string) => all(phrase)[0];
+const why = (phrase: string) => { const h = say(phrase, WORDS); return h.readings.length ? all(phrase) : h.why; };
 
 it('takes several values at once, by the start of each', () => {
-    expect(all('bo high')).toEqual(['bo larsen, high']);
-    expect(first('urg bob todo 3 api')).toBe('urgent, bob tanaka, todo, 3 points, api');
-    expect(first('high larsen')).toBe('high, bo larsen');
+    expect(all('bo high')).toEqual(['Bo Larsen, High']);
+    expect(first('urg bob todo 3 api')).toBe('Urgent, Bob Tanaka, Todo, 3 points, api');
+    expect(first('high larsen')).toBe('High, Bo Larsen');
+    expect(first('急 high')).toBe('急, High');
 });
 it('knows a sentence from a list of words', () => {
-    expect(first('assign it to bo and set the priority to high')).toBe('bo larsen, high');
-    expect(first('move to in progress, for me')).toBe('in progress, ada okafor');
-    expect(first('label api type docs estimate 5')).toBe('api, docs, 5 points');
+    expect(all('assign it to bo and set the priority to high.')).toEqual(['Bo Larsen, High']);
+    expect(all('assign it to me and mark done')).toEqual(['Ada Okafor, Done']);
+    expect(all('move to in progress, for me')).toEqual(['In Progress, Ada Okafor']);
+    expect(all('label api type docs estimate 5')).toEqual(['api, Docs, 5 points']);
+    expect(all('go to backlog')).toEqual(['Backlog']);
+    expect(all('please add api')).toEqual(['api']);
+});
+it('hears the field after the value too', () => {
+    expect(all('bob high priority')).toEqual(['Bob Tanaka, High']);
+    expect(all('make this high priority')).toEqual(['High']);
+    expect(all('5 point estimate')).toEqual(['5 points']);
+    expect(all('docs label')).toEqual(['docs']);
+    expect(all('high priority bob')).toEqual(['High, Bob Tanaka']);
 });
 it('takes the longest name first', () => {
-    expect(first('in progress no priority tech debt')).toBe('in progress, no priority, tech debt');
-    expect(first('good first issue bob')).toBe('good first issue, bob tanaka');
-    expect(first('to do bo')).toBe('todo, bo larsen');
+    expect(all('in progress no priority tech debt')).toEqual(['In Progress, No priority, Tech debt']);
+    expect(all('good first issue bob')).toEqual(['good first issue, Bob Tanaka']);
+    expect(first('to do bo')).toBe('Todo, Bo Larsen');
 });
-it('puts it in an epic or a sprint only when told to', () => {
-    expect(first('bug in webhooks')).toBe('bug, webhooks that never drop an event');
-    expect(first('high under audit log')).toBe('high, audit log for every write');
-    expect(first('bo in this sprint')).toBe('bo larsen, sprint 4');
-    expect(first('bo sprint 5')).toBe('bo larsen, sprint 5');
-    expect(first('move to next sprint')).toBe('sprint 5');
-    expect(say('bug webhooks', WORDS)).toEqual({ readings: [], lost: ['webhooks'] });
+describe('an epic or a sprint', () => {
+    it('is named after “in”, or in full', () => {
+        expect(all('bug in webhooks')).toEqual(['Bug, Webhooks that never drop an event']);
+        expect(all('high under the audit log')).toEqual(['High, Audit log, for every write that anybody ever makes']);
+        expect(all('in audit log, for every write that anybody ever makes')).toHaveLength(1);
+        expect(all('in epic webhooks')).toEqual(['Webhooks that never drop an event']);
+        expect(all('epic webhooks high')).toEqual(['Webhooks that never drop an event, High']);
+        expect(all('bob billing')).toEqual(['Bob Tanaka, Billing']);
+        expect(all('move to next sprint')).toEqual(['Sprint 12']);
+        expect(all('bo sprint 2')).toEqual(['Bo Larsen, Sprint 2']);
+        expect(all('bo in this sprint')).toEqual(['Bo Larsen, Sprint 2']);
+        expect(why('bug webhooks')).toBe('Nothing here is called “webhooks”');
+    });
+    it('that isn’t there is no other one', () => {
+        expect(why('in sprint 1')).toBe('Nothing here is called “sprint 1”');
+        expect(why('bob in sprint 3')).toBe('Nothing here is called “sprint 3”');
+        expect(say('in sprint 2', WORDS.filter((x) => x.part !== 'sprint' || x.names[0] === 'No sprint')).readings).toEqual([]);
+    });
+    it('“in” can go with a status, and with nothing else', () => {
+        expect(all('put it in done')).toEqual(['Done']);
+        expect(all('in todo')).toEqual(['Todo']);
+        expect(all('in review')).toEqual(['In Review']);
+        expect(why('in high')).toBe('Nothing here is called “high”');
+        expect(why('bob in docs')).toBe('Nothing here is called “docs”');
+        expect(why('bug in cache')).toBe('Nothing here is called “cache”');
+    });
 });
-it('makes nothing of a phrase it doesn’t know all of, and says of which word', () => {
-    expect(say('bo hgh', WORDS)).toEqual({ readings: [], lost: ['hgh'] });
-    expect(say('b high', WORDS)).toEqual({ readings: [], lost: ['b'] });
-    expect(say('bo 184', WORDS)).toEqual({ readings: [], lost: ['184'] });
-    expect(say('  ', WORDS)).toEqual({ readings: [], lost: [] });
-    expect(all('move it to the')).toEqual([]);
+it('makes nothing of a phrase it doesn’t know all of, and says why', () => {
+    expect(why('bo hgh')).toBe('Nothing here is called “hgh”');
+    expect(why('b high')).toBe('Nothing here is called “b”');
+    expect(why('bo 184')).toBe('Nothing here is called “184”');
+    expect(why('high low')).toBe('It can’t be both “High” and “Low”');
+    expect(why('assign to ada and bob')).toBe('It can’t be both “Ada Okafor” and “Bob Tanaka”');
 });
-it('offers each thing a word may mean', () => {
-    expect(all('al high')).toEqual(['alice moreno, high', 'albert finch, high']);
-    expect(all('bo do')).toEqual(['bo larsen, done', 'bo larsen, docs']);
-    expect(all('mark done')).toEqual(['mark vane, done', 'done']);
+it('never makes the opposite of “no”', () => {
+    for (const x of ['no bob', 'no bug', 'no done', 'no high', 'not urgent', 'not bob']) expect(why(x)).toBe(`Only a label can be taken away, not “${x.split(' ')[1]}”`);
+    expect(why('unassign bob')).toBe('It can’t be both “No assignee” and “Bob Tanaka”');
+    expect(all('bo no api')).toEqual(['Bo Larsen, not api']);
+    expect(all('no api and perf')).toEqual(['not api, not perf']);
+    expect(all('no api and high')).toEqual(['not api, High']);
+    expect(all('remove api add perf')).toEqual(['not api, perf']);
+    expect(all('nobody no estimate no sprint')).toEqual(['No assignee, No estimate, No sprint']);
+    expect(all('remove the priority')).toEqual([]);
+    expect(all('remove priority')).toEqual(['No priority']);
+    expect(why('api no api')).toBe('“api” can’t be both there and not');
 });
-it('lets the later of two win, and adds labels up', () => {
-    expect(first('high low')).toBe('low');
-    expect(first('api good first issue')).toBe('api, good first issue');
+it('makes nothing of what isn’t finished', () => {
+    for (const x of ['', '  ', 'move it to', 'bob in', 'bob no', 'bob priority', 'change assignee', 'move it to the', 'in sprint']) expect([x, say(x, WORDS)]).toEqual([x, { readings: [], more: 0, why: undefined }]);
+    expect(all('bo and')).toEqual(['Bo Larsen']);
 });
-it('can take a label away, and nothing else', () => {
-    expect(first('bo no api')).toBe('bo larsen, not api');
-    expect(first('nobody no estimate no sprint')).toBe('no assignee, no estimate, no sprint');
-    expect(say('not bo', WORDS).lost).toEqual(['not']);
+it('offers each thing a word may mean, once, and what ends a ticket last', () => {
+    expect(all('al high')).toEqual(['Alice Moreno, High', 'Albert Finch, High']);
+    expect(all('bo do')).toEqual(['Bo Larsen, docs', 'Bo Larsen, Docs', 'Bo Larsen, Done']);
+    expect(all('mark done')).toEqual(['Done', 'Mark Vane, Done']);
+    expect(all('mark high')).toEqual(['Mark Vane, High', 'High']);
 });
-it('reads what is still being typed', () => {
-    expect(first('bo to')).toBe('bo larsen, todo');
-    expect(first('bo and')).toBe('bo larsen');
+it('never offers the same twice, nor one side of a contradiction', () => {
+    const bits = ['in', 'to', 'do', 'no', 'mark', 'api', 'ca', 'high', 'priority', 'sprint', '2', 'bo', 'docs', 'and', 'epic', 'web', 'un', 'not'];
+    for (const a of bits) for (const b of bits) for (const c of bits) {
+        const r = say(`${a} ${b} ${c}`, WORDS).readings, seen = r.map((x) => x.map((y) => `${y.off} ${WORDS.indexOf(y.word)}`).sort().join());
+        expect([a, b, c, new Set(seen).size]).toEqual([a, b, c, r.length]);
+        for (const x of r) { const one = x.filter((y) => y.word.part !== 'label').map((y) => y.word.part); expect(new Set(one).size).toBe(one.length); }
+    }
+});
+it('says how many more there are', () => {
+    const many = [...WORDS, ...Array.from({ length: 12 }, (_, n) => w('assignee', `Alex ${String.fromCharCode(65 + n)}`))], h = say('alex high', many);
+    expect([h.readings.length, h.more]).toEqual([8, 4]);
 });

@@ -9,7 +9,7 @@ export type Ordering = 'match' | 'priority' | 'created' | 'updated';
 export interface Origin { path: string; list: { path: string; ids: string[]; title: string } | null }
 export interface Filter { field: string; label: string; not: boolean; values: { id: string; label: string }[] }
 /** Everything a list needs to be exactly as you left it. */
-export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; /** Search: the order it found them in, which stays while you work on them. */ ids: string[]; /** Search: where Escape goes. */ origin?: Origin; /** The filters the selection was made under. */ under?: Filter[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
+export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; /** Triage: those you've changed since you came. */ mine: Set<string>; /** The selection as you made it, and what a filter has left of it. */ whole?: [all: Set<string>, left: Set<string>]; /** Search: the order it found them in, which stays while you work on them. */ ids: string[]; /** Search: where Escape goes. */ origin?: Origin; /** The filters the selection was made under. */ under?: Filter[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
 
 export interface Item {
     id: string; label: string; icon?: React.ReactNode; note?: string; keys?: string; section?: string; checked?: boolean | 'some'; words?: string;
@@ -32,7 +32,7 @@ export const screen = {
 const places = new Map<string, Place>();
 export function place(key: string): Place {
     let p = places.get(key);
-    if (!p) places.set(key, p = { focus: null, at: 0, picked: new Set(), from: null, scroll: 0, shut: new Set(['done', 'canceled']), filters: [], stay: new Set(), ids: [] });
+    if (!p) places.set(key, p = { focus: null, at: 0, picked: new Set(), from: null, scroll: 0, shut: new Set(['done', 'canceled']), filters: [], stay: new Set(), mine: new Set(), ids: [] });
     // What was made a moment ago has its real name by now.
     if (p.focus) p.focus = changes.real(p.focus);
     if ([...p.picked].some(isNew)) p.picked = new Set([...p.picked].map(changes.real));
@@ -61,7 +61,7 @@ export function arrive() {
     // The page is also here when its data has loaded, and what you opened meanwhile stays open.
     if (was !== screen.path) { screen.menu = null; screen.peek = false; screen.help = false; }
     const w = where();
-    if (w.view === 'triage' && before.view !== 'triage') place(listKey(w)).stay.clear();
+    if (w.view === 'triage' && before.view !== 'triage') { const p = place(listKey(w)); p.stay.clear(); p.mine.clear(); }
     if (w.project) screen.project = w.project;
     if (w.view === 'issue') { const i = issueOf(w.key!); if (i) screen.project = data.projects.find((p) => p.id === i.project_id)?.key ?? screen.project; }
     changed();

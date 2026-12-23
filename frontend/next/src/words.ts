@@ -38,9 +38,13 @@ export const points = (n: number) => `${n} ${n === 1 ? 'point' : 'points'}`;
 /** Markdown as one quiet line of text. */
 export const plain = (md: string) => md.replace(/```[\s\S]*?```/g, ' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*([-*>#]+|\d+\.)\s+/gm, '').replace(/[*`_]{1,3}/g, '').replace(/\s+/g, ' ').trim();
 
+const small = new WeakMap<Issue, [title: string, key: string, body: string]>();
 /** How well an issue answers a half-remembered phrase. 0 is not at all. */
 export function match(i: Issue, words: string[]) {
-    const title = i.title.toLowerCase(), key = i.identifier.toLowerCase(), body = (i.description ?? '').toLowerCase();
+    // A changed ticket is a new object, so this can't grow old.
+    let its = small.get(i);
+    if (!its) small.set(i, its = [i.title.toLowerCase(), i.identifier.toLowerCase(), (i.description ?? '').toLowerCase()]);
+    const [title, key, body] = its;
     let score = 0;
     for (const w of words) {
         if (key === w || key.endsWith(`-${w}`)) score += 100;

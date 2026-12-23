@@ -130,8 +130,10 @@ await want('taken back at once, it asks nothing', async () => (await p.locator('
 await press('Escape', 'g', 't'); await p.waitForTimeout(300); const news = await rows(); await press('Control+a', 'j');
 await want('triage shows what is selected', async () => (await p.locator('.row[data-picked]').count()) === news && (await p.locator('.issue .decide kbd').count()) === 0 && /Accept\s*1/.test(await p.locator('.picked').innerText()));
 await press('1'); await want('and accepts it all', async () => (await rows()) === 0 && (await chip()) === 'none'); await press('Control+z'); await want('or not', async () => (await rows()) === news);
-const placed = await p.locator('.row').nth(1).getAttribute('data-id'); await press('Control+a'); await call('PATCH', `/issues/${placed}`, { status: 'canceled' }); await p.waitForTimeout(1500);
-await press('1'); await want('one that somebody has placed doesn’t hold up the rest', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(); return ((await rows()) === 0 && /had been placed already/.test(t) && (await get(`/issues/${placed}`)).status === 'canceled') || [await rows(), t, await get(`/issues/${placed}`).then((i) => i.status)]; });
+const placed = await p.locator('.row').nth(1).getAttribute('data-id'), given = await p.locator('.row').nth(2).getAttribute('data-id'), here = await p.locator('.row').evaluateAll((all) => all.map((x) => ({ id: x.dataset.id })));
+await want('also on the server', async () => (await now(here)).every((i) => i.status === 'backlog'));
+await press('Control+a'); await call('PATCH', `/issues/${placed}`, { status: 'canceled' }); await call('PATCH', `/issues/${given}`, { priority: 'high' }); await p.waitForTimeout(1500);
+await press('1'); await want('one that somebody has placed doesn’t hold up the rest', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(); return ((await rows()) === 0 && /had been placed already/.test(t) && (await get(`/issues/${placed}`)).status === 'canceled' && (await get(`/issues/${given}`)).status === 'backlog') || [await rows(), t, await get(`/issues/${placed}`).then((i) => i.status)]; });
 await press('Control+z');
 
 // ---- the page closes at once

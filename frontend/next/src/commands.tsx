@@ -4,7 +4,7 @@
  */
 import { flushSync } from 'react-dom';
 import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
-import { movedTo } from './desk.ts';
+import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { say, type Part, type Said, type Word } from './say.ts';
 import type { Approval, Issue, Patch, Priority, Status } from './types.ts';
@@ -27,7 +27,8 @@ export function targets(): string[] {
 /** As they are now, not as they were when a menu opened: several labels can be picked from one. */
 const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
     const p = at();
-    if (where().view === 'triage' && ids.length === 1) p.stay.add(ids[0]);
+    if (where().view === 'triage') { if (ids.length === 1) p.stay.add(ids[0]); ids.forEach((id) => p.mine.add(id)); }
+    p.whole = undefined;
     change(ids, patch, label);
 } });
 export const subject = (): Subject => current.draft ?? real(targets());
@@ -71,15 +72,21 @@ export const pickEpic = picker('epic', 'Set epic…', (s) => [
 ]);
 
 const issueItem = (i: Issue, run: () => void, section?: string): Item => ({ id: i.id, label: i.title, note: i.identifier, icon: <StatusIcon is={i.status} />, section, run });
+/** What was found just now: the same key asks what to show and how many there are. */
+let just: { q: string; strict: boolean; hits: Issue[] } | null = null;
 /** `strict`: only what has every word. */
 export function find(q: string, most = 50, strict = false) {
+    if (just?.q === q && just.strict === strict) return just.hits.slice(0, most);
     const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const list = [...data.issues.values()];
     if (!words.length) return list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12);
-    const best = (test: (i: Issue) => number) => list.map((i) => ({ i, s: test(i) })).filter((x) => x.s).sort((a, b) => b.s - a.s).slice(0, most).map((x) => x.i);
+    const best = (test: (i: Issue) => number) => list.map((i) => ({ i, s: test(i) })).filter((x) => x.s).sort((a, b) => b.s - a.s).map((x) => x.i);
     const exact = best((i) => match(i, words));
     // Half remembered means one of the words may be wrong.
-    return exact.length || words.length < 2 || strict ? exact : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n)))));
+    const hits = exact.length || words.length < 2 || strict ? exact : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n)))));
+    if (!just) queueMicrotask(() => { just = null; });
+    just = { q, strict, hits };
+    return hits.slice(0, most);
 }
 /** What was found, as a list like any other. `from`: with this one and the next selected. */
 const found: MenuSpec['list'] = {
@@ -156,7 +163,7 @@ const line = () => (where().view === 'desk' ? data.desk.find((l) => l.id === at(
 /** All that a key would now decide about, down to the words of whoever asks. The app tells `inFront` after each change. */
 export const matter = () => JSON.stringify([line()?.id, targets().map((id) => { const i = data.issues.get(id); return [id, i?.status, i?.priority, i?.assignee_id, asksFor(data.approvals.get(id)?.[0])]; })]);
 /** Not a new ticket any more: somebody has started on it, say. */
-const placed = (ids: string[]) => { const on = ids.some((id) => data.issues.get(id)?.status !== 'backlog'); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
+const placed = (ids: string[], can: (id: string) => boolean) => { const on = !ids.every(can); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
 const stale = () => { toast('This changed just now', { detail: 'Nothing was decided. Look again, then press it once more.' }); };
 /** When you last decided something, with nothing pressed since. */
 let decided = 0;
@@ -170,10 +177,11 @@ const startled = () => {
 /** `on`: the decision a button was drawn for. A key is about what's in front of you. */
 const deciding = (on?: Decision) => {
     const d = on ?? decision(), all = on ? [on.issue.id] : targets();
-    // Of many, those that somebody else has placed since are left as they are.
-    const free = all.filter((id) => data.issues.get(id)?.status === 'backlog'), ids = all.length > 1 && free.length ? free : all;
+    // Of many, those that somebody else has placed since are left as they are: started on, or given to somebody.
+    const many = all.length > 1, can = (id: string) => { const i = data.issues.get(id); return i?.status === 'backlog' && (!many || unplaced(i) || at().mine.has(id)); };
+    const free = all.filter(can), ids = all.length > 1 && free.length ? free : all;
     if (on?.approval && !sameAsk(on.approval, data.approvals.get(on.issue.id)?.[0])) return void stale();
-    if (d?.kind !== 'approval' && placed(ids)) return;
+    if (d?.kind !== 'approval' && placed(ids, can)) return;
     const left = all.length > ids.length ? `${named(all.filter((id) => !free.includes(id)))} had been placed already, and stay${all.length - ids.length === 1 ? 's' : ''} so.` : undefined;
     at().hold = null;
     // Placed, they leave triage, and take the selection with them.
@@ -322,28 +330,28 @@ type Value = Item & { part: Part; value: string; raw: string };
 type Known = Word & { item: Value };
 /** What else it may be called. */
 function calls({ part, value, words = '', note = '', raw }: Value) {
-    const n = parseInt(value), more = part === 'assignee' ? [words, words && `@${words}`, note === 'You' ? 'me' : '', raw === 'none' ? 'nobody' : '', raw === 'none' ? 'unassigned' : '']
+    const n = parseInt(value), more = part === 'assignee' ? (raw === 'none' ? ['nobody', 'unassigned', 'unassign'] : [words, words && `@${words}`, note === 'You' ? 'me' : ''])
         : part === 'epic' ? [note] : part === 'sprint' ? [note && `${note} sprint`, note === 'Current' ? 'this sprint' : '']
         : part === 'estimate' ? (n ? [`${n}`, `${n}pt`, `${n} pts`] : []) : value === 'Canceled' ? ['cancel', 'cancelled'] : value === 'Todo' ? ['to do'] : [];
-    return [value, ...more].filter(Boolean).map((x) => x.toLowerCase());
+    return [value, ...more].filter(Boolean);
 }
 /** While this is there, what a picker would do is only noted. */
 let noted: [Patch, string][] | null = null;
-/** Several values at once, as one line, one step and one undo. */
+/** What was said, as one line, one step and one undo. */
 function told(s: Subject, said: Said<Known>[]): Item {
-    const only = said.length === 1 && !said[0].off && said[0].word.item;
-    if (only && !only.checked) return { ...only, section: undefined };
-    const so = said.every(({ word, off }) => (off ? !word.item.checked : word.item.checked === true));
+    const does: [Patch, string][] = noted = [];
+    try { for (const { word } of said) if (word.part !== 'label') word.item.run(); } finally { noted = null; }
+    const labels = said.filter((x) => x.word.part === 'label'), adds = labels.filter((x) => !x.off).map((x) => x.word.item.raw), drops = labels.filter((x) => x.off).map((x) => x.word.item.raw);
+    const fields = Object.assign({}, ...does.map(([patch]) => patch)) as Patch;
+    const text = [...does.map(([, label]) => label), ...labels.map((x) => `${x.off ? 'no longer' : 'labelled'} ${x.word.item.value}`)];
+    /** Asked of the tickets as they are now: somebody may have changed them since the box opened. */
+    const so = () => s.issues.every((i) => Object.entries(fields).every(([f, v]) => (i as any)[f] === v) && adds.every((id) => i.labels.some((l) => l.id === id)) && !drops.some((id) => i.labels.some((l) => l.id === id)));
     return {
-        id: `say ${said.map((x) => (x.off ? 'not ' : '') + x.word.item.id).join(' ')}`, icon: said[0].word.item.icon, checked: so, note: s.issues.length > 1 ? `${s.issues.length} issues` : undefined,
+        id: said.map((x) => (x.off ? 'not ' : '') + x.word.item.id).join(' '), icon: said[0].word.item.icon, checked: so(), note: s.issues.length > 1 ? `${s.issues.length} issues` : undefined,
         label: said.map((x) => (x.off ? x.word.item.label.replace(': ', ': not ') : x.word.item.label)).join(' · '),
         run() {
-            if (so) return void toast('Nothing to change', { detail: 'It’s like that already.' });
-            const labels = said.filter((x) => x.word.part === 'label'), adds = labels.filter((x) => !x.off).map((x) => x.word.item.raw), drops = labels.filter((x) => x.off).map((x) => x.word.item.raw);
-            const does: [Patch, string][] = noted = [];
-            for (const { word } of said) if (word.part !== 'label') word.item.run();
-            noted = null;
-            const fields = Object.assign({}, ...does.map(([patch]) => patch)) as Patch, text = [...does.map(([, label]) => label), ...labels.map((x) => `${x.off ? 'no longer' : 'labelled'} ${x.word.item.value}`)];
+            if (!s.issues.length) return void toast('Nothing was changed', { detail: 'It isn’t there any more.' });
+            if (so()) return void toast('Nothing to change', { detail: 'It’s like that already.' });
             s.apply((i) => ({ ...fields, ...(labels.length ? { label_ids: [...new Set([...i.labels.map((l) => l.id), ...adds])].filter((id) => !drops.includes(id)) } : {}) }), text.length > 1 ? `${text.slice(0, -1).join(', ')} and ${text.at(-1)}` : text[0]);
         },
     };
@@ -355,14 +363,15 @@ export function box(): MenuSpec {
     const is = () => `${matter()} ${activeSprint(project()?.id ?? '')?.id}`, was = is();
     const usable = COMMANDS.filter((c) => !c.hide && (!c.when || c.when()));
     const first: Item[] = usable.map((c) => ({ id: c.id, label: wording(c), icon: c.icon, keys: c.keys?.[0], section: c.section, run: () => (['Decide', 'Issue', 'Desk', 'Sprint'].includes(c.section) && is() !== was ? stale() : c.run()) }));
-    // The pickers' own values, for this. `s` itself may be asked for its tickets at any time, so it's passed on whole.
-    const to: Subject | null = s && { get issues() { return s.issues; }, apply: (patch, label) => { if (noted && typeof patch !== 'function') noted.push([patch, label]); else s.apply(patch, label); } };
+    // The pickers' own values, for this: which are ticked is worked out once, here.
+    const to: Subject | null = s && { issues: s.issues, apply: (patch, label) => { if (noted && typeof patch !== 'function') noted.push([patch, label]); else s.apply(patch, label); } };
     const deep: Value[] = to ? PICKERS.flatMap(([part, make, word]) => make(to).items('').map((i) => ({ ...i, part, value: i.label, raw: i.id, id: word + i.id, label: `${word}: ${i.label}`, words: `${i.label} ${i.words ?? ''} change set` }))) : [];
     const words: Known[] = deep.map((item) => ({ item, part: item.part, names: calls(item) }));
-    return { hint: s ? 'Search, or say what it should be: “high todo”' : 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: found, none: (q) => { const { lost } = say(q, words), n = q.trim().split(/\s+/).length; return s && lost.length && lost.length < n ? `Nothing here is called “${lost.join(' ')}”` : undefined; }, items: (q) => {
+    return { hint: s ? 'Search, or say what it should be: “high todo”' : 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: found, none: (q) => (s && /\S\s+\S/.test(q) ? say(q, words).why : undefined), items: (q) => {
         const typed = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
         if (!typed.length) return first;
-        const said = s && typed.length > 1 ? say(q, words).readings.map((r) => told(s, r)) : [];
+        const heard = s && typed.length > 1 ? say(q, words) : null, said = heard ? heard.readings.map((r) => told(s!, r)) : [];
+        if (heard?.more) said.at(-1)!.note = `and ${heard.more} more: say more of the name`;
         const fit = [...first, ...deep].map((i, n) => {
             const label = i.label.toLowerCase(), text = ` ${label} ${(i.words ?? '').toLowerCase()} ${(i.section ?? '').toLowerCase()}`;
             const hit = typed.every((w) => text.includes(` ${w}`)), value = label.split(': ')[1];
