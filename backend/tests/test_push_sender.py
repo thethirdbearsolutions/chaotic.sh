@@ -29,6 +29,8 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from oxyde import atomic as oxyde_atomic
+
 from app.config import get_settings
 from app.db.transactions import atomic
 from app.enums import InboxEntryKind, TeamRole
@@ -43,6 +45,7 @@ from app.services.api_key_service import APIKeyService
 from app.services.inbox_service import InboxService
 from app.services.push_service import PushService
 from app.utils import vapid
+from app.services.notices import TicketAssigned, tell
 
 from .mentions import notify_mentions
 
@@ -149,9 +152,7 @@ async def _device(user, phone: Phone, endpoint: str = ENDPOINT, **fields) -> Oxy
 
 
 async def _assign(test_issue, test_project, assignee, actor):
-    await InboxService().notify_assignment(
-        issue=test_issue, project=test_project, assignee_id=assignee.id, assigned_by=actor,
-    )
+    await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=assignee.id, by=actor))
     await push_sender.drain()
 
 
@@ -288,9 +289,7 @@ class TestDelivery:
         assert row.failure_count == 0 and row.last_success_at is not None
 
     async def test_no_device_means_no_task(self, push, test_user, test_user2, test_issue, test_project):
-        await InboxService().notify_assignment(
-            issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-        )
+        await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
         assert not push_sender._tasks
         assert push.requests == []
 
@@ -390,9 +389,7 @@ class TestAfterCommit:
     ):
         await _device(test_user, Phone())
         async with atomic():
-            await InboxService().notify_assignment(
-                issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-            )
+            await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
             await push_sender.drain()
             assert push.requests == [] and not push_sender._tasks
         await push_sender.drain()
@@ -408,9 +405,7 @@ class TestAfterCommit:
         monkeypatch.setattr(push_sender, "_spawn", lambda coro: (spawned.append(1), real(coro)))
         async with atomic():
             for _ in range(20):
-                await InboxService().notify_assignment(
-                    issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-                )
+                await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
         await push_sender.drain()
         assert len(spawned) == 1
         assert len(push.requests) == 20
@@ -421,9 +416,7 @@ class TestAfterCommit:
         await _device(test_user, Phone())
         with pytest.raises(RuntimeError):
             async with atomic():
-                await InboxService().notify_assignment(
-                    issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-                )
+                await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
                 raise RuntimeError("roll back")
         await push_sender.drain()
         assert await OxydeInboxEntry.objects.count() == 0
@@ -468,30 +461,23 @@ class TestAfterCommit:
 
         monkeypatch.setattr(oxyde_tx, "_commit_transaction", slow_commit)
         async with atomic():
-            await InboxService().notify_assignment(
-                issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-            )
+            await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2))
         await push_sender.drain()
         assert len(push.requests) == 1
 
     async def test_a_plain_oxyde_transaction_is_refused(
         self, push, test_user, test_user2, test_issue, test_project,
     ):
-        """Registering inside oxyde.atomic() cannot be honoured; it is
-        logged (and fails the test through conftest's handler)."""
-        import oxyde
-
-        from . import conftest
-
+        """Nothing would run the push later, so nothing is told at all."""
         await _device(test_user, Phone())
-        async with oxyde.atomic():
-            await InboxService().notify_assignment(
-                issue=test_issue, project=test_project, assignee_id=test_user.id, assigned_by=test_user2,
-            )
+        with pytest.raises(RuntimeError, match="CHT-1605"):
+            async with oxyde_atomic():
+                await tell(TicketAssigned(
+                    issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user2,
+                ))
         await push_sender.drain()
         assert push.requests == []
-        assert any("Failed to schedule push notifications" in e for e in conftest.push_errors)
-        conftest.push_errors.clear()
+        assert await OxydeInboxEntry.objects.count() == 0
 
 
 class TestResolved:

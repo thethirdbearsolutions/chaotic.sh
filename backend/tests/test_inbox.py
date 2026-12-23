@@ -12,6 +12,7 @@ from app.services.document_service import DocumentService
 from app.services.inbox_service import InboxService, _member_handle, _strip_code_spans, _MENTION_RE
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
+from app.services.notices import TicketAssigned, tell
 
 from .mentions import notify_mentions
 
@@ -193,7 +194,7 @@ class TestNotifyGatePending:
         await OxydeInboxEntry.objects.filter(
             issue_id=test_issue.id, recipient_user_id=test_user2.id,
         ).update(read_at=datetime.now(timezone.utc))
-        with patch.object(InboxService, "_push") as push:
+        with patch.object(InboxService, "push") as push:
             await service.notify_gate_pending(
                 ritual=gate_close_ritual, issue=test_issue, project=test_project, requested_by_name="A", email=False,
             )
@@ -212,7 +213,7 @@ class TestNotifyGatePending:
             ritual=gate_close_ritual, issue=test_issue, project=test_project,
             attested_by_name="A", attestation_note="first",
         )
-        with patch.object(InboxService, "_push") as push:
+        with patch.object(InboxService, "push") as push:
             await service.notify_review_requested(
                 ritual=gate_close_ritual, issue=test_issue, project=test_project,
                 attested_by_name="A", attestation_note="second",
@@ -344,10 +345,7 @@ class TestNotifyAssignment:
     async def test_creates_entry_for_new_assignee(
         self, db, test_project, test_issue, test_user, test_user2,
     ):
-        await InboxService().notify_assignment(
-            issue=test_issue, project=test_project,
-            assignee_id=test_user2.id, assigned_by=test_user,
-        )
+        await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user2.id, by=test_user))
         entries = await OxydeInboxEntry.objects.filter(recipient_user_id=test_user2.id).all()
         assert len(entries) == 1
         assert entries[0].kind == InboxEntryKind.ASSIGNMENT
@@ -355,10 +353,7 @@ class TestNotifyAssignment:
         assert entries[0].source_user_id == test_user.id
 
     async def test_skips_self_assignment(self, db, test_project, test_issue, test_user):
-        await InboxService().notify_assignment(
-            issue=test_issue, project=test_project,
-            assignee_id=test_user.id, assigned_by=test_user,
-        )
+        await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user.id, by=test_user))
         entries = await OxydeInboxEntry.objects.filter(recipient_user_id=test_user.id).all()
         assert len(entries) == 0
 
@@ -366,10 +361,7 @@ class TestNotifyAssignment:
         """assigned_by=None (e.g. system-driven reassignment) still notifies
         -- only a matching self-assignment id is skipped.
         """
-        await InboxService().notify_assignment(
-            issue=test_issue, project=test_project,
-            assignee_id=test_user2.id, assigned_by=None,
-        )
+        await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=test_user2.id, by=None))
         entries = await OxydeInboxEntry.objects.filter(recipient_user_id=test_user2.id).all()
         assert len(entries) == 1
         assert entries[0].source_user_id is None

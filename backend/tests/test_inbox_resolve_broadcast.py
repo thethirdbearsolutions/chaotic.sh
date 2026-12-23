@@ -6,6 +6,7 @@ import pytest
 from app.enums import InboxEntryKind
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.services.inbox_service import InboxService
+from app.services.notices import Deleted, tell
 
 
 @pytest.fixture
@@ -38,7 +39,7 @@ async def test_resolve_broadcasts_once_per_recipient(sent, test_team, test_proje
     theirs = await _entry(test_team.id, test_project.id, test_issue.id, agent_user.id)
     sent.clear()
 
-    await InboxService().resolve_for_issue(test_issue.id)
+    await tell(Deleted(issue_id=test_issue.id))
 
     by_recipient = {r[2]: r for r in _resolved(sent)}
     assert set(by_recipient) == {test_user.id, agent_user.id}
@@ -71,7 +72,7 @@ async def test_many_resolve_calls_in_one_transaction_send_one_event(sent, monkey
     sent.clear()
 
     async with atomic():
-        # Five issues in chunks of two: three _resolve calls.
+        # Five issues in chunks of two: three settle calls.
         await InboxService().resolve_for_project(test_project.id)
         assert _resolved(sent) == []  # not before the commit
 
@@ -87,12 +88,12 @@ async def test_a_rolled_back_resolve_sends_nothing(sent, test_team, test_project
     sent.clear()
     with pytest.raises(RuntimeError):
         async with atomic():
-            await InboxService().resolve_for_issue(test_issue.id)
+            await tell(Deleted(issue_id=test_issue.id))
             raise RuntimeError("roll back")
     assert _resolved(sent) == []
 
 
 @pytest.mark.asyncio
 async def test_nothing_to_resolve_sends_nothing(sent, test_issue, db):
-    await InboxService().resolve_for_issue(test_issue.id)
+    await tell(Deleted(issue_id=test_issue.id))
     assert sent == []

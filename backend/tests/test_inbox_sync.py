@@ -423,7 +423,7 @@ class TestResolveIsOneVisibleChange:
         self, client, db, test_project, test_issue, test_user, auth_headers, gate_close_ritual,
     ):
         """Finding 1: an already-read entry and an unread one for the same
-        gate. A sync between _resolve's two statements sees no change, and
+        gate. A sync between settle's two statements sees no change, and
         the next one sees both tombstones."""
         service = InboxService()
         fields = dict(kind=InboxEntryKind.GATE_PENDING, ritual_id=gate_close_ritual.id, issue_id=test_issue.id)
@@ -439,7 +439,7 @@ class TestResolveIsOneVisibleChange:
         between = await _sync(client, auth_headers, since=cursor)
         assert between["entries"] == [] and between["next_cursor"] == cursor
 
-        assert await service._resolve(filters) == 0  # step one already ran
+        assert await service.settle(filters) == 0  # step one already ran
         after = await _sync(client, auth_headers, since=cursor)
         assert {e["id"]: e["state"] for e in after["entries"]} == {read.id: "resolved", unread.id: "resolved"}
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
@@ -776,7 +776,7 @@ class TestReferentsGoAway:
 
         async def capture(self, entries, actor_id=None):
             pushed.append(([e.kind for e in entries], actor_id))
-        monkeypatch.setattr(InboxService, "_push", capture)
+        monkeypatch.setattr(InboxService, "push", capture)
         await self._switch(ritual, ApprovalMode.REVIEW)
         assert pushed == [([InboxEntryKind.REVIEW_REQUESTED], test_user.id)]
 

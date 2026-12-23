@@ -49,6 +49,7 @@ from app.oxyde_models.push import OxydePushDevice, OxydePushPreference
 from app.oxyde_models.oauth import OxydeHolderSession
 from app.utils import vapid
 from app.utils.vapid import b64url
+from app.services.notices import RULES, Wakes
 
 if TYPE_CHECKING:
     from app.services.credential_events import CredentialsEnded
@@ -59,24 +60,12 @@ MAX_ENDPOINT_LENGTH = 2048
 MAX_DEVICES_PER_USER = 20
 RESOLVE_TIMEOUT_SECONDS = 3.0
 
-# Pushed unless the person turned it off; agent_status is off unless they
-# turned it on (the ticket's defaults). A kind missing here is on.
-DEFAULT_KIND_ENABLED: dict[InboxEntryKind, bool] = {
-    InboxEntryKind.GATE_PENDING: True,
-    InboxEntryKind.REVIEW_REQUESTED: True,
-    InboxEntryKind.SPRINT_RITUAL: True,
-    InboxEntryKind.MENTION: True,
-    InboxEntryKind.ASSIGNMENT: True,
-    InboxEntryKind.GATE_REJECTED: True,
-    InboxEntryKind.REVIEW_APPROVED: True,
-    InboxEntryKind.AGENT_STATUS: False,
-    InboxEntryKind.PUSH_DEVICE_ADDED: True,
-    InboxEntryKind.CHILDREN_CLOSED: True,
-}
-# Always pushed, whatever was chosen: the new-device notice exists to
-# catch a device registered with a stolen credential, and that credential
+# Whether a kind is pushed to someone who has not chosen, and which cannot
+# be turned off: app.services.notices.RULES. The new-device notice exists
+# to catch a device registered with a stolen credential, and that credential
 # could otherwise turn the notice off first (PR #357 review, finding 4).
-ALWAYS_PUSHED: frozenset[InboxEntryKind] = frozenset({InboxEntryKind.PUSH_DEVICE_ADDED})
+DEFAULT_KIND_ENABLED: dict[InboxEntryKind, bool] = {k: r.wakes is not Wakes.IF_ASKED for k, r in RULES.items()}
+ALWAYS_PUSHED: frozenset[InboxEntryKind] = frozenset(k for k, r in RULES.items() if r.wakes is Wakes.ALWAYS)
 
 
 class PushRegistrationError(Exception):
@@ -463,7 +452,7 @@ class PushService:
             for row in await OxydePushPreference.objects.filter(user_id=user_id).all()
         }
         return {
-            kind: kind in ALWAYS_PUSHED or chosen.get(kind, DEFAULT_KIND_ENABLED.get(kind, True))
+            kind: kind in ALWAYS_PUSHED or chosen.get(kind, DEFAULT_KIND_ENABLED[kind])
             for kind in InboxEntryKind
         }
 
@@ -505,7 +494,7 @@ class PushService:
         if kind in ALWAYS_PUSHED:
             return True
         row = await OxydePushPreference.objects.filter(user_id=user_id, kind=kind).first()
-        return row.enabled if row is not None else DEFAULT_KIND_ENABLED.get(kind, True)
+        return row.enabled if row is not None else DEFAULT_KIND_ENABLED[kind]
 
 
 async def on_credentials_ended(event: CredentialsEnded) -> None:
