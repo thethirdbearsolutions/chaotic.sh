@@ -185,6 +185,16 @@ describe('the description', () => {
         expect($('.epic-page-goal').textContent).toContain('Changed meanwhile');
     });
 
+    it('keeps the editor and its text when the save is refused', async () => {
+        open();
+        box().value = 'New goal';
+        api.updateIssue.mockRejectedValueOnce(new Error('no'));
+        $('#save-description-edit').click();
+        await flush();
+        expect(box().value).toBe('New goal');
+        expect($('#save-description-edit').disabled).toBe(false);
+    });
+
     it('Cancel puts the text back', () => {
         open();
         $('#cancel-description-edit').click();

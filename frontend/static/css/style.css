@@ -8844,7 +8844,7 @@ button.stat-card-link:hover .stat-note {
     display: inline;
 }
 /* Edit sits on the heading's line, clear of the text in this narrow column. */
-#epic-detail-view .epic-page-goal .description-edit-row { top: -30px; }
+#epic-detail-view .epic-page-goal .description-edit-row { top: -47px; }
 .epic-page-goal .description-edit-btn { background: none; }
 /* Room to write: the side column widens while its description is edited. */
 @media (min-width: 1101px) {
