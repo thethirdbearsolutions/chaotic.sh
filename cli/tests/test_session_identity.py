@@ -865,6 +865,51 @@ class TestMcpDefaultTeam:
             Client()._request("GET", "/issues")
         assert teams_server.registrations == []
 
+    @pytest.mark.parametrize("signed_in_with", ["key", "login"])
+    @pytest.mark.parametrize("first", ["request", "default team", "wake"])
+    def test_a_person_registrar_registers_in_the_team_of_chaotic_project(
+        self, auto, teams_server, monkeypatch, first, signed_in_with,
+    ):
+        """CHT-2214, with a team that will not list its projects."""
+        import cli.main as m
+        if signed_in_with == "login":
+            monkeypatch.setattr(cli_config, "load_global_config", lambda: {"token": REGISTRAR_KEY})
+            monkeypatch.setattr(cli_config, "load_local_config", lambda: {})
+            monkeypatch.setattr(cli_config, "get_api_key", lambda: None)
+            monkeypatch.setattr(cli_config, "get_token", lambda: REGISTRAR_KEY)
+        teams_server.me = {"id": "u-1", "name": "Ada", "is_agent": False}
+        teams_server.teams += [{"id": "team-2", "name": "Beta", "key": "BET"}, {"id": "team-3", "name": "C", "key": "C"}]
+        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        base = teams_server.handler
+
+        def handler(request):
+            path = request.url.path
+            if path == "/api/teams/team-3/projects":
+                return httpx.Response(403, json={"detail": "Not authorized to access this team"})
+            if path.startswith("/api/teams/") and path.endswith("/projects"):
+                rows = {
+                    "team-2": [{"id": "p-1", "key": "APP", "name": "App"}],
+                    "team-only": [{"id": "p-0", "key": "DEMO", "name": "Demo"}],
+                }[path.split("/")[3]]
+                return httpx.Response(200, json=rows)
+            return base(request)
+
+        teams_server.handler = handler
+        if first == "wake":
+            si.wake("app:search")
+        elif first == "default team":
+            assert m.default_team() == "team-2"
+        Client()._request("GET", "/issues")
+        assert {r["team_id"] for r in teams_server.registrations} == {"team-2"}
+        assert m.get_current_project() == "p-1"
+        if first == "request":
+            # Another project, in a new process: not the remembered team.
+            for memo in (cli_config._process_teams, cli_config._env_projects, cli_config._env_project_teams):
+                memo.clear()
+            monkeypatch.setenv(cli_config.PROJECT_ENV, "DEMO")
+            Client()._request("GET", "/issues")
+            assert teams_server.registrations[-1]["team_id"] == "team-only"
+
     def test_a_person_registrar_registers_in_the_team_chaotic_team_names(self, auto, teams_server, monkeypatch):
         """CHT-1950: CHAOTIC_TEAM is a configured team, not a lookup
         default, so a person registrar in several teams registers there."""
@@ -1511,7 +1556,8 @@ class TestCliDefaultScope:
     def _new_process(self):
         """What a fresh `chaotic` process starts with: nothing in memory."""
         for memo in (cli_config._only_teams, cli_config._process_teams, cli_config._process_projects,
-                     cli_config._key_projects, cli_config._env_teams, cli_config._env_projects):
+                     cli_config._key_projects, cli_config._env_teams, cli_config._env_projects,
+                     cli_config._env_project_teams):
             memo.clear()
 
     def test_a_project_scoped_registrar_lists_issues_on_the_first_call(self, mode, monkeypatch, home):
@@ -1583,6 +1629,33 @@ class TestCliDefaultScope:
         result = self._cli(monkeypatch, "issue", "list")
         assert result.exit_code != 0
         assert "CHAOTIC_PROJECT='NOPE'" in " ".join(result.output.split())
+
+    def test_the_environments_project_chooses_among_several_teams(self, mode, monkeypatch):
+        """CHT-2214: only CHAOTIC_PROJECT set."""
+        mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        for value, project in (("OPS", "proj-ops"), ("proj-app", "proj-app"), ("other", "proj-oth")):
+            self._new_process()
+            monkeypatch.setenv(cli_config.PROJECT_ENV, value)
+            result = self._cli(monkeypatch, "issue", "list")
+            assert result.exit_code == 0, result.output
+            assert mode.issue_queries[-1][0]["project_id"] == project
+
+    def test_a_project_key_in_two_teams_asks_for_the_team(self, mode, monkeypatch):
+        mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        monkeypatch.setattr(type(self), "PROJECTS", [
+            *self.PROJECTS, {"id": "proj-app2", "team_id": "team-ops", "key": "APP", "name": "App"}])
+        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        flat = " ".join(self._cli(monkeypatch, "issue", "list").output.split())
+        assert "is in several teams: Engineering (ENG), Operations (OPS). Set CHAOTIC_TEAM=<key> too." in flat
+        assert "Not authorized" not in flat and mode.issue_queries == []
+
+    def test_a_project_read_with_no_team_step_first_works_too(self, mode, monkeypatch):
+        """The getter alone: it used to list the projects of team None."""
+        monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
+        import cli.main as m
+        self._cli(monkeypatch, "--help")
+        assert m.get_current_project() == "proj-app"
+        assert m.get_current_team() == "team-eng"
 
     def test_a_configured_team_and_project_are_kept_and_cost_no_lookup(self, mode, monkeypatch):
         """`team use` / `project use` still win over every default."""
@@ -1960,13 +2033,24 @@ class TestCliDefaultScope:
         assert data["project_id"] is None and data["key_project_id"] == "proj-app"
 
     def test_status_shows_chaotic_project_unchecked_without_a_team(self, mode, monkeypatch):
-        """Review 4."""
+        """Review 4. Since CHT-2214 only when the project does not name
+        the team by itself."""
         mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        monkeypatch.setattr(type(self), "PROJECTS", [
+            *self.PROJECTS, {"id": "proj-app2", "team_id": "team-ops", "key": "APP", "name": "App"}])
         monkeypatch.setenv(cli_config.PROJECT_ENV, "APP")
         flat = " ".join(self._status(monkeypatch).output.split())
         assert "Project: CHAOTIC_PROJECT=APP (not checked: no team)" in flat
         data = json.loads(self._status(monkeypatch, "--json").output)
         assert (data["project_source"], data["project_id"], data["project_error_code"]) == ("env", None, "no_team")
+
+    def test_status_says_the_project_chose_the_team(self, mode, monkeypatch):
+        mode.teams.append({"id": "team-ops", "name": "Operations", "key": "OPS"})
+        monkeypatch.setenv(cli_config.PROJECT_ENV, "OPS")
+        flat = " ".join(self._status(monkeypatch).output.split())
+        assert "(the team of CHAOTIC_PROJECT)" in flat and "Project: Ops (OPS) (from CHAOTIC_PROJECT)" in flat
+        self._new_process()
+        assert json.loads(self._status(monkeypatch, "--json").output)["team_source"] == "env_project"
 
     def test_status_source_names_an_unresolved_variable(self, mode, monkeypatch):
         """Review 5: `team_source` says what supplied the team even when it
