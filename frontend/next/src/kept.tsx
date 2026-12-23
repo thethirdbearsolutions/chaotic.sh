@@ -49,7 +49,7 @@ function Kept({ change: c }: { change: Change }) {
             down = draft({ ...fields, labels: data.labels.filter((l) => label_ids?.includes(l.id)) }, `new:again:${c.id}`);
         } else if (issue) {
             const begun = reply.get(changes.real(issue));
-            down = reply.set(changes.real(issue), !begun ? text : begun.includes(text) ? begun : `${text}\n\n${begun}`);
+            down = reply.set(changes.real(issue), !begun ? text : begun === text || begun.startsWith(`${text}\n\n`) ? begun : `${text}\n\n${begun}`);
             screen.redraw++;
             openIssue(changes.real(issue)); changed();
         }
