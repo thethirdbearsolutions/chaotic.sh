@@ -1,5 +1,6 @@
 """Tests for service layer."""
 import pytest
+from app.services import label_service
 from app.services.user_service import UserService
 from app.services.team_service import TeamService
 from app.services.project_service import ProjectService
@@ -150,14 +151,13 @@ async def test_label_service_create_duplicate_name_idempotent(db, test_team):
     """CHT-1223: create_label had no duplicate check at all before --
     a retried create for the same (team_id, name) now returns the
     existing label instead of creating a silent second copy."""
-    service = IssueService()
-    first = await service.create_label(LabelCreate(name="bug", color="#ff0000"), test_team.id)
+    first = await label_service.create_label(LabelCreate(name="bug", color="#ff0000"), test_team.id)
 
-    second = await service.create_label(LabelCreate(name="bug", color="#00ff00"), test_team.id)
+    second = await label_service.create_label(LabelCreate(name="bug", color="#00ff00"), test_team.id)
     assert second.id == first.id
     assert second.color == "#ff0000"  # the winner's row, not the loser's
 
-    labels = await service.list_labels(test_team.id)
+    labels = await label_service.list_labels(test_team.id)
     assert len([l for l in labels if l.name == "bug"]) == 1
 
 
@@ -211,9 +211,8 @@ async def test_issue_service_create_comment(db, test_issue, test_user):
 @pytest.mark.asyncio
 async def test_issue_service_create_label(db, test_team):
     """Test creating a label."""
-    service = IssueService()
     label_in = LabelCreate(name="Service Label", color="#00ff00")
-    label = await service.create_label(label_in, test_team.id)
+    label = await label_service.create_label(label_in, test_team.id)
     assert label.name == "Service Label"
     assert label.color == "#00ff00"
 

@@ -215,7 +215,7 @@ class TestFireAndForget:
         """The fire_and_forget module keeps a strong reference to every
         scheduled task (in a module-level set) precisely so a caller that
         drops its own reference (as every real call site does -- see
-        InboxService._dispatch_gate_pending_email) doesn't risk the task
+        notices._email) doesn't risk the task
         being garbage-collected mid-flight.
         """
         import gc
@@ -440,17 +440,17 @@ class TestGatePendingEmailOnAKeyedClose:
         from unittest.mock import patch as mock_patch
 
         from app.db import transactions
-        from app.services import inbox_service
+        from app.services import notices
 
         calls = []
-        real = inbox_service.fire_and_forget
+        real = notices.fire_and_forget
 
         def spy(coro):
             calls.append(transactions.active())
             return real(coro)
 
         headers = {**agent_headers, **({"Idempotency-Key": key} if key else {})}
-        with mock_patch.object(inbox_service, "fire_and_forget", spy), \
+        with mock_patch.object(notices, "fire_and_forget", spy), \
              mock_patch("app.services.email_service.EmailService.is_configured", return_value=True):
             resp = await client.patch(f"/api/issues/{issue.id}", json={"status": "done"}, headers=headers)
         assert resp.status_code == 409, resp.text

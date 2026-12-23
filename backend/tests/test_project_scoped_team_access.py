@@ -349,19 +349,24 @@ class TestReviewFindings:
         own = await _issue(test_project, 1, test_user.id)
         other_own = await _issue(test_project, 2, test_user.id)
         sib1 = await _issue(sibling, 1, test_user.id)
-        await _issue(sibling, 7, test_user.id)
+        sib7 = await _issue(sibling, 7, test_user.id)
+        sib8 = await _issue(sibling, 8, test_user.id)
         r = await client.patch(
             f"/api/issues/{own.id}", json={"description": "see SIB-1 SIB-2 PROJ-2"}, headers=headers,
         )
         assert r.status_code == 200, r.text
         r = await client.post(f"/api/issues/{own.id}/comments", json={"content": "ref SIB-7"}, headers=headers)
         assert r.status_code in (200, 201), r.text
+        r = await client.patch(
+            f"/api/issues/{own.id}/comments/{r.json()['id']}", json={"content": "ref SIB-8"}, headers=headers)
+        assert r.status_code == 200, r.text
         rel = await client.get(f"/api/issues/{own.id}/relations", headers=headers)
         assert [x["related_issue_id"] for x in rel.json()] == [other_own.id]
-        # No edge was written into the sibling issue either.
+        # No edge was written into the sibling issues either.
         from app.oxyde_models.issue import OxydeIssueRelation
-        assert not await OxydeIssueRelation.objects.filter(related_issue_id=sib1.id).all()
-        assert not await OxydeIssueRelation.objects.filter(issue_id=sib1.id).all()
+        for sib in (sib1, sib7, sib8):
+            assert not await OxydeIssueRelation.objects.filter(related_issue_id=sib.id).all()
+            assert not await OxydeIssueRelation.objects.filter(issue_id=sib.id).all()
 
     async def test_f1_relations_filtered_by_viewer(self, client, auth_headers, proj_agent, test_project, sibling, test_user):
         # A human links the agent's issue to a sibling issue: legitimate,

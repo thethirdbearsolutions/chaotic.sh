@@ -14,6 +14,7 @@ from app.oxyde_models.ritual import OxydeRitual
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.ritual import RitualUpdate
+from app.services.notices import SprintWaitsOn, tell
 from app.services.inbox_service import InboxService
 from app.services.project_service import ProjectService
 from app.services.ritual_service import RitualService
@@ -85,7 +86,7 @@ class TestWritten:
     async def test_one_open_entry_per_ritual(self, db, test_project, test_user, active_sprint):
         gate = await _ritual(test_project, "retro", ApprovalMode.GATE)
         await SprintService().close_sprint(active_sprint)
-        await InboxService().notify_sprint_ritual(ritual=gate, sprint=active_sprint, project=test_project)
+        await tell(SprintWaitsOn(ritual=gate, sprint=active_sprint, team_id=test_project.team_id))
         assert len(await _entries()) == 1
 
 

@@ -3,7 +3,7 @@
 Two shapes:
 
 * Forced-retry: deterministically exercise the IntegrityError retry
-  branch in `_snapshot_revision` / `_snapshot_description_revision` by
+  branch in `_snapshot_revision` / `snapshot_description_revision` by
   simulating a racing writer that lands the exact version slot the
   snapshot just computed. The retry must re-read MAX(version), take the
   next slot, and the save must succeed — no gaps, no dupes, side
@@ -22,6 +22,7 @@ from app.oxyde_models.document import OxydeDocumentActivity, OxydeDocumentRevisi
 from app.oxyde_models.issue import OxydeIssueActivity, OxydeIssueDescriptionRevision
 from app.schemas.document import DocumentCreate, DocumentUpdate
 from app.schemas.issue import IssueCreate, IssueUpdate
+from app.services import issue_history
 from app.services.document_service import DocumentService
 from app.services.issue_service import IssueService
 
@@ -48,11 +49,11 @@ class TestForcedVersionRaceRetry:
             IssueCreate(title="Raced", description="v1"), test_project, test_user.id,
         )
 
-        real = IssueService._next_description_revision_version
+        real = issue_history._next_description_revision_version
         stolen = {"done": False}
 
-        async def racy(self, issue_id):
-            version = await real(self, issue_id)
+        async def racy(issue_id):
+            version = await real(issue_id)
             if not stolen["done"]:
                 stolen["done"] = True
                 # Racing writer lands the slot we just computed; our
@@ -63,7 +64,7 @@ class TestForcedVersionRaceRetry:
                 )
             return version
 
-        monkeypatch.setattr(IssueService, "_next_description_revision_version", racy)
+        monkeypatch.setattr(issue_history, "_next_description_revision_version", racy)
 
         updated = await service.update(
             issue, IssueUpdate(description="v2 mine"), user_id=test_user.id,

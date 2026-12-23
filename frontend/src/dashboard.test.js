@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { served } from './sprint.fixture.js';
 
 // Mock dependencies
 vi.mock('./api.js', () => ({
@@ -457,7 +458,7 @@ describe('dashboard module', () => {
 
     // CHT-2027: one project gets a card, several get compact rows.
     describe('sprint panel layout', () => {
-        const sprint = (id, extra = {}) => ({ id, name: `Sprint ${id}`, budget: 20, points_spent: 0, limbo: false, ...extra });
+        const sprint = (id, extra = {}) => served({ id, name: `Sprint ${id}`, budget: 20, points_spent: 0, limbo: false, ...extra });
         const many = (n) => Array.from({ length: n }, (_, i) => ({
             project: { id: `p${i}`, name: `Project ${i}` },
             sprint: sprint(`s${i}`, { points_spent: i }),
@@ -631,8 +632,15 @@ describe('dashboard module', () => {
             expect(sorted).toEqual(['nearly', 'half', 'busy', 'idle']);
         });
 
+        it('says what the server says about arrears, and works nothing out (CHT-2510)', () => {
+            const over = describeSprintBudget({ budget: 10, points_spent: 3, in_arrears: true, arrears_by: 7, points_remaining: -7 });
+            expect([over.overBudget, over.overBy, over.state]).toEqual([true, 7, 'arrears']);
+            const fine = describeSprintBudget({ budget: 1, points_spent: 9, in_arrears: false, arrears_by: 0, points_remaining: 4 });
+            expect([fine.overBudget, fine.left]).toEqual([false, 4]);
+        });
+
         it('treats a 0 budget as a real budget and null as unlimited', () => {
-            expect(describeSprintBudget({ budget: 0, points_spent: 1 }).overBudget).toBe(true);
+            expect(describeSprintBudget({ budget: 0, points_spent: 0 }).hasBudget).toBe(true);
             expect(describeSprintBudget({ budget: null, points_spent: 99 }).hasBudget).toBe(false);
             expect(describeSprintBudget({ budget: 10, points_spent: 8 }).state).toBe('near');
         });
@@ -647,7 +655,7 @@ describe('dashboard module', () => {
         });
 
         it('renders sprint cards for projects with an active sprint', async () => {
-            api.getCurrentSprint.mockResolvedValue({ id: 'sprint-1', name: 'Sprint 1', budget: 10, points_spent: 2 });
+            api.getCurrentSprint.mockResolvedValue(served({ id: 'sprint-1', name: 'Sprint 1', budget: 10, points_spent: 2 }));
             api.getIssues.mockResolvedValue([{ status: 'todo' }]);
 
             await loadSprintStatus();
@@ -670,7 +678,7 @@ describe('dashboard module', () => {
         it('logs when the per-sprint issue-count fetch fails but still renders the sprint card', async () => {
             getCurrentProject.mockReturnValue('proj-1');
             const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            api.getCurrentSprint.mockResolvedValue({ id: 'sprint-1', name: 'Sprint 1', budget: 10, points_spent: 2 });
+            api.getCurrentSprint.mockResolvedValue(served({ id: 'sprint-1', name: 'Sprint 1', budget: 10, points_spent: 2 }));
             api.getIssues.mockRejectedValue(new Error('boom'));
 
             await loadSprintStatus();
