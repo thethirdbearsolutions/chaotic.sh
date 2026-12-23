@@ -38,7 +38,7 @@ from app.oxyde_models.sprint import OxydeSprint
 from app.enums import IssueStatus, IssueType, ActivityType, IssueRelationType
 from app.enums import SprintStatus, UnestimatedHandling
 from app.enums import LimboType
-from app.enums import ApprovalMode, RitualTrigger
+from app.enums import ApprovalMode, ReadyStatuses, RitualTrigger
 from app.services import claim_review
 from app.services.issue_numbers import take_number
 from app.services.ritual_service import RitualService
@@ -304,6 +304,11 @@ class LabelNotReadyError(RequirementMissingError):
     the ready list was started (CHT-2150)."""
 
 
+class NotChosenError(RequirementMissingError):
+    """ready_statuses is todo, and a ticket nobody moved out of the
+    backlog was started (CHT-2452)."""
+
+
 class EpicRequiredError(RequirementMissingError):
     """require_epic_on_close: an agent closed a non-epic ticket that has
     no parent, and the project has no usable default epic (CHT-1900)."""
@@ -352,6 +357,7 @@ _HOLDER_CLAIMED = """i.assignee_id = (
 )"""
 
 NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
+NOT_CHOSEN_REASON = "nobody has chosen it from the backlog"  # CHT-2452
 CLAIM_UNREVIEWED_REASON = "its claim is still waiting for review"  # CHT-1379
 CLAIM_REJECTED_REASON = "its claim was rejected"  # CHT-1379
 
@@ -1372,13 +1378,20 @@ class IssueService:
         user = await OxydeUser.objects.get_or_none(id=user_id)
         return await is_eligible_project_member(user, project.team_id, project.id)
 
-    async def _claim_is_held(self, issue, intent_id: str | None) -> bool:
-        """Whether a never-ready label stops a cleared claim intent."""
+    async def _claim_held_by(self, issue, intent_id: str | None) -> str | None:
+        """What keeps a cleared claim intent from starting the ticket: the
+        same two rules ``_refuse_not_ready`` holds a start to."""
         intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id) if intent_id else None
-        if await self._may_resume(issue, intent.requested_by_id if intent else None):
-            return False
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
-        return bool(project and await self._never_ready_among(project, await self._label_ids_of(issue.id)))
+        try:
+            if project:
+                await self._refuse_not_ready(
+                    issue, project, intent.requested_by_id if intent else None, await self._label_ids_of(issue.id))
+        except LabelNotReadyError:
+            return NEVER_READY_REASON
+        except NotChosenError:
+            return NOT_CHOSEN_REASON
+        return None
 
     async def apply_intent_transition(
         self, issue_id: str, limbo_type: "LimboType", user_id: str,
@@ -1415,17 +1428,19 @@ class IssueService:
             return
 
         ended = None
+        held_by = await self._claim_held_by(issue, intent_id) if limbo_type == LimboType.CLAIM else None
         if issue.status == IssueStatus.CANCELED:
             # A canceled ticket is not claimed or closed by its rituals
             # clearing: the intent ends instead (PR #720 review 1). Covers
             # a ticket canceled while its intent was open before CHT-2193.
             ended = TICKET_CANCELED_REASON
-        elif limbo_type == LimboType.CLAIM and await self._claim_is_held(issue, intent_id):
-            # Nor is one started that a label keeps out (CHT-2150): the
-            # label came after the intent, or a close opened it, since a
-            # ticket never claimed passes its claim rituals first. The
-            # rituals stay passed, so the close can be asked for again.
-            ended = NEVER_READY_REASON
+        elif held_by:
+            # Nor is one started that a label keeps out (CHT-2150) or that
+            # nobody has chosen (CHT-2452): the setting came after the
+            # intent, or a close opened it, since a ticket never claimed
+            # passes its claim rituals first. The rituals stay passed, so
+            # the close can be asked for again.
+            ended = held_by
         elif limbo_type == LimboType.CLOSE and await claim_review.rituals_waiting_on(issue.id):
             ended = CLAIM_UNREVIEWED_REASON
         if ended:
@@ -1747,6 +1762,42 @@ class IssueService:
             f"SELECT 1 FROM issues i WHERE i.id = ? AND i.status = 'TODO' AND {_LEASE_LAPSED}", [issue.id],
         ))
 
+    async def _refuse_not_ready(self, issue, project, user_id: str | None, label_ids: list[str]) -> None:
+        """Refuse to start a ticket its project's rules keep out of the
+        ready list, unless it goes on with work already under way."""
+        if await self._may_resume(issue, user_id):
+            return
+        await self._refuse_never_ready(issue.identifier, project, label_ids)
+        if project.ready_statuses == ReadyStatuses.TODO and not await self._was_chosen(issue):
+            self._refuse_not_chosen(issue.identifier, project)
+
+    @staticmethod
+    async def _was_chosen(issue) -> bool:
+        """Whether someone moved the ticket out of the backlog to work on
+        (CHT-2452). Review, done and canceled are no way round: what counts
+        is the last of backlog, todo and in progress it was in, and a ticket
+        filed straight into one of them was in none."""
+        if issue.status in (IssueStatus.TODO, IssueStatus.IN_PROGRESS):
+            return True
+        if issue.status == IssueStatus.BACKLOG:
+            return False
+        rows = await execute_raw(
+            "SELECT old_value FROM issue_activities WHERE issue_id = ? AND activity_type = 'STATUS_CHANGED' "
+            "AND old_value IN (?, ?, ?) ORDER BY created_at DESC LIMIT 1",
+            [issue.id, *(activity_value(s) for s in (IssueStatus.BACKLOG, IssueStatus.TODO, IssueStatus.IN_PROGRESS))],
+        )
+        return bool(rows) and rows[0]["old_value"] != activity_value(IssueStatus.BACKLOG)
+
+    @staticmethod
+    def _refuse_not_chosen(what: str, project, choose: str = "move it to todo") -> None:
+        """Refuse to start a ticket nobody moved to todo, where only todo
+        is ready (CHT-2452)."""
+        if project.ready_statuses == ReadyStatuses.TODO:
+            raise NotChosenError(
+                f"{what} hasn't been chosen yet: {project.key} starts only tickets in todo. "
+                f"To choose it, {choose} first."
+            )
+
     async def _refuse_never_ready(self, what: str, project, label_ids: list[str]) -> None:
         """Refuse to start a ticket that has one of its project's
         never-ready labels (CHT-2150)."""
@@ -1780,6 +1831,7 @@ class IssueService:
 
         if issue_in.status == IssueStatus.IN_PROGRESS:
             await self._refuse_never_ready("This ticket", project, issue_in.label_ids or [])
+            self._refuse_not_chosen("This ticket", project, choose="file it in todo")
             if project.require_estimate_on_claim and not is_human_request:
                 if issue_in.estimate is None:
                     raise EstimateRequiredError(
@@ -2083,11 +2135,12 @@ class IssueService:
             # Then ticket-level rituals (CHT-145)
             if new_status == IssueStatus.IN_PROGRESS and old_status != IssueStatus.IN_PROGRESS:
                 # Whoever asks, a person included: someone has to take the
-                # label off first (CHT-2150). Under skip_ritual_check
-                # apply_intent_transition has asked already.
-                if project and not skip_ritual_check and not await self._may_resume(issue, user_id):
-                    await self._refuse_never_ready(
-                        issue.identifier, project,
+                # label off (CHT-2150) or choose the ticket (CHT-2452)
+                # first. Under skip_ritual_check apply_intent_transition
+                # has asked already.
+                if project and not skip_ritual_check:
+                    await self._refuse_not_ready(
+                        issue, project, user_id,
                         issue_in.label_ids if issue_in.label_ids is not None
                         else await self._label_ids_of(issue.id),
                     )

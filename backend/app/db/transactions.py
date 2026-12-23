@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Hashable
+from collections.abc import Awaitable, Callable, Coroutine, Hashable
 from contextvars import ContextVar
 from datetime import timedelta
 from typing import Any
@@ -200,8 +200,7 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
         self._frame.rollback = bool(rollback)
 
 
-# Dispatches whose committing task was cancelled, kept referenced until
-# they finish.
+# What run_to_end is running, kept referenced until it finishes.
 _detached: set[asyncio.Task] = set()
 
 # One for each transaction that is committing or rolling back: cancelled,
@@ -212,14 +211,22 @@ _ending: set[asyncio.Future] = set()
 async def _dispatch(events: list[tuple[str, Any, Any]]) -> None:
     """Run ``events`` in a task the committing task's cancellation does
     not reach (module docstring)."""
-    task = asyncio.ensure_future(_run(events))
     try:
-        await asyncio.shield(task)
+        await run_to_end(_run(events))
     except asyncio.CancelledError as exc:
-        if not task.done():
-            _detach(task)
         exc.committed = True  # as when it comes during the commit
         raise
+
+
+async def run_to_end(work: Coroutine[Any, Any, None]) -> None:
+    """Await ``work`` in a task of its own. Cancelled, the caller stops
+    waiting at once, but ``work`` still runs to its end. Shutdown waits
+    for it from its start (``drain_detached``), whether or not the caller
+    is ever cancelled: the caller may itself be cleaning up after a
+    cancellation, and a shutdown sends only one."""
+    task = asyncio.ensure_future(work)
+    _detach(task)
+    await asyncio.shield(task)
 
 
 def _detach(task: asyncio.Task) -> None:
