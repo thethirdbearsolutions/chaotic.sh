@@ -85,7 +85,6 @@ class TestListRelationsTeamScoping:
             relation_type=IssueRelationType.RELATES_TO,
         )
 
-        service = IssueService()
 
         # Without team filter, the relation is visible
         all_relations = await issue_relations.list_relations(test_issue.id)

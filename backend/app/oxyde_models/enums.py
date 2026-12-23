@@ -94,7 +94,7 @@ def _register_with_oxyde(enum_cls) -> None:
     ``.name`` too (``create()`` goes through pydantic first and stores the
     ``.value``). Those columns are returned to clients as stored, so their
     writers record ``activity_value(member)`` on every path
-    (``issue_service``, CHT-1347).
+    (``issue_history``, CHT-1347).
     """
     existing = TYPE_REGISTRY.get(enum_cls)
     if existing is not None:

@@ -151,7 +151,6 @@ async def test_label_service_create_duplicate_name_idempotent(db, test_team):
     """CHT-1223: create_label had no duplicate check at all before --
     a retried create for the same (team_id, name) now returns the
     existing label instead of creating a silent second copy."""
-    service = IssueService()
     first = await label_service.create_label(LabelCreate(name="bug", color="#ff0000"), test_team.id)
 
     second = await label_service.create_label(LabelCreate(name="bug", color="#00ff00"), test_team.id)
@@ -212,7 +211,6 @@ async def test_issue_service_create_comment(db, test_issue, test_user):
 @pytest.mark.asyncio
 async def test_issue_service_create_label(db, test_team):
     """Test creating a label."""
-    service = IssueService()
     label_in = LabelCreate(name="Service Label", color="#00ff00")
     label = await label_service.create_label(label_in, test_team.id)
     assert label.name == "Service Label"
