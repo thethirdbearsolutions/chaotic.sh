@@ -70,6 +70,33 @@ changes_existing_data = "removes the draft notes of closed sprints"
 `backend/tests/test_migration_data_changes.py` runs each new migration and
 fails if it changes existing data and says it does not, or says nothing.
 
+## Going back
+
+```bash
+chaotic system upgrade --version <commit> --allow-downgrade --yes
+```
+
+The commit is the one the server ran before: `chaotic system status` showed it
+as `Commit`, and `git -C ~/.chaotic/server reflog` still does. Database
+changes the older version does not have are undone first. Tickets, comments
+and everything else written since stay, except what only the newer version can
+store. If going back fails, the newer version and its data are put back.
+
+This puts the older `chaotic` command back too.
+
+If the command says it cannot undo the changes, or you want the data as it was
+too, use the backup from before the upgrade. Everything written since is then
+gone from the server:
+
+```bash
+chaotic system stop
+git -C ~/.chaotic/server reset --hard <commit>
+chaotic system backup --list
+chaotic system backup --restore <timestamp>
+(cd ~/.chaotic/server && just sync-backend)
+chaotic system start
+```
+
 ## Good to know
 
 - **The `chaotic` command keeps up by itself.** When the new version's CLI
