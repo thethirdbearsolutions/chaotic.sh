@@ -194,7 +194,7 @@ import io.ktor.http.ParametersBuilder
          * @return ProjectAttachments
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun listProjectAttachmentsApiProjectsProjectIdAttachmentsGet(projectId: kotlin.String, sort: kotlin.String? = Sort.size, closed: kotlin.Boolean? = null, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50): HttpResponse<ProjectAttachments> {
+        open suspend fun listProjectAttachmentsApiProjectsProjectIdAttachmentsGet(projectId: kotlin.String, sort: kotlin.String? = "size", closed: kotlin.Boolean? = null, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50): HttpResponse<ProjectAttachments> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
