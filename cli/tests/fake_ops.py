@@ -22,7 +22,9 @@ def fake_ops(**collaborators) -> tuple[ServerOps, dict]:
         part = getattr(ops, _PARTS[plain])
         # Called with what the real one does not take, it fails like that one.
         real = getattr(part, plain)
-        mocks[name] = MagicMock(**how) if isinstance(real, NonCallableMock) else create_autospec(real, **how)
+        # One that wraps the real one need not (and on 3.10 it would not call it).
+        plainly = "wraps" in how or isinstance(real, NonCallableMock)
+        mocks[name] = MagicMock(**how) if plainly else create_autospec(real, **how)
         setattr(part, plain, mocks[name])
     return ops, mocks
 
