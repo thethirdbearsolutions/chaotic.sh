@@ -5044,12 +5044,21 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
         console.print("Nothing was changed. The way back is a backup from before those changes: "
                       "see 'Going back' in docs/self-upgrade.md.")
         raise SystemExit(1)
+    if undoing and ((direction == "unknown" and not allow_downgrade) or current_commit is None):
+        # CHT-1357: never a downgrade nobody asked for; nor one that could
+        # not be put back, for want of the commit to put back.
+        console.print("[red]This would undo database changes, and git could not say "
+                      + ("which version is running" if current_commit is None else "whether the target is older")
+                      + ".[/red]")
+        console.print("Nothing was changed."
+                      + ("" if current_commit is None else " If you mean to go back, add --allow-downgrade."))
+        raise SystemExit(1)
     if undoing and no_backup:
         console.print("[red]Going back undoes database changes, so it needs a backup: leave out --no-backup.[/red]")
         console.print("Nothing was changed.")
         raise SystemExit(1)
     if undoing:
-        console.print(f"Going back undoes {len(undoing.undo)} database change(s). Work done since is kept, except "
+        console.print(f"Going back undoes {esc(len(undoing.undo))} database change(s). Work done since is kept, except "
                       "what only the newer version can store. A full backup is taken first.")
 
     # CHT-2025: every question is asked before anything is stopped or
@@ -5486,7 +5495,10 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     # Success
     new_version = get_current_version()
     console.print()
-    console.print(f"[bold green]Upgraded to {esc(new_version)}[/bold green]")
+    if direction == "backward":
+        console.print(f"[bold green]Went back to {esc(new_version)}[/bold green]")
+    else:
+        console.print(f"[bold green]Upgraded to {esc(new_version)}[/bold green]")
     console.print(_mcp_reconnect_markup(version_before, version_after))
     _print_closing_path_cli_warning(progress)
     if not cli_ok:

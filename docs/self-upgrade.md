@@ -82,7 +82,9 @@ changes the older version does not have are undone first. Tickets, comments
 and everything else written since stay, except what only the newer version can
 store. If going back fails, the newer version and its data are put back.
 
-This puts the older `chaotic` command back too.
+This puts the older `chaotic` command back too. If the server upgrades itself,
+run `chaotic system auto-upgrade off` first, or it may move forward again the
+next night.
 
 If the command says it cannot undo the changes, or you want the data as it was
 too, use the backup from before the upgrade. Everything written since is then

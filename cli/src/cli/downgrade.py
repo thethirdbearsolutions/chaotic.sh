@@ -53,6 +53,7 @@ def undo(what: Plan) -> tuple[bool, str]:
     """Undo them, with the checked-out version's own code. The server must
     be stopped and the database backed up. Returns (success, message)."""
     output = ""
+    stays = [name for name in _applied_in_order() or [] if name not in what.undo]
     try:
         _system.run_command(
             ["uv", "run", "--frozen", "oxyde", "migrate", what.back_to],
@@ -67,17 +68,19 @@ def undo(what: Plan) -> tuple[bool, str]:
         output = _system._command_output(e)
     except OSError as e:  # uv not on this shell's PATH
         output = str(e)
-    left = _applied_in_order()
-    if left is None or left[-1:] != [what.back_to] or set(left) & set(what.undo):
+    if not stays or _applied_in_order() != stays:
         return False, "Undoing the database changes failed" + (f":\n{output}" if output else ".")
     return True, f"Undid {len(what.undo)} database change(s): {', '.join(reversed(what.undo))}"
 
 
 def _applied_in_order() -> list[str] | None:
-    """As Oxyde orders them; None when it cannot be read."""
+    """As Oxyde orders them; None when it cannot be read. A database without
+    the record has none: a server runs on it as it is."""
     try:
         connection = sqlite3.connect(f"{_system.DATABASE_PATH.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
         try:
+            if not connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'oxyde_migrations'").fetchone():
+                return []
             return [row[0] for row in connection.execute("SELECT name FROM oxyde_migrations ORDER BY id")]
         finally:
             connection.close()

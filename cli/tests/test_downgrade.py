@@ -76,6 +76,12 @@ class TestPlan:
         system.DATABASE_PATH.write_text("not a database, but long enough to look at " * 20)
         assert "could not be read" in downgrade.plan(OLDER)
 
+    def test_a_database_without_the_record_needs_nothing(self, server):
+        """The older server runs on it as it is."""
+        system.DATABASE_PATH.unlink()
+        sqlite3.connect(system.DATABASE_PATH).execute("CREATE TABLE issues (id TEXT)").connection.close()
+        assert downgrade.plan(OLDER) is None
+
     def test_no_database(self, server):
         system.DATABASE_PATH.unlink()
         assert downgrade.plan(OLDER) is None
@@ -100,6 +106,11 @@ class TestUndo:
         assert cmd[-2:] == ["migrate", "0002_b"]
         assert kwargs["env"]["DATABASE_URL"].endswith(str(system.DATABASE_PATH))
 
+    def test_what_stays_may_have_been_applied_out_of_order(self, server, monkeypatch):
+        server("0001_a", "0003_c", "0002_b", "0004_d")
+        monkeypatch.setattr(system, "run_command", lambda *a, **k: server("0001_a", "0003_c", "0002_b"))
+        assert downgrade.undo(downgrade.Plan(["0004_d"], "0003_c"))[0]
+
     def test_an_abort_after_the_work_is_done_is_no_failure(self, server, monkeypatch):
         """CHT-2381."""
         def effect():
@@ -121,7 +132,8 @@ class TestUndo:
         assert not ok and "\n" in message
 
 
-def _go_back(server, monkeypatch, undo=(True, "undid"), args=(), yes=True, **overrides):
+def _go_back(server, monkeypatch, undo=(True, "undid"), args=(), yes=True, ask=("--allow-downgrade",),
+             **overrides):
     """`system upgrade --allow-downgrade` from NEWER to OLDER, noting the order of the steps."""
     steps = []
 
@@ -131,7 +143,7 @@ def _go_back(server, monkeypatch, undo=(True, "undid"), args=(), yes=True, **ove
     commits = iter([NEWER])
     backup = system.DATABASE_PATH.with_name("backup")
     backup.write_text("")
-    result, mocks = _upgrade(args=("--version", OLDER, "--allow-downgrade", *args), yes=yes, **{
+    result, mocks = _upgrade(args=("--version", OLDER, *ask, *args), yes=yes, **{
         "get_current_commit": dict(side_effect=lambda: next(commits, OLDER)),
         "resolve_commit": dict(return_value=OLDER),
         "is_ancestor": dict(side_effect=lambda older, newer: (older, newer) == (OLDER, NEWER)),
@@ -147,6 +159,7 @@ class TestSystemUpgrade:
         result, steps, _ = _go_back(server, monkeypatch)
         assert result.exit_code == 0, result.output
         assert "undoes 2 database change(s)" in _flat(result.output)
+        assert "Went back to" in result.output and "Upgraded to" not in result.output
         assert [s[0] for s in steps] == ["stop", "backup", "undo", "checkout", "migrate", "start"]
 
     def test_puts_the_newer_version_and_its_data_back_if_undoing_fails(self, server, monkeypatch):
@@ -165,6 +178,19 @@ class TestSystemUpgrade:
         server("0001_a", "0003_c", "0002_b", "0004_d")
         result, steps, _ = _go_back(server, monkeypatch)
         assert result.exit_code == 1 and "Nothing was changed" in result.output
+        assert steps == []
+
+    def test_never_unasked_when_git_cannot_say_it_is_older(self, server, monkeypatch):
+        unknown = {"is_ancestor": dict(return_value=None)}
+        result, steps, _ = _go_back(server, monkeypatch, ask=(), **unknown)
+        assert result.exit_code == 1 and "add --allow-downgrade" in _flat(result.output)
+        assert steps == []
+        result, steps, _ = _go_back(server, monkeypatch, **unknown)
+        assert result.exit_code == 0 and ("undo", "0002_b") in steps
+
+    def test_nor_without_a_commit_to_put_back(self, server, monkeypatch):
+        result, steps, _ = _go_back(server, monkeypatch, get_current_commit=dict(return_value=None))
+        assert result.exit_code == 1 and "which version is running" in _flat(result.output)
         assert steps == []
 
     def test_needs_a_backup(self, server, monkeypatch):
@@ -203,6 +229,12 @@ class TestKilled:
         entry = self._entry(monkeypatch, tmp_path, says=1)
         server(*ALL[:2])
         assert "may have been used since" in upgrade_journal.way_back(entry)
+
+    def test_half_undone_goes_back_whatever_it_can_say(self, server, monkeypatch, tmp_path):
+        """Neither version starts on such a database, so nobody used it."""
+        entry = self._entry(monkeypatch, tmp_path, says=1)
+        server(*ALL[:3])
+        assert upgrade_journal.way_back(entry) == WayBack(NEWER, tmp_path / "backup")
 
     def test_nor_without_a_backup(self, server, monkeypatch, tmp_path):
         entry = self._entry(monkeypatch, tmp_path, backup=False)
