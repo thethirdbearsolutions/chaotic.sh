@@ -9,8 +9,8 @@ Two facts are each saved whole or not at all:
 
 They are two, not one: an answer stands when the move it allows is
 refused (a sprint over budget, say). So a server that stops between them
-leaves the answer and an unmoved ticket (CHT-2537), and never a move
-without its answer or its charge.
+leaves the answer and an unmoved ticket, never a move without its answer
+or its charge; and when it starts again it makes the move (CHT-2537).
 """
 import contextlib
 import os
@@ -27,6 +27,7 @@ from app.oxyde_models.issue import (
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueUpdate
+from app.services import waiting_move
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
 
@@ -182,8 +183,7 @@ async def test_the_last_answer(world, move, mode, how):
         else:
             await RitualService().attest_for_issue(ritual, issue.id, world.worker.id, note="ran")
 
-    async def check(subject, writes):
-        issue, _ = subject
+    async def look(issue, writes):
         said = ActivityType.RITUAL_APPROVED if mode == ApprovalMode.REVIEW else ActivityType.RITUAL_ATTESTED
         [request] = await OxydeTicketLimbo.objects.filter(issue_id=issue.id).all()
         answered = _whole({
@@ -213,12 +213,21 @@ async def test_the_last_answer(world, move, mode, how):
             ActivityType.INTENT_CLEARED, ActivityType.INTENT_CANCELED])
         return answered, moved, ended
 
+    async def check(subject, writes):
+        issue, _ = subject
+        before = await look(issue, writes)
+        # The server starts again, twice.
+        assert await waiting_move.finish_interrupted() == (before == (True, False, 0))
+        assert await waiting_move.finish_interrupted() == 0
+        assert await look(issue, writes) == ((True, True, 1) if before == (True, False, 0) else before)
+        return before
+
     found = await _until_unstopped(prepare, act, check, how)
     assert found[0] == (False, False, 0)
     assert found[-1] == (True, True, 1)
     assert all(answered for answered, moved, _ in found if moved)
     if how is Stopped:
-        # The gap between the two transactions: nobody finishes it (CHT-2537).
+        # The gap between the two transactions, which `check` sees finished.
         assert (True, False, 0) in found
         assert (True, True, 0) in found  # moved, and `chaotic await` not told
     else:
@@ -308,3 +317,161 @@ async def test_rejecting_a_claim_that_went_ahead_undoes_it(world, how):
 
     found = await _until_unstopped(prepare, act, check, how)
     assert (found[0], found[-1]) == (False, True)
+
+
+async def _answered_then_stopped(world, ritual, target, **fields):
+    """A ticket whose last answer was saved, and the server stopped there."""
+    issue = await world.ticket(**fields)
+    await world.ask(issue, target)
+    with pytest.MonkeyPatch.context() as patch:
+        async def stop(*_a, **_k):
+            raise Stopped
+        patch.setattr(waiting_move, "go_on", stop)
+        with pytest.raises(Stopped):
+            await RitualService().complete_gate_ritual_for_issue(ritual, issue.id, world.person.id, note="ok")
+    return await OxydeIssue.objects.get(id=issue.id)
+
+
+async def _how_it_ended(issue):
+    return [(a.activity_type, a.field_name) for a in await OxydeIssueActivity.objects.filter(
+        issue_id=issue.id, activity_type__in=[ActivityType.INTENT_CLEARED, ActivityType.INTENT_CANCELED]).all()]
+
+
+async def test_a_full_sprint_still_refuses_the_move_at_startup(world):
+    """It ends with the reason, and a later start does not try again."""
+    sprint = await world.sprint()
+    ritual = await world.ritual(RitualTrigger.TICKET_CLAIM, ApprovalMode.GATE)
+    issue = await _answered_then_stopped(world, ritual, IssueStatus.IN_PROGRESS)
+    await OxydeSprint.objects.filter(id=sprint.id).update(budget=1, points_spent=5)
+
+    assert await waiting_move.finish_interrupted() == 1
+    [(how, why)] = await _how_it_ended(issue)
+    assert how == ActivityType.INTENT_CANCELED and why
+
+    await OxydeSprint.objects.filter(id=sprint.id).update(budget=100)
+    assert await waiting_move.finish_interrupted() == 0
+    assert (await OxydeIssue.objects.get(id=issue.id)).status == IssueStatus.TODO
+
+
+async def test_a_refused_move_is_not_made_at_a_later_startup(world):
+    sprint = await world.sprint()
+    ritual = await world.ritual(RitualTrigger.TICKET_CLAIM, ApprovalMode.GATE)
+    issue = await world.ticket()
+    await world.ask(issue, IssueStatus.IN_PROGRESS)
+    await OxydeSprint.objects.filter(id=sprint.id).update(budget=1, points_spent=5)
+    await RitualService().complete_gate_ritual_for_issue(ritual, issue.id, world.person.id, note="ok")
+    assert [how for how, _ in await _how_it_ended(issue)] == [ActivityType.INTENT_CANCELED]
+
+    await OxydeSprint.objects.filter(id=sprint.id).update(budget=100)
+    assert await waiting_move.finish_interrupted() == 0
+    assert (await OxydeIssue.objects.get(id=issue.id)).status == IssueStatus.TODO
+
+
+async def test_a_ticket_canceled_meanwhile_stays_canceled(world):
+    ritual = await world.ritual(RitualTrigger.TICKET_CLAIM, ApprovalMode.GATE)
+    issue = await _answered_then_stopped(world, ritual, IssueStatus.IN_PROGRESS)
+    await OxydeIssue.objects.filter(id=issue.id).update(status=IssueStatus.CANCELED)
+
+    assert await waiting_move.finish_interrupted() == 1
+    assert await waiting_move.finish_interrupted() == 0
+    assert await _how_it_ended(issue) == [(ActivityType.INTENT_CANCELED, waiting_move.TICKET_CANCELED_REASON)]
+    assert (await OxydeIssue.objects.get(id=issue.id)).status == IssueStatus.CANCELED
+
+
+async def test_an_answer_nobody_waited_for_moves_nothing_at_startup(world):
+    """It leaves a settled row too, but asked for no move."""
+    ritual = await world.ritual(RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    issue = await world.ticket()
+    await RitualService().attest_for_issue(ritual, issue.id, world.worker.id, note="ran")
+    assert await _count(OxydeTicketLimbo, issue_id=issue.id, cleared_at__isnull=False) == 1
+
+    assert await waiting_move.finish_interrupted() == 0
+    assert (await OxydeIssue.objects.get(id=issue.id)).status == IssueStatus.TODO
+
+
+async def test_two_that_finish_the_same_close_charge_the_sprint_once(world):
+    sprint = await world.sprint()
+    ritual = await world.ritual(RitualTrigger.TICKET_CLOSE, ApprovalMode.GATE)
+    issue = await _answered_then_stopped(
+        world, ritual, IssueStatus.DONE, claimed_at="2026-01-01T00:00:00+00:00")
+    [request] = await OxydeTicketLimbo.objects.filter(issue_id=issue.id).all()
+
+    # Both read the ticket before either moves it.
+    also = await OxydeIssue.objects.get(id=issue.id)
+    await IssueService().move(issue, IssueStatus.DONE, world.person.id, request.id)
+    with pytest.raises(waiting_move.MoveNotDueError):
+        await IssueService().move(also, IssueStatus.DONE, world.person.id, request.id)
+    assert (await OxydeSprint.objects.get(id=sprint.id)).points_spent == 2
+    # What the loser says, not that the server went wrong.
+    assert IssueService().why_not_moved(waiting_move.MoveNotDueError(request.id))[0] == "it changed at the same moment"
+
+
+async def _by_hand(world, issue, *statuses):
+    for status in statuses:
+        await IssueService().update(
+            await OxydeIssue.objects.get(id=issue.id), IssueUpdate(status=status),
+            user_id=world.person.id, is_human_request=True)
+
+
+@pytest.mark.parametrize("closing, by_hand", [
+    (False, [IssueStatus.IN_PROGRESS, IssueStatus.DONE]),
+    (False, [IssueStatus.IN_PROGRESS, IssueStatus.TODO]),
+    (False, [IssueStatus.CANCELED, IssueStatus.BACKLOG]),
+    (True, [IssueStatus.DONE, IssueStatus.TODO]),
+])
+async def test_what_people_did_since_stands(world, closing, by_hand):
+    """A mark a failure left behind, on a server that went on: a start weeks
+    later must not move the ticket again, nor charge the sprint again."""
+    sprint = await world.sprint()
+    ritual = await world.ritual(
+        RitualTrigger.TICKET_CLOSE if closing else RitualTrigger.TICKET_CLAIM, ApprovalMode.GATE)
+    fields = {"claimed_at": "2026-01-01T00:00:00+00:00"} if closing else {}
+    issue = await _answered_then_stopped(
+        world, ritual, IssueStatus.DONE if closing else IssueStatus.IN_PROGRESS, **fields)
+    await _by_hand(world, issue, *by_hand)
+    points = (await OxydeSprint.objects.get(id=sprint.id)).points_spent
+
+    assert await waiting_move.finish_interrupted() == 0
+    assert (await OxydeIssue.objects.get(id=issue.id)).status == by_hand[-1]
+    assert (await OxydeSprint.objects.get(id=sprint.id)).points_spent == points
+
+
+async def test_a_ticket_already_there_ends_the_request_once(world):
+    ritual = await world.ritual(RitualTrigger.TICKET_CLAIM, ApprovalMode.GATE)
+    issue = await _answered_then_stopped(world, ritual, IssueStatus.IN_PROGRESS)
+    await OxydeIssue.objects.filter(id=issue.id).update(status=IssueStatus.IN_PROGRESS)
+    assert await waiting_move.finish_interrupted() == 1
+    assert await waiting_move.finish_interrupted() == 0
+    assert await _how_it_ended(issue) == [(ActivityType.INTENT_CLEARED, None)]
+
+
+@pytest.mark.parametrize("there", [True, False])
+async def test_a_move_that_fails_leaves_nothing_due(world, monkeypatch, there):
+    """Moved by someone else as it failed, or not moved, when even the reason
+    can't be written."""
+    ritual = await world.ritual(RitualTrigger.TICKET_CLAIM, ApprovalMode.GATE)
+    issue = await world.ticket()
+    await world.ask(issue, IssueStatus.IN_PROGRESS)
+
+    async def fails(self, issue, *_a, **_k):
+        if there:
+            await OxydeIssue.objects.filter(id=issue.id).update(status=IssueStatus.IN_PROGRESS)
+        else:
+            monkeypatch.setattr(OxydeIssueActivity.objects, "create", fails_too)
+        raise RuntimeError("no")
+
+    async def fails_too(*_a, **_k):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(IssueService, "move", fails)
+    await RitualService().complete_gate_ritual_for_issue(ritual, issue.id, world.person.id, note="ok")
+    assert await _count(OxydeTicketLimbo, issue_id=issue.id, move_due=True) == 0
+
+
+async def test_a_claim_undone_since_leaves_nothing_to_close(world):
+    ritual = await world.ritual(RitualTrigger.TICKET_CLOSE, ApprovalMode.GATE)
+    issue = await _answered_then_stopped(
+        world, ritual, IssueStatus.DONE, claimed_at="2026-01-01T00:00:00+00:00", status=IssueStatus.IN_PROGRESS)
+    await waiting_move.undo_claim(issue.id, world.person.id)
+    assert await waiting_move.finish_interrupted() == 0
+    assert (await OxydeIssue.objects.get(id=issue.id)).status == IssueStatus.TODO
