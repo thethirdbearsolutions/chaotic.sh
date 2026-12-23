@@ -16,6 +16,7 @@ import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { placeSidebar } from './detail-sidebar.js';
 import { renderStateRows, renderLabelsRow, renderEstimateRow } from './issue-fields.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
+import { COMMENT_PAGE, EARLIER_PAGE, COMMENT_SLACK } from './page-sizes.js';
 import { assignedToMeBy, askWith, askedFrom, fitAsk, renderAsk, renderReassignBack, ACTIVITY_PAGE, COMMENTS_SINCE_MAX } from './reassign-back.js';
 import { showDetailDropdown, isInlineDropdownOpen } from './inline-dropdown.js';
 import { registerActions } from './event-delegation.js';
@@ -903,13 +904,6 @@ subscribe((key) => {
 // Bumped by every navigating viewIssue() call -- not by background
 // refreshes (see `refresh` below).
 let viewIssueNavigationId = 0;
-// How many of the newest comments a ticket opens with, and how many more
-// each "Show earlier comments" adds (CHT-2388).
-const COMMENT_PAGE = 100;
-const EARLIER_PAGE = 400;
-// Asked for on top of what is shown when the page is drawn again, for what
-// has arrived meanwhile.
-const COMMENT_SLACK = 50;
 // The timeline on the page: its issue, the comments it shows, whether there
 // are older ones, and how to draw it with others.
 let timelineShown = { issueId: null, comments: [], more: false, draw: null };

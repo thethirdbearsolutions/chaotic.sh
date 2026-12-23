@@ -765,7 +765,7 @@ _EXPECTED = (
 
 NOT_ROW_KEYED = {
     **{("PATCH", "/api/issues/{issue_id}", f"expect.{field}"): _EXPECTED
-       for field in ("assignee_id", "sprint_id", "parent_id", "label_ids")},
+       for field in ("assignee_id", "owner_id", "sprint_id", "parent_id", "label_ids")},
     **{(method, "/mcp/{api_key}", "api_key"): _CREDENTIAL for method in ("GET", "HEAD", "POST", "DELETE")},
     ("GET", "/{full_path:path}", "full_path"): "the SPA catch-all serves index.html for any path; it looks nothing up",
     ("GET", "/api/avatars/{sha256}", "sha256"): (

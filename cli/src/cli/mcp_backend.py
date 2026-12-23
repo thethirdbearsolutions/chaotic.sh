@@ -330,7 +330,10 @@ class RestBackend:
         # Among the members and agents of `team_id`, the team the caller
         # resolved (team_for_project / resolve_team, which apply the
         # CHT-1687 only-team fallback), not the profile's current team.
-        return await self._call(_main().resolve_assignee_id, value, team_id or await self._require_team())
+        return await self._call(
+            _main().resolve_assignee_id, value, team_id or await self._require_team(),
+            project_id if purpose == "assign" else None,
+        )
 
     async def resolve_sprint(self, value: str, project_id: str) -> str:
         return await self._call(_main().resolve_sprint_id, value, project_id)

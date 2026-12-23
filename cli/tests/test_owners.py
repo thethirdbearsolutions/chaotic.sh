@@ -416,7 +416,7 @@ class TestWhosePartATicketIs:
         client.update_issue = MagicMock(return_value={"id": "i9", "identifier": "OPS-9", "title": "T", "owner_id": "id-Ada"})
         with patch("cli.main.resolve_assignee_id", return_value="id-Ada") as resolve:
             self._issue(cli_runner, "update", "OPS-9", "--owner", "@ada-2")
-        resolve.assert_called_once_with("@ada-2", "other-team")
+        resolve.assert_called_once_with("@ada-2", "other-team", "p2")
         client.update_issue.assert_called_with("i9", owner_id="id-Ada")
 
     def test_filing_without_one_says_whose_it_looks_like(self, cli_runner, client):

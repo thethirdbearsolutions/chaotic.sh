@@ -783,8 +783,12 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             if interrupted:  # after it verified: as on the main path
                 console.print("\n[green]Already on the latest version.[/green]")
                 raise SystemExit(130)
+        # The CLI that did the upgrade may have been too old to build it, or
+        # the build failed (CHT-2559). Not again every night.
+        interrupted = _system._put_next_app_in_place(
+            ops.release.refresh_next_app, build=not auto_upgrade.unattended(), commit=current_commit)
         console.print("\n[green]Already on the latest version.[/green]")
-        raise SystemExit(0)
+        raise SystemExit(130 if interrupted else 0)
 
     if unfinished is None:  # else it passed when it began
         auto_upgrade.check_holds(ops, target_commit)
@@ -878,6 +882,8 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         console.print(f"  [dim]{escape(prepared.message)} ({time.monotonic() - prep_started:.1f}s)[/dim]")
         if prepared.staged:
             console.print(f"  [dim]frontend: {escape(prepared.frontend_message)}[/dim]")
+            if prepared.next_message:
+                console.print(f"  [dim]new web app (/next): {escape(prepared.next_message)}[/dim]")
 
     # Stop server FIRST (before backup to ensure consistent db state).
     # Stop anything that is not settled-stopped (CHT-1474): a crash-looping
@@ -1220,6 +1226,10 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     else:
         console.print(f"[red]{escape(cli_message)}[/red]")
         _system._print_cli_not_updated(window.progress)
+    if cli_ok and not cli_interrupted:
+        auto_upgrade.phase(auto_upgrade.NEXT_APP)
+    next_interrupted = _system._put_next_app_in_place(
+        ops.release.refresh_next_app, prepared, build=not cli_interrupted, commit=new_commit)
     version_after = ops.probe.get_remote_version(port, host=host)
     if version_after and version_after.get("git_dirty"):
         console.print("[yellow]Warning: the server checkout has uncommitted changes (git_dirty).[/yellow]")
@@ -1236,7 +1246,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     if not cli_ok:
         console.print("[red]The CLI was not updated; see above.[/red]")
         raise SystemExit(130 if cli_interrupted else 1)
-    if cli_interrupted:
+    if cli_interrupted or next_interrupted:
         raise SystemExit(130)
 
 
