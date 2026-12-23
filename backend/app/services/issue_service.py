@@ -560,8 +560,11 @@ class _Mentions:
 
     author: object
     directory: MentionDirectory
-    #: An edit's earlier descriptions, newest first.
+    #: An edit's earlier descriptions, newest first: the last one, then
+    #: the @handles of the others.
     before: Sequence[str | None] = ()
+    #: The newest revision among them.
+    seen: int = 0
 
 
 class IssueService:
@@ -2302,7 +2305,7 @@ class IssueService:
             project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if description_changed:
             mentions = await self._description_mentions(
-                update_data["description"], project, user_id, before=description_before,
+                update_data["description"], project, user_id, before=description_before, issue_id=issue.id,
             )
         said: list[str] = []
 
@@ -2420,12 +2423,12 @@ class IssueService:
             if description_changed:
                 revision = await self._snapshot_description_revision(issue, user_id)
                 if mentions is not None:
-                    # Read here, so of several edits at once that add the
-                    # same person, one tells them.
-                    earlier = await OxydeIssueDescriptionRevision.objects.filter(
-                        issue_id=issue.id, version__lt=revision.version,
-                    ).order_by("-version").limit(EARLIER_DESCRIPTIONS).all()
-                    mentions = replace(mentions, before=[r.description for r in earlier] or [description_before])
+                    # Those saved since the others were read, so of several
+                    # edits at once that add the same person, one tells them.
+                    since = await OxydeIssueDescriptionRevision.objects.filter(
+                        issue_id=issue.id, version__gt=mentions.seen, version__lt=revision.version,
+                    ).order_by("-version").all()
+                    mentions = replace(mentions, before=[*(r.description for r in since), *mentions.before])
             if new_assignee_id or mentions is not None:
                 said = await self._tell_whom_it_names(
                     issue, project, user_id, assignee_id=new_assignee_id, mentions=mentions,
@@ -2492,11 +2495,14 @@ class IssueService:
 
     async def _description_mentions(
         self, description: str | None, project, author_id: str | None, *, before: str | None = None,
+        issue_id: str | None = None,
     ) -> "_Mentions | None":
         """What it takes to tell whoever a description @mentions, read
         ahead of the transaction that saves it; None when it adds no
-        @handle to ``before``, or there is nobody to say it is from."""
-        from app.services.inbox_service import adds_mentions
+        @handle to ``before``, or there is nobody to say it is from. An
+        edit gives ``issue_id``: its earlier descriptions are read and
+        searched here, since a long history takes a while."""
+        from app.services.inbox_service import adds_mentions, only_mentions
         from app.services.user_service import UserService
 
         if project is None or not author_id or not adds_mentions(description, before):
@@ -2504,7 +2510,18 @@ class IssueService:
         author = await UserService().get_by_id(author_id)
         if author is None:
             return None
-        return _Mentions(author, await MentionDirectory.for_team(project.team_id))
+        directory = await MentionDirectory.for_team(project.team_id)
+        if issue_id is None:
+            return _Mentions(author, directory)
+        earlier = await OxydeIssueDescriptionRevision.objects.filter(
+            issue_id=issue_id,
+        ).order_by("-version").limit(EARLIER_DESCRIPTIONS).all()
+        if not earlier:
+            return _Mentions(author, directory, [before])
+        last, *others = earlier
+        return _Mentions(
+            author, directory, [last.description, only_mentions(r.description for r in others)], last.version,
+        )
 
     async def _tell_whom_it_names(
         self, issue: OxydeIssue, project, actor_id: str | None, *,
@@ -3483,7 +3500,7 @@ class IssueService:
         *, warnings: list[str] | None = None,
     ) -> OxydeIssueComment:
         """Create a comment on an issue. `warnings`, when given, receives
-        the author's @mention warnings (CHT-1735, see notify_mentions).
+        the author's @mention warnings (CHT-1735, see resolve_mentions).
 
         Who the comment's @mentions reach is resolved once, just before,
         and recorded in the comment's own transaction

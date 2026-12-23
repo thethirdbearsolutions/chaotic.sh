@@ -1366,7 +1366,16 @@ class RitualService:
             data["approved_at"] = datetime.now(timezone.utc)
 
         try:
-            attestation = await OxydeRitualAttestation.objects.create(**data)
+            async with atomic():
+                attestation = await OxydeRitualAttestation.objects.create(**data)
+                # A REVIEW attestation on a sprint in limbo now waits on an
+                # admin (CHT-2032), who is asked here: attesting again asks
+                # nobody (CHT-2427). Before limbo, the close asks for it.
+                if ritual.approval_mode == ApprovalMode.REVIEW:
+                    sprint = await OxydeSprint.objects.get_or_none(id=sprint_id)
+                    project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
+                    if sprint is not None and sprint.limbo and project is not None:
+                        await self._notify_sprint_ritual(ritual, sprint, project)
         except IntegrityError:
             # Race condition — check if another request created it
             existing = await self.get_attestation(ritual_id, sprint_id)
@@ -1382,18 +1391,6 @@ class RitualService:
                 "Failed to check/clear limbo for sprint=%s after attestation",
                 sprint_id,
             )
-
-        # A REVIEW attestation on a sprint in limbo now waits on an admin
-        # (CHT-2032). Before limbo, the close asks for it.
-        if ritual.approval_mode == ApprovalMode.REVIEW:
-            try:
-                sprint = await OxydeSprint.objects.get_or_none(id=sprint_id)
-                if sprint is not None and sprint.limbo:
-                    project = await OxydeProject.objects.get_or_none(id=sprint.project_id)
-                    if project is not None:
-                        await self._notify_sprint_ritual(ritual, sprint, project)
-            except Exception:
-                logger.exception("Failed to write the sprint review inbox entry for ritual=%s", ritual.id)
 
         # Broadcast sprint attest. Sprint-level events were silent before;
         # without this, frontends and the agent await primitive can't see

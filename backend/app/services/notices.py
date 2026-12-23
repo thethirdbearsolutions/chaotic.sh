@@ -158,19 +158,28 @@ class Event:
         return None
 
 
+class NotToldError(RuntimeError):
+    """A notice could not be made, so what it is about was not saved."""
+
+
 async def tell(event: Event, *, wake: bool = True) -> None:
     """Tell whoever should hear of ``event``. In the transaction that
     saves it; all of it or none (module docstring)."""
     from app.services.inbox_service import InboxService
 
     inbox = InboxService()
-    async with atomic():
-        for filters in await event.settles():
-            await inbox.settle(filters)
-        for notice in await event.notices():
-            await _deliver(notice, inbox, wake=wake)
-        if (live := event.live()) is not None:
-            await on_commit(lambda: _broadcast(live))
+    try:
+        async with atomic():
+            for filters in await event.settles():
+                await inbox.settle(filters)
+            for notice in await event.notices():
+                await _deliver(notice, inbox, wake=wake)
+            if (live := event.live()) is not None:
+                await on_commit(lambda: _broadcast(live))
+    except ValueError as e:
+        # The routes answer a service's ValueError with a 400 and its words,
+        # and a keyed request keeps that answer. This is a fault of ours.
+        raise NotToldError(f"Could not tell anyone of {type(event).__name__}") from e
 
 
 async def try_to_tell(event: Event, *, wake: bool = True) -> None:
