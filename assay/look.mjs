@@ -4,9 +4,9 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const [app, port, out, letter] = process.argv.slice(2); mkdirSync(out, { recursive: true });
-const T = JSON.parse(readFileSync(`/workspace/w/runs/${process.env.RUN}/truth.json`)), root = `http://127.0.0.1:${port}`;
+const T = JSON.parse(readFileSync(`${process.env.W ?? "/workspace/w"}/runs/${process.env.RUN}/truth.json`)), root = `http://127.0.0.1:${port}`;
 const one = Object.keys(T.doing)[1];
-const at = { main: ['/inbox', '/issues', `/issue/${one}`], plumb: ['/next/inbox', '/next/SHOP/active', `/next/issue/${one}`], sill: ['/next', '/next/shop', `/next/issue/${one}`], stride: ['/next', '/next/issues', `/next/${one}`] }[app];
+const at = { main: ['/inbox', `/issues?project=${T.projects.SHOP}`, `/issue/${one}`], plumb: ['/next/inbox', '/next/SHOP/active', `/next/issue/${one}`], sill: ['/next', '/next/shop', `/next/issue/${one}`], stride: ['/next', '/next/issues', `/next/${one}`] }[app];
 const br = await chromium.launch();
 await Promise.all(['dark', 'light'].map(async (mode) => {
   const ctx = await br.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: mode, deviceScaleFactor: 1 });

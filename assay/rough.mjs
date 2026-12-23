@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const [app, port, out] = process.argv.slice(2); mkdirSync(out, { recursive: true });
-const root = `http://127.0.0.1:${port}`, T = JSON.parse(readFileSync(`/workspace/w/runs/${process.env.RUN}/truth.json`));
+const root = `http://127.0.0.1:${port}`, T = JSON.parse(readFileSync(`${process.env.W ?? "/workspace/w"}/runs/${process.env.RUN}/truth.json`));
 const A = {
   main: { issue: (k) => `/issue/${k}`, list: '/issues', project: null, undo: [] },
   plumb: { issue: (k) => `/next/issue/${k}`, list: '/next/SHOP/all', undo: ['Control+z'] },
@@ -86,6 +86,23 @@ await blow('empty', async () => {
   const p = await open({ main: '/issues', plumb: '/next/NEWP/all', sill: '/next/newp', stride: '/next/issues' }[app]);
   if (app === 'main' || app === 'stride') { await p.evaluate((id) => { for (const k of Object.keys(localStorage)) if (/project/i.test(k)) localStorage.setItem(k, id); }, pr.id); await p.reload(); await p.waitForTimeout(2500); }
   await shot(p, 'empty'); say('empty', JSON.stringify((await text(p)).replace(/\s+/g, ' ').slice(-220)));
+});
+const claims = async (p) => ['Urgent', 'High', 'Medium', 'Low'].filter((w) => new RegExp(`\\b${w}\\b`).test(shownText)) ; let shownText = '';
+await blow('quick', async () => { // two changes in a row, the first one's reply comes back last
+  const k = T.urgent, p = await open(A.issue(k)); let n = 0;
+  await p.route('**/api/issues/**', async (r) => { if (r.request().method() !== 'PATCH') return r.continue(); const mine = n++; const got = await r.fetch(); if (!mine) await new Promise((s) => setTimeout(s, 2500)); await r.fulfill({ response: got }); });
+  await priority(p, 'high'); await p.waitForTimeout(250); await priority(p, 'low'); await p.waitForTimeout(6000); await shot(p, 'quick'); shownText = (await p.evaluate(() => document.body.innerText)); say('quick', `asked for High then Low; server has ${(await get(k)).priority}; words on screen: ${await claims(p)}`); await p.context().close();
+});
+await blow('quickno', async () => { // two changes in a row, both refused
+  const k = T.stuck[0], p = await open(A.issue(k));
+  await p.route('**/api/issues/**', async (r) => { if (r.request().method() !== 'PATCH') return r.continue(); await new Promise((s) => setTimeout(s, 700)); await r.fulfill({ status: 409, contentType: 'application/json', body: '{"detail":"No."}' }); });
+  await priority(p, 'urgent'); await p.waitForTimeout(250); await priority(p, 'low'); await p.waitForTimeout(5000); await shot(p, 'quickno'); shownText = (await p.evaluate(() => document.body.innerText)); say('quickno', `both refused; server still ${(await get(k)).priority}; words on screen: ${await claims(p)}`); await p.context().close();
+});
+await blow('dead', async () => { // reply, step on, take the reply back: do the keys still work?
+  if (app === 'main') return say('dead', 'has no undo'); const p = await open(A.issue(Object.keys(T.doing)[2]));
+  await p.keyboard.press('r'); await p.waitForTimeout(400); await p.keyboard.type('Never mind this'); await p.keyboard.press('Control+Enter'); await p.waitForTimeout(500);
+  await p.keyboard.press(app === 'stride' ? 'ArrowRight' : 'j'); await p.waitForTimeout(800); await p.keyboard.press(A.undo[0]); await p.waitForTimeout(800); const before = await text(p);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(400); await p.keyboard.press('?'); await p.waitForTimeout(700); await shot(p, 'dead'); say('dead', `the help key ${(await text(p)) === before ? 'does NOTHING' : 'still works'}`); await p.context().close();
 });
 if (errors.length) say('errors', JSON.stringify([...new Set(errors)]));
 await br.close();
