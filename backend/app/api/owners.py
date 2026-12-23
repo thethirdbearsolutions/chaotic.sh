@@ -2,14 +2,15 @@
 from fastapi import APIRouter, status
 
 from app.api.deps import CurrentUser, is_eligible_project_member
-from app.api.visibility import not_found, visible_project, visible_user
+from app.api.visibility import not_found, visible_issue, visible_project, visible_user
 from app.auth.access import reads, writes
-from app.schemas.owner import ProjectOwnerResponse, ProjectOwnerUpdate
+from app.schemas.owner import ChangedFiles, OwnersTold, ProjectOwnerResponse, ProjectOwnerUpdate
 from app.services.owner_service import OwnerService
 from app.services.user_service import UserService
 
 router = APIRouter()
 user_router = APIRouter()
+issue_router = APIRouter()
 
 
 @router.get("/{project_id}/owners", response_model=list[ProjectOwnerResponse])
@@ -54,3 +55,16 @@ async def looks_after(user_id: str, current_user: CurrentUser) -> list[ProjectOw
     """What a person or an agent looks after, in every project you can see."""
     await visible_user(current_user, user_id)
     return await OwnerService().of(user_id, current_user)
+
+
+@issue_router.post("/{issue_id}/tell-owners", response_model=OwnersTold)
+@writes("comment.create")
+async def tell_owners(issue_id: str, change: ChangedFiles, current_user: CurrentUser) -> OwnersTold:
+    """Tell the owners whose files a change for this ticket touches: a
+    line in each one's inbox, which waits for them quietly. With `review`,
+    or for a path they always want to review, it says it needs their
+    review. Sent again, it rewrites the line rather than adding another.
+    Files nobody looks after come back in `nobody`, which is never an
+    error here; `require_owners` says whether the project calls it one."""
+    issue, project = await visible_issue(current_user, issue_id)
+    return await OwnerService().tell(current_user, issue, project, change)

@@ -150,7 +150,7 @@ def shrug():
 TRIED = "tried to connect to 127.0.0.1:24267"
 
 
-def _run_suite(tmp_path, body):
+def _run_suite(tmp_path, body, *args):
     """The suite's own conftest, over a file of tests that swallow the
     error themselves."""
     tests = Path(__file__).parent
@@ -158,7 +158,7 @@ def _run_suite(tmp_path, body):
         "Path(__file__).parent", f"Path({str(tests)!r})"))
     (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = server_down\n")
     (tmp_path / "test_it.py").write_text(SHRUG + body)
-    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args, str(tmp_path)],
                          cwd=tmp_path, capture_output=True, text=True, timeout=120)
     return run.returncode, run.stdout + run.stderr
 
@@ -191,7 +191,8 @@ def test_so_does_one_made_before_any_test(tmp_path, body):
     assert code, out
 
 
-def test_so_does_one_from_a_thread_after_the_last_test(tmp_path):
+@pytest.mark.parametrize("args", [[], ["-n", "2"]], ids=["serial", "workers"])
+def test_so_does_one_from_a_thread_after_the_last_test(tmp_path, args):
     code, out = _run_suite(tmp_path, """
 def test_leaves_a_thread(): threading.Thread(target=lambda: (time.sleep(0.3), shrug())).start()
 def pytest_unused(): pass
@@ -199,7 +200,7 @@ def pytest_unused(): pass
 def outlast():
     yield
     time.sleep(1)
-""")
+""", *args)
     assert f"after the last test, something {TRIED} in thread" in out, out
     assert "1 passed" in out and code, out
 

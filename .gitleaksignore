@@ -1,5 +1,6 @@
 # Known gitleaks findings that are not secrets (CHT-1733). Every one is a
-# test fixture: RFC 8291 Web Push test vectors, placeholder ck_ keys and
+# test fixture: RFC 8291 Web Push test vectors, the sample subscription in
+# web.dev's "How push works", placeholder ck_ keys and
 # invite tokens, made-up UUIDs and literal "s3cr3t"/"nope" strings.
 # Fingerprint format:
 # <commit>:<file>:<rule>:<line>. A new finding fails the secret-scan job.
@@ -35,3 +36,4 @@ b5a8a95c4a501721e792ff67d3ae411ecd2228c1:frontend/src/invite.test.js:generic-api
 e9acf408474232d04a6fdfe7ef0cb08b7503a939:cli/tests/test_socket_activation.py:generic-api-key:30
 55c84861e7fc492248344d38e4bcad3790551a2e:cli/tests/test_json_everywhere.py:generic-api-key:326
 9baa58b043902c7ff40ff18e45a71ee314cc9742:cli/tests/test_team_commands.py:generic-api-key:832
+73bdc9a407a4d11db2020755b479f00a8ddb8a41:backend/tests/test_access_table.py:generic-api-key:81

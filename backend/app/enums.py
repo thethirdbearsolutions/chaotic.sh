@@ -212,6 +212,8 @@ class InboxEntryKind(str, Enum):
     REVIEW_APPROVED = "review_approved"    # A human approved this user's (or their agent's) review attestation and left a note (CHT-2359)
     PUSH_DEVICE_ADDED = "push_device_added"  # A device was registered for this user's push notifications, or its endpoint changed (CHT-1604)
     SPRINT_RITUAL = "sprint_ritual"        # A sprint in limbo waits on an admin: a GATE sprint ritual to sign off, or a REVIEW sprint ritual attested and awaiting approval (CHT-2032)
+    PART_CHANGED = "part_changed"          # Someone changed files this user looks after (CHT-2455); quiet, so not pushed unless they turn it on
+    PART_REVIEW = "part_review"            # The same, and it needs their review, quiet too: asked for, or one of their always_review paths (CHT-2455)
     CHILDREN_CLOSED = "children_closed"    # An open issue this user owns was left with no open sub-issues by a path nobody was asked on: a cleared intent's auto-close, or a delete (CHT-1909)
 
 

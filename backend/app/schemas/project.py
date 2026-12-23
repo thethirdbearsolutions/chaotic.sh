@@ -24,6 +24,8 @@ class ProjectCreate(BaseModel):
     require_estimate_on_claim: bool = False
     require_assignee_on_claim: bool = False
     require_epic_on_close: bool = False
+    # A change to a file nobody looks after fails `owner tell` (CHT-2455).
+    require_owners: bool = False
     ready_statuses: ReadyStatuses = ReadyStatuses.BACKLOG_AND_TODO
     never_ready_labels: list[str] = Field(default=[], max_length=50)
 
@@ -33,7 +35,7 @@ class ProjectUpdate(PartialUpdate):
 
     never_empty: ClassVar[frozenset[str]] = frozenset({
         "name", "color", "estimate_scale", "unestimated_handling", "human_rituals_required",
-        "require_estimate_on_claim", "require_assignee_on_claim", "require_epic_on_close",
+        "require_estimate_on_claim", "require_assignee_on_claim", "require_epic_on_close", "require_owners",
         "ready_statuses",
     })
 
@@ -49,6 +51,7 @@ class ProjectUpdate(PartialUpdate):
     require_estimate_on_claim: bool | None = None
     require_assignee_on_claim: bool | None = None
     require_epic_on_close: bool | None = None
+    require_owners: bool | None = None
     # An epic's issue id in this project; null clears it (CHT-1900).
     default_epic_id: str | None = None
     # What `issue ready` lists: "todo" leaves the backlog out (CHT-2357).
@@ -77,6 +80,8 @@ class ProjectResponse(BaseModel):
     require_estimate_on_claim: bool
     require_assignee_on_claim: bool = False
     require_epic_on_close: bool = False
+    # A change to a file nobody looks after fails `owner tell` (CHT-2455).
+    require_owners: bool = False
     default_epic_id: str | None = None
     ready_statuses: ReadyStatuses = ReadyStatuses.BACKLOG_AND_TODO
     # Tickets with one of these labels are never ready (CHT-2150).

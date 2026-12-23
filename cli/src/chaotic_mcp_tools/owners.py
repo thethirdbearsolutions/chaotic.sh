@@ -20,7 +20,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Iterator
+from typing import Annotated
+
+from pydantic import Field
 
 from . import names
 
@@ -28,6 +32,14 @@ MAX_PATH = 300
 MAX_PATHS = 100
 #: Stars in one path. With the two limits above, what keeps matching quick.
 MAX_STARS = 10
+#: What one question may ask about.
+MAX_FILES = 5000
+#: Folders deep that a long list is still shortened to.
+MAX_FOLDERS = 20
+#: How much comparing a server does for one answer: seconds. An ordinary
+#: change of 5,000 files takes a small part of it.
+MAX_STEPS = 5_000_000
+FileName = Annotated[str, Field(max_length=1000)]
 
 
 def clean_path(path: str) -> str:
@@ -66,6 +78,13 @@ _ESCAPED = re.compile(rb"\\([0-7]{3}|.)", re.DOTALL)
 _LETTERS = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r"}
 
 
+def plain(path: str) -> str:
+    """A file name with nothing in it that a reader cannot see: it is shown
+    to other people, and a line break in one would look like a second file.
+    Half of a character (a name that is not UTF-8) cannot be sent at all."""
+    return "".join("\ufffd" if unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") else c for c in path)
+
+
 def named_file(path: str) -> str:
     """A file name as people and git write it, from the top of the
     repository: ``"docs/caf\\303\\251.md"`` is ``docs/café.md``."""
@@ -75,7 +94,32 @@ def named_file(path: str) -> str:
             lambda m: bytes([int(m[1], 8) & 255]) if len(m[1]) == 3 else _LETTERS.get(m[1], m[1]),
             quoted[1].encode("utf-8", "surrogateescape"),
         ).decode("utf-8", "replace")
-    return "/".join(p for p in path.split("/") if p not in ("", "."))
+    return plain("/".join(p for p in path.split("/") if p not in ("", ".")))
+
+
+def file_names(given: Iterable[str]) -> list[str]:
+    """Each file ``given`` names, once."""
+    return [f for f in dict.fromkeys(map(named_file, given)) if f]
+
+
+class TooMuch(ValueError):
+    """Comparing these files with these paths would take too long."""
+
+    def __init__(self):
+        super().__init__(
+            "Comparing that many files with this project's owners takes too long.")
+
+
+class _Steps:
+    """The comparisons one answer has taken, and may take."""
+
+    def __init__(self, at_most: int | None = None):
+        self.taken, self.at_most = 0, at_most
+
+    def take(self, n: int) -> None:
+        self.taken += n
+        if self.at_most is not None and self.taken > self.at_most:
+            raise TooMuch
 
 
 def _name_matches(pattern: str, name: str) -> bool:
@@ -95,7 +139,7 @@ def _name_matches(pattern: str, name: str) -> bool:
     return True
 
 
-def _rest_matches(pattern: tuple[str, ...], names: list[str]) -> bool:
+def _rest_matches(pattern: tuple[str, ...], names: list[str], steps: _Steps | None = None) -> bool:
     """`pattern`, or a folder it names, against `names`. ``**`` is any run
     of names; greedy with one step back, so no more than
     len(pattern) * len(names) comparisons."""
@@ -103,6 +147,8 @@ def _rest_matches(pattern: tuple[str, ...], names: list[str]) -> bool:
     p = t = 0
     last_star, resume = -1, 0
     while t < len(names):
+        if steps:
+            steps.take(1)
         if p < len(pattern) and pattern[p] == "**":
             if p == len(pattern) - 1:
                 return True
@@ -143,21 +189,23 @@ class _Claims:
     than tried one by one: a path is kept under the names it begins with,
     up to the first star."""
 
-    def __init__(self, owners: list[dict], what: str):
+    def __init__(self, owners: list[dict], what: str, steps: _Steps | None = None):
+        self._steps = steps
         self._under: dict[tuple[str, ...], list] = {}
         for owner in owners:
-            for path in owner[what] if owner["here"] else ():
+            for path in owner.get(what) or () if owner["here"] else ():
                 parts = path.split("/")
                 plain = next((i for i, p in enumerate(parts) if "*" in p), len(parts))
                 claim = (tuple(parts[plain:]), specificity(path), path, owner)
                 self._under.setdefault(tuple(parts[:plain]), []).append(claim)
+        self._deepest = max(map(len, self._under), default=0)
 
     def on(self, path: str) -> Iterator[tuple[tuple, str, dict]]:
         """``(specificity, path, owner)`` for each claim on `path`."""
         names = path.split("/")
-        for depth in range(len(names) + 1):
+        for depth in range(min(len(names), self._deepest) + 1):
             for rest, how, claimed, owner in self._under.get(tuple(names[:depth]), ()):
-                if not rest or _rest_matches(rest, names[depth:]):
+                if not rest or _rest_matches(rest, names[depth:], self._steps):
                     yield how, claimed, owner
 
 
@@ -173,24 +221,31 @@ def _in_order(owners: list[dict], ids: set[str]) -> list[dict]:
     return [o for o in owners if o["user_id"] in ids] if ids else []
 
 
-def for_paths(owners: list[dict], paths: Iterable[str]) -> dict:
+def for_paths(owners: list[dict], paths: Iterable[str], at_most_steps: int | None = None) -> dict:
     """Who looks after these files:
 
     - `builds`, `reviews`: one row for each owner, ``{user_id, name,
       asleep, rule, paths}``, whoever has the most files first;
+    - `always_review`: the same, for files whose changes always need that
+      owner's review, whoever builds them;
     - `shared`: files two builders claim equally, ``{path, names}``;
     - `nobody`: files with no builder. A reviewer may still see them.
+
+    Raises ``TooMuch`` past `at_most_steps`, which a server sets.
     """
-    builds, reviews = _Claims(owners, "builds"), _Claims(owners, "reviews")
+    steps = _Steps(at_most_steps)
+    builds, reviews, always = (_Claims(owners, what, steps) for what in ("builds", "reviews", "always_review"))
     building: dict[str, dict] = {}
     reviewing: dict[str, dict] = {}
+    insisting: dict[str, dict] = {}
     shared, nobody = [], []
     for path in dict.fromkeys(paths):
         claims = list(builds.on(path))
         top = max((how for how, _, _ in claims), default=None)
         builders = _in_order(owners, {o["user_id"] for how, _, o in claims if how == top})
         reviewers = _in_order(owners, {o["user_id"] for _, _, o in reviews.on(path)} - {o["user_id"] for o in builders})
-        for rows, found in ((building, builders), (reviewing, reviewers)):
+        insisters = _in_order(owners, {o["user_id"] for _, _, o in always.on(path)})
+        for rows, found in ((building, builders), (reviewing, reviewers), (insisting, insisters)):
             for owner in found:
                 row = rows.setdefault(owner["user_id"], {**_who(owner), "rule": owner["rule"], "paths": []})
                 row["paths"].append(path)
@@ -202,7 +257,10 @@ def for_paths(owners: list[dict], paths: Iterable[str]) -> dict:
     def most_first(rows):
         return sorted(rows.values(), key=lambda r: (-len(r["paths"]), r["name"]))
 
-    return {"builds": most_first(building), "reviews": most_first(reviewing), "shared": shared, "nobody": nobody}
+    return {
+        "builds": most_first(building), "reviews": most_first(reviewing), "always_review": most_first(insisting),
+        "shared": shared, "nobody": nobody,
+    }
 
 
 def overlaps(owners: list[dict]) -> list[dict]:
@@ -229,40 +287,42 @@ def overlaps(owners: list[dict]) -> list[dict]:
     return list(found.values())
 
 
-def folders(some: Iterable[str], every: Iterable[str]) -> list[str]:
-    """`some` of `every` file, with a folder (``docs/``) standing for its
-    files where all of them are in `some`."""
-    def under(paths):
-        counts: dict[str, int] = {}
-        for path in paths:
-            parts = path.split("/")
-            for depth in range(1, len(parts)):
-                folder = "/".join(parts[:depth]) + "/"
-                counts[folder] = counts.get(folder, 0) + 1
-        return counts
+def _ups(path: str) -> list[str]:
+    """The folders a file is in, from the top: ``a/``, ``a/b/``."""
+    ups, end = [], path.find("/")
+    while end != -1 and len(ups) < MAX_FOLDERS:
+        ups.append(path[:end + 1])
+        end = path.find("/", end + 1)
+    return ups
 
+
+def folder_counts(paths: Iterable[str]) -> Counter:
+    """How many of `paths` are in each folder."""
+    return Counter(up for path in dict.fromkeys(paths) for up in _ups(path))
+
+
+def folders(some: Iterable[str], total: Counter) -> list[str]:
+    """`some` files, with a folder (``docs/``) standing for its files where
+    all of them are in `some`. `total`: ``folder_counts`` of every file."""
     some = list(some)
-    have, total = under(some), under(dict.fromkeys(every))
-    out: dict[str, None] = {}
-    for path in some:
-        parts = path.split("/")
-        ups = ("/".join(parts[:d]) + "/" for d in range(1, len(parts)))
-        out[next((f for f in ups if have[f] == total.get(f)), path)] = None
-    return list(out)
+    have = folder_counts(some)
+    return list(dict.fromkeys(next((f for f in _ups(path) if have[f] == total[f]), path) for path in some))
 
 
 def shortened(found: dict, every: list[str], at_most: int = 50) -> dict:
     """``for_paths``'s answer about `every` file, for a reader who pays for
     each line: `files` counts what is in each list, and a list longer than
     `at_most` says ``docs/`` for every file there, and stops at `at_most`."""
+    total = folder_counts(every)
+
     def short(paths):
-        return paths if len(paths) <= at_most else folders(paths, every)[:at_most]
+        return paths if len(paths) <= at_most else folders(paths, total)[:at_most]
 
     def rows(kind):
         return [{**row, "files": len(row["paths"]), "paths": short(row["paths"])} for row in found[kind]]
 
     return {
-        "builds": rows("builds"), "reviews": rows("reviews"),
+        **{kind: rows(kind) for kind in ("owners", "builds", "reviews", "always_review") if kind in found},
         "shared": found["shared"][:at_most], "shared_files": len(found["shared"]),
         "nobody": short(found["nobody"]), "nobody_files": len(found["nobody"]),
     }
