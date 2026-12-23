@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from app.auth.access import reads, writes
-from app.api.deps import CurrentUser, NotAppSession
+from app.api.deps import CurrentUser, NotAppSession, body_of
 from app.enums import AgentKind
 from app.schemas.pace import PaceList, PaceSet
 from app.schemas.quota import QuotaReport, QuotaStatus
@@ -161,7 +161,7 @@ async def upload_my_avatar(
     its bytes. Replaces any earlier upload and points your avatar_url at
     ``/api/avatars/{sha256}``. Every member may, people and agents alike,
     a registered identity with its own key included (CHT-2045)."""
-    return await set_my_avatar(current_user, request.stream())
+    return await set_my_avatar(current_user, body_of(request))
 
 
 @writes("identity.update_profile")
