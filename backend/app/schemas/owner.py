@@ -1,7 +1,7 @@
 """What a person or an agent looks after in a project (CHT-2454)."""
 from typing import ClassVar
 
-from chaotic_mcp_tools.owners import MAX_PATHS, clean_path
+from chaotic_mcp_tools.owners import MAX_FILES, MAX_PATHS, FileName, clean_path
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.principal import HasPrincipals, PrincipalSummary
@@ -29,12 +29,17 @@ class ProjectOwnerUpdate(BaseModel):
         default=None, max_length=MAX_PATHS, description=f"What they review when someone else changes it. {_PATHS}",
     )
 
+    always_review: list[str] | None = Field(
+        default=None, max_length=MAX_PATHS,
+        description=f"Whoever changes these needs their review, without having to ask for it. {_PATHS}",
+    )
+
     @field_validator("rule")
     @classmethod
     def _one_line(cls, v: str | None) -> str | None:
         return " ".join(_clean_text(v, keep="\n\t").split()) or None if v is not None else None
 
-    @field_validator("builds", "reviews")
+    @field_validator("builds", "reviews", "always_review")
     @classmethod
     def _clean(cls, v: list[str] | None) -> list[str] | None:
         return list(dict.fromkeys(map(clean_path, v))) if v is not None else None
@@ -52,6 +57,7 @@ class ProjectOwnerResponse(HasPrincipals, BaseModel):
     rule: str | None = None
     builds: list[str]
     reviews: list[str]
+    always_review: list[str] = []
     # False: nobody looks after this part now. They left the team, were
     # deactivated, or are a session identity unused for a week.
     here: bool
@@ -61,3 +67,47 @@ class ProjectOwnerResponse(HasPrincipals, BaseModel):
     set_by_id: str | None = None
     set_by: PrincipalSummary | None = None
     updated_at: DateTimeUTC
+
+
+class ChangedFiles(BaseModel):
+    """What a change touches."""
+
+    files: list[FileName] = Field(
+        min_length=1, max_length=MAX_FILES,
+        description="Every file the change touches, from the top of the repository.",
+    )
+    review: bool = Field(default=False, description="Ask everyone it tells for a review, instead of only letting them know.")
+
+
+class ToldOwner(BaseModel):
+    """An owner a change touches, and what of theirs it is."""
+
+    user_id: str
+    name: str
+    asleep: bool
+    # How many files, and which: a long list is shortened, `docs/` for all of them there.
+    files: int
+    paths: list[str]
+    # The change needs their review: it was asked for, or they always want one there.
+    review: bool
+    # False: it is their own change (they made this request, or have the ticket), so nobody told them.
+    told: bool
+
+
+class SharedFile(BaseModel):
+    """A file that several builders claim equally."""
+
+    path: str
+    names: list[str]
+
+
+class OwnersTold(BaseModel):
+    """Whose parts a change is in, and what nobody looks after."""
+
+    owners: list[ToldOwner]
+    shared: list[SharedFile]
+    shared_files: int
+    nobody: list[str]
+    nobody_files: int
+    # The project wants an owner for every file, so `nobody` is a failure.
+    require_owners: bool

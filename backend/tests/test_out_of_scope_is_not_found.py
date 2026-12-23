@@ -267,6 +267,7 @@ ROUTES = [
     ("DELETE", "/api/users/me/pace?project_id={project}", None, "project"),
     # Who looks after what in a project (CHT-2454).
     ("GET", "/api/projects/{project}/owners", None, "project"),
+    ("POST", "/api/issues/{issue}/tell-owners", {"files": ["a"]}, "issue"),
     ("PATCH", "/api/projects/{project}/owners/{user}", {"rule": "x"}, "project"),
     ("DELETE", "/api/projects/{project}/owners/{user}", None, "project"),
     ("GET", "/api/users/{user}/looks-after", None, "user"),
@@ -1085,6 +1086,7 @@ MCP_PROBES = [
     ("pace_set", {"words": "steady", "until": "3d", "project": "{project}"}, "project"),
     ("pace_set", {"words": "steady", "until": "3d", "project": "{project_key}"}, "project_key"),
     ("pace_set", {"words": "steady", "until": "3d", "project": "NOPE", "team": "{team}"}, "team"),
+    ("owner_tell", {"identifier": "{identifier}", "paths": ["a"]}, "identifier"),
     ("owner_list", {"project": "{project}"}, "project"),
     ("owner_list", {"project": "{project_key}"}, "project_key"),
     ("owner_list", {"project": "NOPE", "team": "{team}"}, "team"),
@@ -1267,8 +1269,10 @@ MCP_NOT_ROW_KEYED = {
     **{("profile_update", a): _MCP_VALUE for a in ("name", "avatar_url", "pronouns", "tagline", "bio")},
     **{("profile_update", a): "the caller's own picture the tool uploads or removes (CHT-2045), names no row"
        for a in ("photo_path", "photo_base64", "remove_photo")},
+    ("owner_tell", "review"): _MCP_VALUE,
+    ("owner_tell", "paths"): "file paths matched as text against the project's owners (CHT-2455), names no row",
     ("owner_for", "paths"): "file paths matched as text against the project's owners (CHT-2454), names no row",
-    **{("owner_set", a): _MCP_VALUE for a in ("rule", "builds", "reviews", "clear")},
+    **{("owner_set", a): _MCP_VALUE for a in ("rule", "builds", "reviews", "always_review", "clear")},
     **{("pace_set", a): _MCP_VALUE for a in ("words", "all_projects", "until", "clear")},
     **{("quota_report", a): "a number about the caller's own owner's account (CHT-2371), names no row"
        for a in ("used_percent", "resets_at", "free_reset_until")},
