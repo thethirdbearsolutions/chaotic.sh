@@ -16,7 +16,7 @@ from oxyde import execute_raw
 from app.enums import (
     ActivityType, ApprovalMode, InboxEntryKind, IssueStatus, IssueType, RitualTrigger, SelectionMode, TeamRole,
 )
-from app.mcp_server import context, tools
+from app.mcp_server import tools
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueComment, OxydeTicketLimbo
 from app.oxyde_models.project import OxydeProject
@@ -32,7 +32,7 @@ from app.services.issue_service import (
 from app.services.ritual_service import RitualService
 from app.utils.security import WEB_LOGIN, WEB_LOGIN_CLAIM, create_access_token
 
-from .mcp_principal import api_key_principal
+from .mcp_principal import api_key_principal, bind, unbind
 
 pytestmark = pytest.mark.asyncio
 
@@ -243,12 +243,12 @@ class TestClaim:
         assert (await RitualService().get_issue_attestation(design.id, test_issue.id)).claimed_unapproved_at == began
 
     async def test_the_mcp_tools_claim_and_show_it(self, db, agent, design, test_issue, test_project):
-        token = context.current_mcp_principal.set(api_key_principal(agent))
+        token = bind(api_key_principal(agent))
         try:
             started = await tools.issue_start(test_issue.identifier, attest={"design-review": "The design."})
             seen = await tools.issue_view(test_issue.identifier)
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)
         assert started["status"] == "in_progress" and started["claim_pending_review"] is True
         assert seen["claim_pending_review"] is True
 
