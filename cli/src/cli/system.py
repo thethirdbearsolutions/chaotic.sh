@@ -243,6 +243,7 @@ def run_command(
         cwd=cwd,
         capture_output=capture,
         text=True,
+        errors="replace",  # git repeats what it found in a damaged file
         check=check,
         timeout=timeout,
         env=env,
@@ -298,7 +299,7 @@ def _run_in_own_group(cmd: list[str], cwd: Path | None, check: bool, timeout: in
     the migration mid-write; the CLI stops it here instead, then rolls back.
     """
     proc = subprocess.Popen(
-        cmd, cwd=cwd, env=env, text=True, start_new_session=True,
+        cmd, cwd=cwd, env=env, text=True, errors="replace", start_new_session=True,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         # CHT-1977: work done for a lock holder holds the lock as long as
         # it runs, even if the CLI is killed outright.
