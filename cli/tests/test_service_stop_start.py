@@ -635,11 +635,11 @@ class TestFailedMigrationRealRestore:
         out = _flat(result.output)
         assert "No space left on device" in out
         assert "was not replaced" in out
-        assert "Database restore failed. Backup is at" in out
+        assert "The database backup was not put back." in out
         assert _rows(db) == 3, "the live file was not touched"
         assert not (tmp_path / "chaotic.db.restoring").exists()
         m["start_service"].assert_called_once()
-        assert out.rindex("Server is") > out.index("Database restore failed")
+        assert out.rindex("Server is") > out.index("The database backup was not put back.")
 
     def test_a_process_holding_the_database_lock_blocks_the_restore(self, tmp_path):
         """The service and port checks cannot see an orphaned migrate; the
@@ -665,7 +665,7 @@ class TestFailedMigrationRealRestore:
         assert result.exit_code == 1
         out = _flat(result.output)
         assert "Refusing to restore: the database is locked" in out
-        assert "Database restore failed. Backup is at" in out
+        assert "The database backup was not put back." in out
         assert _rows(db) == 3
         m["start_service"].assert_called_once()
 
