@@ -6,10 +6,9 @@ from a warm cache, migrates, copies the built bundle in and starts.
 """
 import re
 import subprocess
-from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
-from click.testing import CliRunner
+from fake_ops import run_upgrade
 
 from cli import system
 from cli.system import (
@@ -70,9 +69,7 @@ def _upgrade(*args, calls=None, **overrides):
                                        commit=_COMMITS[1]))),
     }
     patches.update(overrides)
-    with ExitStack() as stack:
-        mocks = {name: stack.enter_context(patch(f"cli.system.{name}", **kw)) for name, kw in patches.items()}
-        result = CliRunner().invoke(system.system, ["upgrade", "--yes", "--no-backup", *args])
+    result, mocks = run_upgrade(["--yes", "--no-backup", *args], patches)
     return result, mocks
 
 

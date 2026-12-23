@@ -147,7 +147,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /{full_path}
         * Spa Fallback
-        * Serve the SPA for all non-API routes.  Except &#x60;&#x60;/.well-known/_*&#x60;&#x60; (CHT-1550): clients probing for discovery documents (OAuth, OIDC, security.txt, ...) expect JSON or a 404, and would try to parse the SPA&#39;s HTML. The documents this server does serve are routed ahead of this catch-all.
+        * Serve the SPA for all non-API routes.  Except &#x60;&#x60;/.well-known/_*&#x60;&#x60; (CHT-1550): clients probing for discovery documents (OAuth, OIDC, security.txt, ...) expect JSON or a 404, and would try to parse the SPA&#39;s HTML. The documents this server does serve are routed ahead of this catch-all. &#x60;&#x60;/api/_*&#x60;&#x60; likewise (CHT-2475): a client would read the page as an empty answer.
          * @param fullPath  
          * @return kotlin.String
         */

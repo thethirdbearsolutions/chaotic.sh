@@ -9,7 +9,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssueActivity
 from app.oxyde_models.ritual import OxydeRitual
 from app.oxyde_models.sprint import OxydeSprint
-from app.services import notices
+from app.services import notices, sprint_rotation
 from app.services.inbox_service import InboxService
 from app.services.notices import Deleted, GateRequested, RitualModeChanged, TicketAssigned, tell
 from app.services.ritual_service import RitualService
@@ -132,7 +132,7 @@ async def test_a_sprint_approval_without_a_note_looks_nothing_up(test_project, a
     async def nothing(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(service, "_maybe_clear_limbo", nothing)
+    monkeypatch.setattr(sprint_rotation, "finish_limbo_if_done", nothing)
     monkeypatch.setattr(service, "_broadcast_sprint_event", nothing)
     monkeypatch.setattr(OxydeSprint.objects, "get_or_none", down)
     await service.approve(attestation, owner.id)

@@ -4,6 +4,7 @@ server is up instead of inside the window."""
 import re
 from unittest.mock import MagicMock, patch
 
+from cli import upgrade
 from cli import system
 from test_service_stop_start import _COMMITS, _flat, _upgrade
 
@@ -121,7 +122,7 @@ class TestRunMigrationsWithoutTheCli:
 
         assert ok
         reinstall.assert_not_called()
-        assert system._cli_state(progress) == "unchanged"
+        assert upgrade._cli_state(progress) == "unchanged"
         assert progress["migrate_started"] is True
 
 

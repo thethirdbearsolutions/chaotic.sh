@@ -51,6 +51,7 @@ import {
     showEditTeamModal,
 } from './teams.js';
 import { loadPeople, viewPerson } from './people.js';
+import { loadOwners } from './owners.js';
 import {
     getProjects,
     loadProjects,
@@ -293,6 +294,7 @@ registerViews({
         loadDocuments(null, null, { fromMemory: true });
     },
     'people': loadPeople,
+    'owners': loadOwners,
     'settings': () => {
         loadApiKeys();
         loadConnections();
