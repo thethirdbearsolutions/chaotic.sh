@@ -401,6 +401,13 @@ export function focusComposer(textareaId) {
     return true;
 }
 
+/** Empty the comment box, rich or plain, without moving focus. */
+export function clearComposer(textareaId) {
+    const textarea = document.getElementById(textareaId);
+    if (textarea) textarea.value = '';
+    composers.get(textareaId)?.editor?.commands.setContent('', { contentType: 'markdown', emitUpdate: false });
+}
+
 /**
  * Where the caret is in the rich editor, if it has focus, so a re-render
  * can put it back (`attachRichComposer`'s `restore`). Null otherwise.

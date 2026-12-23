@@ -21,7 +21,7 @@ from app.services.registration_service import (
 )
 from app.schemas.api_key import AgentKeyResponse, APIKeyCreated
 from app.services.agent_service import (
-    AgentHasAuthoredContentError, AgentInactiveError, AgentManageDeniedError, AgentService, is_idle,
+    AgentHasAuthoredContentError, AgentInactiveError, AgentManageDeniedError, AgentService, SessionUse, is_asleep, is_idle,
 )
 from app.services.api_key_service import APIKeyService
 from app.services.handle_changes import take_writer_lock
@@ -83,18 +83,19 @@ async def _create_named_agent(agent_in: AgentCreate, parent_user, *, team_id: st
 
 
 def agent_response(
-    agent, *, show_inherited: bool, show_ref: bool = True, last_used_at=None,
+    agent, *, show_inherited: bool, show_ref: bool = True, use: SessionUse | None = None,
     mention_handle: str | None = None,
 ) -> AgentResponse:
     """The wire form of an agent row (with `parent_user` joined).
     `show_ref`: see ``sees_external_ref``. `show_inherited`: see
-    ``sees_inheritance``; required, so no response path forgets it. `last_used_at`: from
-    ``AgentService.session_last_used``, for a session identity.
+    ``sees_inheritance``; required, so no response path forgets it. `use`: from
+    ``AgentService.session_use``, for a session identity.
     `mention_handle`: from ``MentionDirectory.handle_for`` (CHT-1731)."""
     return AgentResponse(
         mention_handle=mention_handle,
-        last_used_at=last_used_at,
-        idle=is_idle(last_used_at),
+        last_used_at=use.last_used_at if use else None,
+        idle=is_idle(use),
+        asleep=is_asleep(use),
         id=agent.id,
         name=agent.name,
         avatar_url=agent.avatar_url,
@@ -123,10 +124,10 @@ async def _mention_handle(agent) -> str | None:
     return (await MentionDirectory.for_team(agent.agent_team_id)).handle_for(agent.id)
 
 
-async def _last_used(agent):
-    """`last_used_at` for ``agent_response`` (None unless a session
-    identity), so every response states `idle` truly (CHT-1501)."""
-    return (await AgentService.session_last_used([agent])).get(agent.id)
+async def _use(agent) -> SessionUse | None:
+    """`use` for ``agent_response`` (None unless a session identity), so
+    every response states `idle` and `asleep` truly (CHT-1501)."""
+    return (await AgentService.session_use([agent])).get(agent.id)
 
 
 @router.post(
@@ -259,7 +260,7 @@ async def list_team_agents(
 
     agent_service = AgentService()
     agents = await agent_service.list_by_team(team_id)
-    last_used = await agent_service.session_last_used(agents)
+    uses = await agent_service.session_use(agents)
 
     admin = await _is_team_admin(current_user, team_id)
     directory = await MentionDirectory.for_team(team_id)
@@ -267,7 +268,7 @@ async def list_team_agents(
         agent_response(
             agent, show_ref=await sees_external_ref(current_user, agent, admin=admin),
             show_inherited=await sees_inheritance(current_user, agent, admin=admin),
-            last_used_at=last_used.get(agent.id), mention_handle=directory.handle_for(agent.id),
+            use=uses.get(agent.id), mention_handle=directory.handle_for(agent.id),
         )
         for agent in agents
     ]
@@ -287,7 +288,7 @@ async def get_agent(
 
     return agent_response(
         agent, show_ref=await sees_external_ref(current_user, agent),
-        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
+        show_inherited=await sees_inheritance(current_user, agent), use=await _use(agent),
         mention_handle=await _mention_handle(agent),
     )
 
@@ -481,7 +482,7 @@ async def update_agent(
 
     response = agent_response(
         agent, show_ref=await sees_external_ref(current_user, agent),
-        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
+        show_inherited=await sees_inheritance(current_user, agent), use=await _use(agent),
     )
     return AgentUpdated(**response.model_dump(), warnings=warnings)
 
@@ -507,7 +508,7 @@ async def _picture_response(current_user: OxydeUser, agent: OxydeUser) -> AgentR
     agent = await AgentService().get_by_id(agent.id)  # with parent_user joined
     return agent_response(
         agent, show_ref=await sees_external_ref(current_user, agent),
-        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
+        show_inherited=await sees_inheritance(current_user, agent), use=await _use(agent),
         mention_handle=await _mention_handle(agent),
     )
 
@@ -699,7 +700,7 @@ async def _set_agent_active(agent_id: str, current_user, *, active: bool) -> Age
 
     response = agent_response(
         agent, show_ref=await sees_external_ref(current_user, agent),
-        show_inherited=await sees_inheritance(current_user, agent), last_used_at=await _last_used(agent),
+        show_inherited=await sees_inheritance(current_user, agent), use=await _use(agent),
     )
     response.deactivated_identities = retired
     return response
@@ -816,11 +817,13 @@ async def register_agent(
     return AgentRegistered(
         agent=agent_response(
             reg.agent, show_inherited=await sees_inheritance(current_user, reg.agent),
-            last_used_at=await _last_used(reg.agent),
+            use=await _use(reg.agent),
             mention_handle=await _mention_handle(reg.agent),
         ),
         created=reg.created,
         api_key=reg.full_key,
         api_key_id=reg.api_key.id,
         expires_at=reg.api_key.expires_at,
+        session=reg.api_key.session,
+        asleep_since=reg.asleep_since,
     )

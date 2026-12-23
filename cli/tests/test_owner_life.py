@@ -1,0 +1,105 @@
+"""What an owner reads on waking (CHT-2358)."""
+from cli import owner_life
+from cli.client import APIError
+
+ME = {"id": "me", "name": "Search", "tagline": "Finds things", "bio": "I look after search.",
+      "agent_team_id": "team-1", "agent_project_id": None}
+
+
+def _issue(n, title, *, kind="task", creator="ada", created="2026-01-10T00:00:00Z"):
+    return {"id": f"i{n}", "identifier": f"ENG-{n}", "title": title, "status": "todo", "issue_type": kind,
+            "creator_id": creator, "created_at": created}
+
+
+class Client:
+    def __init__(self, me=ME, inbox_fails=False):
+        self.me, self.inbox_fails, self.asked = me, inbox_fails, []
+
+    def get_me(self):
+        return self.me
+
+    def get_issues(self, **params):
+        self.asked.append(params)
+        assert params.get("team_id") or params.get("project_id")  # the server insists
+        if "parent_id" in params:
+            return [
+                _issue(3, "New since", created="2026-01-10T00:00:00.500000Z"),
+                _issue(4, "My own", creator="me"),
+                _issue(5, "Before I slept", created="2026-01-01T00:00:00Z"),
+            ]
+        return [_issue(1, "Search epic", kind="epic"), _issue(2, "Fix ranking")]
+
+    def get_inbox(self, team_id, unread):
+        if self.inbox_fails:
+            raise APIError("busy", status_code=503)
+        return [{"id": "e1", "title": "Ada mentioned you on ENG-2", "kind": "mention"}]
+
+    def get_documents(self, team_id, **params):
+        return [
+            {"id": "d1", "title": "Old notes", "author_id": "me", "updated_at": "2026-01-01T00:00:00Z"},
+            {"id": "d2", "title": "Notes", "author_id": "me", "updated_at": "2026-01-02T00:00:00Z"},
+            {"id": "d3", "title": "Someone's", "author_id": "ada", "updated_at": "2026-01-03T00:00:00Z"},
+        ]
+
+
+def test_it_reads_the_owners_whole_life():
+    client = Client()
+    life = owner_life.summary(owner_life.read(client, "2026-01-10T00:00:00Z"))
+    assert [i["identifier"] for i in life["epics"]] == ["ENG-1"]
+    assert [i["identifier"] for i in life["tickets"]] == ["ENG-2"]
+    assert [(i["identifier"], i["parent_identifier"]) for i in life["filed"]] == [("ENG-3", "ENG-1")]
+    assert [d["title"] for d in life["documents"]] == ["Notes", "Old notes"]
+    assert life["me"]["bio"] == ME["bio"] and life["unread_parts"] == {}
+    assert client.asked[0]["team_id"] == "team-1"
+
+
+def test_the_text_says_it_plainly():
+    text = "\n".join(owner_life.lines(owner_life.read(Client(), "2026-01-10T00:00:00Z")))
+    for expected in ("Finds things", "I look after search.", "Unread in your inbox (1):", "Your epics (1):",
+                     "ENG-3  New since  (under ENG-1)", "Your open tickets (1):", "Documents you wrote (2):"):
+        assert expected in text
+    assert "Before I slept" not in text
+
+
+def test_with_no_known_sleep_nothing_is_called_new():
+    """An older server does not say since when; nor is there a night
+    before an owner's first waking."""
+    client = Client()
+    assert owner_life.read(client, None)["filed"] == []
+    assert not any("parent_id" in asked for asked in client.asked)
+
+
+def test_a_project_scoped_owner_reads_its_project():
+    client = Client({**ME, "agent_project_id": "p1"})
+    owner_life.read(client, None)
+    assert client.asked[0]["project_id"] == "p1" and "team_id" not in client.asked[0]
+
+
+def test_a_failed_part_is_said_and_the_rest_still_read():
+    life = owner_life.read(Client(inbox_fails=True), None)
+    text = "\n".join(owner_life.lines(life))
+    assert "Could not read your inbox: busy" in text and "ENG-2" in text
+
+
+def test_a_new_owner_is_told_to_write_a_bio_and_long_lists_are_cut():
+    life = owner_life.read(Client({**ME, "tagline": None, "bio": None}), None)
+    life["tickets"] = [_issue(n, "x") for n in range(25)]
+    text = "\n".join(owner_life.lines(life))
+    assert "chaotic auth profile --bio" in text and "and 5 more: `chaotic issue mine`" in text
+
+
+def test_no_control_characters_reach_the_terminal():
+    life = owner_life.read(Client({**ME, "bio": "two\nlines"}), None)
+    life["tickets"] = [_issue(1, "a\x1b[31mred")]
+    text = "\n".join(owner_life.lines(life))
+    assert "\x1b" not in text and "two\nlines" in text
+
+
+def test_an_unreadable_profile_does_not_undo_waking():
+    class Busy(Client):
+        def get_me(self):
+            raise APIError("busy", status_code=503)
+
+    life = owner_life.read(Busy(), None, "Search")
+    assert life["me"]["name"] == "Search"
+    assert owner_life.lines(life) == ["", "Could not read your profile: busy"]

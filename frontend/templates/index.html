@@ -560,10 +560,6 @@
                     <div class="view-header">
                         <h2>People</h2>
                         <div class="view-actions">
-                            <label class="people-idle-toggle" for="people-show-idle">
-                                <input type="checkbox" id="people-show-idle" data-action="toggle-people-idle">
-                                Show idle sessions
-                            </label>
                             <!-- Admin-only controls stay hidden until the viewer's role is
                                  confirmed (CHT-1226): permission gates fail closed. -->
                             <button id="edit-team-btn" class="btn btn-secondary hidden" data-action="showEditTeamModal">Edit team</button>
@@ -572,6 +568,23 @@
                         </div>
                     </div>
                     <p id="team-description-text" class="team-description"></p>
+                    <div class="people-filters">
+                        <!-- The project is the sidebar switcher's (CHT-2058): there is
+                             one project picker, so this only turns it on or off. -->
+                        <div id="people-scope" class="segmented" role="group" aria-label="Project">
+                            <button type="button" class="segmented-btn active" data-action="set-people-scope" data-scope="team" aria-pressed="true">Whole team</button>
+                            <button type="button" class="segmented-btn" data-action="set-people-scope" data-scope="project" aria-pressed="false">One project</button>
+                        </div>
+                        <div id="people-activity" class="segmented" role="group" aria-label="Activity">
+                            <button type="button" class="segmented-btn active" data-action="set-people-activity" data-activity="all" aria-pressed="true">Everyone</button>
+                            <button type="button" class="segmented-btn" data-action="set-people-activity" data-activity="working" aria-pressed="false">Working now</button>
+                        </div>
+                        <label class="people-idle-toggle" for="people-show-idle">
+                            <input type="checkbox" id="people-show-idle" data-action="toggle-people-idle">
+                            Show idle sessions
+                        </label>
+                    </div>
+                    <p id="people-status" class="sr-only" role="status"></p>
                     <div id="people-list"></div>
                     <div id="people-invitations" class="hidden">
                         <div class="section-header"><h3>Pending invitations <span id="people-invitations-count" class="section-count"></span></h3></div>

@@ -62,7 +62,8 @@
         "role",
         "kind",
         "owner_name",
-        "idle"
+        "idle",
+        "asleep"
       ],
       "error_envelope": {
         "always": [
@@ -2099,7 +2100,7 @@
         "properties": {
           "detail": {
             "default": false,
-            "description": "Return every field of each teammate (bio, avatar_url, owner and project ids, joined_at) instead of the compact row. Compact rows carry: user_id, name, mention_handle, pronouns, tagline, is_agent, role, kind, owner_name, idle. Use team_member for one teammate in full.",
+            "description": "Return every field of each teammate (bio, avatar_url, owner and project ids, joined_at) instead of the compact row. Compact rows carry: user_id, name, mention_handle, pronouns, tagline, is_agent, role, kind, owner_name, idle, asleep. Use team_member for one teammate in full.",
             "title": "Detail",
             "type": "boolean"
           },

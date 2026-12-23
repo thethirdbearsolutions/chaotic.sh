@@ -448,5 +448,5 @@ async def idle_session_ids(users) -> frozenset[str]:
     from app.services.agent_service import AgentService, is_idle
 
     agents = [u for u in users if u.is_agent]
-    last_used = await AgentService.session_last_used(agents)
-    return frozenset(i for i, used in last_used.items() if is_idle(used))
+    uses = await AgentService.session_use(agents)
+    return frozenset(i for i, use in uses.items() if is_idle(use))
