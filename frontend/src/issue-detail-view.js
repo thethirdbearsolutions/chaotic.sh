@@ -9,10 +9,11 @@ import { getStoredIssue } from './issue-store.js';
 import { api } from './api.js';
 import { showToast, showModal, closeModal, showApiError, showMentionWarnings } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
-import { getProjects, formatEstimate, isOutOfScale, followDetailProject } from './projects.js';
+import { getProjects, formatEstimate, followDetailProject } from './projects.js';
 import { getAssigneeById, formatAssigneeName, canBeAssigned } from './assignees.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar, renderPrincipalBadge } from './utils.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
+import { renderStateRows, renderLabelsRow, renderEstimateRow } from './issue-fields.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
 import { assignedToMeBy, askWith, askedFrom, fitAsk, renderAsk, renderReassignBack } from './reassign-back.js';
 import { showDetailDropdown, isInlineDropdownOpen } from './inline-dropdown.js';
@@ -43,6 +44,25 @@ function descriptionEditLabel(hasDraft) {
     return hasDraft
         ? '<span class="draft-indicator" title="Unsaved draft">Draft</span><span class="sr-only">: edit description (unsaved draft)</span>'
         : 'Edit<span class="sr-only"> description</span>';
+}
+
+/**
+ * An issue's description with its Edit button, for the ticket page and the
+ * epic page (CHT-1765). `action` is the page's own edit action.
+ */
+export function renderDescriptionSection(issue, action) {
+    const hasDraft = !!getDescriptionDraft(issue.id);
+    return `
+                    <div class="issue-detail-description">
+                        <div class="section-header description-edit-row">
+                            <button type="button" class="description-edit-btn${hasDraft ? ' has-draft' : ''}" data-action="${action}" data-issue-id="${escapeAttr(issue.id)}">
+                                ${descriptionEditLabel(hasDraft)}
+                            </button>
+                        </div>
+                        <div class="description-content markdown-body ${!issue.description ? 'empty' : ''}" data-action="${action}" data-issue-id="${escapeAttr(issue.id)}">
+                            ${issue.description ? renderDescriptionContent(issue.description) : '<span class="add-description-link">Add description...</span>'}
+                        </div>
+                    </div>`;
 }
 
 /**
@@ -956,7 +976,7 @@ let lastRefreshRender = { seq: 0, issueId: null };
  * @returns {'editor'|'transient'|null}
  */
 export function detailRefreshBlocker() {
-    if (document.querySelector('.description-inline-editor')) return 'editor';
+    if (document.querySelector('#issue-detail-view .description-inline-editor')) return 'editor';
     if (isInlineDropdownOpen()) return 'transient';
     const detailView = document.getElementById('issue-detail-view');
     if (detailView?.querySelector('details.related-add[open]')) return 'transient';
@@ -1273,8 +1293,6 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
 
         const backView = getCurrentView() || 'my-issues';
         const project = getProjects().find(p => p.id === issue.project_id);
-        const assignee = issue.assignee_id ? getAssigneeById(issue.assignee_id) : null;
-        const assigneeName = assignee ? formatAssigneeName(assignee) : null;
         // Not to someone who can no longer take it. The list is this team's:
         // for another team's issue, let the server say.
         const giver = assigner && (!project || canBeAssigned(assigner.id)) ? assigner : null;
@@ -1319,26 +1337,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
 
                     <h1 class="issue-detail-title">${escapeHtml(issue.title)}</h1>
                     <div class="issue-state" role="group" aria-label="Status, assignee and priority">
-                    <div class="property-row" data-field="status" data-action="show-detail-dropdown" data-dropdown-type="status" data-issue-id="${escapeAttr(issue.id)}">
-                        <span class="property-label sr-only" id="issue-state-status-label">Status</span>
-                        <button class="property-value" id="issue-state-status" aria-labelledby="issue-state-status-label issue-state-status">
-                            ${getStatusIcon(issue.status)}
-                            <span>${formatStatus(issue.status)}</span>
-                        </button>
-                    </div>
-                    <div class="property-row" data-field="assignee" data-action="show-detail-dropdown" data-dropdown-type="assignee" data-issue-id="${escapeAttr(issue.id)}">
-                        <span class="property-label sr-only" id="issue-state-assignee-label">Assignee</span>
-                        <button class="property-value" id="issue-state-assignee" aria-labelledby="issue-state-assignee-label issue-state-assignee">
-                            ${assigneeName ? `${renderAvatar(assignee, 'avatar-small')}<span>${escapeHtml(assigneeName)}</span>` : `<span class="text-muted">Unassigned</span>`}
-                        </button>
-                    </div>
-                    <div class="property-row" data-field="priority" data-action="show-detail-dropdown" data-dropdown-type="priority" data-issue-id="${escapeAttr(issue.id)}">
-                        <span class="property-label sr-only" id="issue-state-priority-label">Priority</span>
-                        <button class="property-value" id="issue-state-priority" aria-labelledby="issue-state-priority-label issue-state-priority">
-                            ${getPriorityIcon(issue.priority)}
-                            <span>${formatPriority(issue.priority)}</span>
-                        </button>
-                    </div>
+                    ${renderStateRows(issue, 'issue-state')}
                     ${giver && !ask ? renderReassignBack(issue, giver) : ''}
                     </div>
 
@@ -1353,16 +1352,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                     <div id="ticket-gate" class="ticket-gate-slot hidden"></div>
                     <div id="ticket-gate-live" class="sr-only" role="status" aria-live="polite"></div>
 
-                    <div class="issue-detail-description">
-                        <div class="section-header description-edit-row">
-                            <button type="button" class="description-edit-btn${getDescriptionDraft(issue.id) ? ' has-draft' : ''}" data-action="edit-description" data-issue-id="${escapeAttr(issue.id)}">
-                                ${descriptionEditLabel(!!getDescriptionDraft(issue.id))}
-                            </button>
-                        </div>
-                        <div class="description-content markdown-body ${!issue.description ? 'empty' : ''}" data-action="edit-description" data-issue-id="${escapeAttr(issue.id)}">
-                            ${issue.description ? renderDescriptionContent(issue.description) : '<span class="add-description-link">Add description...</span>'}
-                        </div>
-                    </div>
+                    ${renderDescriptionSection(issue, 'edit-description')}
 
                     ${renderAttachmentsSection(issue.id, attachments, attachmentViewer(issue))}
 
@@ -1405,17 +1395,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                             </button>
                         </div>
 
-                        <div class="property-row" data-field="labels" data-action="show-detail-dropdown" data-dropdown-type="labels" data-issue-id="${escapeAttr(issue.id)}">
-                            <span class="property-label">Labels</span>
-                            <button class="property-value property-labels-btn">
-                                ${issue.labels && issue.labels.length > 0
-                                    ? issue.labels.map(label => `
-                                        <span class="issue-label" style="background: ${sanitizeColor(label.color)}20; color: ${sanitizeColor(label.color)}">${escapeHtml(label.name)}</span>
-                                    `).join('')
-                                    : '<span class="text-muted">No Labels</span>'
-                                }
-                            </button>
-                        </div>
+                        ${renderLabelsRow(issue)}
 
                         ${project ? `
                         <div class="property-row">
@@ -1424,13 +1404,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                         </div>
                         ` : ''}
 
-                        <div class="property-row" data-field="estimate" data-action="show-detail-dropdown" data-dropdown-type="estimate" data-issue-id="${escapeAttr(issue.id)}">
-                            <span class="property-label">Estimate</span>
-                            <button class="property-value${isOutOfScale(issue.estimate, issue.project_id) ? ' out-of-scale' : ''}" ${isOutOfScale(issue.estimate, issue.project_id) ? 'title="Estimate outside current scale"' : ''}>
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                                <span>${formatEstimate(issue.estimate, issue.project_id)}</span>
-                            </button>
-                        </div>
+                        ${renderEstimateRow(issue)}
 
                         ${issue.due_date ? `
                         <div class="property-row">
@@ -1533,7 +1507,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             if (document.getElementById('issue-detail-view').classList.contains('hidden')) return;
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT' || e.target.isContentEditable) return;
             if (document.querySelector('.modal-overlay:not(.hidden)')) return;
-            if (document.querySelector('.description-inline-editor')) return;
+            if (document.querySelector('#issue-detail-view .description-inline-editor')) return;
             // An open inline field dropdown (opened here via s/p/a/l/e/t) owns
             // the keyboard — yield so prev/next nav or a metadata shortcut can't
             // fire underneath it and leave the dropdown floating over a
@@ -1567,7 +1541,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                 // edit-description click wiring rather than inventing a new
                 // entry point.
                 e.preventDefault();
-                document.querySelector('[data-action="edit-description"]')?.click();
+                document.querySelector('#issue-detail-view [data-action="edit-description"]')?.click();
             }
 
             // Metadata keyboard shortcuts — click the property row to open its dropdown
@@ -1668,13 +1642,32 @@ export async function handleAddComment(event, issueId) {
     return false;
 }
 
+// The page a description editor is on: the ticket page here; the epic page
+// passes its own (CHT-1765).
+const ticketPageHost = {
+    viewId: 'issue-detail-view',
+    action: 'edit-description',
+    issue: getCurrentDetailIssue,
+    missedRemoteChange: () => pendingRemoteRefresh,
+    remoteIssue: () => remoteIssueDuringEdit,
+    redraw: (issueId) => viewIssue(issueId, false),
+};
+
 /**
  * Inline description editing — replaces description content in-place.
+ * @param {string} issueId
+ * @param {typeof ticketPageHost} [host]
  */
-export async function editDescription(issueId) {
-    const issue = getCurrentDetailIssue() || await api.getIssue(issueId);
-    const section = document.querySelector('.issue-detail-description');
+export async function editDescription(issueId, host = ticketPageHost) {
+    const issue = host.issue() || await api.getIssue(issueId);
+    const view = document.getElementById(host.viewId);
+    const section = view?.querySelector('.issue-detail-description');
     if (!section) return;
+    // An editor left open in the other, hidden page has the same ids. Its
+    // text is kept as a draft and its page is drawn again when next opened.
+    document.querySelectorAll('.description-inline-editor').forEach(editor => {
+        if (!section.contains(editor)) editor.remove();
+    });
     // Prevent double-click from creating duplicate editors
     if (section.querySelector('.description-inline-editor')) return;
 
@@ -1772,8 +1765,8 @@ export async function editDescription(issueId) {
         // view from the server instead of restoring the pre-edit snapshot,
         // which would leave that activity invisible indefinitely (PR #209
         // review finding 3).
-        if (pendingRemoteRefresh) {
-            viewIssue(issueId, false);
+        if (host.missedRemoteChange()) {
+            host.redraw(issueId);
             return;
         }
         if (header) header.style.display = '';
@@ -1781,7 +1774,7 @@ export async function editDescription(issueId) {
         // the editor opened (PR #570 review).
         syncDescriptionDraftBadge(issueId);
         contentDiv.className = `description-content markdown-body ${!issue.description ? 'empty' : ''}`;
-        contentDiv.setAttribute('data-action', 'edit-description');
+        contentDiv.setAttribute('data-action', host.action);
         contentDiv.setAttribute('data-issue-id', issue.id);
         contentDiv.innerHTML = issue.description
             ? renderDescriptionContent(issue.description)
@@ -1789,7 +1782,7 @@ export async function editDescription(issueId) {
         // Restore focus to something sensible instead of leaving it on the
         // removed textarea/button (CHT-1214) — no full re-render happens on
         // Cancel, so scroll position is untouched.
-        section.querySelector('[data-action="edit-description"]')?.focus();
+        section.querySelector(`[data-action="${host.action}"]`)?.focus();
     });
 
     // Save — guarded against double-submit (CHT-1214; CHT-1101 only covered
@@ -1824,7 +1817,7 @@ export async function editDescription(issueId) {
         // read fails, the last live update is what we have; a read that
         // hangs does not hold Save: after the timeout the save goes on
         // with the live update.
-        let remote = remoteIssueDuringEdit;
+        let remote = host.remoteIssue();
         let timer;
         try {
             remote = await Promise.race([
@@ -1866,7 +1859,7 @@ export async function editDescription(issueId) {
         }
         const scrollY = window.scrollY;
         try {
-            await api.updateIssue(issueId, { description });
+            const updated = await api.updateIssue(issueId, { description });
             // Text typed during the request stays a draft, now based on the
             // description just saved, so the next Edit does not take this
             // save for someone else's change (PR #710 re-review N1, N2).
@@ -1881,12 +1874,11 @@ export async function editDescription(issueId) {
             // someone who moved on meanwhile, to another issue or to a list
             // (which only hides the detail view), is not pulled back
             // (PR #710 review I3).
-            const detailView = document.getElementById('issue-detail-view');
-            if (textarea.isConnected && !detailView?.classList.contains('hidden')
-                && getCurrentDetailIssue()?.id === issueId) {
-                await viewIssue(issueId, false);
+            if (textarea.isConnected && !view.classList.contains('hidden')
+                && host.issue()?.id === issueId) {
+                await host.redraw(issueId, updated);
                 window.scrollTo(0, scrollY);
-                document.querySelector('.issue-detail-description [data-action="edit-description"]')?.focus();
+                view.querySelector(`.issue-detail-description [data-action="${host.action}"]`)?.focus();
             }
         } catch (e) {
             showApiError('update description', e);
@@ -1898,6 +1890,13 @@ export async function editDescription(issueId) {
             release();
         }
     });
+}
+
+/** A click in a description that follows a link or ends a selection. */
+export function clickIsForReading(event) {
+    if (event.target.closest('a')) return true;
+    const selection = window.getSelection();
+    return !!selection && !selection.isCollapsed && !!selection.toString().trim();
 }
 
 function updateDescriptionPreview() {
@@ -2138,9 +2137,7 @@ registerActions({
         // should navigate instead, and (2) the click that ends a text
         // selection (e.g. before using the quote-comment tooltip), which
         // would otherwise destroy the very selection the user just made.
-        if (event.target.closest('a')) return;
-        const selection = window.getSelection();
-        if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+        if (clickIsForReading(event)) return;
         editDescription(data.issueId);
     },
     'open-gate-document': (event, data) => openDocumentLink(event, data.documentId),

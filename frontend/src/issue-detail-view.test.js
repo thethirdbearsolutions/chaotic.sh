@@ -2770,7 +2770,7 @@ describe('issue-detail-view', () => {
             // Matches production markup closely enough to be focusable
             // (real <button data-action="edit-description">), unlike a bare
             // div — needed for the focus-restoration assertions (CHT-1214).
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header">
                         <h3>Description</h3>
@@ -3384,7 +3384,7 @@ describe('issue-detail-view', () => {
         let globalEscapeBlur;
 
         beforeEach(() => {
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header">
                         <h3>Description</h3>
@@ -3440,7 +3440,7 @@ describe('issue-detail-view', () => {
 
     describe('setDescriptionEditorMode', () => {
         beforeEach(async () => {
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Test</div>
@@ -3474,7 +3474,7 @@ describe('issue-detail-view', () => {
         it('replaces description content with inline editor', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Old desc' });
             // Set up the description section in DOM
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Old desc</div>
@@ -3493,7 +3493,7 @@ describe('issue-detail-view', () => {
 
         it('cancel restores original content', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Original' });
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Original</div>
@@ -3509,7 +3509,7 @@ describe('issue-detail-view', () => {
 
         it('save calls updateIssue and shows toast', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Old' });
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Old</div>

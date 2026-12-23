@@ -48,6 +48,7 @@ vi.mock('./epics.js', () => ({
 vi.mock('./projects.js', () => ({
     getProjects: vi.fn(() => []),
     formatEstimate: vi.fn((e) => e ? `${e}pt` : 'None'),
+    isOutOfScale: vi.fn(() => false),
     followDetailProject: vi.fn(),
 }));
 
@@ -64,6 +65,7 @@ vi.mock('./utils.js', () => ({
     escapeAttr: vi.fn((text) => text || ''),
     escapeJsString: vi.fn((text) => text || ''),
     sanitizeColor: vi.fn((c) => c || '#888'),
+    renderAvatar: vi.fn(() => ''),
 }));
 
 vi.mock('./issue-list.js', () => ({
@@ -75,6 +77,7 @@ vi.mock('./issue-list.js', () => ({
 vi.mock('./inline-dropdown.js', () => ({
     setInlineEditHolder: vi.fn(),
     isInlineDropdownOpen: vi.fn(() => false),
+    withEditsInFlight: vi.fn((issue) => issue),
 }));
 
 vi.mock('./event-delegation.js', () => ({
@@ -87,7 +90,9 @@ vi.mock('./issue-detail-view.js', () => ({
     formatActivityActor: vi.fn((a) => a.user_name || 'Unknown'),
     formatActivityText: vi.fn((a) => a.activity_type),
     renderCommentContent: vi.fn((text) => text),
-    renderDescriptionContent: vi.fn((text) => text),
+    renderDescriptionSection: vi.fn((issue) => `<div class="issue-detail-description">${issue.description}</div>`),
+    editDescription: vi.fn(),
+    clickIsForReading: vi.fn(() => false),
     viewIssue: (...args) => mockViewIssue(...args),
 }));
 
@@ -254,7 +259,7 @@ describe('epic-detail-view (CHT-2097)', () => {
         await viewEpic('epic-1');
         expect(content().querySelector('.issue-detail-title').textContent).toBe('Test Epic');
         expect(content().querySelector('.epic-page-goal').textContent).toContain('Epic description');
-        expect(content().querySelector('.epic-page-facts').textContent).toContain('Unassigned');
+        expect(content().querySelector('.issue-state').textContent).toContain('Unassigned');
         expect(document.getElementById('epics-view').classList.contains('hidden')).toBe(true);
         expect(document.getElementById('epic-detail-view').classList.contains('hidden')).toBe(false);
         expect(saveScrollPosition).toHaveBeenCalled();
