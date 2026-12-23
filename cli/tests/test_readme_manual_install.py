@@ -54,12 +54,15 @@ class TestReadmeManualInstallCommandsAreRunnable:
             f"README team create line is missing NAME/KEY arguments: {create}"
         )
 
-    def test_documented_commands_run_without_usage_errors(self, cli_runner):
+    def test_documented_commands_run_without_usage_errors(self, cli_runner, tmp_path, monkeypatch):
         """Drive the exact documented invocations through the real CLI
         parser and command bodies (client calls mocked) -- exit_code 2
         is Click's "missing required option/argument" usage error, which
         is exactly what the un-fixed README produced."""
         from cli.main import cli, client
+
+        # `project create` writes the directory's .chaotic (CHT-2368).
+        monkeypatch.chdir(tmp_path)
 
         commands = _manual_install_account_setup_commands()
 
@@ -67,6 +70,9 @@ class TestReadmeManualInstallCommandsAreRunnable:
         client.login = MagicMock(return_value={"access_token": "tok"})
         client.create_team = MagicMock(return_value={
             "id": "team-id", "name": "My Team", "key": "TEAM",
+        })
+        client.create_project = MagicMock(return_value={
+            "id": "project-id", "name": "My Project", "key": "APP", "team_id": "team-id",
         })
 
         with patch("cli.main.set_token"), patch("cli.main.set_current_team"):
