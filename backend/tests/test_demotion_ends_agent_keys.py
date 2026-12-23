@@ -2,6 +2,7 @@
 they may no longer manage (CHT-2352): keys, connections, and the session
 identities a borrowed registrar key registered."""
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -236,6 +237,7 @@ async def test_an_ended_connection_is_told_and_recorded(
 
     [told] = await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.AGENT_STATUS).all()
     assert told.recipient_user_id == test_user.id and "A connection they had approved" in told.body
+    assert "Mint a replacement key" not in told.body
     [event] = await OxydeRevocationEvent.objects.filter(reason="member_demoted").all()
     assert event.target_id == admin.id and event.team_id == test_team.id
 
@@ -266,3 +268,17 @@ async def test_with_no_owner_to_pass_to_the_identity_is_still_lost(
     await demote()
 
     assert (await client.post(f"/api/agents/{identity}/keys", headers=auth_headers2)).status_code == 403
+
+
+async def test_a_key_that_had_expired_is_ended_without_a_notice(
+    client, auth_headers, auth_headers2, test_team, admin, demote,
+):
+    bot, _ = await _agent(client, auth_headers, test_team, "Owner's bot")
+    await client.post(f"/api/agents/{bot}/keys", headers=auth_headers2)
+    held = OxydeAPIKey.objects.filter(holder_user_id=admin.id)
+    await held.update(expires_at=datetime.now(timezone.utc) - timedelta(days=1))
+
+    await demote()
+
+    assert await OxydeAPIKey.objects.filter(holder_user_id=admin.id, is_active=True).count() == 0
+    assert await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.AGENT_STATUS).count() == 0

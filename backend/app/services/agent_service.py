@@ -290,7 +290,10 @@ class AgentService:
         revoked = dict.fromkeys(await RevocationService().revoke_for_demotion(
             team_id, user_id, agent_ids=lost, key_ids=[k.id for k in keys], actor_id=actor_id,
         ), 0)
+        now = datetime.now(timezone.utc)
         for key in keys:
+            if key.expires_at and ensure_utc(key.expires_at) <= now:
+                continue  # expired already: nothing stops now
             revoked[key.principal_user_id] = revoked.get(key.principal_user_id, 0) + 1
         reassigned = {a.id for a in passing} if heir_id else set()
         return [(agents[i], n, i in reassigned) for i, n in revoked.items() if agents[i].is_active]

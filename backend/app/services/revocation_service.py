@@ -67,6 +67,7 @@ from app.oxyde_models.oauth import OxydeAuthToken, OxydeHolderSession, OxydeRevo
 from app.services import credential_events
 from app.services.credential_events import CredentialsEnded, require_revoking
 from app.services.token_service import TokenService, revocation_epoch
+from app.utils.datetimes import ensure_utc
 
 REASON_KEY_REVOKED = "key_revoked"
 REASON_PRINCIPAL_DEACTIVATED = "principal_deactivated"
@@ -268,7 +269,8 @@ class RevocationService:
         them, and end the sessions they answer for as those agents, the
         codes and tickets that would start one, and what the keys had
         opened or minted (CHT-2352). One MEMBER event, recorded when it
-        ended anything. Returns the agents whose sessions or codes ended.
+        ended anything. Returns the agents whose unexpired
+        sessions or codes ended.
 
         Reads what they hold in the team rather than asking per agent: a
         registrar leaves hundreds of identities behind."""
@@ -300,7 +302,9 @@ class RevocationService:
         )
         if key_ids:
             await credential_events.ended(CredentialsEnded.of(reason, key_ids=key_ids))
-        return list(dict.fromkeys(row.principal_user_id for row in (*sessions, *codes)))
+        now = _now()
+        running = [s for s in sessions if ensure_utc(s.absolute_expires_at) > now]
+        return list(dict.fromkeys(row.principal_user_id for row in (*running, *codes)))
 
     async def revoke_for_team(self, team_id: str, *, actor_id: str | None) -> CascadeCounts:
         """A team about to be deleted: end every session and unredeemed

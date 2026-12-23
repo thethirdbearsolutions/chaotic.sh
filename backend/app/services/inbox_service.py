@@ -728,7 +728,8 @@ class InboxService:
                 f"{'them' if revoked != 1 else 'it'} has stopped."
             )
         elif new_owner is None:
-            parts.append("A connection they had approved to act as it was ended.")
+            parts.append("A connection they had approved to act as it was ended. "
+                         "Someone who manages the agent can connect the app again.")
         if new_owner is not None:
             parts.append(
                 # Inherited, so only while an owner or admin (CHT-2200).
@@ -736,7 +737,8 @@ class InboxService:
                 if new_owner.id == recipient_user_id
                 else f"{new_owner.name} now owns the agent, for as long as they are an owner or admin of this team."
             )
-        parts.append("Mint a replacement key with `chaotic agent keys create` if it is still in use.")
+        if revoked or new_owner is not None:
+            parts.append("Mint a replacement key with `chaotic agent keys create` if it is still in use.")
         entry = await OxydeInboxEntry.objects.create(
             recipient_user_id=recipient_user_id,
             kind=InboxEntryKind.AGENT_STATUS,
