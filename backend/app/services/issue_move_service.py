@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 
 from oxyde import IntegrityError, execute_raw
 
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from app.enums import ActivityType
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
@@ -301,11 +301,10 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
     service = IssueService()
     new_identifiers = [f"{target.key}-{start + n}" for n in range(len(issues))]
     async with atomic():
-        # SQLite's writer lock as the transaction's first statement, so the
+        # Under SQLite's writer lock, so the
         # re-read below sees every write committed before it, and a racing
         # move or child create waits instead of both passing their checks on
         # one snapshot (the second then failed with SQLITE_BUSY: a 500).
-        from app.services.handle_changes import take_writer_lock
         await take_writer_lock()
         await _unchanged_since_planned(issues, source, old_parent_id, with_children=with_children)
         now_open = await OxydeTicketLimbo.objects.filter(

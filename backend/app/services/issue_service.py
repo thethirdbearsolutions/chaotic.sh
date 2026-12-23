@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from oxyde import execute_raw, IntegrityError
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from oxyde.db.transaction import get_active_transaction
 
 logger = logging.getLogger(__name__)
@@ -1943,9 +1943,6 @@ class IssueService:
                         # parent elsewhere since. Under the writer lock the
                         # move either committed (seen here) or waits for this
                         # create and then finds the new child (CHT-2128).
-                        # The number allocation above already holds SQLite's
-                        # writer lock; taken again for clarity, it is a no-op.
-                        from app.services.handle_changes import take_writer_lock
                         await take_writer_lock()
                         parent_now = await OxydeIssue.objects.filter(id=issue_in.parent_id).first()
                         if parent_now is None or parent_now.project_id != project_id:
@@ -2408,7 +2405,6 @@ class IssueService:
                 # transaction; a move may have taken it elsewhere since
                 # (CHT-2128, PR #676 review I2). The writer lock first, then
                 # the re-read: a move either committed (seen here) or waits.
-                from app.services.handle_changes import take_writer_lock
                 await take_writer_lock()
                 parent_now = await OxydeIssue.objects.filter(id=update_data["parent_id"]).first()
                 if parent_now is None or parent_now.project_id != issue.project_id:
@@ -2421,7 +2417,6 @@ class IssueService:
                 # A rejection may have undone its claim since, or another
                 # request claimed it ahead of its review (CHT-1379); a
                 # stale write must not carry on the one or close the other.
-                from app.services.handle_changes import take_writer_lock
                 await take_writer_lock()
                 now_row = await OxydeIssue.objects.get_or_none(id=issue.id)
                 if now_row is not None and was_claimed and now_row.claimed_at is None:
@@ -3829,7 +3824,7 @@ class IssueService:
         async with atomic():
             # Its name now, not as read before this: another rename may
             # have landed since, and the projects hold that one (CHT-2150).
-            await self._take_relation_write_lock()
+            await take_writer_lock()
             now = await OxydeLabel.objects.get_or_none(id=label.id)
             old_name = now.name if now else label.name
             for field, value in update_data.items():
@@ -3846,7 +3841,7 @@ class IssueService:
         from app.services.project_service import ProjectService
 
         async with atomic():
-            await self._take_relation_write_lock()
+            await take_writer_lock()
             now = await OxydeLabel.objects.get_or_none(id=label.id)
             await OxydeIssueLabel.objects.filter(label_id=label.id).delete()
             await label.delete()
@@ -3864,28 +3859,6 @@ class IssueService:
 
     # Issue Relations
     BLOCKS_GRAPH_LIMIT = 5000
-
-    async def _take_relation_write_lock(self) -> None:
-        """Take SQLite's database-wide writer lock now, before reading.
-
-        ``atomic()`` itself does this since CHT-1411, so here it only says
-        that the reads below depend on it. Why they do: Oxyde begins a
-        deferred transaction, and one that reads first would only get the
-        writer lock at its first write; two
-        transactions can both read the same graph and both insert. A
-        zero-row UPDATE is a write statement, so it takes the lock (or
-        waits, up to the pool's busy_timeout, for the holder to commit)
-        without changing anything, and every read after it sees the
-        previous writer's commit (CHT-1311).
-
-        This only waits when it is the transaction's FIRST statement. A
-        transaction that has already read holds a snapshot, and SQLite
-        refuses to upgrade it once another writer has committed
-        (SQLITE_BUSY_SNAPSHOT, immediately, no wait: the CHT-1411 case),
-        so the caller must open the transaction itself, which
-        create_relation does and asserts.
-        """
-        await execute_raw("UPDATE issue_relations SET relation_type = relation_type WHERE 0")
 
     async def _reject_blocking_cycle(self, issue_id: str, related_issue_id: str) -> None:
         """A new "X blocks Y" edge closes a cycle iff Y already
@@ -3966,11 +3939,11 @@ class IssueService:
         and then sees its edge.
         """
         if get_active_transaction() is not None:
-            # See _take_relation_write_lock: inside a transaction that has
-            # already read, the lock cannot wait, it fails.
+            # The callers all come without one, and an outer one would keep
+            # every other writer waiting for longer than the walk takes.
             raise RuntimeError("create_relation must open its own transaction (CHT-1311)")
         async with atomic():
-            await self._take_relation_write_lock()
+            await take_writer_lock()
             # The duplicate check comes before the walk: a re-run of the
             # same pair is a no-op without a walk, and without a cycle
             # error for a pre-existing cycle elsewhere in the graph.
