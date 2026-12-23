@@ -72,7 +72,12 @@ is ignored with a warning (CHT-2212).
 
 ## Advancing: `close`, not `complete`
 
-The only way a sprint moves forward is `SprintService.close_sprint(sprint)`,
+One module knows how a sprint ends: `backend/app/services/sprint_rotation.py`
+(CHT-1409, [ADR-0009](adr/0009-one-module-rotates-sprints.md)). `SprintService`
+and `RitualService` both call it.
+
+The only way a sprint moves forward is `request_close(sprint)` there, called
+as `SprintService.close_sprint(sprint)` and
 exposed as `POST /sprints/{id}/close` and `chaotic sprint close`. There
 is no `complete_sprint` method — "close" is the one and only verb for
 retiring the active sprint. Calling it on a non-`ACTIVE` sprint raises
@@ -83,7 +88,7 @@ stale (it read the sprint `ACTIVE`, another close committed since) does
 not raise: the transition is claimed with a conditional
 `UPDATE ... WHERE status = 'ACTIVE' AND limbo = 0 RETURNING id`, and the
 loser returns the row as the winner left it, having written nothing
-(CHT-1404, the same contract as `complete_limbo` below).
+(CHT-1404, the same contract as `finish_limbo` below).
 
 Once claimed, `close_sprint` does two things regardless of outcome:
 
@@ -92,11 +97,11 @@ Once claimed, `close_sprint` does two things regardless of outcome:
    from the closing sprint to that `PLANNED` sprint.
 
 Then it branches on whether the project has pending `EVERY_SPRINT`
-rituals for this sprint (`RitualService.get_pending_rituals`):
+rituals for this sprint (`pending_rituals`):
 
 - **No pending rituals** → full rotation: the closing sprint's status
   becomes `COMPLETED`, `limbo` stays `False`, and
-  `_activate_next_sprint()` flips the `PLANNED` sprint to `ACTIVE` and
+  `_rotate()` flips the `PLANNED` sprint to `ACTIVE` and
   creates a fresh `PLANNED` sprint behind it at the project's current
   default budget (or, while the default is unlimited, the budget of the
   sprint being activated). See CLAUDE.md for how a planned sprint's
@@ -106,9 +111,12 @@ rituals for this sprint (`RitualService.get_pending_rituals`):
   section) until rituals clear. The issue-spillover to `PLANNED`
   already happened either way.
 
-Limbo resolves via `SprintService.complete_limbo(sprint)`, called after
-all pending rituals are attested. It's the actual transition to
-`COMPLETED` + next-sprint activation for the limbo path — an atomic
+Limbo resolves via `finish_limbo(sprint)`, the actual transition to
+`COMPLETED` + next-sprint activation for the limbo path. Answering or
+deleting a sprint ritual, or changing its trigger, calls
+`finish_limbo_if_done(sprint_id)`, the one place that asks whether the
+sprint still waits on anything; reading the limbo (`check_limbo`) asks
+too. An admin's force-clear calls `finish_limbo` even if it does. An atomic
 `UPDATE ... WHERE limbo = 1` guards against two racing callers both
 trying to activate the next sprint (CHT-1278). Both guards are for a
 caller whose copy went stale, since the pre-checks run outside the
@@ -118,10 +126,9 @@ first statement (CHT-1411, `backend/app/db/write_queue.py`). So the
 second one's guard reads what the first committed, and it returns the
 row as the winner left it instead of failing.
 
-Both rotation paths (the immediate one in `close_sprint` and the
-winner of `complete_limbo`) also advance every ROUND_ROBIN sprint ritual
-group past the ritual that gated the closing sprint (CHT-1280), so the
-next sprint's close selects the sibling. A group's members must share a
+Both paths end in the same `_rotate()`, which also advances every
+ROUND_ROBIN sprint ritual group past the ritual that gated the closing
+sprint (CHT-1280), so the next sprint's close selects the sibling. A group's members must share a
 trigger (CHT-1403): the rotation advances one pointer over one event, so
 `ritual create` / `ritual update` refuse joining a group, changing
 trigger, or reactivating into a mismatch with the group's active members.
@@ -135,7 +142,7 @@ ritual's turn: the skipped ritual is not re-offered next sprint.
 
 So: **`close_sprint` is the only advance mechanism**, and it either
 completes-and-rotates immediately, or parks the sprint in limbo until
-`complete_limbo` (triggered by ritual completion) finishes the job.
+`finish_limbo` (triggered by ritual completion) finishes the job.
 "Complete" is what happens to a sprint's `status`, but it's a side
 effect of closing, not something you call directly.
 
@@ -152,7 +159,7 @@ effect of closing, not something you call directly.
   "start" action to take.
 - **Intended lifecycle: planned → active → completed?** Yes, per
   sprint instance: created `PLANNED` → promoted to `ACTIVE` by
-  `_activate_next_sprint()` when the previous `ACTIVE` sprint closes →
+  `_rotate()` when the previous `ACTIVE` sprint closes →
   becomes `COMPLETED` when it in turn closes (immediately, or after
   limbo clears). The one exception is the very first sprint a project
   ever gets, which is created directly as `ACTIVE` (there's nothing to
@@ -160,7 +167,7 @@ effect of closing, not something you call directly.
 - **How does `close_sprint` relate to `complete_sprint`?** There is no
   `complete_sprint` method. `close_sprint` is the whole operation:
   spill incomplete issues forward, then either complete-and-rotate
-  immediately or hold in limbo until `complete_limbo` finishes the
+  immediately or hold in limbo until `finish_limbo` finishes the
   rotation once rituals clear.
 - **Should the missing methods be implemented, or is current behavior
   documented?** **Document current behavior.** `close`/rotation is a

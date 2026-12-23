@@ -148,8 +148,8 @@ async def close_sprint(sprint_id: str, current_user: CurrentUser) -> SprintRespo
     If the project has pending EVERY_SPRINT rituals for this sprint, it
     enters limbo. Rituals must be attested before the next sprint
     activates. Ticket-scoped rituals (TICKET_CLOSE/TICKET_CLAIM) never
-    gate a sprint close -- that decision is made by SprintService.close_sprint
-    (via RitualService.get_pending_rituals), not duplicated here (CHT-1278).
+    gate a sprint close -- that decision is made in
+    app/services/sprint_rotation.py, not duplicated here (CHT-1278).
 
     If no pending sprint rituals, immediately rotates to next sprint.
     """

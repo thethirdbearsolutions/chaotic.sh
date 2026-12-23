@@ -1680,13 +1680,38 @@ def _health_url(port: int, host: str = "localhost") -> str:
 HEALTH_POLL_INTERVAL_SEC = 0.2
 
 
-def health_check(port: int, timeout: int = 30, host: str = "localhost") -> bool:
-    """Poll the server health endpoint until it responds or timeout."""
+# A server that systemd has restarted this often, and that has died again,
+# is not about to answer (CHT-2450).
+_CRASHED_TOO_OFTEN = 3
+
+
+def _crashes() -> int | None:
+    """How often systemd has restarted the server since someone last started
+    it, if it is down again now. None while it is starting once more: that
+    start may be the good one."""
+    if get_os() != "linux":
+        return None
+    try:
+        shown = run_command(["systemctl", "--user", "show", SYSTEMD_SERVICE, "-p", "SubState", "-p", "NRestarts"],
+                            check=False, timeout=5).stdout or ""
+        said = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
+        return int(said.get("NRestarts") or 0) if said.get("SubState") in ("auto-restart", "failed") else None
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return None
+
+
+def health_check(port: int, timeout: int = 30, host: str = "localhost", already_running: bool = False) -> bool:
+    """Poll the server health endpoint until it responds or timeout.
+
+    `already_running`: nobody has just started it, so say what is being
+    waited for, and do not wait for one that only keeps crashing."""
     import urllib.request
     import http.client
 
     url = _health_url(port, host)
-    start = time.time()
+    start = next_look = time.time()
+    told = False
+    crashes_before = None
 
     while time.time() - start < timeout:
         try:
@@ -1699,6 +1724,20 @@ def health_check(port: int, timeout: int = 30, host: str = "localhost") -> bool:
             # chaotic.socket after a failed start) raises from
             # getresponse() unwrapped (PR #520 review).
             pass
+        if already_running:
+            if not told:
+                told = True
+                console.print(f"The server does not answer. Giving it up to {esc(timeout)} seconds...")
+            if time.time() >= next_look:
+                crashes = _crashes()
+                if crashes is not None:
+                    # Those from before may have had another cause: it has
+                    # to crash once more while this looks.
+                    crashes_before = crashes if crashes_before is None else crashes_before
+                    if crashes >= _CRASHED_TOO_OFTEN and crashes > crashes_before:
+                        console.print("It keeps crashing, so there is no point in waiting.")
+                        return False
+                next_look = time.time() + 1
         time.sleep(HEALTH_POLL_INTERVAL_SEC)
 
     return False
@@ -1949,15 +1988,70 @@ def _backup_stamp(backup_path: Path) -> str:
 
 
 def list_backups() -> list[Path]:
-    """List all backup files, sorted newest first."""
+    """List all backup files, sorted newest first. Not what a kill cut off
+    halfway (CHT-2397)."""
     if not DATA_DIR.exists():
         return []
-    backups = sorted(
-        DATA_DIR.glob("chaotic.db.backup-*"),
+    return sorted(
+        (path for path in DATA_DIR.glob("chaotic.db.backup-*")
+         if not path.name.endswith(_SQLITE_COMPANIONS) and not _cut_off(path)),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
-    return backups
+
+
+# A backup has its own name only once it is whole. Until then it has this
+# one, which no version of `system backup --list` takes for a backup.
+_UNFINISHED_BACKUP = "chaotic.db.unfinished-backup-"
+_SQLITE_COMPANIONS = ("-journal", "-wal", "-shm")
+
+
+def _cut_off(backup_path: Path) -> bool:
+    """A backup that a CLI from before CHT-2397, which wrote it under its
+    final name, was killed over. Killed before the first write it is empty,
+    which SQLite would take for a database with nothing in it. After that,
+    the first page is still missing, as SQLite writes it last, and its
+    journal is there. Nothing can be read from such a file."""
+    try:
+        if backup_path.stat().st_size == 0:
+            return True
+    except OSError:
+        return False
+    if not backup_path.with_name(backup_path.name + "-journal").exists():
+        return False
+    try:
+        with open(backup_path, "rb") as f:
+            return f.read(16) != b"SQLite format 3\0"
+    except OSError:
+        return False
+
+
+def _clear_unfinished_backups() -> None:
+    """Remove what killed backups left: they can be as big as the database.
+    Only with UPGRADE_LOCK held, as every command that makes a backup does:
+    without it, one of these could be another command's, being written."""
+    cut_off = [path for path in DATA_DIR.glob("chaotic.db.backup-*")
+               if not path.name.endswith(_SQLITE_COMPANIONS) and _cut_off(path)]
+    leftovers = [*DATA_DIR.glob(f"{_UNFINISHED_BACKUP}*"), *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
+                 *(path.with_name(path.name + "-journal") for path in cut_off)]
+    for path in leftovers:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass  # only disk space
+
+
+def _new_backup_path() -> Path:
+    """A name no backup has. They are named after the second they are made
+    in, so a second one in the same second takes the next (CHT-2449): one
+    may be all there is to go back to. An attachments archive counts too,
+    or it would pass for this backup's."""
+    now = int(time.time())
+    while True:
+        path = get_backup_path(time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)))
+        if not os.path.lexists(path) and not os.path.lexists(attachments_backup_for(path)):
+            return path
+        now += 1
 
 
 def _sidecars(db_path: Path) -> list[Path]:
@@ -1991,6 +2085,10 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     running. The result is verified with `PRAGMA quick_check` before it
     is reported as a backup.
 
+    It gets its name last, once it and its archive are whole and on disk,
+    so one that is cut off halfway is never listed (CHT-2397), and never
+    the name of a backup that is there already (CHT-2449).
+
     Raises BackupError (never a bare sqlite3 error) when the source cannot
     be read, the copy fails verification, or the backup does not finish
     within `timeout` seconds. The last case exists because the backup API
@@ -2000,7 +2098,10 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     if not DATABASE_PATH.exists():
         return None
 
-    backup_path = get_backup_path()
+    _clear_unfinished_backups()
+    backup_path = _new_backup_path()
+    unfinished = backup_path.with_name(_UNFINISHED_BACKUP + _backup_stamp(backup_path))
+    archive = None
     deadline = time.monotonic() + timeout
 
     def _check_deadline(_status, _remaining, _total):
@@ -2013,7 +2114,7 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     try:
         src = sqlite3.connect(f"file:{DATABASE_PATH}?mode=ro", uri=True)
         try:
-            dst = sqlite3.connect(backup_path)
+            dst = sqlite3.connect(unfinished)
             try:
                 src.backup(dst, pages=256, progress=_check_deadline, sleep=0.05)
                 # The copy inherits the WAL flag from the live file; flip the
@@ -2025,21 +2126,21 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
                 dst.close()
         finally:
             src.close()
-    except (sqlite3.Error, TimeoutError, OSError) as e:
-        backup_path.unlink(missing_ok=True)  # never leave a half-written backup behind
-        raise BackupError(f"Backup failed: {e}") from e
-    except BaseException:
-        backup_path.unlink(missing_ok=True)
+        if not ok:
+            raise BackupError("Backup failed verification (PRAGMA quick_check) and was discarded")
+        with open(unfinished, "rb") as f:
+            os.fsync(f.fileno())
+        if attachments:
+            archive = backup_attachments(backup_path, store)
+        os.replace(unfinished, backup_path)
+    except BaseException as e:
+        # Never leave a half-written backup behind.
+        for path in (unfinished, *([archive] if archive else []), *(unfinished.with_name(unfinished.name + end) for end in _SQLITE_COMPANIONS)):
+            path.unlink(missing_ok=True)
+        if isinstance(e, (sqlite3.Error, TimeoutError, OSError)):
+            raise BackupError(f"Backup failed: {e}") from e
         raise
-    if not ok:
-        backup_path.unlink(missing_ok=True)
-        raise BackupError("Backup failed verification (PRAGMA quick_check) and was discarded")
-    if attachments:
-        try:
-            backup_attachments(backup_path, store)
-        except BaseException:
-            backup_path.unlink(missing_ok=True)
-            raise
+    _fsync_dir(DATA_DIR)
     return backup_path
 
 
@@ -2100,6 +2201,14 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         shutil.copy2(backup_path, staging)
         with open(staging, "rb") as f:
             os.fsync(f.fileno())
+        damage = _damage(staging)
+        if damage or _cut_off(backup_path):
+            # Better the database that is there than one nothing can read.
+            staging.unlink(missing_ok=True)
+            console.print(f"[red]Refusing to restore {esc(backup_path.name)}: this backup is damaged or was cut off "
+                          f"halfway{esc(f' ({damage})' if damage else '')}. Your database was not touched. "
+                          "'chaotic system backup --list' shows the other backups.[/red]")
+            return False
         # The sidecars belong to the file being replaced, and a WAL replayed
         # onto the restored one would undo the restore. Remove them (durably)
         # BEFORE the rename, so there is no moment, crash included, in which
@@ -2119,6 +2228,17 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
                       f"The database file {esc(DATABASE_PATH)} was not replaced.[/red]")
         return False
     return True
+
+
+def _damage(db_path: Path) -> str | None:
+    """What SQLite finds wrong with a database file that nothing has open,
+    or None. Leaves no -wal or -shm beside it."""
+    try:
+        with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+            found = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+    except sqlite3.Error as e:
+        return str(e)
+    return None if found == "ok" else str(found)
 
 
 def _fsync_dir(directory: Path) -> None:
@@ -2382,6 +2502,14 @@ CLI_TOOL_NAME = "chaotic-cli"
 CLI_PACKAGES = ("cli", "chaotic_mcp_tools")
 
 
+def _python_running_the_tool() -> str | None:
+    """The interpreter that the installed CLI, if that is what runs this,
+    was put on. None from a checkout's own environment."""
+    if not (Path(sys.prefix) / "uv-receipt.toml").is_file():
+        return None
+    return getattr(sys, "_base_executable", None)
+
+
 def reinstall_cli(low_priority: bool = False) -> tuple[bool, str]:
     """Reinstall the CLI binary from the server repo so it picks up new code,
     then check that it did.
@@ -2397,17 +2525,33 @@ def reinstall_cli(low_priority: bool = False) -> tuple[bool, str]:
     `low_priority` runs the build under `nice` (when there is one): after
     an upgrade's start it shares the CPU with a server answering the
     requests that queued through the window (CHT-2000).
+
+    uv is told to keep the Python the tool is on. Left to choose, it may
+    prefer another, such as the one it has just downloaded for the backend,
+    and then deletes the whole environment under this very process, which
+    fails at its next import (CHT-2422). If the new CLI cannot use that
+    Python, uv chooses after all.
     """
     cli_dir = PROJECT_DIR / "cli"
     nice = shutil.which("nice") if low_priority else None
-    try:
+    python = _python_running_the_tool()
+
+    def install(*options: str) -> None:
         run_command(
             [*([nice, "-n", "10"] if nice else []),
-             "uv", "tool", "install", "--force", "--reinstall-package", CLI_TOOL_NAME, str(cli_dir)],
+             "uv", "tool", "install", "--force", "--reinstall-package", CLI_TOOL_NAME, *options, str(cli_dir)],
             cwd=PROJECT_DIR,
             timeout=120,
             own_group=True,
         )
+
+    try:
+        try:
+            install(*(["--python", python] if python else []))
+        except subprocess.CalledProcessError:
+            if not python:
+                raise
+            install()
     except subprocess.CalledProcessError as e:
         return False, f"CLI reinstall failed:\n{_command_output(e)}"
     except subprocess.TimeoutExpired:
@@ -4370,6 +4514,42 @@ def _report_service_file_update(update: ServiceFileUpdate) -> None:
                           "(systemctl --user edit chaotic) so future upgrades can update the unit.[/dim]")
 
 
+def _by_hand(commit: str | None, backup_path: Path) -> str:
+    """Every step of going back to `commit` and the database it had, in
+    order. The dependencies before the start: the old code does not run on
+    the new version's (CHT-2448). `commit` None: it is checked out already."""
+    code = (f"'git reset --hard {commit}' in {SERVER_DIR}, 'just sync' there, " if commit else "")
+    return (f"'chaotic system stop', {code}'chaotic system backup --restore {_backup_stamp(backup_path)}', "
+            "then 'chaotic system start'")
+
+
+def _say_how_to_finish(commit: str | None, backup_path: Path) -> None:
+    """The database did not go back. Where it is, the one command that
+    finishes the rollback, and the same by hand."""
+    damage = _damage(backup_path) if backup_path.exists() else None
+    if damage:
+        # Trying again would only say so again.
+        console.print(f"[red]The backup from before this upgrade, {esc(backup_path)}, is damaged ({esc(damage)}) and "
+                      f"cannot be put back.[/red] The database as it is now was not touched: {esc(DATABASE_PATH)}. "
+                      "Keep both files.")
+        older = [b for b in list_backups() if b != backup_path and _backup_stamp(b) < _backup_stamp(backup_path)]
+        if older:
+            console.print("[bold]Next[/bold], to go back to the backup before that one, losing what was written "
+                          f"since: {esc(_by_hand(commit, older[0]))}.")
+        else:
+            console.print("[bold]Next, run 'chaotic system status'[/bold]: it says whether the server works with the "
+                          "database as it is. There is no older backup.")
+        return
+    console.print(f"Your data is safe: the database from before this upgrade is in {esc(backup_path)}.")
+    if upgrade_journal.read() is not None:
+        console.print("[bold]Next, run 'chaotic system upgrade --yes'[/bold]: it finishes putting the old version back"
+                      + (", or keeps the new one if that works by then." if commit else "."))
+        console.print(f"[dim]Or by hand, losing what was written since the backup: {esc(_by_hand(commit, backup_path))}.[/dim]")
+    else:
+        console.print("[bold]Next[/bold], losing what was written since the backup: "
+                      f"{esc(_by_hand(commit, backup_path))}.")
+
+
 def _roll_back(
     current_commit: str | None, backup_path: Path | None,
     port: int | None = None, host: str = "127.0.0.1", was_running: bool = True,
@@ -4442,24 +4622,21 @@ def _roll_back(
     restored = backup_path is None
     if backup_path:
         if checkout_failed:
-            console.print(
-                f"[red]NOT restoring the database backup: the checkout is still on the new code, which "
-                f"would refuse the old schema. Once the previous commit is checked out "
-                f"(git reset --hard {esc(current_commit)} in {esc(SERVER_DIR)}), restore by hand: "
-                f"chaotic system backup --restore {esc(_backup_stamp(backup_path))}[/red]"
-            )
+            console.print("[red]NOT restoring the database backup: the checkout is still on the new code, which "
+                          "would refuse the old database.[/red]")
+            _say_how_to_finish(current_commit, backup_path)
         elif database_in_use(port, host):
             console.print(
                 f"[red]NOT restoring the database backup: something is still running against it"
-                f"{esc(f' (port {port} is in use)' if port is not None else '')}. "
-                f"Stop it, then restore by hand: chaotic system backup --restore {esc(_backup_stamp(backup_path))}[/red]"
+                f"{esc(f' (port {port} is in use)' if port is not None else '')}. Stop it first.[/red]"
             )
+            _say_how_to_finish(None, backup_path)
         elif not (stopped and state in _STOPPED_STATES):
             console.print(
                 f"[red]NOT restoring the database backup: the server did not stop cleanly "
-                f"(service state '{esc(state)}'), so it may still have the database open. "
-                f"Stop it, then restore by hand: chaotic system backup --restore {esc(_backup_stamp(backup_path))}[/red]"
+                f"(service state '{esc(state)}'), so it may still have the database open. Stop it first.[/red]"
             )
+            _say_how_to_finish(None, backup_path)
         elif not _keep_what_is_replaced():
             pass  # it said why, and what to do
         else:
@@ -4469,11 +4646,9 @@ def _roll_back(
                 console.print(f"[red]{escape(f'{type(e).__name__}: {e}')}[/red]")
                 restored = False
             if not restored:
-                console.print(f"[red]Database restore failed. Backup is at {esc(backup_path)}[/red]")
-                console.print(
-                    "[red]Stop whatever still has the database open, then restore by hand: 'chaotic system stop', "
-                    f"'chaotic system backup --restore {esc(_backup_stamp(backup_path))}', "
-                    "then 'chaotic system start'.[/red]")
+                console.print("[red]The database backup was not put back. If something still has the database "
+                              "open, stop it first.[/red]")
+                _say_how_to_finish(None, backup_path)
     if checked_out:
         whole = _resync_for_rollback(current_commit, cli, abandoned_commit) and whole
     complete = checked_out and restored and whole
@@ -4531,9 +4706,8 @@ def _leave_new_version(unfinished: "upgrade_journal.Unfinished", why: str, port:
     console.print(f"[red]The old version is not put back: {esc(why)}.[/red]")
     if unfinished.backup is not None and unfinished.backup.exists():
         console.print(
-            "To go back all the same, losing what was written since: 'chaotic system stop', "
-            f"'git reset --hard {esc(unfinished.from_commit)}' in {esc(SERVER_DIR)}, 'just sync' there, "
-            f"'chaotic system backup --restore {esc(_backup_stamp(unfinished.backup))}', then 'chaotic system start'.")
+            "To go back all the same, losing what was written since: "
+            f"{esc(_by_hand(unfinished.from_commit, unfinished.backup))}.")
     console.print("Once there is a newer version, 'chaotic system upgrade' moves on to it "
                   "(with --version origin/<branch> if this server follows a branch).")
     if not start_service():
@@ -4619,7 +4793,7 @@ def _on_window_interrupt(
             upgrade_journal.not_its_fault()
             if window.get("rolling_back"):
                 console.print("[red]The rollback was interrupted.[/red]")
-                _start_after_interrupted_rollback(port, host, restore)
+                _start_after_interrupted_rollback(port, host, restore, current_commit)
                 return
             if window.get("changed") and window.get("stay"):
                 _leave_new_version(*window["stay"], port, host)
@@ -4637,7 +4811,7 @@ def _on_window_interrupt(
             _print_service_state(port, host)
         except KeyboardInterrupt:
             console.print("\n[red]Interrupted again.[/red]")
-            _start_after_interrupted_rollback(port, host, restore)
+            _start_after_interrupted_rollback(port, host, restore, current_commit)
         finally:
             # A start above already opened the gate. Behind chaotic.socket
             # an open gate lets the next request start the server even if
@@ -4648,18 +4822,16 @@ def _on_window_interrupt(
                 release_deploy_gate()
 
 
-def _start_after_interrupted_rollback(port: int | None, host: str, backup_path: Path | None = None) -> None:
+def _start_after_interrupted_rollback(port: int | None, host: str, backup_path: Path | None = None,
+                                      commit: str | None = None) -> None:
     """Start the server on whatever is checked out, once, and say what
     state it is in; a further interrupt is swallowed (CHT-2054)."""
     console.print("[red]Starting the server on whatever is checked out; check it with "
                   "'chaotic system status' and 'chaotic system logs'.[/red]")
     if backup_path is not None:
         # The rollback may have stopped before the restore (review I3).
-        console.print(
-            f"[red]The database may not have been restored. The backup taken before this upgrade is "
-            f"{esc(backup_path)}: once the previous version is checked out, restore it with "
-            f"'chaotic system backup --restore {esc(_backup_stamp(backup_path))}'.[/red]"
-        )
+        console.print("[red]The database may not have been put back.[/red]")
+        _say_how_to_finish(commit, backup_path)
     try:
         if not start_service():
             console.print("[red]CRITICAL: Failed to start the server. Manual intervention required.[/red]")
@@ -4751,8 +4923,13 @@ def _finish_rollback(unfinished: "upgrade_journal.Unfinished", yes: bool) -> Non
         with _hangups_ignored():
             # It may have been used up to here, the wait at the prompt included.
             was_running = is_service_running()
-            stop_service(keep_socket=socket_mode_installed())
-            wait_for_service_settled()
+            console.print("Stopping the server...")
+            stopped = stop_service(keep_socket=socket_mode_installed())
+            if not (stopped and _deploy_gate_fd is not None):
+                wait_for_service_settled()
+            # Else a request has it starting again already, but it stays at
+            # the gate held here: waiting for that would be waiting for
+            # ourselves, until the time is up (CHT-2450).
             way_back = upgrade_journal.way_back(unfinished)
             if isinstance(way_back, str):
                 # As it was found: what follows may still end without a change.
