@@ -1,7 +1,6 @@
 """Ritual service for managing rituals and attestations."""
 import json
 import logging
-from contextvars import ContextVar
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
@@ -16,10 +15,9 @@ from app.enums import (
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
-from app.services import issue_lookup
-from app.services import claim_review, sprint_rotation
+from app.services import claim_review, sprint_rotation, waiting_move
 from app.services.notices import (
-    GateCompleted, RejectionAnswered, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
+    GateCompleted, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
     RitualRejected, SprintRitualApproved, tell, tickets_asked_about, try_to_tell,
 )
 from app.services.ritual_selection import Selection, is_pending, pointer_after_removal, select
@@ -39,13 +37,6 @@ from app.oxyde_models.issue import OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.oxyde_models.user import OxydeUser
 
 logger = logging.getLogger(__name__)
-
-# Set (to a list) while a PATCH that carries both `attest` and a status
-# attests: the claims and closes those attestations complete are put here
-# instead of fired, since that PATCH moves the ticket itself (CHT-1472).
-# While it does, a group stays on the member each of them was gated on.
-held_intents: ContextVar[list | None] = ContextVar("held_intents", default=None)
-
 
 def _say(warnings: list[str] | None, said: str | None) -> None:
     """Add a sentence for whoever answered a ritual, if there is one and
@@ -252,7 +243,7 @@ class RitualService:
         since a project-scoped agent sees neither a sibling project's
         documents nor the team-level ones (CHT-1780), and the replies
         below name the document's title."""
-        from app.api.deps import can_access_document
+        from app.auth.reach import can_access_document
 
         user = await OxydeUser.objects.get_or_none(id=user_id)
         return user is not None and await can_access_document(user, document)
@@ -693,14 +684,9 @@ class RitualService:
     async def _announce_let_go(issue_ids: list[str]) -> None:
         """Tell open pages, whose tickets say they wait for approval
         (CHT-2429). After the commit, best effort."""
-        from app.services.issue_service import IssueService
-
         for issue_id in issue_ids:
             try:
-                # With its labels: a list replaces its row with this.
-                issue = await issue_lookup.get_by_id(issue_id)
-                if issue is not None:
-                    await IssueService()._broadcast_issue_updated(issue)
+                await waiting_move.show(issue_id)
             except Exception:
                 logger.exception("Failed to announce that issue=%s no longer waits for approval", issue_id)
 
@@ -716,10 +702,7 @@ class RitualService:
         the limbo row stayed open forever. Scrub semantics — no
         auto-transition fires; the user re-attempts.
         """
-        from app.oxyde_models.issue import OxydeTicketLimbo, OxydeTicketLimboBlocker
-
         await self._check_lets_nothing_go(ritual, by_person)
-        now = datetime.now(timezone.utc)
         # All-or-nothing: deactivation and blocker release commit together.
         # A crash between them would otherwise leave an inactive ritual
         # holding an open blocker that no pending list shows and that the
@@ -731,39 +714,7 @@ class RitualService:
             await ritual.save(update_fields={"is_active"})
             let_go = await self._let_claims_go(ritual)
 
-            blockers = await OxydeTicketLimboBlocker.objects.filter(
-                ritual_id=ritual.id, resolved_at=None,
-            ).all()
-            for blocker in blockers:
-                intent = await OxydeTicketLimbo.objects.get_or_none(id=blocker.limbo_id)
-                if intent is None or intent.cleared_at is not None:
-                    continue
-                # Conditional update: a concurrent gate-complete/approve
-                # resolving the same blocker wins; don't clobber its
-                # attribution.
-                resolved = await OxydeTicketLimboBlocker.objects.filter(
-                    id=blocker.id, resolved_at=None,
-                ).update(resolved_at=now, resolved_by_id=deleted_by_id)
-                if not resolved:
-                    continue
-
-                remaining = await OxydeTicketLimboBlocker.objects.filter(
-                    limbo_id=intent.id, resolved_at=None,
-                ).all()
-                if remaining:
-                    continue
-                intent.cleared_at = now
-                intent.cleared_by_id = deleted_by_id
-                await intent.save(update_fields={"cleared_at", "cleared_by_id"})
-                await OxydeIssueActivity.objects.create(
-                    issue_id=intent.issue_id,
-                    user_id=deleted_by_id or intent.requested_by_id,
-                    activity_type=ActivityType.INTENT_CANCELED,
-                    # The limbo type in new_value, as every other
-                    # INTENT_CANCELED row; the reason in field_name (CHT-2193).
-                    new_value=intent.limbo_type.value,
-                    field_name=f"ritual '{ritual.name}' deleted",
-                )
+            await waiting_move.ritual_deleted(ritual, deleted_by_id)
 
         await self._announce_let_go(let_go)
         await try_to_tell(RitualGone(ritual_id=ritual.id))
@@ -900,7 +851,7 @@ class RitualService:
         }
         if intent_id:
             intent_ids.add(intent_id)
-        intent_ids.update(i.id for i in held_intents.get() or [] if i.limbo_type == limbo_type)
+        intent_ids.update(i.id for i in waiting_move.held_intents.get() or [] if i.limbo_type == limbo_type)
         pins: dict[str, str] = {}
         if trigger == RitualTrigger.TICKET_CLAIM:
             # A claim that went ahead of its review opened no intent; what
@@ -1403,10 +1354,10 @@ class RitualService:
                 new_value=note,
             )
             # A re-attest answers an earlier rejection (CHT-1606).
-            await self.supersede_rejections(ritual_id, issue_id)
+            await waiting_move.supersede_rejections(ritual_id, issue_id)
             # AUTO attestation is also approval, so it clears limbo.
             if ritual.approval_mode == ApprovalMode.AUTO:
-                cleared = await self._clear_limbo_for_auto_attest(ritual, issue_id, user_id)
+                cleared = await waiting_move.answered_by_itself(ritual, issue_id, user_id)
             # A REVIEW attestation waits on an admin, who is asked here:
             # attesting again returns the row there is and asks nobody, so
             # one saved without this would wait for ever (CHT-2427).
@@ -1420,64 +1371,10 @@ class RitualService:
         # ticket moves now. A step of its own, after the block above (which
         # is a savepoint when a keyed request holds the transaction): what
         # refuses the move (arrears, say) does not undo the attestation.
-        await self._fire_cleared_intents(issue_id, cleared, user_id, warnings)
+        await waiting_move.go_on(issue_id, cleared, user_id, warnings)
 
         return attestation
 
-    async def _clear_limbo_for_auto_attest(
-        self, ritual: OxydeRitual, issue_id: str, user_id: str,
-    ) -> list[OxydeTicketLimbo]:
-        """For AUTO attestations: leave a resolved blocker for this
-        (ritual, issue) under an intent of the right type. Returns the
-        intents this cleared, for `_fire_cleared_intents`.
-
-        Runs inside the attestation's transaction and lets its errors
-        out (CHT-2391). It used to run after it, log a failure and carry
-        on, so an attestation could be answered as a success with these
-        rows missing.
-
-        Only a blocker that was already waiting on this ritual proves
-        that someone asked for the claim or close, so only that can
-        clear an intent that moves the ticket. A standalone attest never
-        does: nobody expressed intent. It joins the open intent there is
-        (perhaps somebody else's, for another ritual) with a blocker that
-        is resolved at once, or else leaves an intent that is already
-        cleared, so it neither locks out a real claim or close nor passes
-        for one.
-        """
-        from app.oxyde_models.issue import OxydeTicketLimboBlocker
-
-        if ritual.trigger == RitualTrigger.TICKET_CLAIM:
-            limbo_type = LimboType.CLAIM
-        elif ritual.trigger == RitualTrigger.TICKET_CLOSE:
-            limbo_type = LimboType.CLOSE
-        else:
-            return []
-
-        now = datetime.now(timezone.utc)
-        intent = await OxydeTicketLimbo.objects.filter(
-            issue_id=issue_id, limbo_type=limbo_type, cleared_at=None,
-        ).first()
-        if intent is not None and await OxydeTicketLimboBlocker.objects.filter(
-            limbo_id=intent.id, ritual_id=ritual.id,
-        ).exists():
-            return await self._clear_ticket_limbo(ritual, issue_id, user_id)
-
-        if intent is None:
-            intent = await OxydeTicketLimbo.objects.create(
-                issue_id=issue_id,
-                limbo_type=limbo_type,
-                requested_by_id=user_id,
-                cleared_at=now,
-                cleared_by_id=user_id,
-            )
-        await OxydeTicketLimboBlocker.objects.create(
-            limbo_id=intent.id,
-            ritual_id=ritual.id,
-            resolved_at=now,
-            resolved_by_id=user_id,
-        )
-        return []
 
     async def complete_gate_ritual_for_issue(
         self,
@@ -1540,7 +1437,7 @@ class RitualService:
         if cleared is None:
             return attestation  # someone had completed or approved it already
 
-        await self._fire_cleared_intents(issue_id, cleared, user_id, warnings)
+        await waiting_move.go_on(issue_id, cleared, user_id, warnings)
 
         await self._claim_review_answered(attestation)
         return attestation
@@ -1615,8 +1512,8 @@ class RitualService:
     ) -> list[OxydeTicketLimbo]:
         """A human completed the gate after all: any rejection of the
         request is moot (CHT-1606), and nothing waits on it any more."""
-        await self.supersede_rejections(ritual.id, issue_id)
-        return await self._clear_ticket_limbo(ritual, issue_id, user_id)
+        await waiting_move.supersede_rejections(ritual.id, issue_id)
+        return await waiting_move.answered(ritual, issue_id, user_id)
 
     async def _validate_approve_mode_and_pending(
         self, attestation: OxydeRitualAttestation, expected_trigger: "RitualTrigger | None" = None,
@@ -1739,7 +1636,7 @@ class RitualService:
                 field_name=note,
                 new_value=ritual.name,
             )
-            cleared = await self._clear_ticket_limbo(ritual, issue_id, approver_id)
+            cleared = await waiting_move.answered(ritual, issue_id, approver_id)
             issue = await OxydeIssue.objects.get_or_none(id=issue_id)
             project = await OxydeProject.objects.get_or_none(id=issue.project_id) if issue else None
             if project is not None:
@@ -1747,7 +1644,7 @@ class RitualService:
                     ritual=ritual, attestation=attestation, team_id=project.team_id, issue=issue,
                 ))
 
-        await self._fire_cleared_intents(issue_id, cleared, approver_id, warnings)
+        await waiting_move.go_on(issue_id, cleared, approver_id, warnings)
 
         await self._claim_review_answered(attestation)
 
@@ -1774,38 +1671,6 @@ class RitualService:
             ritual_id=ritual_id, issue_id=issue_id, superseded_at=None,
         ).order_by("-rejected_at").first()
 
-    async def supersede_rejections(self, ritual_id: str, issue_id: str) -> int:
-        """Mark every outstanding rejection of this (ritual, issue) as
-        answered: the attester tried again or a human completed the gate.
-        The attester's notice of it is settled with it."""
-        outstanding = await OxydeRitualRejection.objects.filter(
-            ritual_id=ritual_id, issue_id=issue_id, superseded_at=None,
-        ).all()
-        if not outstanding:
-            return 0
-        count = await OxydeRitualRejection.objects.filter(
-            ritual_id=ritual_id, issue_id=issue_id, superseded_at=None,
-        ).update(superseded_at=datetime.now(timezone.utc))
-        await tell(RejectionAnswered(
-            ritual_id=ritual_id, issue_id=issue_id, by_ids=[r.attested_by_id for r in outstanding if r.attested_by_id],
-        ))
-        return count
-
-    async def _open_gate_request(self, ritual_id: str, issue_id: str):
-        """The open intent whose unresolved blocker is this GATE ritual on
-        this issue: the request a GATE reject refuses. None when nobody
-        is waiting on the gate."""
-        intents = await OxydeTicketLimbo.objects.filter(
-            issue_id=issue_id, cleared_at=None,
-        ).all()
-        for intent in intents:
-            blocker = await OxydeTicketLimboBlocker.objects.filter(
-                limbo_id=intent.id, ritual_id=ritual_id, resolved_at=None,
-            ).first()
-            if blocker is not None:
-                return intent
-        return None
-
     async def reject_for_issue(
         self, ritual: OxydeRitual, issue_id: str, rejecter_id: str, note: str,
     ) -> "OxydeRitualRejection":
@@ -1815,7 +1680,7 @@ class RitualService:
         The gate stays pending ("keep"): the ticket does not move and no
         intent is cleared. The one exception is a ticket claimed on the
         attestation ahead of its review (CHT-1379): the claim is undone
-        with it (``IssueService.undo_claim``), in this transaction.
+        with it (``waiting_move.undo_claim``), in this transaction.
 
           * REVIEW: the unapproved attestation is deleted, so the ritual
             reads as unattested again and the agent attests anew (the
@@ -1824,7 +1689,7 @@ class RitualService:
             artifact are copied onto the rejection first.
           * GATE: the open request's blocker stays unresolved. The
             requester sees the reason and asks again, which re-notifies
-            the approvers (IssueService._open_intent_with_limbo). An
+            the approvers (waiting_move.ask). An
             unapproved attestation left from REVIEW mode is deleted, as
             for REVIEW, and what it said is copied onto the rejection.
 
@@ -1847,8 +1712,6 @@ class RitualService:
         note = (note or "").strip()
         if not note:
             raise ValueError("A rejection needs a reason.")
-
-        from app.services.issue_service import IssueService
 
         undone = None
         try:
@@ -1898,7 +1761,7 @@ class RitualService:
                         # Since CHT-2391 both are saved together; an older
                         # row may still lack it. Settle it here so the one-outstanding
                         # index does not refuse this reject.
-                        await self.supersede_rejections(ritual.id, issue_id)
+                        await waiting_move.supersede_rejections(ritual.id, issue_id)
                     record = dict(
                         attested_by_id=attestation.attested_by,
                         attested_at=attestation.attested_at,
@@ -1910,7 +1773,7 @@ class RitualService:
                         raise RitualAlreadyResolvedError(
                             "rejected", outstanding.rejected_by_id, outstanding.rejected_at,
                         )
-                    intent = await self._open_gate_request(ritual.id, issue_id)
+                    intent = await waiting_move.request_on(ritual.id, issue_id)
                     if intent is not None:
                         record = dict(
                             attested_by_id=intent.requested_by_id,
@@ -1977,7 +1840,7 @@ class RitualService:
                     new_value=note,
                 )
                 if attestation is not None and attestation.claimed_unapproved_at is not None:
-                    undone = await IssueService().undo_claim(issue_id, rejecter_id)
+                    undone = await waiting_move.undo_claim(issue_id, rejecter_id)
                 issue = await OxydeIssue.objects.get_or_none(id=issue_id)
                 project = await OxydeProject.objects.get_or_none(id=issue.project_id) if issue else None
                 if project is not None:
@@ -1998,192 +1861,8 @@ class RitualService:
             ) from None
 
         if undone is not None:
-            await IssueService().after_claim_undone(undone, rejecter_id)
+            await waiting_move.after_claim_undone(undone, rejecter_id)
         return rejection
-
-    async def _clear_ticket_limbo(
-        self, ritual: "OxydeRitual", issue_id: str, cleared_by_id: str,
-    ) -> list[OxydeTicketLimbo]:
-        """Resolve the blocker for a (ritual, issue) intent. If that was
-        the last unresolved blocker on the parent intent, mark the
-        intent cleared. Returns the intents cleared: once the caller's
-        transaction has committed, `_fire_cleared_intents` moves the
-        ticket. Errors are the caller's, whose transaction this is part
-        of (CHT-2391).
-
-        Takes the ritual object directly (callers always have it in
-        scope) to avoid an extra DB round-trip and to surface
-        post-deletion races as a logged warning rather than a silent
-        no-op.
-
-        Scoped by `ritual.trigger`: a TICKET_CLAIM ritual can only
-        resolve blockers under CLAIM intents; a TICKET_CLOSE ritual can
-        only resolve blockers under CLOSE intents. Without this scope,
-        a single attest could collapse both a CLOSE and a CLAIM intent
-        if they happened to share the gating ritual.
-        """
-        from app.oxyde_models.issue import OxydeTicketLimboBlocker
-
-        if ritual is None:
-            logger.warning(
-                "_clear_ticket_limbo invoked with None ritual for issue=%s",
-                issue_id,
-            )
-            return []
-        ritual_id = ritual.id
-
-        if ritual.trigger == RitualTrigger.TICKET_CLAIM:
-            expected_limbo_type = LimboType.CLAIM.name
-        elif ritual.trigger == RitualTrigger.TICKET_CLOSE:
-            expected_limbo_type = LimboType.CLOSE.name
-        else:
-            return []
-
-        # Find unresolved blockers for this ritual under open intents
-        # of the matching type. Multi-intent scenarios on the same
-        # issue (e.g. CLOSE intent followed by CLAIM intent on a
-        # re-opened ticket) stay isolated because we filter by
-        # `expected_limbo_type`.
-        open_intents = await OxydeTicketLimbo.objects.filter(
-            issue_id=issue_id,
-            limbo_type=expected_limbo_type,
-            cleared_at=None,
-        ).all()
-        if not open_intents:
-            return []
-
-        intent_ids = [i.id for i in open_intents]
-        blockers = await OxydeTicketLimboBlocker.objects.filter(
-            limbo_id__in=intent_ids,
-            ritual_id=ritual_id,
-            resolved_at=None,
-        ).all()
-        if not blockers:
-            return []
-
-        now = datetime.now(timezone.utc)
-        affected_intent_ids = set()
-        for blocker in blockers:
-            blocker.resolved_at = now
-            blocker.resolved_by_id = cleared_by_id
-            await blocker.save(update_fields={"resolved_at", "resolved_by_id"})
-            affected_intent_ids.add(blocker.limbo_id)
-
-        # For each intent we just touched a blocker on, check if any
-        # blockers remain. If none, the intent is fully resolved.
-        intents_by_id = {i.id: i for i in open_intents}
-        cleared = []
-        for limbo_id in affected_intent_ids:
-            remaining = await OxydeTicketLimboBlocker.objects.filter(
-                limbo_id=limbo_id, resolved_at=None,
-            ).all()
-            if remaining:
-                # Blocker progress renews the intent's freshness stamp:
-                # an initiator attesting a multi-ritual gate one call
-                # at a time must not lose the intent to the
-                # stale-intent TTL between attests (CHT-1326, PR #261
-                # review finding 2).
-                intent = intents_by_id[limbo_id]
-                intent.requested_at = now
-                await intent.save(update_fields={"requested_at"})
-                continue
-            intent = intents_by_id[limbo_id]
-            intent.cleared_at = now
-            intent.cleared_by_id = cleared_by_id
-            await intent.save(update_fields={"cleared_at", "cleared_by_id"})
-            cleared.append(intent)
-        return cleared
-
-    async def _fire_cleared_intents(
-        self, issue_id: str, intents: list[OxydeTicketLimbo], cleared_by_id: str,
-        warnings: list[str] | None,
-    ) -> None:
-        """The one-step auto-transition of each intent just cleared.
-        Called after the atomic() block that cleared them. A ticket that
-        did not move is said in ``warnings`` (CHT-2425)."""
-        held = held_intents.get()
-        if held is not None:
-            held.extend(intents)
-            return
-        # Lazy import to avoid circular IssueService <-> RitualService.
-        from app.services.issue_service import IssueService
-
-        for intent in intents:
-            _say(warnings, await IssueService().finish_intent(issue_id, intent, cleared_by_id))
-
-    async def _cleanup_orphaned_ticket_limbo(self, project_id: str) -> int:
-        """Resolve orphaned blockers whose ritual is already attested
-        and approved. Closes the parent intent if all blockers under it
-        end up resolved. This recovers from cases where an attestation
-        landed without going through `_clear_ticket_limbo` (e.g. a
-        rollback or pre-refactor data).
-        """
-        from app.oxyde_models.issue import OxydeTicketLimboBlocker
-
-        issues = await OxydeIssue.objects.filter(project_id=project_id).all()
-        issue_ids = [i.id for i in issues]
-        if not issue_ids:
-            return 0
-
-        open_intents = await OxydeTicketLimbo.objects.filter(
-            issue_id__in=issue_ids, cleared_at=None,
-        ).all()
-        if not open_intents:
-            return 0
-
-        intent_ids = [i.id for i in open_intents]
-        unresolved_blockers = await OxydeTicketLimboBlocker.objects.filter(
-            limbo_id__in=intent_ids, resolved_at=None,
-        ).all()
-        if not unresolved_blockers:
-            return 0
-
-        intent_by_id = {i.id: i for i in open_intents}
-        # For each unresolved blocker, look up an approved attestation
-        # for that (ritual, issue) and resolve the blocker if found.
-        ritual_ids = list({b.ritual_id for b in unresolved_blockers})
-        issue_lookup = list({intent_by_id[b.limbo_id].issue_id for b in unresolved_blockers})
-        attestations = await OxydeRitualAttestation.objects.filter(
-            ritual_id__in=ritual_ids, issue_id__in=issue_lookup,
-        ).all()
-        att_map = {(a.ritual_id, a.issue_id): a for a in attestations}
-
-        cleared_count = 0
-        now = datetime.now(timezone.utc)
-        affected_intents: dict[str, str | None] = {}
-        for blocker in unresolved_blockers:
-            intent = intent_by_id[blocker.limbo_id]
-            attestation = att_map.get((blocker.ritual_id, intent.issue_id))
-            if attestation and attestation.approved_at is not None:
-                blocker.resolved_at = now
-                blocker.resolved_by_id = attestation.approved_by
-                await blocker.save(update_fields={"resolved_at", "resolved_by_id"})
-                cleared_count += 1
-                affected_intents[intent.id] = attestation.approved_by
-
-        # Close any intents whose blockers are now all resolved.
-        for limbo_id, approved_by in affected_intents.items():
-            remaining = await OxydeTicketLimboBlocker.objects.filter(
-                limbo_id=limbo_id, resolved_at=None,
-            ).all()
-            if remaining:
-                continue
-            intent = intent_by_id[limbo_id]
-            intent.cleared_at = now
-            # Best-effort attribution: the approver of a blocker this
-            # sweep resolved for the intent (not necessarily the
-            # historically-final one). A user id, unlike the old literal
-            # "system" which violated the FK; NULL if unknown.
-            intent.cleared_by_id = approved_by
-            await intent.save(update_fields={"cleared_at", "cleared_by_id"})
-
-        if cleared_count:
-            logger.info(
-                "Cleaned up %d orphaned ticket limbo blockers for project=%s",
-                cleared_count, project_id,
-            )
-
-        return cleared_count
 
     async def complete_gate_ritual(
         self,
@@ -2301,7 +1980,7 @@ class RitualService:
     async def _get_pending_gate_limbo_records(self, project_id: str):
         """Get uncleared limbo records for a project."""
         try:
-            await self._cleanup_orphaned_ticket_limbo(project_id)
+            await waiting_move.settle_orphans(project_id)
         except Exception:
             logger.exception(
                 "Failed to cleanup orphaned limbo records for project=%s",

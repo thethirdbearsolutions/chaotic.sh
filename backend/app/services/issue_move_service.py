@@ -41,8 +41,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.project import OxydeProject
-from app.services import issue_lookup
-from app.services import epics
+from app.services import epics, issue_lookup, waiting_move
 from app.services.claim_review import held_issue_ids
 from app.services.issue_numbers import count_up_to, last_number_counted, next_free_number
 from app.services.notices import NothingToDecide, try_to_tell
@@ -205,7 +204,7 @@ async def move_issue(
         try:
             moved = await issue_lookup.get_by_id(intent.issue_id)
             if moved is not None:
-                await service._broadcast_intent_event(
+                await waiting_move.announce(
                     moved, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
                     extra={"intent_initiator_id": intent.requested_by_id},
                 )
@@ -269,9 +268,6 @@ async def _unchanged_since_planned(issues, source, old_parent_id, *, with_childr
 
 
 async def _apply(issues, plan, source, target, start, old_parent_id, open_intents, user_id, *, with_children=False):
-    from app.services.issue_service import IssueService
-
-    service = IssueService()
     new_identifiers = [f"{target.key}-{start + n}" for n in range(len(issues))]
     async with atomic():
         # Under SQLite's writer lock, so the
@@ -340,7 +336,7 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
                 )
 
         for intent in open_intents:
-            await service._cancel_intent(intent, user_id)
+            await waiting_move.call_off(intent, user_id)
 
         ids = [i.id for i in issues]
         await OxydeInboxEntry.objects.filter(issue_id__in=ids).update(project_id=target.id)

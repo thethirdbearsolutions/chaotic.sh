@@ -162,9 +162,9 @@ class TestProjectScopedKey:
 
     @pytest.fixture(autouse=True)
     def _project_key(self, monkeypatch):
-        from cli import config
+        from cli import config, scope
         from cli.main import client
-        monkeypatch.setattr("cli.main.get_current_team", config.get_current_team)
+        monkeypatch.setattr("cli.main.get_current_team", scope.get_current_team)
         monkeypatch.setattr("cli.main.get_current_project", lambda: None)
         monkeypatch.setattr(config, "load_config", lambda: {})
         monkeypatch.setenv("CHAOTIC_API_KEY", "ck_project_agent")
@@ -204,8 +204,8 @@ class TestProjectScopedKey:
         assert await backend.optional_project(None, None) == ("p-1", "t-1")
         self.me.side_effect = None
         self.project.side_effect = APIError("boom", status_code=502)
-        from cli import config
-        config._key_projects.clear()
+        from cli import scope
+        scope._key_projects.clear()
         assert await backend.optional_project(None, None) == (None, "t-1")
 
     async def test_a_deleted_project_says_so(self, backend):
@@ -268,9 +268,9 @@ class TestProjectScopedKey:
         self.project.assert_not_called()
 
     async def test_the_keys_team_is_kept_for_the_process(self, backend):
-        from cli import config
+        from cli import config, scope
         await backend.resolve_project(None, None)
-        assert config.process_team(config.get_api_url(), "ck_project_agent") == "t-1"
+        assert scope.process_team(config.get_api_url(), "ck_project_agent") == "t-1"
 
     async def test_a_teamless_project_key_gets_the_http_mcps_message(self, backend):
         """Safeguard: such a key cannot authenticate today, but if one
@@ -311,9 +311,9 @@ class TestDefaultTeam:
 
     @pytest.fixture(autouse=True)
     def _no_current_team(self, monkeypatch):
-        from cli import config
+        from cli import config, scope
         # What cli.main.get_current_team is outside the test suite.
-        monkeypatch.setattr("cli.main.get_current_team", config.get_current_team)
+        monkeypatch.setattr("cli.main.get_current_team", scope.get_current_team)
         monkeypatch.setattr(config, "load_config", lambda: {})
         monkeypatch.setenv("CHAOTIC_API_KEY", "ck_key_a")
         monkeypatch.delenv("CHAOTIC_API_URL", raising=False)
@@ -517,13 +517,12 @@ class TestCallShapes:
 
 
 def test_only_the_scope_defaults_set_the_process_team():
-    """Only the stdio MCP server's default team (CHT-1687) and the CLI's
-    require_team default (CHT-1950) pick a team for the process; nothing
-    else does, session identity included (CHT-1687 review L4)."""
+    """`scope` alone picks a team for the process; nothing else does,
+    session identity included (CHT-1687 review L4)."""
     from pathlib import Path
     src = Path(__file__).resolve().parent.parent / "src"
     callers = sorted(
         str(p.relative_to(src)) for p in src.rglob("*.py")
-        if "set_process_team(" in p.read_text() and p.name != "config.py"
+        if "set_process_team(" in p.read_text() and p.name != "scope.py"
     )
-    assert callers == ["cli/main.py", "cli/mcp_backend.py"]
+    assert callers == []

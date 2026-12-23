@@ -6,7 +6,7 @@ from app.enums import ActivityType, IssueStatus, LimboType
 from app.oxyde_models.issue import OxydeIssueActivity, OxydeTicketLimbo
 
 from app.schemas.issue import IssueUpdate
-from app.services import issue_lookup
+from app.services import issue_lookup, waiting_move
 from app.services.issue_service import IssueService, TicketRitualsError
 
 
@@ -89,7 +89,7 @@ async def test_a_left_over_intent_on_a_canceled_ticket_never_closes_it(db, test_
     test_issue.status = IssueStatus.CANCELED
     await test_issue.save(update_fields={"status"})
 
-    await IssueService().apply_intent_transition(test_issue.id, LimboType.CLOSE, test_user.id)
+    await waiting_move.apply(test_issue.id, LimboType.CLOSE, test_user.id)
 
     issue = await issue_lookup.get_by_id(test_issue.id)
     assert issue.status == IssueStatus.CANCELED
