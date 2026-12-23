@@ -69,6 +69,10 @@ from app.services.token_service import TokenService, issuer, mcp_resource
 
 REQUEST_TTL = timedelta(minutes=10)
 OFFLINE_ACCESS = "offline_access"
+_AGENT_NOT_ALLOWED = {
+    "error_code": "agent_not_allowed",
+    "message": "You can connect only as an active agent you manage in this team.",
+}
 # Policy scope -> policy name, strongest first (design §4.4).
 POLICY_SCOPES: dict[str, str] = {scope: scope.split(":", 1)[1] for scope in RESOURCE_SCOPES}
 # What consent can grant today. read / triage / worker light up with
@@ -359,10 +363,7 @@ class OAuthConsentService:
         elif choice.agent_id is not None:
             agent = await AgentService().get_by_id(choice.agent_id)
             if agent is None or agent.agent_team_id != choice.team_id or not await self._may_connect_as(user, agent):
-                raise ConsentError(status.HTTP_403_FORBIDDEN, {
-                    "error_code": "agent_not_allowed",
-                    "message": "You can connect only as an active agent you manage in this team.",
-                })
+                raise ConsentError(status.HTTP_403_FORBIDDEN, _AGENT_NOT_ALLOWED)
             if agent.agent_project_id:
                 if project_ids is None:
                     project_ids = [agent.agent_project_id]
@@ -387,6 +388,10 @@ class OAuthConsentService:
             # under the same lock) cannot land between this check and the
             # agent's insert (CHT-1989 review).
             await take_writer_lock()
+            # Again under the lock: they may have been made a plain member
+            # since (CHT-2352), and the code would outlive that.
+            if agent is not None and not await self._may_connect_as(user, agent):
+                raise ConsentError(status.HTTP_403_FORBIDDEN, _AGENT_NOT_ALLOWED)
             if new_name is not None and await member_named(choice.team_id, new_name):
                 raise ConsentError(422, name_matches_member_detail(new_name))
             # Consume: of a concurrent approve and deny, exactly one wins.
