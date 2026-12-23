@@ -650,7 +650,7 @@ class IssueService:
                 team_id=project.team_id if project else None,
             )
 
-    async def _intent_is_stale(self, intent: "OxydeTicketLimbo") -> bool:
+    async def intent_is_stale(self, intent: "OxydeTicketLimbo") -> bool:
         """Whether an open intent has outlived its TTL and can be taken
         over by a different principal (CHT-1326).
 
@@ -783,7 +783,7 @@ class IssueService:
           they can be told to attest, same as before).
         * `(None, None)` — no open intent.
         * `(None, intent)` — a DIFFERENT principal's intent was stale
-          (see `_intent_is_stale`) and has been canceled in-transaction
+          (see `intent_is_stale`) and has been canceled in-transaction
           (CHT-1326); the caller may open a fresh intent and must
           broadcast INTENT_CANCELED after commit.
 
@@ -813,7 +813,7 @@ class IssueService:
         # exclusive lock; a stale one (abandoned after its initiating
         # request failed — the CHT-1326 stranding trap) is canceled so
         # the new principal can proceed.
-        if not allow_takeover or not await self._intent_is_stale(intent):
+        if not allow_takeover or not await self.intent_is_stale(intent):
             raise IntentInFlightError(
                 issue_id=issue_id,
                 # The wire form, like every other enum field (CHT-1353):
@@ -1051,9 +1051,29 @@ class IssueService:
                 requested_by_name=requester_name, requested_by_id=requester_id,
             )
 
+    async def end_held_intent(self, issue, intent: "OxydeTicketLimbo", new_status: IssueStatus, user_id: str) -> None:
+        """Record the end of an intent whose last ritual was attested in
+        the request that also moves the ticket (CHT-1472): cleared when
+        ``new_status`` is what it asked for, else canceled. Closing a
+        ticket nobody claimed asks for its claim too. Its row is stamped."""
+        asked = {LimboType.CLAIM: (IssueStatus.IN_PROGRESS, IssueStatus.DONE), LimboType.CLOSE: (IssueStatus.DONE,)}
+        met = intent.requested_by_id == user_id and new_status in asked[intent.limbo_type]
+        await self._emit_intent_event(
+            issue, user_id, intent.limbo_type,
+            ActivityType.INTENT_CLEARED if met else ActivityType.INTENT_CANCELED,
+            displaced_id=None if met else intent.requested_by_id,
+        )
+
+    async def claim_assigns(self, issue, requester_id: str) -> bool:
+        """Whether a cleared claim gives ``requester_id`` the ticket:
+        nobody else holds it, and they may work on it."""
+        lapsed_claim = issue.claimed_at is not None and issue.status != IssueStatus.IN_PROGRESS
+        return (issue.assignee_id in (None, requester_id) or lapsed_claim) \
+            and await self._can_hold(requester_id, issue.project_id)
+
     async def _record_intent_activity(
         self, issue, user_id: str, limbo_type: "LimboType",
-        activity_type: "ActivityType",
+        activity_type: "ActivityType", displaced_id: str | None = None,
     ) -> None:
         """Write the OxydeIssueActivity row for an intent event. This
         is the transactional half of intent observability — safe to
@@ -1073,6 +1093,7 @@ class IssueService:
                 issue_id=issue.id,
                 user_id=user_id,
                 activity_type=activity_type,
+                old_value=displaced_id,  # whose it was, as in _cancel_intent
                 new_value=limbo_type.value,
             )
         except Exception:
@@ -1121,14 +1142,14 @@ class IssueService:
 
     async def _emit_intent_event(
         self, issue, user_id: str, limbo_type: "LimboType",
-        activity_type: "ActivityType",
+        activity_type: "ActivityType", displaced_id: str | None = None,
     ) -> None:
         """Convenience wrapper for callers NOT in a transaction.
         Writes activity + broadcasts. Inside-atomic call sites should
         use `_record_intent_activity` and call `_broadcast_intent_event`
         after the transaction commits.
         """
-        await self._record_intent_activity(issue, user_id, limbo_type, activity_type)
+        await self._record_intent_activity(issue, user_id, limbo_type, activity_type, displaced_id)
         await self._broadcast_intent_event(issue, user_id, limbo_type, activity_type)
 
     async def _check_ticket_rituals(
@@ -1518,9 +1539,7 @@ class IssueService:
         if limbo_type == LimboType.CLAIM and intent_id:
             intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id)
             requester = intent.requested_by_id if intent else None
-            lapsed_claim = issue.claimed_at is not None and issue.status != IssueStatus.IN_PROGRESS
-            if requester and (issue.assignee_id in (None, requester) or lapsed_claim) \
-                    and await self._can_hold(requester, issue.project_id):
+            if requester and await self.claim_assigns(issue, requester):
                 update = IssueUpdate(status=new_status, assignee_id=requester)
                 actor_id = requester
 
@@ -2128,7 +2147,7 @@ class IssueService:
         (CHT-1405).
         """
         update_data = issue_in.model_dump(
-            exclude_unset=True, exclude={"label_ids", "lease_seconds", "status_follows_children"},
+            exclude_unset=True, exclude={"label_ids", "lease_seconds", "status_follows_children", "attest"},
         )
         # Epic status (CHT-1901): a status set by hand pins it; asking for
         # it to follow the children again unpins it and re-derives below.

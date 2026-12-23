@@ -1,6 +1,7 @@
 """Ritual service for managing rituals and attestations."""
 import json
 import logging
+from contextvars import ContextVar
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
@@ -34,6 +35,12 @@ from app.oxyde_models.issue import OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.oxyde_models.user import OxydeUser
 
 logger = logging.getLogger(__name__)
+
+# Set (to a list) while a PATCH that carries both `attest` and a status
+# attests: the claims and closes those attestations complete are put here
+# instead of fired, since that PATCH moves the ticket itself (CHT-1472).
+# While it does, a group stays on the member each of them was gated on.
+held_intents: ContextVar[list | None] = ContextVar("held_intents", default=None)
 
 
 def _say(warnings: list[str] | None, said: str | None) -> None:
@@ -922,6 +929,7 @@ class RitualService:
         }
         if intent_id:
             intent_ids.add(intent_id)
+        intent_ids.update(i.id for i in held_intents.get() or [] if i.limbo_type == limbo_type)
         pins: dict[str, str] = {}
         if trigger == RitualTrigger.TICKET_CLAIM:
             # A claim that went ahead of its review opened no intent; what
@@ -2290,6 +2298,10 @@ class RitualService:
         """The one-step auto-transition of each intent just cleared.
         Called after the atomic() block that cleared them. A ticket that
         did not move is said in ``warnings`` (CHT-2425)."""
+        held = held_intents.get()
+        if held is not None:
+            held.extend(intents)
+            return
         # Lazy import to avoid circular IssueService <-> RitualService.
         from app.services.issue_service import IssueService
 
