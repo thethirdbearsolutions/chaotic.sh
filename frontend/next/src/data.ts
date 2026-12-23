@@ -8,8 +8,8 @@
  */
 import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
-import { clearOutbox, createOutbox } from './outbox.ts';
-import { api, token } from './server.ts';
+import { createOutbox } from './outbox.ts';
+import { api, stillMe, token } from './server.ts';
 import type { Activity, Approval, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint } from './types.ts';
 
 export { Refusal, api, token };
@@ -78,8 +78,9 @@ const issue: Kind<Issue> = {
         const patch = (fields: Fields, key: string) => api<Issue>('PATCH', at, fields, { key });
         return patch(body, c.key).catch(async (e) => {
             // Taking back your own hand-over, before they have started. The server wants it put down first.
-            const held = changes.of<Issue>('issue').truth.get(c.ref);
-            if (!(c.undoes && e instanceof Refusal && e.code === 'already_claimed' && held && ['backlog', 'todo'].includes(held.status))) throw e;
+            if (!(c.undoes && e instanceof Refusal && e.code === 'already_claimed')) throw e;
+            const acts = await history(c.ref), since = acts.slice(0, acts.findIndex((a) => a.field_name === 'assignee_id' && a.user_id === data.me) + 1);
+            if (!since.length || since.some((a) => a.user_id !== data.me)) throw e;
             await patch({ assignee_id: null }, `${c.key}-down`);
             return patch(body, `${c.key}-up`);
         });
@@ -144,7 +145,8 @@ let outbox: ReturnType<typeof createOutbox> | undefined;
 export const changes = createChanges({
     kinds: { issue, comment, decision, answer, entry, sprint },
     changed: learned, news,
-    save: (log, closing) => void outbox?.save(log, closing), owns: () => outbox?.owns() ?? true,
+    save: (log, closing) => void outbox?.save(log, closing), taken: () => outbox?.taken() ?? null,
+    // Every kind here that can be looked at is one the server tells us about.
     wait: true, live: () => data.live,
 });
 const views = {
@@ -340,13 +342,14 @@ addEventListener('pageshow', (e) => { if (e.persisted) reconnect(); });
 // Somebody signed in or out in another tab, or in today's app. Is it still you?
 addEventListener('storage', async (e) => {
     if (e.key !== 'chaotic_token' || !data.me || !token.changed()) return;
-    const who = token.get() ? await api<{ id: string }>('GET', '/auth/me', undefined, { whoever: true }).catch(() => null) : null;
-    if (who && who.id !== data.me) return location.reload();
-    if (who) { token.accept(); reconnect(); } else { data.signedOut = true; changed(); }
+    if (!token.get()) { data.signedOut = true; return changed(); }
+    // Unreachable: this page sends nothing until it knows, and asks to be signed in.
+    const still = await stillMe(data.me).catch(() => null);
+    if (still) reconnect(); else if (still === false) location.reload(); else { data.signedOut = true; changed(); }
 });
 /** Leave nothing of yours in this browser. */
 export async function signOut() {
-    clearOutbox(data.me);
+    await outbox?.clear();
     for (const k of Object.keys(localStorage)) if (k.startsWith(`chaotic_next_reply:${data.me}:`) || k === LAST || k === 'chaotic_next_draft') localStorage.removeItem(k);
     await shelf.write(data.me, null);
     token.set(''); location.assign('/next');
@@ -399,12 +402,14 @@ function whyNot(l: Left): string {
     const { what } = about(l.change), why = readable(l.why ?? '');
     if (l.reason === 'refused') return why;
     if (l.reason === 'final') return `${what} had already gone out, and can’t be taken back.`;
+    if (l.reason === 'elsewhere') return `${what} is being saved by another open page.`;
     if (l.reason === 'gone') return `${what}: it isn’t there any more.`;
     if (!l.fields?.length) return `${l.by ?? 'Somebody'} has worked on it since, so it stays.`;
     return `${what} was changed by ${l.by ?? 'somebody else'} since, so it stays as they left it.`;
 }
 /** Told by `changes` when a step was undone, or when part of one didn't happen. */
 function news(step: Step) {
+    if (step.left.length && step.left.every((l) => l.reason === 'elsewhere')) return void toast('This page was away for a while, so another open one is saving what was waiting here', { id: 'elsewhere' });
     const { left, turn, label } = step, more = [...new Set(left.map(whyNot))];
     const detail = [...more.slice(0, 2), ...(more.length > 2 ? [`And ${more.length - 2} more.`] : [])].join(' ') || undefined;
     const held = left.find((l) => l.code === 'ticket_rituals_pending');
@@ -415,7 +420,8 @@ function news(step: Step) {
     })) return;
     if (turn === 'undid' || turn === 'redid') {
         const none = !step.changes.length;
-        toast(`${none ? (turn === 'undid' ? 'Could not undo' : 'Could not do again') : turn === 'undid' ? 'Undone' : 'Done again'}: ${label}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
+        const part = left.length > 0;
+        toast(`${none ? (turn === 'undid' ? 'Could not undo' : 'Could not do again') : turn === 'undid' ? (part ? 'Only partly undone' : 'Undone') : part ? 'Only partly done again' : 'Done again'}: ${label}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
         return;
     }
     const kept = left.some((l) => l.kept), n = left.length, whole = n > 1 && n >= step.changes.length + n;

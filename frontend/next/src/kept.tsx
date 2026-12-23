@@ -1,6 +1,7 @@
 /** What isn't on the server: on its way, held up, or refused and waiting for you. */
 import { useEffect, useState } from 'react';
 import type { Change } from './changes.ts';
+import { stillMe } from './server.ts';
 import { about, api, changed, changes, data, reconnect, reply, toast, token } from './data.ts';
 import { draft } from './commands.tsx';
 import { openIssue, screen } from './screen.ts';
@@ -70,7 +71,7 @@ export function SignIn({ said, over }: { said: string; over?: boolean }) {
             try {
                 token.set((await api<{ access_token: string }>('POST', '/auth/login', { email: f.get('email'), password: f.get('password') }, { whoever: true })).access_token);
                 // Somebody else's page must not be left showing, nor their changes sent as yours.
-                if (!over || (await api<{ id: string }>('GET', '/auth/me', undefined, { whoever: true })).id !== data.me) return location.reload();
+                if (!over || !(await stillMe(data.me))) return location.reload();
                 reconnect();
             } catch (x) { setError((x as Error).message); }
         }}>
