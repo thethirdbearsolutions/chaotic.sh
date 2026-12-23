@@ -1,18 +1,17 @@
 """Concurrency tests for the ritual + intent model.
 
-The schema lacks unique indexes on `ritual_attestations(ritual_id,
-sprint_id)` and `(ritual_id, issue_id)`. The IntegrityError fallbacks
-in `RitualService.attest`/`attest_for_issue` are dead code today
-(finding #15). After the refactor:
-
 * Concurrent attests of the same (ritual, target) must produce ONE row,
-  not duplicates. This requires DB-level uniqueness.
+  not duplicates.
 * Concurrent claim attempts on the same ticket must respect the
   exclusive lock — first to open intent wins, others get a clear error.
 """
 import asyncio
+import contextvars
+
 import pytest
 
+from app.db import write_queue
+from app.db.transactions import atomic
 from app.enums import (
     ApprovalMode,
     IssueStatus,
@@ -20,7 +19,7 @@ from app.enums import (
     RitualTrigger,
     TeamRole,
 )
-from app.oxyde_models.issue import OxydeTicketLimbo
+from app.oxyde_models.issue import OxydeIssue, OxydeTicketLimbo
 from app.oxyde_models.ritual import OxydeRitualAttestation
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.issue import IssueUpdate
@@ -177,3 +176,51 @@ class TestConcurrentApprovalIsAtomic:
         assert len(errors) == 1, (
             "The losing approver must observe an already-approved error."
         )
+
+
+# ---------------------------------------------------------------------------
+# A close or claim that overlaps the attestation it needs (CHT-2391)
+# ---------------------------------------------------------------------------
+
+
+class TestTransitionOverlapsAttestation:
+    """The close saw its ritual pending, then waited its turn to write
+    behind the very attestation that settles it. Not looking again, it
+    opened an intent blocked for good on a ritual already attested."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", list(ApprovalMode))
+    @pytest.mark.parametrize("trigger, status", [
+        (RitualTrigger.TICKET_CLOSE, IssueStatus.DONE),
+        (RitualTrigger.TICKET_CLAIM, IssueStatus.IN_PROGRESS),
+    ])
+    async def test_a_waiting_transition_looks_again(
+        self, pool_of_four, test_issue, test_user, make_ritual, mode, trigger, status,
+    ):
+        ritual = await make_ritual(trigger=trigger, approval_mode=mode)
+        service = RitualService()
+        if mode == ApprovalMode.REVIEW:
+            attestation = await service.attest_for_issue(ritual, test_issue.id, test_user.id, note="done")
+
+        async with atomic():
+            # A task of its own: without this one's transaction, it waits.
+            transition = asyncio.create_task(
+                IssueService().update(
+                    await OxydeIssue.objects.get(id=test_issue.id), IssueUpdate(status=status),
+                    user_id=test_user.id, is_human_request=False,
+                ),
+                context=contextvars.Context(),
+            )
+            async with asyncio.timeout(10):
+                while not write_queue._line().waiting:
+                    await asyncio.sleep(0.01)
+            if mode == ApprovalMode.AUTO:
+                await service.attest_for_issue(ritual, test_issue.id, test_user.id, note="done")
+            elif mode == ApprovalMode.GATE:
+                await service.complete_gate_ritual_for_issue(ritual, test_issue.id, test_user.id, note="done")
+            else:
+                await service.approve_for_issue(attestation, test_user.id)
+
+        await transition
+        assert (await OxydeIssue.objects.get(id=test_issue.id)).status == status
+        assert await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id, cleared_at=None).count() == 0
