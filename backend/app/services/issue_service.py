@@ -43,6 +43,8 @@ from app.services import claim_review
 from app.services.issue_numbers import take_number
 from app.services.mention_handles import MentionDirectory
 from app.services.ritual_service import RitualService
+from app.services.sprint_service import SprintService
+from app.schemas.sprint import SprintResponse
 from app.schemas.issue import (
     IssueCreate,
     IssueUpdate,
@@ -494,9 +496,9 @@ def _without_status_conditions(ritual):
 
 async def _warn_if_no_active_sprint(project_id: str, consequence: str) -> None:
     """A project that has sprints but none ACTIVE is broken (a rotation
-    that did not finish, CHT-1721): the arrears gate passes and closes are
-    not charged. Policy is unchanged (nothing is refused); this only makes
-    it loud. A project that has never had a sprint stays quiet."""
+    that did not finish, CHT-1721): the arrears gate passes, and the next
+    close opens a new sprint to be charged to (CHT-2348). This only makes it
+    loud. A project that has never had a sprint stays quiet."""
     if await OxydeSprint.objects.filter(project_id=project_id).exists():
         logger.warning(
             "Project %s has sprints but no active one: %s (CHT-1721)",
@@ -1287,6 +1289,9 @@ class IssueService:
 
     async def _deduct_from_sprint_budget(self, issue, user_id: str | None = None) -> None:
         """Deduct issue estimate from the current sprint's budget."""
+        from app.websocket import broadcast_sprint_event
+
+        created = False
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if not project:
             return
@@ -1295,10 +1300,13 @@ class IssueService:
             project_id=issue.project_id, status=SprintStatus.ACTIVE,
         ).first()
         if not current_sprint:
+            # Sprints are made when something first asks for them, and a
+            # new project's first close can come before that. It charges
+            # Sprint 1, as a close a moment later would (CHT-2348).
             await _warn_if_no_active_sprint(
-                issue.project_id, f"{issue.identifier} closed without a budget charge",
+                issue.project_id, f"{issue.identifier}'s close is charged to a new one",
             )
-            return
+            current_sprint, _, created = await SprintService().ensure_sprints_exist_reporting(project.id)
 
         if issue.estimate is not None:
             points = issue.estimate
@@ -1356,6 +1364,16 @@ class IssueService:
             issue_title=issue.title,
             sprint_name=current_sprint.name,
         )
+
+        if created:
+            # Whoever made the sprint announces it, here with the charge in
+            # it. Inside a transaction this waits for the commit.
+            await current_sprint.refresh()
+            await broadcast_sprint_event(
+                project.team_id, "created",
+                SprintResponse.model_validate(current_sprint, from_attributes=True).model_dump(mode="json"),
+                project_id=project.id,
+            )
 
     @staticmethod
     async def _is_agent(user_id: str | None) -> bool:

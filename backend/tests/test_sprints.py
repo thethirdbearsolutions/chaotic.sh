@@ -2043,3 +2043,70 @@ async def test_a_loser_whose_winner_was_activated_tries_again(test_project, monk
 
 async def _sprint(value):
     return value
+
+
+class TestAFirstCloseBeforeAnySprint:
+    """Sprints are made when first asked for; a new project's first close
+    can come before that, and is charged like any other (CHT-2348)."""
+
+    @pytest.fixture
+    async def new_project(self, test_project):
+        from app.oxyde_models.project import OxydeProject
+        await OxydeProject.objects.filter(id=test_project.id).update(default_sprint_budget=10)
+        assert not await OxydeSprint.objects.filter(project_id=test_project.id).exists()
+        return test_project
+
+    @pytest.fixture
+    def announced(self, monkeypatch):
+        """Each sprint message sent: its points, and that it went out after
+        the commit."""
+        from oxyde.db.transaction import get_active_transaction
+        seen = []
+
+        async def send(team_id, message):
+            if message["entity"] == "sprint":
+                data = message["data"]
+                seen.append((message["type"], data["name"], data["points_spent"], get_active_transaction() is None))
+        # Below the layer that holds a message until the commit.
+        monkeypatch.setattr("app.websocket.manager._send_to_team", send)
+        return seen
+
+    @pytest.mark.parametrize("filed_as", ["todo", "done"])
+    async def test_it_charges_sprint_1(self, client, auth_headers, new_project, announced, filed_as):
+        r = await client.post(f"/api/projects/{new_project.id}/issues", headers=auth_headers,
+                              json={"title": "first", "estimate": 3, "status": filed_as})
+        assert r.status_code == 201, r.text
+        if filed_as != "done":
+            r = await client.patch(f"/api/issues/{r.json()['id']}", headers=auth_headers, json={"status": "done"})
+            assert r.status_code == 200, r.text
+
+        sprint = (await client.get(f"/api/sprints/current?project_id={new_project.id}", headers=auth_headers)).json()
+        assert (sprint["name"], sprint["points_spent"], sprint["budget"]) == ("Sprint 1", 3, 10)
+        [charge] = await OxydeBudgetTransaction.objects.filter(sprint_id=sprint["id"]).all()
+        assert (charge.issue_id, charge.points) == (r.json()["id"], 3)
+        rows = await OxydeSprint.objects.filter(project_id=new_project.id).all()
+        assert sorted(s.status.value for s in rows) == ["active", "planned"]
+        assert announced == [("created", "Sprint 1", 3, True)]
+
+    async def test_a_refused_close_leaves_no_sprint(self, client, auth_headers, new_project, announced):
+        from app.oxyde_models.project import OxydeProject
+        await OxydeProject.objects.filter(id=new_project.id).update(
+            unestimated_handling=UnestimatedHandling.BLOCK_UNTIL_ESTIMATED)
+        r = await client.post(f"/api/projects/{new_project.id}/issues", headers=auth_headers, json={"title": "first"})
+        r = await client.patch(f"/api/issues/{r.json()['id']}", headers=auth_headers, json={"status": "done"})
+        assert r.status_code == 400, r.text
+        assert not await OxydeSprint.objects.filter(project_id=new_project.id).exists()
+        assert announced == []
+
+    async def test_two_first_closes_at_once_share_it(self, client, auth_headers, new_project):
+        import asyncio
+        ids = []
+        for n in range(4):
+            r = await client.post(f"/api/projects/{new_project.id}/issues", headers=auth_headers,
+                                  json={"title": f"t{n}", "estimate": 1})
+            ids.append(r.json()["id"])
+        rs = await asyncio.gather(*(
+            client.patch(f"/api/issues/{i}", headers=auth_headers, json={"status": "done"}) for i in ids))
+        assert [r.status_code for r in rs] == [200] * 4
+        [active] = await OxydeSprint.objects.filter(project_id=new_project.id, status=SprintStatus.ACTIVE).all()
+        assert active.points_spent == 4
