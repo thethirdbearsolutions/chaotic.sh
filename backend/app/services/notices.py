@@ -501,14 +501,18 @@ class PartsChanged(Event):
 
     @staticmethod
     def _adds(body: str, before: str | None) -> bool:
-        """Whether ``body`` names, or counts, a file ``before`` did not."""
+        """Whether ``body`` names, or counts, a file ``before`` did not.
+        Of a cut list, a file that moved up into it is not news: as many
+        names are new as the change has fewer files."""
         def read(text):
             *names, last = (text or "").split("\n")
             more = re.fullmatch(r"and (\d+) more", last)
             return {*names, *(() if more else (last,))}, int(more[1]) if more else 0
 
         (names, more), (names_before, more_before) = read(body), read(before)
-        return bool(names - names_before) or more > more_before
+        fewer = len(names_before) + more_before - len(names) - more
+        new = len(names - names_before)
+        return more > more_before or new > (max(fewer, 0) if more_before else 0)
 
     def _files(self, files: Sequence[str]) -> str:
         more = len(files) - self.NAMED

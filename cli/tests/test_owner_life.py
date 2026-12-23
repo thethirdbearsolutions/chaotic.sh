@@ -1,5 +1,6 @@
 """What an owner reads on waking (CHT-2358)."""
 import httpx
+import pytest
 
 from cli import owner_life
 from cli.client import APIError
@@ -95,6 +96,20 @@ def test_a_failed_part_is_said_and_the_rest_still_read():
     life = owner_life.read(Client(inbox_fails=True), None)
     text = "\n".join(owner_life.lines(life))
     assert "Could not read your inbox: busy" in text and "ENG-2" in text
+
+
+@pytest.mark.parametrize("status, said", [(503, True), (422, False)])
+def test_a_failed_look_for_reviews_is_said_unless_the_server_is_older(status, said):
+    """Those on the page that was read still come first."""
+    class NoKind(Client):
+        def get_inbox(self, team_id, unread, kind=None):
+            if kind:
+                raise APIError("busy", status_code=status)
+            return [*super().get_inbox(team_id, unread), *super().get_inbox(team_id, unread, ["part_review"])]
+
+    life = owner_life.read(NoKind(), None)
+    assert [e["id"] for e in life["inbox"]] == ["e2", "e1"]
+    assert ("Could not read your reviews: busy" in "\n".join(owner_life.lines(life))) is said
 
 
 def test_a_new_owner_is_told_to_write_a_bio_and_long_lists_are_cut():

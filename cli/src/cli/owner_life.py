@@ -100,8 +100,10 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     # server does not know the kind, and has none.
     try:
         reviews = client.get_inbox(team_id, unread=True, kind=["part_review"])
-    except (APIError, httpx.HTTPError):
+    except (APIError, httpx.HTTPError) as exc:
         reviews = []
+        if getattr(exc, "status_code", None) != 422:
+            failed["reviews"] = str(exc)
     asked = {e["id"] for e in reviews}
 
     documents = part("documents", lambda: client.get_documents(
@@ -110,7 +112,9 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
         "me": {k: me.get(k) for k in ("id", "name", "pronouns", "tagline", "bio", "agent_team_id")},
         "asleep_since": asleep_since,
         # What needs their review comes first (CHT-2455); the rest stay newest first.
-        "inbox": reviews + [e for e in part("inbox", lambda: client.get_inbox(team_id, unread=True)) if e["id"] not in asked],
+        "inbox": reviews + sorted(
+            (e for e in part("inbox", lambda: client.get_inbox(team_id, unread=True)) if e["id"] not in asked),
+            key=lambda e: e.get("kind") != "part_review"),
         "epics": epics,
         "tickets": [i for i in mine if i.get("issue_type") != "epic"],
         "filed": part("filed", filed),

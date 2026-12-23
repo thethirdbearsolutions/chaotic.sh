@@ -81,7 +81,7 @@ class OwnerService:
             # Not "name fewer files": told in parts, an owner keeps only the last.
             raise HTTPException(status_code=400, detail={
                 "error_code": "too_much_to_compare",
-                "message": f"{e} Give the owners fewer paths that begin with **.",
+                "message": f"{e} Give the owners fewer patterns with ** in them.",
             }) from None
         await tell(PartsChanged(issue=issue, team_id=project.team_id, by=actor, asks=change.review, touched=touched))
         return OwnersTold(**short, require_owners=project.require_owners)

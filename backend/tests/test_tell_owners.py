@@ -1,5 +1,6 @@
 """Telling the owners whose files a change touches (CHT-2455)."""
 import asyncio
+from datetime import datetime, timezone
 
 import pytest
 from oxyde import IntegrityError
@@ -173,6 +174,16 @@ class TestTelling:
         assert told["owners"][0]["files"] == 130 and told["owners"][0]["paths"] == ["src/"]
         [line] = await _lines(crew["Post"][0])
         assert len(line.body.split("\n")) == 101 and line.body.endswith("\nand 30 more")
+
+    @pytest.mark.parametrize("files, news", [(range(1, 130), False), (range(60), False), (range(1, 131), True)])
+    async def test_a_cut_list_is_news_for_a_new_file_only(self, tell, crew, files, news):
+        """One that moves up into the names, as others leave, is not new."""
+        await tell(*(f"src/inbox/{i:03}.py" for i in range(130)))
+        [line] = await _lines(crew["Post"][0])
+        await OxydeInboxEntry.objects.filter(id=line.id).update(read_at=datetime.now(timezone.utc))
+        await tell(*(f"src/inbox/{i:03}.py" for i in files))
+        [line] = await _lines(crew["Post"][0])
+        assert (line.read_at is None) is news
 
     async def test_a_project_can_want_an_owner_for_every_file(self, tell, crew, client, auth_headers, test_project):
         r = await client.patch(f"/api/projects/{test_project.id}", headers=auth_headers, json={"require_owners": True})
