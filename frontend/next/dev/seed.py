@@ -72,13 +72,18 @@ tails = ["over 10,000 rows", "when the region fails over", "for trial accounts",
          "with two workers", "during a deploy", "when the clock changes", "for deleted users", "without a full scan", "in one request"]
 combos = [f"{v} {t} {x}" for v in verbs for t in things for x in tails]
 R.shuffle(combos)
-desc = ("Seen twice this week. The first request takes the lock and the second waits for the whole timeout before it gives up.\n\n"
-        "**What should happen**\n\n- The second request returns at once with the first one's answer\n- Nothing is written twice\n\n"
-        "Start in `orders/export.py`; the lock is taken in `with_lease()`.")
+def about(title):
+    k = R.randrange(4)
+    return [f"{title}: it came up twice this week, both times on the busiest accounts.\n\n**What should happen**\n\n- It works the first time, without a retry\n- Nothing is written twice",
+            f"We said we'd do this when the last sprint closed. It's small, and it stops a page at night.\n\nDone when there's a test that fails without it.",
+            f"A customer asked for this and two others nodded. Start with the simplest version and see who still asks.",
+            f"Today this is a paragraph in a runbook. It should be something the server does by itself.\n\n- [ ] Do it\n- [ ] Take the paragraph out"][k]
+
+
 people = ["Bob", "Alice", "Wren", "Juniper", "Quill"]
 for i in range(COUNT - 40):
     status = R.choices(["backlog", "todo", "canceled", "done"], [45, 25, 6, 24])[0]
-    issue(combos[i], description=desc, status=status if status != "done" else "todo",
+    issue(combos[i], description=about(combos[i]), status=status if status != "done" else "todo",
           priority=R.choices(["low", "medium", "high", "urgent"], [40, 40, 17, 3])[0],
           issue_type=R.choices(["task", "bug", "feature", "chore", "docs", "refactor"], [30, 25, 25, 10, 5, 5])[0],
           estimate=R.choice([1, 1, 2, 2, 3, 5]), assignee_id=uid[R.choice(people)] if R.random() < .55 else None,
@@ -87,6 +92,15 @@ for i in range(COUNT - 40):
 
 # This sprint: what's moving, and what's in the way.
 S = {}
+WHY = {
+    "Rotate signing keys without downtime": "Signing keys rotate every 90 days, and today a rotation signs everyone out.\n\n- Accept tokens signed by the old **and** the new key for 24 hours\n- Stamp a `kid` on every token\n- Say so if the old key is still in use after that",
+    "Record who changed what on every write": "Support can see that an order changed, but not who changed it. Every write should leave a line saying who, what and when.",
+    "Say why an invoice changed": "The most common billing question is \"why is this month different?\". Each line should link to what caused it.",
+    "Dead-letter queue for failed deliveries": "After the last retry a webhook is lost for good. Keep it, show it, and let people send it again.",
+    "Replay a webhook from the dashboard": "One button on a failed delivery that sends it again. Needs the dead-letter queue first.",
+    "Session cookies missing SameSite on login": "The login page sets the session cookie without `SameSite`, so some browsers drop it and people have to sign in twice.",
+    "Versioned error codes": "Clients match on the text of our errors, so we can't fix a typo without breaking someone. Give each error a code that never changes.",
+}
 for title, who, status, est, typ, pri, epic in [
     ("Paginate /v2/orders with cursors", "Juniper", "done", 2, "feature", "high", "Public API v2"),
     ("Idempotency keys on every POST", "Juniper", "done", 2, "feature", "high", "Public API v2"),
@@ -102,7 +116,7 @@ for title, who, status, est, typ, pri, epic in [
     ("Audit log retention policy", "Bob", "todo", 2, "task", "medium", "Audit log for every write"),
 ]:
     i = issue(title, assignee_id=uid[who], estimate=est, issue_type=typ, priority=pri, status="todo", parent_id=epics[epic],
-              sprint_id=sprint, description=desc)
+              sprint_id=sprint, description=WHY.get(title) or about(title))
     S[title] = i["id"]
     if status != "todo":
         req("PATCH", f"/issues/{i['id']}", tok[who], json={"status": "in_progress"})

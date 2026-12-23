@@ -2,7 +2,7 @@
 import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from 'solid-js';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import { ask, follow, goIn, inside, part, parts, readAhead, said, setInside, setPart, trail, viewing, goOut } from './nav';
+import { ask, follow, left, goIn, inside, part, parts, readAhead, said, setInside, setPart, trail, viewing, goOut } from './nav';
 import { arrived, children, data, labelOf, person } from './store';
 import { ago, Cap, Face, Field as Text, PriorityIcon, Row, StatusIcon } from './parts';
 import { IssueRow } from './List';
@@ -50,8 +50,8 @@ export function Write(p: { w: Writing }) {
 const DID: Record<string, (a: Activity) => string | null> = {
   created: () => 'created this', status_changed: (a) => `moved it to ${labelOf('status', a.new_value)}`, priority_changed: (a) => `made it ${labelOf('priority', a.new_value)}`,
   assigned: (a) => `gave it to ${person(a.new_value)?.name ?? a.new_value ?? 'someone'}`, unassigned: () => 'took the owner off', labeled: (a) => `labelled it ${a.new_value ?? ''}`, unlabeled: (a) => `took off ${a.old_value ?? 'a label'}`,
-  moved_to_sprint: (a) => `put it in ${a.sprint_name ?? 'a sprint'}`, removed_from_sprint: () => 'took it out of the sprint', ritual_attested: (a) => `finished ${a.field_name === 'ritual' ? a.new_value ?? 'a review' : 'a review'}`,
-  ritual_approved: () => 'approved it', ritual_rejected: () => 'sent it back', lease_expired: () => 'let the claim run out',
+  moved_to_sprint: (a) => `put it in ${a.sprint_name ?? 'a sprint'}`, removed_from_sprint: () => 'took it out of the sprint', ritual_attested: () => 'asked for a review',
+  ritual_approved: () => 'approved the work', ritual_rejected: (a) => `sent it back${a.new_value ? `: “${a.new_value}”` : ''}`, lease_expired: () => 'let the claim run out',
 };
 const REL: Record<string, string> = { blocked_by: 'Blocked by', blocks: 'Blocks', relates_to: 'Related', duplicates: 'Duplicate of', duplicated_by: 'Duplicated by' };
 
@@ -59,7 +59,10 @@ export function Reader() {
   let el!: HTMLElement;
   const issue = () => { const v = viewing(); return v ? data.issues[v] : undefined; };
   const thread = () => { const v = viewing(); return v ? data.threads[v] : undefined; };
-  createEffect(on(viewing, (id) => { el.scrollTop = 0; if (id && !data.issues[id]) void readAhead(); readAhead(); }));
+  createEffect(on(viewing, (id, was) => { if (was) left.set(was, { part: lastPart, top: lastTop }); el.scrollTop = left.get(id ?? '')?.top ?? 0; if (id && !data.issues[id]) void readAhead(); readAhead(); }));
+  // Kept as it changes: by the time the ticket has, it's too late to ask.
+  let lastTop = 0, lastPart = 'title';
+  createEffect(on([part, inside], () => { if (inside()) { const p = part(); queueMicrotask(() => { if (part() === p) lastPart = p; }); } else lastPart = 'title'; }));
   // Someone may have changed under you: stay on a part that exists.
   createEffect(() => { const all = parts(); if (all.length && !all.includes(part())) setPart(all[0]); });
   const Part = (p: { k: string; class?: string; children: JSX.Element }) => (
@@ -75,7 +78,7 @@ export function Reader() {
   const w = (kind: string) => (writing()?.kind === kind && writing()!.issue === viewing() ? writing()! : undefined);
   return (
     <section class="right" classList={{ dim: !inside() && !writing() }}>
-      <div class="reader" ref={el as HTMLDivElement}>
+      <div class="reader" ref={el as HTMLDivElement} onScroll={() => (lastTop = el.scrollTop)}>
         <Show when={ask()?.text ? ask() : undefined}>{(a) => (
           <Part k="ask" class="ask">
             <header><Face id={a().whoId} name={a().who} /><b>{a().who} {a().verb}</b><Show when={a().ritual}><span>{a().ritual}</span></Show><time>{a().at && ago(a().at)}</time></header>
@@ -106,7 +109,7 @@ export function Reader() {
             </Show>
             <div class="talk">
               <For each={talk()}>{(t) => (
-                <Show when={t.c} fallback={<p class="did"><b>{t.a!.user_name}</b> {DID[t.a!.activity_type](t.a!)}<time>{ago(t.at)}</time></p>}>{(c) => (
+                <Show when={t.c} fallback={<p class="did" classList={{ verdict: /approved|rejected/.test(t.a!.activity_type) }}><b>{t.a!.user_name}</b> {DID[t.a!.activity_type](t.a!)}<time>{ago(t.at)}</time></p>}>{(c) => (
                   <Part k={'say:' + c().id} class="say">
                     <header><Face id={c().author_id} name={c().author_name} /><b>{c().author_name}</b><time>{c().waiting ? 'sending' : ago(c().created_at)}</time></header>
                     <Show when={writing()?.comment?.id === c().id} fallback={<Words md={c().content} />}><Write w={writing()!} /></Show>

@@ -2,7 +2,7 @@
 import { createEffect, createMemo, createSignal, For, on, onMount, Show } from 'solid-js';
 import { askMap, cursor, goIn, goTo, ids, inside, lines, moved, narrow, picked, pickedIds, place, setInside, setNarrow, step, to, togglePick } from './nav';
 import { openBox } from './box';
-import { data, inProject, inTheWayOf, person, project, sprintNow } from './store';
+import { data, decided, inProject, inTheWayOf, person, project, sprintNow } from './store';
 import { ago, Cap, Face, PriorityIcon, Row, StatusIcon } from './parts';
 import type { Ask } from './types';
 import { isOpen, points } from './words';
@@ -22,7 +22,7 @@ export function IssueRow(p: { id: string; part?: string; on?: boolean; pick?: bo
     <Show when={i()}>
       <Row on={p.on} part={p.part} picked={!!picked[p.id]} quiet={!isOpen(i().status)} id={i().identifier} title={i().title}
         lead={<><PriorityIcon p={i().priority} /><StatusIcon s={i().status} /></>}
-        tail={<><Show when={place() === 'sprint' ? inTheWayOf(i()) : data.blocked[p.id] && isOpen(i().status) && 'blocked'}>{(why) => <em>{why()}</em>}</Show><Show when={i().estimate != null}><span class="pts">{i().estimate}</span></Show><Face id={i().assignee_id} /></>}
+        tail={<><Show when={isOpen(i().status) && decided[p.id] ? decided[p.id] : place() === 'sprint' ? inTheWayOf(i()) : data.blocked[p.id] && isOpen(i().status) && 'blocked'}>{(why) => <em classList={{ good: why() === 'approved' }}>{why()}</em>}</Show><Show when={i().estimate != null}><span class="pts">{i().estimate}</span></Show><Face id={i().assignee_id} /></>}
         onPick={p.pick ? (e) => { if (e.shiftKey) { const all = ids(), a = all.indexOf(cursor()), b = all.indexOf(p.id); all.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => !picked[x] && togglePick(x)); } else togglePick(p.id); to(p.id); } : undefined}
         onPress={p.press} onEnter={p.enter} onMenu={p.pick ? () => { if (!picked[p.id]) to(p.id); openBox('do'); } : undefined} />
     </Show>
@@ -40,7 +40,7 @@ function SprintLine() {
   return (
     <Show when={sprintNow()} fallback={<div class="sprint">No sprint is running</div>}>
       <div class="sprint" classList={{ bad: over() }}>
-        <p><b>{word()}</b><span>{s().name} · {s().points_spent}{s().budget != null ? ` of ${s().budget}` : ''} points spent</span></p>
+        <p><b>{word()}</b><span>{s().name} · {s().points_spent}{s().budget != null ? ` of ${s().budget}` : ''} points spent, {left()} to do</span></p>
         <Show when={s().budget}><div class="bar"><i style={{ width: `${Math.min(100, (100 * s().points_spent) / s().budget!)}%` }} /><i class="left" style={{ width: `${Math.max(0, Math.min(100 - (100 * s().points_spent) / s().budget!, (100 * left()) / s().budget!))}%` }} /></div></Show>
       </div>
     </Show>
@@ -72,7 +72,7 @@ export function List() {
           <Show when={pickedIds().length} fallback={<Show when={narrow()} fallback={<span />}><button onClick={() => openBox('find')}>{narrow()}</button><span class="n">{ids().length.toLocaleString()}</span><button class="off" onClick={() => setNarrow('')}>show all</button></Show>}>
             <b>{pickedIds().length} picked</b>
           </Show>
-          <Show when={moved()}><button class="off end" onClick={() => goTo('issues')}>{moved()} out of place <Cap k="2" /></button></Show>
+          <Show when={moved()}><button class="off end" onClick={() => goTo('issues')}><Cap k="2" /> sort again: {moved()} changed</button></Show>
         </div>
       </Show>
       <div class="scroll" ref={el} onScroll={() => setTop(el.scrollTop)}>

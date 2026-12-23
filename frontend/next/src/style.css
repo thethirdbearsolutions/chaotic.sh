@@ -57,6 +57,7 @@ h2 span, h3 span { font-weight: 400; color: var(--ink3); }
 .row .id { flex: none; min-width: 60px; color: var(--ink3); font-size: var(--t0); }
 .row .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .row .title b { margin-right: var(--s3); } .row .title b + span { color: var(--ink2); }
 .row .tail { flex: none; display: flex; align-items: center; gap: var(--s3); color: var(--ink3); font-size: var(--t0); } .row em { font-style: normal; color: var(--amber); }
+.row em.good { color: var(--green); }
 .row .pts { min-width: 14px; text-align: right; }
 .row.quiet .title { color: var(--ink3); }
 .list .row:hover { background: color-mix(in srgb, var(--on) 45%, transparent); }
@@ -95,7 +96,8 @@ h2 span, h3 span { font-weight: 400; color: var(--ink3); }
 .nothing { color: var(--ink3); }
 .reader article h3 { padding-left: var(--s4); } .reader .row { padding: 0 var(--s4); }
 .talk { margin-top: var(--s5); border-top: 1px solid var(--line); padding-top: var(--s3); }
-.did { padding: var(--s1) var(--s4); font-size: var(--t0); color: var(--ink3); } .did b { font-weight: 400; color: var(--ink2); } .did time { margin-left: var(--s3); }
+.did { padding: var(--s1) var(--s4); font-size: var(--t0); color: var(--ink3); } .did.verdict, .did.verdict b { color: var(--ink); }
+.did b { font-weight: 400; color: var(--ink2); } .did time { margin-left: var(--s3); }
 
 /* The field */
 .field { width: 100%; display: block; resize: none; overflow: hidden; font: inherit; color: var(--ink); background: none; border: 0; outline: 0; padding: 0; caret-color: var(--accent); } .field::placeholder { color: var(--ink3); }
@@ -117,3 +119,4 @@ h2 span, h3 span { font-weight: 400; color: var(--ink3); }
 .sheet { width: 760px; display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5) var(--s6); padding: var(--s6); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 16px 48px rgb(0 0 0 / .35); }
 .sheet h2 { padding-left: 0; } .sheet section p { display: flex; gap: var(--s4); padding: var(--s1) 0; color: var(--ink2); } .sheet section:not(.wide) kbd { min-width: 52px; flex: none; } .sheet .wide { grid-column: 1 / -1; } .sheet .wide p { display: block; } .sheet code { color: var(--ink); margin-right: var(--s5); font: inherit; }
 .signin { grid-row: 1 / -1; place-self: center; width: 280px; display: grid; gap: var(--s4); } .signin .field { border-bottom: 1px solid var(--line); height: 32px; }
+.did.verdict, .did.verdict b { color: var(--ink); }

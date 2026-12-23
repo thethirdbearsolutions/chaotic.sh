@@ -125,8 +125,11 @@ export function parts(): string[] {
 }
 
 /* ---- Moving ---- */
+/** Where you'd got to in each ticket, so coming back is coming back. */
+export const left = new Map<string, { part: string; top: number }>();
+const back = () => { const was = left.get(viewing() ?? '')?.part, all = parts(); return was && all.includes(was) ? was : all[0] ?? 'title'; };
 export function to(id: string) {
-  batch(() => { setCursors(place(), id); setAt(place(), Math.max(0, ids().indexOf(id))); setTrail([]); setPart(parts()[0] ?? 'title'); });
+  batch(() => { setCursors(place(), id); setAt(place(), Math.max(0, ids().indexOf(id))); setTrail([]); setPart(back()); });
 }
 export function step(by: number, pick = false) {
   const all = ids(), i = all.indexOf(cursor()), n = Math.max(0, Math.min(all.length - 1, i + by));
@@ -141,7 +144,7 @@ export function stride(by: number) {
   if (next) to(next.ids[0]); else if (by > 0 && g[i]) to(g[i].ids.at(-1)!);
 }
 export function goIn(id?: string) {
-  batch(() => { if (id) to(id); setInside(true); setPart(parts()[0] ?? 'title'); });
+  batch(() => { if (id) to(id); setInside(true); setPart(back()); });
 }
 export function follow(id: string) {
   if (!data.issues[id]) void open(id).then(() => follow(id), (e) => tell(e.message, true));
@@ -168,12 +171,12 @@ export function jump(id: string) {
     follow(id);
   });
 }
-/** Put a new ticket at the top of its group, where it can be seen. */
+/** Put a new ticket where you are, not where it would sort: you stay put and it comes to you. */
 export function place1(issue: Issue) {
   if (place() !== 'issues') return;
-  const name = STATUS.find((s) => s[0] === issue.status)![1];
-  if (!orders.issues.some((g) => g.name === name)) return tidy('issues');
-  setOrders('issues', (g) => g.name === name, 'ids', (x) => [issue.id, ...x]);
+  const here = cursor(), g = orders.issues.findIndex((x) => x.ids.includes(here));
+  if (g < 0) return tidy('issues');
+  setOrders('issues', g, 'ids', (x) => x.toSpliced(x.indexOf(here), 0, issue.id));
   to(issue.id);
 }
 export const togglePick = (id = cursor()) => { if (id && place() !== 'needs') setPicked(id, picked[id] ? undefined! : true); };

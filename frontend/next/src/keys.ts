@@ -40,9 +40,8 @@ function enter() {
   if (kind === 'title' || kind === 'body') return startWriting({ kind, issue });
   if (kind === 'say') {
     const c = data.threads[issue]?.comments.find((x) => x.id === id);
-    if (c && c.author_id === data.me.id && !c.waiting) return startWriting({ kind: 'comment', issue, comment: c });
+    if (c && c.author_id === data.me.id && !c.waiting) startWriting({ kind: 'comment', issue, comment: c });
   }
-  reply();
 }
 const reply = () => { const issue = viewing(); if (issue) startWriting({ kind: 'say', issue, ask: ask() }); };
 const inNeeds = () => place() === 'needs' && !!ask()?.entries.length && !(inside() && targets()[0] !== viewing());
@@ -65,8 +64,8 @@ export const KEYS: Key[] = [
   { keys: ['Home'], cap: 'Home', group: 'Move', name: 'First', run: () => step(-1e6) },
   { keys: ['End'], cap: 'End', group: 'Move', name: 'Last', run: () => step(1e6) },
   {
-    keys: ['Enter'], cap: '↵', group: 'Move', name: 'In: open it, or change its text', when: () => !!cursor(),
-    now: () => { if (!inside()) return many() ? undefined : 'read'; const k = part().split(':')[0]; return k === 'title' ? 'rename' : k === 'body' ? 'edit text' : k === 'child' || k === 'rel' ? 'open' : 'reply'; }, run: enter,
+    keys: ['Enter'], cap: '↵', group: 'Move', name: 'In: read it. Then, on its words: edit them', when: () => !!cursor(),
+    now: () => { if (!inside()) return many() ? undefined : 'read'; const [k, id] = part().split(':'); return k === 'title' || k === 'body' || (k === 'say' && data.threads[viewing()!]?.comments.find((c) => c.id === id)?.author_id === data.me.id) ? 'edit' : k === 'child' || k === 'rel' ? 'read' : undefined; }, run: enter,
   },
   { keys: ['y'], cap: 'y', group: 'Answer', name: 'Yes: approve it', when: () => !!ask()?.approve, now: () => 'approve', run: () => decide(ask()!, true) },
   { keys: ['n'], cap: 'n', group: 'Answer', name: 'No: send it back, and say why', when: () => !!ask()?.reject, now: () => 'send back', run: () => startWriting({ kind: 'no', issue: viewing()!, ask: ask()! }) },

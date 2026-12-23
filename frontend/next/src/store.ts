@@ -38,7 +38,9 @@ export const source = (): Source => ({
 
 /* ---- What just happened: one line, in one place ---- */
 export interface Note { text: string; bad?: boolean; undo?: boolean }
-export const [note, setNote] = createSignal<Note | null>(null);
+export const [note, putNote] = createSignal<Note | null>(null);
+let fade = 0;
+const setNote = (n: Note) => { clearTimeout(fade); fade = window.setTimeout(() => putNote(null), n.bad ? 20000 : 10000); putNote(n); };
 export const tell = (text: string, bad = false) => setNote({ text, bad });
 
 /* ---- Loading ---- */
@@ -127,7 +129,11 @@ function onEvent(e: { type: string; entity: string; data: any }) {
   } else if (e.entity === 'comment' && d.issue_id) reopen(d.issue_id);
   else if (e.entity === 'sprint') void get<Sprint[]>(`/projects/${data.projectId}/sprints`).then((s) => set('sprints', s));
   else if (e.entity === 'inbox') void get<Entry[]>('/inbox').then((s) => set('entries', s));
-  else if (e.entity === 'attestation' || e.entity === 'relation') wayLater();
+  else if (e.entity === 'attestation' || e.entity === 'relation') {
+    if (d.issue_id && e.type === 'created') setDecided(d.issue_id, undefined); // handed in again
+    if (d.issue_id && data.threads[d.issue_id]) reopen(d.issue_id);
+    wayLater();
+  }
   else if (e.entity === 'label') void get<Label[]>(`/teams/${data.teamId}/labels`).then((s) => set('labels', s));
 }
 
@@ -160,6 +166,7 @@ export function asks(): Ask[] {
 export function inTheWayOf(i: Issue): string | undefined {
   if (!isOpen(i.status)) return;
   const gate = data.gates[i.id]?.pending_approvals.find((p) => !p.rejected_by_name);
+  if (decided[i.id] === 'sent back') return 'sent back';
   if ((gate || i.claim_pending_review) && !decided[i.id]) return 'waits on a yes';
   if (data.blocked[i.id]) return 'blocked';
   if (i.status === 'todo' && i.priority === 'urgent') return 'urgent, not started';
@@ -178,7 +185,8 @@ export function askOf(issueId: string): Ask | undefined {
   };
 }
 const [cleared, setCleared] = createStore<Record<string, true | undefined>>({});
-const [decided, setDecided] = createStore<Record<string, true | undefined>>({});
+/** What you've decided about a ticket's work, until it's handed in again. */
+export const [decided, setDecided] = createStore<Record<string, 'approved' | 'sent back' | undefined>>({});
 
 /* ---- Sending, in order, one ticket at a time ---- */
 const busy = new Map<string, number>();
@@ -316,10 +324,19 @@ export const clearAsk = (a: Ask) => hold({
   issue: a.issue_id, text: `${titleOf(a)} cleared`, show: () => clear(a, true), hide: () => clear(a, undefined), send: () => archive(a),
 });
 export function decide(a: Ask, yes: boolean, why?: string, back?: () => void) {
-  const mark = (on: true | undefined) => batch(() => { clear(a, on); if (a.issue_id) setDecided(a.issue_id, on); });
+  const id = a.issue_id, line = 'waiting-' + ++steps;
+  const mark = (on: true | undefined) => batch(() => {
+    clear(a, on);
+    if (!id) return;
+    setDecided(id, on && (yes ? 'approved' : 'sent back'));
+    // Your verdict is on the ticket from the moment you give it.
+    if (data.threads[id]) set('threads', id, 'activity', (all) => on
+      ? [...all, { id: line, user_name: data.me.name, activity_type: yes ? 'ritual_approved' : 'ritual_rejected', field_name: a.ritual ?? null, old_value: null, new_value: why ?? null, sprint_name: null, created_at: new Date().toISOString() }]
+      : all.filter((x) => x.id !== line));
+  });
   hold({
     issue: a.issue_id, text: yes ? `${titleOf(a)} approved` : `${titleOf(a)} sent back to ${a.who}`, show: () => mark(true), hide: () => { mark(undefined); back?.(); },
-    send: () => call('POST', (yes ? a.approve : a.reject)!, why ? { note: why } : {}), after: () => { void archive(a).catch(() => {}); wayLater(); },
+    send: () => call('POST', (yes ? a.approve : a.reject)!, why ? { note: why } : {}), after: () => { void archive(a).catch(() => {}); wayLater(); if (id) reopen(id); },
   });
 }
 
