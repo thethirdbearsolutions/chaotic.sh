@@ -1079,9 +1079,10 @@ def register(cli):
                 f"[dim]Type:[/dim] {esc(iss.get('issue_type', 'task').replace('_', ' ').title())}",
                 f"[dim]Estimate:[/dim] {esc('-' if iss.get('estimate') is None else iss['estimate'])} points",
                 f"[dim]Assignee:[/dim] {_assignee_markup(iss)}",
-                *([f"[dim]Owner:[/dim] {principal_markup(iss.get('owner'), iss.get('owner_name'))}"] if iss.get("owner_id") else []),
                 f"[dim]Creator:[/dim] {principal_markup(iss.get('creator'), iss.get('creator_name')) or 'Unknown'}",
             ]
+            if iss.get("owner_id"):
+                panel_lines_markup.insert(-1, f"[dim]Owner:[/dim] {principal_markup(iss.get('owner'), iss.get('owner_name'))}")
             if iss.get("claim_pending_review"):
                 panel_lines_markup.insert(2, "[yellow]Claimed before its review: it cannot close until a human approves.[/yellow]")
 
