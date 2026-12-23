@@ -52,6 +52,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param labelIds 
  * @param leaseSeconds 
  * @param statusFollowsChildren 
+ * @param attest 
  */
 @Serializable
 
@@ -94,7 +95,10 @@ data class IssueUpdate (
     val leaseSeconds: kotlin.Int? = null,
 
     @SerialName(value = "status_follows_children")
-    val statusFollowsChildren: kotlin.Boolean? = null
+    val statusFollowsChildren: kotlin.Boolean? = null,
+
+    @SerialName(value = "attest")
+    val attest: kotlin.collections.Map<kotlin.String, kotlin.String>? = null
 
 ) {
 

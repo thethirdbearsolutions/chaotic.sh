@@ -170,6 +170,7 @@ class TeamService:
             params.append(action.name)
         where += " AND (created_at, id) < (?, ?)"
         params += [before.created_at, before.id]
+        # raw: a cursor that compares two columns at once
         rows = await execute_raw(
             f"SELECT id FROM team_activities WHERE {where} "
             "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
@@ -332,6 +333,7 @@ class TeamService:
         if role == TeamRole.OWNER:
             sql += f" AND {_ROW_IS_A_PERSON}"
         async with revoking():
+            # raw: the check on other rows must be part of the UPDATE
             if not await execute_raw(sql + " RETURNING id", params):
                 current = await OxydeTeamMember.objects.filter(id=member.id).first()
                 if current is None:
@@ -381,8 +383,9 @@ class TeamService:
         changed (or removed) meanwhile; nothing is written then.
         """
         old_role = target.role
-        owner, admin = TeamRole.OWNER.name, TeamRole.ADMIN.name
+        owner = TeamRole.OWNER.name
         async with atomic():
+            # raw: the check on another row must be part of the UPDATE
             promoted = await execute_raw(
                 "UPDATE team_members SET role = ? WHERE id = ? AND role = ? AND EXISTS ("
                 "SELECT 1 FROM team_members a WHERE a.team_id = ? AND a.user_id = ? AND a.role = ?"
@@ -391,10 +394,9 @@ class TeamService:
             )
             if not promoted:
                 raise MembershipChanged()
-            stepped_down = await execute_raw(
-                "UPDATE team_members SET role = ? WHERE team_id = ? AND user_id = ? AND role = ? RETURNING id",
-                [admin, target.team_id, actor_id, owner],
-            )
+            stepped_down = await OxydeTeamMember.objects.filter(
+                team_id=target.team_id, user_id=actor_id, role=TeamRole.OWNER,
+            ).update(role=TeamRole.ADMIN)
             if not stepped_down:  # pragma: no cover -- unreachable on SQLite, see below
                 # The promotion's EXISTS saw the actor as an owner, and its
                 # write took SQLite's single writer lock, so nothing can
@@ -424,18 +426,18 @@ class TeamService:
         team membership, not by when they became owner),
         without ``excluding`` (CHT-1848). Who inherits the agents of a
         member who leaves (PR #455 review 3)."""
-        rows = await execute_raw(
-            "SELECT o.user_id FROM team_members o JOIN users u ON u.id = o.user_id "
-            "WHERE o.team_id = ? AND o.role = ? AND u.is_agent = 0 AND u.is_active = 1 "
-            "AND (? IS NULL OR o.user_id != ?) ORDER BY o.joined_at, o.id",
-            [team_id, TeamRole.OWNER.name, excluding, excluding],
+        owners = OxydeTeamMember.objects.filter(
+            team_id=team_id, role=TeamRole.OWNER, user__is_agent=False, user__is_active=True,
         )
-        return [row["user_id"] for row in rows]
+        if excluding is not None:
+            owners = owners.exclude(user_id=excluding)
+        return [owner.user_id for owner in await owners.order_by("joined_at", "id").all()]
 
     async def sole_owned_team_ids(self, user_id: str) -> list[str]:
         """The teams ``user_id`` is the only acting owner of: an OWNER row
         and no other owner who is a person with an active account. Call it
         under the writer lock to act on the answer (CHT-1865)."""
+        # raw: NOT EXISTS on the same table
         rows = await execute_raw(
             "SELECT m.team_id FROM team_members m WHERE m.user_id = ? AND m.role = ? AND NOT EXISTS ("
             "SELECT 1 FROM team_members o JOIN users u ON u.id = o.user_id "
@@ -471,6 +473,7 @@ class TeamService:
         guard = f"(role != ? OR {_ANOTHER_OWNER})" if may_remove_owner else "role != ?"
         params = [member.id, owner] + ([member.team_id, owner, member.id] if may_remove_owner else [])
         async with atomic():
+            # raw: the check on other rows must be part of the DELETE
             deleted = await execute_raw(
                 f"DELETE FROM team_members WHERE id = ? AND {guard} RETURNING role", params,
             )
@@ -711,27 +714,18 @@ class TeamService:
         invitation before refusing (CHT-1868). Voided, not left pending:
         no other account can accept it (it is for one address), and a
         sender who later may again sends a new one."""
+        sender = await OxydeUser.objects.get_or_none(id=invitation.invited_by_id, is_active=True)
+        sent_as = sender and await OxydeTeamMember.objects.get_or_none(team_id=invitation.team_id, user_id=sender.id)
         if invitation.role == TeamRole.ADMIN:
-            rows = await execute_raw(
-                "SELECT m.role AS role FROM team_members m JOIN users u ON u.id = m.user_id "
-                "WHERE m.team_id = ? AND m.user_id = ? AND u.is_active = 1",
-                [invitation.team_id, invitation.invited_by_id],
-            )
-            if rows and TeamRole[rows[0]["role"]] in _may_invite(TeamRole.ADMIN):
+            if sent_as and sent_as.role in _may_invite(TeamRole.ADMIN):
                 return None
             return InvitationRefused(
                 "This admin invitation was sent by someone who is no longer an admin of the team; "
                 "ask an admin to invite you again"
             )
-        [row] = await execute_raw(
-            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND is_agent = 0 AND is_active = 1) AS person, "
-            "EXISTS (SELECT 1 FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.team_id = ? "
-            "AND m.user_id = ? AND m.role = ? AND u.is_agent = 0 AND u.is_active = 1) AS sender_owns",
-            [user.id, invitation.team_id, invitation.invited_by_id, TeamRole.OWNER.name],
-        )
-        if not row["person"]:
+        if not await OxydeUser.objects.filter(id=user.id, is_agent=False, is_active=True).exists():
             raise InvitationRefused("Only a person with an active account can accept an owner invitation")
-        if not row["sender_owns"]:
+        if not sent_as or sent_as.role != TeamRole.OWNER or sender.is_agent:
             return InvitationRefused(
                 "This owner invitation was sent by someone who is not an owner of the team; "
                 "ask an owner to invite you again"

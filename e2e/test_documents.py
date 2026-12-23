@@ -241,4 +241,4 @@ class TestProjectScopedAgentDocumentCommands:
 
         missing = self._doc(key, team_id, "show", "Team only")
         assert missing.exit_code != 0
-        assert "not found" in missing.output and "Not authorized" not in missing.output
+        assert "No document found" in missing.output and "Not authorized" not in missing.output

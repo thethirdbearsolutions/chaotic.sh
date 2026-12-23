@@ -79,25 +79,17 @@ RESPONSE_SHAPES = {
 }
 
 
-def _fields_prose(fields) -> str:
-    return ", ".join("labels (names)" if f == "labels" else f for f in fields)
-
-
-# Built from the tuples so the prose cannot drift from the projection.
 DETAIL_ISSUE_DESC = (
-    "Return every field of each issue (including description) instead of the "
-    f"compact row. Compact rows carry: {_fields_prose(COMPACT_ISSUE_FIELDS)}. "
-    "Use issue_view for one issue's full detail."
+    "Every field of each issue, description included, instead of compact rows. "
+    "Use issue_view for one issue."
 )
 DETAIL_DOC_DESC = (
-    "Return every field of each document (including content) instead of the "
-    f"compact row. Compact rows carry: {_fields_prose(COMPACT_DOCUMENT_FIELDS)}. "
+    "Every field of each document, content included, instead of compact rows. "
     "Use doc_view for one document."
 )
 DETAIL_PROJECT_DESC = (
-    "Return every field of each project instead of the compact row. Compact rows "
-    f"carry: {_fields_prose(COMPACT_PROJECT_FIELDS)} (description is a "
-    f"{TEXT_PREVIEW_CHARS}-char preview)."
+    "Every field of each project, instead of compact rows, whose description is "
+    f"a {TEXT_PREVIEW_CHARS}-char preview."
 )
 
 

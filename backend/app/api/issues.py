@@ -16,6 +16,7 @@ from app.api.visibility import (
     team_data_refused,
     can_see_label, can_see_project, not_found, project_filter_in_team, shown_emails, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
 )
+from app.db.transactions import atomic
 from app.utils import ensure_utc
 
 logger = logging.getLogger(__name__)
@@ -45,16 +46,20 @@ from app.schemas.issue import (
 )
 from app.schemas.document import DocumentResponse
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
+from app.schemas.ritual import RitualAttestationCreate
 from app.services import claim_review
 from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
 from app.oxyde_models.document import OxydeDocument
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueComment
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueComment, OxydeTicketLimbo
 from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
+from app.oxyde_models.ritual import OxydeRitual
 from app.services import presence
+from app.services.ritual_service import held_intents
 from app.services.document_service import DocumentService
+from app.api import rituals as rituals_api
 from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
 from app.services.issue_service import (
     IssueService,
@@ -81,7 +86,7 @@ from app.oxyde_models.user import OxydeUser
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
-from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, ActivityType
+from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, ActivityType, LimboType
 from app.enums import DocumentActivityType
 
 
@@ -1377,7 +1382,7 @@ async def get_issue(issue_id: str, current_user: CurrentUser) -> IssueResponse:
 
 
 @router.patch("/{issue_id}", response_model=IssueUpdateResponse)
-@writes("issue.update_fields", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "label.remove", "sprint.modify")
+@writes("issue.update_fields", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "label.remove", "sprint.modify", "ritual.attest", "ritual.approve")
 @idempotent
 async def update_issue(
     issue_id: str,
@@ -1389,7 +1394,175 @@ async def update_issue(
     Closing one also reports what that leaves open (CHT-1901, CHT-1884):
     ``parent_prompt`` when it was the last open child of an open parent,
     ``open_children`` when it still has open children.
+
+    ``attest`` (CHT-1472) attests ticket rituals and updates the issue as
+    one write: a refusal undoes both. One kind of refusal keeps the
+    attestations, naming them in its ``attested``: when all that is left
+    is for a person to approve or complete, since that request is what
+    the person answers.
     """
+    if not issue_in.attest:
+        return await _update_issue(issue_id, issue_in, current_user)
+    try:
+        return await _attest_and_update(issue_id, issue_in, current_user)
+    except _NotRecorded as e:
+        # Said from what the rollback left, not from the rows it undid.
+        original = e.refusal.error
+        original.rituals = original.rituals + [r for r in e.recorded if r.id not in {p.id for p in original.rituals}]
+        original.answered_rejection_ids = set()
+        refusal = await _rituals_refusal(original)
+        refusal.detail["attested"] = []
+        refusal.detail["message"] += " Nothing was recorded, the notes sent with this included: send them all together."
+        raise refusal from e
+
+
+class _RitualsPending(HTTPException):
+    """The 409 for a claim or close its rituals still hold, with the
+    service ``error`` it was made from."""
+    error: TicketRitualsError | ClaimRitualsError
+
+
+class _NotRecorded(Exception):
+    """Undoes an attest-and-update that left rituals unattested."""
+    def __init__(self, refusal: _RitualsPending, recorded: list):
+        self.refusal, self.recorded = refusal, recorded
+
+
+async def _attest_and_update(issue_id: str, issue_in: IssueUpdate, current_user) -> IssueUpdateResponse:
+    refusal = None
+    async with atomic():
+        issue, _project = await visible_issue(current_user, issue_id)
+        if issue_in.status is None:
+            # As attesting on its own route: it may claim or close the
+            # ticket for whoever asked. The other fields go first, so a
+            # close charges the estimate sent with it.
+            warnings = []
+            if issue_in.model_fields_set - {"attest"}:
+                warnings = (await _update_issue(issue_id, issue_in, current_user)).warnings
+            _, awaiting = await _attest_by_name(issue, issue_in.attest, current_user)
+            issue, _project = await visible_issue(current_user, issue_id)
+            response = IssueUpdateResponse(**(await issue_response(issue)).model_dump(), warnings=warnings)
+        else:
+            held: list = []
+            abandoned = await _abandoned_intent_ids(issue, current_user)
+            token = held_intents.set(held)
+            try:
+                recorded, awaiting = await _attest_by_name(issue, issue_in.attest, current_user)
+                await _settle_held_intents(issue, held, abandoned, issue_in.status, current_user)
+                if (
+                    issue_in.status == IssueStatus.IN_PROGRESS and "assignee_id" not in issue_in.model_fields_set
+                    and any(i.limbo_type == LimboType.CLAIM and i.requested_by_id == current_user.id for i in held)
+                    and await IssueService().claim_assigns(issue, current_user.id)
+                ):
+                    issue_in = issue_in.model_copy(update={"assignee_id": current_user.id})
+                response = await _update_issue(issue_id, issue_in, current_user)
+            except _RitualsPending as e:
+                if e.detail.get("unattested"):
+                    raise _NotRecorded(e, recorded) from e
+                e.detail["attested"] = list(issue_in.attest)
+                e.detail["message"] += (
+                    f" Your attestations are recorded ({', '.join(issue_in.attest)}); the other fields were not changed."
+                )
+                refusal = e
+            finally:
+                held_intents.reset(token)
+    if refusal is not None:
+        raise refusal
+    response.attested = list(issue_in.attest)
+    response.awaiting_approval = awaiting or None
+    return response
+
+
+async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[list, list[str]]:
+    """Attest (or, for a gate, complete) each named ritual pending on
+    ``issue`` as its own route would. One attested already is passed over,
+    so a call can be repeated. Returns the rituals recorded now, and the
+    names that wait for a person's approval."""
+    status_ = await rituals_api.get_pending_ticket_rituals(issue.id, current_user)
+    pending = {r.name: r for r in status_.pending_rituals}
+    completed = {r.name for r in status_.completed_rituals}
+    unknown = [name for name in attest if name not in pending and name not in completed]
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error_code": "ritual_not_pending",
+                "message": (
+                    f"Ritual {', '.join(map(repr, unknown))} is not a pending ticket ritual for {issue.identifier}. "
+                    f"Pending: {', '.join(sorted(pending)) or 'none'}. No attestation or field was recorded."
+                ),
+            },
+        )
+    recorded, awaiting = [], []
+    for name, note in attest.items():
+        ritual = pending.get(name)
+        if ritual is None:
+            continue
+        attestation = ritual.attestation
+        if attestation is None:
+            gate = ritual.approval_mode == ApprovalMode.GATE
+            record = rituals_api.complete_gate_ritual_for_issue if gate else rituals_api.attest_ritual_for_issue
+            attestation = await record(ritual.id, issue.id, RitualAttestationCreate(note=note), current_user)
+            recorded.append(await OxydeRitual.objects.get(id=ritual.id))
+        if attestation.approved_at is None:
+            awaiting.append(name)
+    return recorded, awaiting
+
+
+async def _abandoned_intent_ids(issue, current_user) -> set[str]:
+    """Other principals' open claims and closes that anyone may take over.
+    Asked before attesting: one that waits on a person never lapses, and
+    once its last ritual is attested it no longer looks like one."""
+    service = IssueService()
+    return {
+        i.id for i in await OxydeTicketLimbo.objects.filter(issue_id=issue.id, cleared_at=None).all()
+        if i.requested_by_id != current_user.id and await service.intent_is_stale(i)
+    }
+
+
+async def _settle_held_intents(issue, held: list, abandoned: set[str], new_status: IssueStatus, current_user) -> None:
+    """The claims and closes this request's attestations completed, now
+    that its own status moves the ticket. Another principal's is theirs to
+    have: this request is refused, unless they have abandoned it."""
+    service = IssueService()
+    for intent in held:
+        if intent.requested_by_id != current_user.id and intent.id not in abandoned:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "intent_in_flight",
+                    "message": (
+                        f"Someone else has already asked to {intent.limbo_type.value} {issue.identifier} and "
+                        "waits on these rituals. Nothing was recorded. Send the attestations without a status "
+                        "to complete theirs."
+                    ),
+                    "issue_id": issue.id,
+                    "intent_type": intent.limbo_type.value,
+                    "initiator_user_id": intent.requested_by_id,
+                },
+            )
+        await service.end_held_intent(issue, intent, new_status, current_user.id)
+
+
+async def _rituals_refusal(e: TicketRitualsError | ClaimRitualsError) -> _RitualsPending:
+    if isinstance(e, TicketRitualsError):
+        detail = await _ritual_refusal_detail(e, "ticket_rituals_pending", "Ticket has pending rituals", "closing")
+    else:
+        detail = await _ritual_refusal_detail(
+            e, "claim_rituals_pending",
+            "Ticket was claimed before its review, and nobody has decided it yet"
+            if isinstance(e, ClaimUnreviewedError) else "Ticket has pending claim rituals",
+            e.verb,
+        )
+    refusal = _RitualsPending(status_code=status.HTTP_409_CONFLICT, detail=detail)
+    refusal.error = e
+    return refusal
+
+
+async def _update_issue(
+    issue_id: str, issue_in: IssueUpdate, current_user: CurrentUser,
+) -> IssueUpdateResponse:
+    """The update itself."""
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
@@ -1431,21 +1604,8 @@ async def update_issue(
             status_code=status.HTTP_409_CONFLICT,
             detail=_arrears_detail(e),
         )
-    except TicketRitualsError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=await _ritual_refusal_detail(e, "ticket_rituals_pending", "Ticket has pending rituals", "closing"),
-        )
-    except ClaimRitualsError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=await _ritual_refusal_detail(
-                e, "claim_rituals_pending",
-                "Ticket was claimed before its review, and nobody has decided it yet"
-                if isinstance(e, ClaimUnreviewedError) else "Ticket has pending claim rituals",
-                e.verb,
-            ),
-        )
+    except (TicketRitualsError, ClaimRitualsError) as e:
+        raise await _rituals_refusal(e) from e
     except IntentInFlightError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
