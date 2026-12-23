@@ -1,6 +1,7 @@
 """Label API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize
 from app.api.paging import LimitParam, SkipParam
 from app.api.deps import CurrentUser, is_in_team_directory, can_read_team_data
 from app.api.visibility import team_hidden, visible_label, team_data_refused
@@ -29,6 +30,7 @@ async def create_label(
     if not await is_in_team_directory(current_user, team_id):
         raise team_hidden()
 
+    await authorize("label.manage")
     label = await label_service.create_label(label_in, team_id)
     return LabelResponse.model_validate(label)
 
@@ -87,6 +89,7 @@ async def update_label(
     if not await can_read_team_data(current_user, label.team_id):
         raise await team_data_refused(current_user, label.team_id)
 
+    await authorize("label.manage")
     label, projects = await label_service.update_label(label, label_in)
     await _announce_projects(projects)
     return LabelResponse.model_validate(label)
@@ -114,4 +117,5 @@ async def delete_label(label_id: str, current_user: CurrentUser) -> None:
             detail="Only admins can delete labels",
         )
 
+    await authorize("label.manage")
     await _announce_projects(await label_service.delete_label(label))

@@ -39,6 +39,8 @@ from pydantic import BaseModel
 
 import app.api as api_pkg
 
+from .mcp_principal import acting_as
+
 _API_DIR = pathlib.Path(api_pkg.__file__).parent
 _TOOLS_PATH = _API_DIR.parent / "mcp_server" / "backend.py"
 
@@ -314,6 +316,11 @@ class TestInProcessCallsReturnSchemas:
     router, no response_model -- and check the *type* of what comes back.
     An Oxyde row and its response schema share field names, so a value
     comparison would pass either way; the type is the contract."""
+
+    @pytest.fixture(autouse=True)
+    def _as(self, test_user):
+        with acting_as(test_user):
+            yield
 
     async def test_list_labels(self, test_team, test_user, test_label):
         from app.api import labels
