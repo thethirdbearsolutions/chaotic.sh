@@ -53,36 +53,81 @@ async def test_a_human_who_authored_anything_is_not_deleted(co_owner, client, au
     assert await OxydeTeamMember.objects.filter(user_id=test_user.id).count() >= 1
 
 
+async def _out_of_reach(*agents):
+    """Agents no team owner can inherit: their team is gone (CHT-1844)."""
+    await OxydeUser.objects.filter(id__in=[a.id for a in agents]).update(agent_team_id=None)
+
+
 @pytest.mark.asyncio
-async def test_an_agent_with_authored_work_blocks_its_owners_deletion(
+async def test_an_agent_with_authored_work_passes_to_the_teams_owner(
     co_owner, client, auth_headers, test_user, test_team, test_project,
 ):
-    """The bypass: deleting the owner must not delete an agent the agent
-    route would refuse to delete."""
+    """CHT-2353: it used to refuse the delete, with no way to hand it on.
+    Its work keeps its author, and an agent that did nothing goes."""
+    from app.enums import InboxEntryKind
+    from app.oxyde_models.inbox import OxydeInboxEntry
+
     service = AgentService()
-    worker, _, _ = await service.create(AgentCreate(name="Worker"), test_user, test_team.id)
+    worker, worker_key, _ = await service.create(AgentCreate(name="Worker"), test_user, test_team.id)
     idle, _, _ = await service.create(AgentCreate(name="Idle"), test_user, test_team.id)
-    issue = await _issue(test_project, 502, test_user.id)
-    # The human's own issue is authored work too; take it out of the
-    # picture so the refusal below is the agent's alone.
-    await OxydeIssue.objects.filter(id=issue.id).update(creator_id=None)
-    await OxydeIssueComment.objects.create(issue_id=issue.id, author_id=worker.id, content="c")
+    theirs, _ = await service.create_key(worker.id, co_owner)
+    issue = await _issue(test_project, 502, co_owner.id)
+    comment = await OxydeIssueComment.objects.create(issue_id=issue.id, author_id=worker.id, content="c")
     limbo = await OxydeTicketLimbo.objects.create(
         issue_id=issue.id, limbo_type=LimboType.CLOSE, requested_by_id=worker.id,
     )
 
     response = await client.delete("/api/users/me", headers=auth_headers)
 
-    assert response.status_code == 409, response.text
-    detail = response.json()["detail"]
-    assert f"'Worker' ({worker.id[:8]}) authored 1 issue comment, 1 ritual gate request." in detail
-    assert "Idle" not in detail
-    for agent in (worker, idle):
-        assert await service.get_by_id(agent.id) is not None, "nothing may be deleted on refusal"
-        assert await OxydeAPIKey.objects.filter(principal_user_id=agent.id).count() == 1
-    assert await OxydeUser.objects.filter(id=test_user.id).count() == 1
+    assert response.status_code == 204, response.text
+    kept = await OxydeUser.objects.get(id=worker.id)
+    assert kept.parent_user_id == co_owner.id and kept.parent_inherited_at is not None and kept.is_active
+    assert (await OxydeIssueComment.objects.get(id=comment.id)).author_id == worker.id
     assert await OxydeTicketLimbo.objects.filter(id=limbo.id).count() == 1
-    assert await OxydeIssueComment.objects.filter(author_id=worker.id).count() == 1
+    assert await OxydeUser.objects.filter(id=idle.id).count() == 0
+    # The deleted account's key for it is gone; the co-owner's still works.
+    for key, status in ((worker_key, 401), (theirs, 200)):
+        assert (await client.get("/api/auth/me", headers={"Authorization": f"Bearer {key}"})).status_code == status
+    [told] = await OxydeInboxEntry.objects.filter(
+        recipient_user_id=co_owner.id, kind=InboxEntryKind.AGENT_STATUS,
+    ).all()
+    assert "deleted their account: agent Worker needs attention" in told.title
+    assert "You now own the agent" in told.body
+
+
+@pytest.mark.asyncio
+async def test_an_inherited_agent_survives_its_heirs_account(co_owner, client, auth_headers2, test_user2, test_team):
+    """CHT-2353: a member may not delete an agent they only inherited, so
+    deleting their account must not do it either. It passes to the owner
+    who joined the team first."""
+    from datetime import datetime, timezone
+
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id)
+    agent, _, _ = await AgentService().create(AgentCreate(name="Handed on"), test_user2, test_team.id)
+    await OxydeUser.objects.filter(id=agent.id).update(parent_inherited_at=datetime.now(timezone.utc))
+
+    assert (await client.delete("/api/users/me", headers=auth_headers2)).status_code == 204
+
+    from app.services.team_service import TeamService
+    [first, _] = await TeamService().acting_owner_ids(test_team.id)
+    assert (await OxydeUser.objects.get(id=agent.id)).parent_user_id == first
+
+
+@pytest.mark.asyncio
+async def test_an_agent_with_work_and_nobody_to_inherit_it_still_refuses(
+    co_owner, client, auth_headers, test_user, test_team, test_project,
+):
+    """The bypass CHT-1467 closed stays closed."""
+    worker, _, _ = await AgentService().create(AgentCreate(name="Worker"), test_user, test_team.id)
+    issue = await _issue(test_project, 509, co_owner.id)
+    await OxydeIssueComment.objects.create(issue_id=issue.id, author_id=worker.id, content="c")
+    await _out_of_reach(worker)
+
+    response = await client.delete("/api/users/me", headers=auth_headers)
+
+    assert response.status_code == 409, response.text
+    assert f"'Worker' ({worker.id[:8]}) authored 1 issue comment." in response.json()["detail"]
+    assert await OxydeUser.objects.filter(id__in=[worker.id, test_user.id]).count() == 2
 
 
 @pytest.mark.asyncio
@@ -92,6 +137,7 @@ async def test_refusal_reports_the_users_and_each_agents_counts(co_owner, test_u
     await _issue(test_project, 503, test_user.id)
     await _issue(test_project, 504, agent.id)
     await _issue(test_project, 505, agent.id)
+    await _out_of_reach(agent)
 
     with pytest.raises(UserDeletionRefusedError) as refused:
         await UserService().delete(test_user)
@@ -112,6 +158,7 @@ async def test_agents_with_the_same_name_are_reported_separately(co_owner, test_
     await _issue(test_project, 506, first.id)
     await _issue(test_project, 507, second.id)
     await _issue(test_project, 508, second.id)
+    await _out_of_reach(first, second)
 
     with pytest.raises(UserDeletionRefusedError) as refused:
         await UserService().delete(test_user)

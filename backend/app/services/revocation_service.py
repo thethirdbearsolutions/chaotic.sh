@@ -23,6 +23,9 @@ The cascades:
   to, and claims made with their keys), the unredeemed codes and tickets
   they would answer for there, and the keys of theirs the removal revoked
   (``AgentService.release_member_agents``), as above;
+* an owner or admin made a plain member: the same, but only for the
+  agents they may no longer manage
+  (``AgentService.release_after_demotion``, CHT-2352);
 * a principal or a human about to be deleted, and a team about to be
   deleted: the same, before the delete cascades the rows away, so the
   action is audited and the epoch moves.
@@ -69,6 +72,7 @@ REASON_KEY_REVOKED = "key_revoked"
 REASON_PRINCIPAL_DEACTIVATED = "principal_deactivated"
 REASON_PRINCIPAL_DELETED = "principal_deleted"
 REASON_MEMBER_REMOVED = "member_removed"
+REASON_MEMBER_DEMOTED = "member_demoted"
 REASON_TEAM_DELETED = "team_deleted"
 REASON_PROJECT_DELETED = "project_deleted"
 REASON_USER_REVOKED = "user_revoked"
@@ -253,6 +257,33 @@ class RevocationService:
         await credential_events.ended(CredentialsEnded.of(
             reason, key_ids=revoked_key_ids, removed_member=(team_id, user_id),
         ))
+        return counts
+
+    async def revoke_for_demotion(
+        self, team_id: str, user_id: str, *, agent_ids: Iterable[str], revoked_key_ids: Iterable[str],
+        actor_id: str | None,
+    ) -> CascadeCounts:
+        """`user_id` was just made a plain member of `team_id` and may no
+        longer manage `agent_ids`: end the sessions they answer for as
+        those agents, the codes and tickets that would start one, and what
+        the keys just revoked had opened or minted (CHT-2352). One MEMBER
+        event, recorded when it ended anything."""
+        require_revoking()
+        reason = REASON_MEMBER_DEMOTED
+        revoked_key_ids = list(dict.fromkeys(revoked_key_ids))
+        counts = CascadeCounts()
+        for agent_id in dict.fromkeys(agent_ids):
+            counts += await self._end(
+                actor_id=actor_id, reason=reason, team_id=team_id, holder_user_id=user_id, principal_user_id=agent_id,
+                starters={"team_id": team_id, "holder_user_id": user_id, "principal_user_id": agent_id},
+            )
+        counts += await self._end_keys(revoked_key_ids, actor_id=actor_id, reason=reason)
+        await self._record(
+            counts, target_type=RevocationTarget.MEMBER, target_id=user_id, team_id=team_id,
+            actor_id=actor_id, reason=reason,
+        )
+        if revoked_key_ids:
+            await credential_events.ended(CredentialsEnded.of(reason, key_ids=revoked_key_ids))
         return counts
 
     async def revoke_for_team(self, team_id: str, *, actor_id: str | None) -> CascadeCounts:

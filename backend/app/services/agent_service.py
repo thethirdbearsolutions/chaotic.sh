@@ -224,21 +224,74 @@ class AgentService:
                 id__in=[key.id for key in keys], is_active=True,
             ).update(is_active=False) if keys else 0
             reassigned = False
-            if agent.parent_user_id == removed_user_id:
-                if new_owner_id:
-                    inherited_at = datetime.now(timezone.utc)
-                    await OxydeUser.objects.filter(id=agent.id).update(
-                        parent_user_id=new_owner_id, parent_inherited_at=inherited_at,
-                    )
-                    agent.parent_user_id = new_owner_id
-                    agent.parent_inherited_at = inherited_at
-                    reassigned = True
+            if agent.parent_user_id == removed_user_id and new_owner_id:
+                await self.pass_on(agent, new_owner_id)
+                reassigned = True
             if revoked or reassigned:
                 changed.append((agent, revoked, reassigned))
         await RevocationService().revoke_for_member(
             team_id, removed_user_id, revoked_key_ids=revoked_key_ids, actor_id=actor_id,
         )
         return changed
+
+    @staticmethod
+    async def pass_on(agent: OxydeUser, heir_id: str) -> None:
+        """`agent` gets a new parent by inheritance, who manages it only
+        while an owner or admin (``can_manage``, CHT-2200)."""
+        inherited_at = datetime.now(timezone.utc)
+        await OxydeUser.objects.filter(id=agent.id).update(
+            parent_user_id=heir_id, parent_inherited_at=inherited_at,
+        )
+        agent.parent_user_id = heir_id
+        agent.parent_inherited_at = inherited_at
+
+    async def release_after_demotion(
+        self, team_id: str, user_id: str, heir_id: str | None, *, actor_id: str | None,
+    ) -> list[tuple[OxydeUser, int, bool]]:
+        """`user_id` was just made a plain member of `team_id` (CHT-2352).
+        Call inside the ``revoking()`` transaction that changes the role.
+
+        As a member they manage only the agents they created. Every key
+        they hold for another of the team's agents is revoked, and so are
+        the connections they answer for as one, or they would go on acting
+        as an agent they may no longer mint a key for.
+
+        A session identity they registered with such an agent's key (a
+        registrar's) names them as its parent, but it was never theirs
+        beyond that key: it passes to `heir_id` by inheritance (with no
+        heir it stays theirs, marked inherited), so they lose it too.
+
+        Returns (agent, keys revoked, owner reassigned) for each agent
+        that changed, as ``release_member_agents`` does."""
+        agents = {
+            a.id: a for a in await OxydeUser.objects.filter(is_agent=True, agent_team_id=team_id).all()
+        }
+
+        def theirs(agent: OxydeUser) -> bool:
+            return agent.parent_user_id == user_id and agent.parent_inherited_at is None
+
+        reassigned = set()
+        for agent in agents.values():
+            registrar = agents.get(agent.registered_by_id)
+            if theirs(agent) and registrar is not None and not theirs(registrar):
+                await self.pass_on(agent, heir_id or user_id)
+                if heir_id:
+                    reassigned.add(agent.id)
+        lost = {a.id for a in agents.values() if not theirs(a)}
+        keys = [
+            k for k in await OxydeAPIKey.objects.filter(holder_user_id=user_id, is_active=True).all()
+            if k.principal_user_id in lost
+        ]
+        revoked: dict[str, int] = {}
+        for key in keys:
+            await OxydeAPIKey.objects.filter(id=key.id).update(is_active=False)
+            revoked[key.principal_user_id] = revoked.get(key.principal_user_id, 0) + 1
+        await RevocationService().revoke_for_demotion(
+            team_id, user_id, agent_ids=lost, revoked_key_ids=[k.id for k in keys], actor_id=actor_id,
+        )
+        return [
+            (agents[i], revoked.get(i, 0), i in reassigned) for i in agents if i in revoked or i in reassigned
+        ]
 
     async def get_by_id(self, agent_id: str) -> OxydeUser | None:
         """Get agent by ID."""
@@ -567,12 +620,13 @@ class AgentService:
             logger.exception("Failed to notify the creator of agent %s that it was %s", agent.id, verb)
 
     async def notify_member_agents_released(
-        self, *, team_id: str, released, removed: OxydeUser | None, actor: OxydeUser,
-        new_owner: OxydeUser | None,
+        self, *, team_id: str, released, removed: OxydeUser | None, actor: OxydeUser | None,
+        new_owner: OxydeUser | None, what: str | None = None,
     ) -> None:
-        """Tell the team's admins (other than whoever did the removal) what
-        a member's departure did to each agent (CHT-1510). Best-effort:
-        the removal has already committed."""
+        """Tell the team's admins (other than whoever did it) what a
+        member's departure did to each agent (CHT-1510), or their demotion
+        (CHT-2352) or deleted account (CHT-2353; no `actor`), which `what`
+        then says. Best-effort: the change has already committed."""
         from app.enums import TeamRole
         from app.oxyde_models.team import OxydeTeamMember
         from app.services.inbox_service import InboxService
@@ -581,20 +635,21 @@ class AgentService:
             admins = await OxydeTeamMember.objects.filter(team_id=team_id).all()
             recipients = [
                 m.user_id for m in admins
-                if m.role in (TeamRole.OWNER, TeamRole.ADMIN) and m.user_id != actor.id
+                if m.role in (TeamRole.OWNER, TeamRole.ADMIN) and (actor is None or m.user_id != actor.id)
             ]
             inbox = InboxService()
             for agent, revoked, reassigned in released:
                 logger.info(
-                    "agent %s (%s): %d key(s) revoked%s on removal of user %s from team %s by %s",
+                    "agent %s (%s): %d key(s) revoked%s: user %s %s, team %s, by %s",
                     agent.id, agent.name, revoked,
                     f", owner now {new_owner.id}" if reassigned and new_owner else "",
-                    removed.id if removed else "?", team_id, actor.id,
+                    removed.id if removed else "?", what or "was removed", team_id,
+                    actor.id if actor else "themself",
                 )
                 for recipient_id in recipients:
                     await inbox.notify_agent_keys_released(
                         recipient_user_id=recipient_id, agent=agent, actor=actor, removed=removed,
-                        revoked=revoked, new_owner=new_owner if reassigned else None,
+                        revoked=revoked, new_owner=new_owner if reassigned else None, what=what,
                     )
         except Exception:
             logger.exception("Failed to notify admins of team %s about released agents", team_id)
