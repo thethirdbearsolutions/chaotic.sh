@@ -364,6 +364,8 @@ def register(cli):
                 name_markup = f"{name_markup} [dim](deactivated)[/dim]"
             if a.get("idle"):
                 name_markup = f"{name_markup} [dim](idle)[/dim]"
+            if a.get("asleep"):
+                name_markup = f"{name_markup} [dim](asleep)[/dim]"
             if nested:
                 name_markup = f"  └ {name_markup}"
             if a.get("mention_handle"):

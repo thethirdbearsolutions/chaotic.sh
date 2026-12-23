@@ -162,7 +162,7 @@ class TestAdminRemovesTheCreator:
             refused = await attempt
             assert refused.status_code == 403, refused.text
             # It says why: they are listed as its owner (loop review).
-            assert "you inherited it from a member who left the team" in refused.json()["detail"]
+            assert "it was passed to you, not created by you" in refused.json()["detail"]
         shown = await client.get(f"/api/agents/{w['agent_id']}", headers=w["owner_headers"])
         assert shown.json()["parent_user_id"] == w["owner"].id
         assert shown.json()["parent_inherited_at"] is not None
@@ -204,7 +204,7 @@ class TestAdminRemovesTheCreator:
         await self._inherit_then_demote(client, w)
         refused = await client.delete(f"/api/api-keys/{w['k2_id']}", headers=w["owner_headers"])
         assert refused.status_code == 403, refused.text
-        assert "you inherited it" in refused.json()["detail"]
+        assert "it was passed to you" in refused.json()["detail"]
 
     async def test_a_second_inheritance_keeps_it_marked_for_the_new_heir(self, client, world):
         """PR #731 review, M6: passed on twice, still marked inherited, now

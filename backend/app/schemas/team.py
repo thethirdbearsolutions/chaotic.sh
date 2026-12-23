@@ -110,6 +110,8 @@ class RosterEntry(BaseModel):
     project_id: str | None = None
     # A session identity's key unused for 7 days (CHT-1501).
     idle: bool = False
+    # A lasting owner no session is awake as now (CHT-2358). Never idle.
+    asleep: bool = False
     # When they joined: a person's membership, an agent's creation.
     joined_at: DateTimeUTC
     # May the caller edit this teammate's profile (CHT-2004)? Their own;

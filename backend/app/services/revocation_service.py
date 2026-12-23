@@ -23,6 +23,9 @@ The cascades:
   to, and claims made with their keys), the unredeemed codes and tickets
   they would answer for there, and the keys of theirs the removal revoked
   (``AgentService.release_member_agents``), as above;
+* an owner or admin made a plain member: the same, but only for the
+  agents they may no longer manage
+  (``AgentService.release_after_demotion``, CHT-2352);
 * a principal or a human about to be deleted, and a team about to be
   deleted: the same, before the delete cascades the rows away, so the
   action is audited and the epoch moves.
@@ -64,11 +67,13 @@ from app.oxyde_models.oauth import OxydeAuthToken, OxydeHolderSession, OxydeRevo
 from app.services import credential_events
 from app.services.credential_events import CredentialsEnded, require_revoking
 from app.services.token_service import TokenService, revocation_epoch
+from app.utils.datetimes import ensure_utc
 
 REASON_KEY_REVOKED = "key_revoked"
 REASON_PRINCIPAL_DEACTIVATED = "principal_deactivated"
 REASON_PRINCIPAL_DELETED = "principal_deleted"
 REASON_MEMBER_REMOVED = "member_removed"
+REASON_MEMBER_DEMOTED = "member_demoted"
 REASON_TEAM_DELETED = "team_deleted"
 REASON_PROJECT_DELETED = "project_deleted"
 REASON_USER_REVOKED = "user_revoked"
@@ -254,6 +259,52 @@ class RevocationService:
             reason, key_ids=revoked_key_ids, removed_member=(team_id, user_id),
         ))
         return counts
+
+    async def revoke_for_demotion(
+        self, team_id: str, user_id: str, *, agent_ids: Iterable[str], key_ids: Iterable[str],
+        actor_id: str | None,
+    ) -> list[str]:
+        """`user_id` was just made a plain member of `team_id` and may no
+        longer manage `agent_ids`: revoke `key_ids`, which they hold for
+        them, and end the sessions they answer for as those agents, the
+        codes and tickets that would start one, and what the keys had
+        opened or minted (CHT-2352). One MEMBER event, recorded when it
+        ended anything. Returns the agents whose unexpired
+        sessions or codes ended.
+
+        Reads what they hold in the team rather than asking per agent: a
+        registrar leaves hundreds of identities behind."""
+        require_revoking()
+        reason, agent_ids, key_ids = REASON_MEMBER_DEMOTED, set(agent_ids), list(key_ids)
+        held = {"team_id": team_id, "holder_user_id": user_id, "revoked_at__isnull": True}
+        sessions = [
+            s for s in await OxydeHolderSession.objects.filter(**held).all() if s.principal_user_id in agent_ids
+        ]
+        # A code already redeemed but with no session yet is refused by
+        # ``TokenService.start_session_from`` once revoked, so it is too.
+        codes = [
+            c for c in await OxydeAuthToken.objects.filter(
+                kind__in=list(_STARTERS), holder_session_id__isnull=True, expires_at__gt=_now(), **held,
+            ).all() if c.principal_user_id in agent_ids
+        ]
+        if key_ids:
+            await OxydeAPIKey.objects.filter(id__in=key_ids).update(is_active=False)
+        counts = await self._end_keys(key_ids, actor_id=actor_id, reason=reason)
+        if sessions:
+            counts += await self._end(actor_id=actor_id, reason=reason, id__in=[s.id for s in sessions])
+        if codes:
+            counts.tokens += await OxydeAuthToken.objects.filter(
+                id__in=[c.id for c in codes], revoked_at__isnull=True,
+            ).update(revoked_at=_now())
+        await self._record(
+            counts, target_type=RevocationTarget.MEMBER, target_id=user_id, team_id=team_id,
+            actor_id=actor_id, reason=reason,
+        )
+        if key_ids:
+            await credential_events.ended(CredentialsEnded.of(reason, key_ids=key_ids))
+        now = _now()
+        running = [s for s in sessions if ensure_utc(s.absolute_expires_at) > now]
+        return list(dict.fromkeys(row.principal_user_id for row in (*running, *codes)))
 
     async def revoke_for_team(self, team_id: str, *, actor_id: str | None) -> CascadeCounts:
         """A team about to be deleted: end every session and unredeemed

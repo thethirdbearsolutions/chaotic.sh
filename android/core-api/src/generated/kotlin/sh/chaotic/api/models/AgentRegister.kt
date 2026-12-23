@@ -39,6 +39,9 @@ import kotlinx.serialization.encoding.Encoder
  * @param externalRef 
  * @param name 
  * @param defaultName 
+ * @param session 
+ * @param sessionLabel 
+ * @param wake 
  * @param kind 
  * @param projectId 
  * @param teamId 
@@ -56,6 +59,15 @@ data class AgentRegister (
     @SerialName(value = "default_name")
     val defaultName: kotlin.String? = null,
 
+    @SerialName(value = "session")
+    val session: kotlin.String? = null,
+
+    @SerialName(value = "session_label")
+    val sessionLabel: kotlin.String? = null,
+
+    @SerialName(value = "wake")
+    val wake: AgentRegister.Wake? = Wake.if_asleep,
+
     @SerialName(value = "kind")
     val kind: AgentRegister.Kind? = Kind.session,
 
@@ -67,6 +79,32 @@ data class AgentRegister (
 
 ) {
 
+    /**
+     * 
+     *
+     * Values: if_asleep,renew,take_over,unknown_default_open_api
+     */
+    @Serializable(with = WakeSerializer::class)
+    enum class Wake(val value: kotlin.String) {
+        @SerialName(value = "if_asleep") if_asleep("if_asleep"),
+        @SerialName(value = "renew") renew("renew"),
+        @SerialName(value = "take_over") take_over("take_over"),
+        @SerialName(value = "unknown_default_open_api") unknown_default_open_api("unknown_default_open_api");
+    }
+
+    internal object WakeSerializer : KSerializer<Wake> {
+        override val descriptor = kotlin.String.serializer().descriptor
+
+        override fun deserialize(decoder: Decoder): Wake {
+            val value = decoder.decodeSerializableValue(kotlin.String.serializer())
+            return Wake.entries.firstOrNull { it.value == value }
+                ?: Wake.unknown_default_open_api
+        }
+
+        override fun serialize(encoder: Encoder, value: Wake) {
+            encoder.encodeSerializableValue(kotlin.String.serializer(), value.value)
+        }
+    }
     /**
      * 
      *

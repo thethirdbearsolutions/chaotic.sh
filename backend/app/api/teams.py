@@ -33,7 +33,7 @@ from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.team import OxydeTeamActivity, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
-from app.services.agent_service import AgentService, is_idle
+from app.services.agent_service import AgentService, is_asleep, is_idle
 from app.services.credential_events import revoking
 from app.services import presence
 from app.services.mention_handles import MentionDirectory
@@ -262,8 +262,8 @@ async def team_roster(
     if guest_owner_ids:
         for owner in await OxydeUser.objects.filter(id__in=list(guest_owner_ids)).all():
             owners.update({g.id: owner for g in guests if g.parent_user_id == owner.id})
-    last_used = await agent_service.session_last_used(agents)
-    idle_ids = {a.id for a in agents if is_idle(last_used.get(a.id))}
+    uses = await agent_service.session_use(agents)
+    idle_ids = {a.id for a in agents if is_idle(uses.get(a.id))}
     directory = MentionDirectory(
         [m.user for m in members if m.user] + directory_agents,
         frozenset(i for i in idle_ids if i in own),
@@ -300,7 +300,7 @@ async def team_roster(
             owner_name=owner.name if owner else None,
             # A guest's project is in its own team: not this roster's to show.
             project_id=agent.agent_project_id if agent.id in own else None,
-            idle=idle, joined_at=agent.created_at,
+            idle=idle, asleep=is_asleep(uses.get(agent.id)), joined_at=agent.created_at,
         ))
     return roster
 
