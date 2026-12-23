@@ -31,14 +31,16 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, status
 
 from app.auth.access import Access, access_of, actions_of
-from app.auth.actor import ActorContext, get_current_actor
 from app.auth.field_actions import Need
-from app.auth.policy import Decision, EffectivePolicy, PolicyContext, PolicyRuleError
+from app.auth.policy import JUDGED, Decision, EffectivePolicy, PolicyContext, PolicyRuleError
+
+if TYPE_CHECKING:  # it imports the services, which import this
+    from app.auth.actor import ActorContext
 
 # Allowed whatever the policy says: giving up authority never widens it,
 # and a read-only token must be able to sign out (CHT-1439, Q1).
@@ -82,6 +84,8 @@ def _denied(decision: Decision, effective: EffectivePolicy) -> PolicyDenied:
 
 
 def _actor() -> ActorContext:
+    from app.auth.actor import get_current_actor
+
     actor = get_current_actor()
     if actor is None:
         raise NoActorContext("authorize() was called outside a request: nobody is recorded as acting")
@@ -111,9 +115,12 @@ async def _policy_of(actor: ActorContext, action: str) -> EffectivePolicy:
 
 async def refuse_by_policy(fn) -> None:
     """Refuse a call to ``fn`` before it runs, when the actor's policy
-    allows none of the actions ``fn`` declares it can perform. The check
-    ``fn`` makes itself, about the row, is ``authorize``; this one only
-    spares it the trouble, and covers a write that forgot to ask."""
+    allows none of the actions ``fn`` declares it can perform.
+
+    For a write that declares one action, and one no rule can put a
+    condition on (``policy.JUDGED``), that is the whole answer, and ``fn``
+    asks nothing itself. Any other write asks ``authorize`` about the row
+    or the body."""
     if access_of(fn) not in (Access.WRITE, Access.REGISTER):
         return
     actions = [a for a in actions_of(fn) if a not in ALWAYS_ALLOWED]
@@ -122,6 +129,37 @@ async def refuse_by_policy(fn) -> None:
     effective = await _policy_of(_actor(), actions[0])
     if all(effective.constraints_for(a) is None for a in actions):
         raise _denied(effective.allows(actions[0]), effective)
+    if len(actions) == 1 and not any(actions[0] in judged for judged in JUDGED.values()):
+        ledger = _actor().ledger
+        ledger.actions.add(actions[0])
+        ledger.asked = True
+
+
+async def policy_allows(action: str) -> bool:
+    """Whether the actor's policy allows ``action`` at all, for an answer
+    that says what could be done. Nothing is done, so nothing was asked."""
+    try:
+        return (await _policy_of(_actor(), action)).constraints_for(action) is not None
+    except PolicyDenied:
+        return False
+
+
+async def authorize_new_key() -> None:
+    """A key may do everything its user can, so only a credential that may
+    too can make one: under a narrower policy it would be a way out of it.
+    Asked where every key is made (``APIKeyService.create``), whatever
+    action led there; registering an identity is one (CHT-2466). To be
+    loosened when a key can carry a policy of its own (CHT-1440)."""
+    from app.auth.actor import get_current_actor
+
+    actor = get_current_actor()
+    if actor is None or actor.policy == "write":
+        return
+    raise PolicyDenied(
+        policy=actor.policy, action="credential.manage", reason="a new key would not be held to this policy",
+        message=f"This credential's policy, '{actor.policy}', does not allow making a key: "
+                "a key may do everything, so it would not be held to this policy.",
+    )
 
 
 def _holds(row, actor_id: str) -> bool:
@@ -220,3 +258,18 @@ async def authorize(needs: str | Need | Iterable[Need], subject: Any = None, *, 
         actor.ledger.actions.add(need.action)
     # A write that changes nothing was still asked about.
     actor.ledger.asked = True
+
+
+async def authorize_consequence(needs: str | Need | Iterable[Need], subject: Any) -> None:
+    """``authorize``, for what a write sets off further in: the close or
+    claim that the last answer to a ritual lets through, or the sprint that
+    moves on. Only the service knows, so it asks, inside the transaction
+    that saves the answer: a no undoes the whole request.
+
+    The route has asked about the write itself first, and that fails with
+    no actor. So none here is the server's own work, which has no
+    credential to ask about."""
+    from app.auth.actor import get_current_actor
+
+    if get_current_actor() is not None:
+        await authorize(needs, subject)

@@ -123,6 +123,8 @@ def bearer_headers(api_key):
 
 async def test_a_key_revoked_while_the_call_arrives(client, bearer_headers, test_user, test_issue):
     """The credential is judged when the whole call is here (CHT-2579)."""
+    from app.db.write_guard import system_work
+
     body = json.dumps(_rpc("tools/call", {"name": "issue_comment", "arguments": {
         "identifier": test_issue.identifier, "content": "late"}})).encode()
 
@@ -135,7 +137,8 @@ async def test_a_key_revoked_while_the_call_arrives(client, bearer_headers, test
         pass
 
     async def revoke():
-        await OxydeAPIKey.objects.filter(principal_user_id=test_user.id).delete()
+        with system_work("another request, played by a test"):
+            await OxydeAPIKey.objects.filter(principal_user_id=test_user.id).delete()
     headers = {**bearer_headers, "Content-Type": "application/json"}
     sent = await client.post("/mcp", content=chunks(nothing), headers=headers)
     assert sent.status_code == 200, sent.text

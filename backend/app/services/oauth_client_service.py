@@ -46,6 +46,7 @@ from datetime import datetime, timedelta, timezone
 
 from oxyde import IntegrityError, Q
 from app.db.transactions import atomic
+from app.db.write_guard import system_work
 
 from app.config import get_settings
 from app.enums import OAuthClientRegistration
@@ -152,6 +153,7 @@ def redirect_uris_of(client: OxydeOAuthClient) -> list[str]:
 class OAuthClientService:
     # --- lookup ---------------------------------------------------------------
 
+    @system_work("the record of an app that asks to connect")
     async def resolve(self, client_id: str | None, *, source_ip: str | None) -> OxydeOAuthClient:
         """The client named by ``client_id``, fetched or refreshed if it
         is a CIMD URL. ``source_ip`` is who is asking, for the CIMD fetch
@@ -305,6 +307,7 @@ class OAuthClientService:
 
     # --- dynamic registration -------------------------------------------------
 
+    @system_work("an app registers itself: nobody to ask about yet")
     async def register(self, metadata: dict, *, source_ip: str | None) -> tuple[OxydeOAuthClient, str | None]:
         """RFC 7591 registration. Returns (row, raw client_secret or None).
         Raises OAuthClientError."""

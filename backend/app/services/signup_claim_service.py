@@ -84,6 +84,7 @@ from typing import NoReturn
 
 from oxyde import execute_raw
 
+from app.db.write_guard import system_work
 from app.config import get_settings
 from app.oauth.ratelimit import SlidingWindowLimiter, address_bucket
 from app.oxyde_models.email_verification import OxydeEmailVerificationCode
@@ -413,6 +414,7 @@ class SignupClaimService:
     def __init__(self, email_service: EmailService | None = None):
         self.email = email_service or EmailService()
 
+    @system_work("signing up: nobody to ask about yet")
     async def answer_taken(
         self, email: str, holders: list[OxydeUser], *, source_ip: str | None = None,
     ) -> NoReturn:
@@ -500,6 +502,7 @@ class SignupClaimService:
             )
         raise registered_mailed()
 
+    @system_work("signing up: nobody to ask about yet")
     async def claim(self, user_in: UserCreate, holders: list[OxydeUser]) -> OxydeUser:
         """Redeem ``user_in.verification_code``: replace the one holding
         account with a new, verified one and return it.

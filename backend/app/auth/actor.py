@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextvars
 from dataclasses import dataclass, field
 
+from app.db import write_guard
 from app.auth.credentials import CredentialKind, Principal
 from app.oxyde_models.user import OxydeUser as User
 
@@ -139,8 +140,22 @@ def interactive_header(value: str | None) -> bool:
     return value == "1"
 
 
+def _has_asked() -> bool:
+    actor = get_current_actor()
+    return actor is not None and actor.ledger.asked
+
+
+def _is_limited() -> bool:
+    """Whether the actor's policy is any but ``write``: always the built-in
+    one (``get_policy``), which allows everything unless somebody edits
+    its row by hand."""
+    actor = get_current_actor()
+    return actor is not None and actor.policy != "write"
+
+
 class ActorScopeMiddleware:
-    """Ends each request's actor with the request (pure ASGI).
+    """Ends each request's actor with the request, and lets the request
+    write only once it has asked (``app.db.write_guard``). Pure ASGI.
 
     The REST dependency sets the actor inside the request's own task, so
     in production it ends with the task. A caller that serves several
@@ -157,6 +172,7 @@ class ActorScopeMiddleware:
             return
         token = current_actor.set(None)
         try:
-            await self.app(scope, receive, send)
+            with write_guard.serving(_has_asked, _is_limited):
+                await self.app(scope, receive, send)
         finally:
             current_actor.reset(token)

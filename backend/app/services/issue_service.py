@@ -13,6 +13,10 @@ from app.db.transactions import atomic, take_writer_lock
 logger = logging.getLogger(__name__)
 
 
+from app.auth.authorize import authorize_consequence
+from app.auth.field_actions import (
+    IssueState, claim_transition_actions, close_transition_actions,
+)
 from app.config import get_settings
 from app.oxyde_models.issue import (
     OxydeIssue,
@@ -453,6 +457,20 @@ class IssueService:
         except NotChosenError:
             return NOT_CHOSEN_REASON
         return None
+
+    async def authorize_move(self, issue, intent: OxydeTicketLimbo, user_id: str) -> None:
+        """May the caller's policy do what `move` will for this request,
+        which ``user_id``'s answer settles (CHT-2465)?"""
+        state = IssueState.of(issue)
+        if intent.limbo_type == LimboType.CLOSE:
+            needs = close_transition_actions(state, clearer_id=user_id)
+        else:
+            requester = intent.requested_by_id
+            needs = claim_transition_actions(
+                state, requester_id=requester, clearer_id=user_id,
+                requester_can_hold=bool(requester) and await self._can_hold(requester, issue.project_id),
+            )
+        await authorize_consequence(needs, issue)
 
     async def move(self, issue, new_status: IssueStatus, user_id: str, intent_id: str | None) -> None:
         """Move the ticket now that nothing it waited on is left

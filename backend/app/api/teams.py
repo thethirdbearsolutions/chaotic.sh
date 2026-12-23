@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize, policy_allows
 from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
 from app.api.deps import CurrentPrincipal, CurrentUser, NotAppSession, can_read_team_data, is_in_team_directory
 from app.api.visibility import team_hidden, visible_team
@@ -185,17 +186,18 @@ async def _profile_writes_allowed(principal) -> tuple[bool, bool]:
     from app.api.agents import update_agent
     from app.api.users import update_me
     from app.auth.access import admit
-    from app.auth.authorize import refuse_by_policy
 
-    async def allowed(fn) -> bool:
+    async def allowed(fn, action) -> bool:
         try:
             admit(principal, fn)
-            await refuse_by_policy(fn)
         except HTTPException:
             return False
-        return True
+        return await policy_allows(action)
 
-    return await allowed(update_me) and not principal.is_app_session, await allowed(update_agent)
+    return (
+        await allowed(update_me, "identity.update_profile") and not principal.is_app_session,
+        await allowed(update_agent, "agent.manage"),
+    )
 
 
 async def _agents_manageable_by(user: OxydeUser, agents) -> set[str]:
@@ -933,7 +935,7 @@ async def preview_invitation(token: str, response: Response) -> InvitationPrevie
 
 
 @router.post("/invitations/{token}/accept", response_model=TeamMemberResponse)
-@writes("team.join")
+@writes("team.join", "account.manage")
 async def accept_invitation(
     token: str, current_user: CurrentUser, _app_session: NotAppSession, body: InvitationAccept | None = None,
 ):
@@ -965,6 +967,7 @@ async def accept_invitation(
     an inbox entry to whoever lost it (an agent's owner too), and to the
     newcomer (CHT-1778).
     """
+    await authorize("team.join")
     team_service = TeamService()
     invitation = await team_service.get_valid_invitation_by_token(token)
 
@@ -1006,6 +1009,7 @@ async def accept_invitation(
                 headers=INVITATION_HEADERS,
             )
         if redeemed == "none":
+            await authorize("account.manage")  # it verifies the account's address
             try:
                 await verification.confirm(current_user, code)
             except VerificationRefused as refused:
