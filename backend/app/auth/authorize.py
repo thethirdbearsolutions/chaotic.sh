@@ -37,7 +37,7 @@ from fastapi import HTTPException, status
 
 from app.auth.access import Access, access_of, actions_of
 from app.auth.field_actions import Need
-from app.auth.policy import Decision, EffectivePolicy, PolicyContext, PolicyRuleError
+from app.auth.policy import JUDGED, Decision, EffectivePolicy, PolicyContext, PolicyRuleError
 
 if TYPE_CHECKING:  # it imports the services, which import this
     from app.auth.actor import ActorContext
@@ -113,11 +113,14 @@ async def _policy_of(actor: ActorContext, action: str) -> EffectivePolicy:
     return actor.ledger.policy
 
 
-async def refuse_by_policy(fn) -> None:
+async def refuse_by_policy(fn, *, probe: bool = False) -> None:
     """Refuse a call to ``fn`` before it runs, when the actor's policy
-    allows none of the actions ``fn`` declares it can perform. The check
-    ``fn`` makes itself, about the row, is ``authorize``; this one only
-    spares it the trouble, and covers a write that forgot to ask."""
+    allows none of the actions ``fn`` declares it can perform.
+
+    For a write that declares one action, and one no rule can put a
+    condition on (``policy.JUDGED``), that is the whole answer, and ``fn``
+    asks nothing itself. Any other write asks ``authorize`` about the row
+    or the body. ``probe``: only whether, for a call that is not made."""
     if access_of(fn) not in (Access.WRITE, Access.REGISTER):
         return
     actions = [a for a in actions_of(fn) if a not in ALWAYS_ALLOWED]
@@ -126,6 +129,10 @@ async def refuse_by_policy(fn) -> None:
     effective = await _policy_of(_actor(), actions[0])
     if all(effective.constraints_for(a) is None for a in actions):
         raise _denied(effective.allows(actions[0]), effective)
+    if len(actions) == 1 and not probe and not any(actions[0] in judged for judged in JUDGED.values()):
+        ledger = _actor().ledger
+        ledger.actions.add(actions[0])
+        ledger.asked = True
 
 
 def _holds(row, actor_id: str) -> bool:

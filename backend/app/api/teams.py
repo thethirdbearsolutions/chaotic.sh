@@ -190,7 +190,7 @@ async def _profile_writes_allowed(principal) -> tuple[bool, bool]:
     async def allowed(fn) -> bool:
         try:
             admit(principal, fn)
-            await refuse_by_policy(fn)
+            await refuse_by_policy(fn, probe=True)
         except HTTPException:
             return False
         return True
