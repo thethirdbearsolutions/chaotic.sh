@@ -285,10 +285,10 @@ class SprintService:
         project_id: str,
         skip: int = 0,
         limit: int = 100,
-        status: SprintStatus | None = None,
+        status: SprintStatus | list[SprintStatus] | None = None,
     ) -> list[OxydeSprint]:
-        """List sprints for a project."""
+        """List sprints for a project, of one status or any of several."""
         qs = OxydeSprint.objects.filter(project_id=project_id)
         if status:
-            qs = qs.filter(status=status)
+            qs = qs.filter(status__in=status if isinstance(status, list) else [status])
         return await qs.order_by("-created_at").offset(skip).limit(limit).all()
