@@ -132,7 +132,6 @@ async def rederive_parents(parent_ids, actor_id: str | None = None) -> None:
     review 2). Best-effort, after the child's own write has
     committed: a failure here is logged, never surfaced as a failure
     of that write."""
-
     queue = [p for p in parent_ids if p]
     seen: set[str] = set()
     while queue and len(seen) < _PARENT_WALK_LIMIT:

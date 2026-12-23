@@ -188,7 +188,6 @@ async def move_issue(
     else:  # pragma: no cover - the loop either breaks or raises
         raise IssueMoveError("Could not allocate identifiers in the target project.")
 
-
     # The move has committed: nothing after this point may fail it.
     try:
         if old_parent_id:
