@@ -30,7 +30,7 @@ from app.enums import ApprovalMode, IssueStatus, RitualTrigger, SprintStatus
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
-from app.services.inbox_service import InboxService
+from app.services.notices import SprintRitualsDecided, SprintWaitsOn, tell, try_to_tell
 from app.services.ritual_selection import Selection, is_pending, select
 
 logger = logging.getLogger(__name__)
@@ -628,21 +628,15 @@ async def ask_admins_about(ritual: OxydeRitual, sprint: OxydeSprint, project) ->
     on: a GATE always, a REVIEW once attested. AUTO waits on whoever
     attests, which is not a decision."""
     if ritual.approval_mode == ApprovalMode.GATE:
-        await InboxService().notify_sprint_ritual(ritual=ritual, sprint=sprint, project=project)
+        await tell(SprintWaitsOn(ritual=ritual, sprint=sprint, team_id=project.team_id))
     elif ritual.approval_mode == ApprovalMode.REVIEW:
         attestation = await get_attestation(ritual.id, sprint.id)
         if attestation is not None and attestation.approved_at is None:
-            await InboxService().notify_sprint_ritual(
-                ritual=ritual, sprint=sprint, project=project, attestation=attestation,
-            )
+            await tell(SprintWaitsOn(
+                ritual=ritual, sprint=sprint, team_id=project.team_id, attestation=attestation,
+            ))
 
 
 async def settle_ritual_entries(project_id: str, ritual_id: str | None = None) -> None:
     """Settle SPRINT_RITUAL inbox entries (CHT-2032), best-effort."""
-    try:
-        await InboxService().resolve_sprint_rituals(project_id, ritual_id)
-    except Exception:
-        logger.exception(
-            "Failed to settle sprint ritual inbox entries for project=%s ritual=%s",
-            project_id, ritual_id,
-        )
+    await try_to_tell(SprintRitualsDecided(project_id=project_id, ritual_id=ritual_id))

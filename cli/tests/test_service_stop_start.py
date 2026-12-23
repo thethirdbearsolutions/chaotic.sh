@@ -624,13 +624,13 @@ class TestFailedMigrationRealRestore:
         assert "Rolled back to previous version" in _flat(result.output)
 
     def test_a_restore_that_cannot_copy_leaves_the_database_and_still_restarts(self, tmp_path):
-        real_copy = shutil.copy2
+        real_copy = shutil.copy
 
         def disk_full(src, dst, *a, **kw):
             real_copy(src, dst, *a, **kw)
             raise OSError(28, "No space left on device")
 
-        with patch("cli.system.shutil.copy2", side_effect=disk_full):
+        with patch("cli.system.shutil.copy", side_effect=disk_full):
             result, m, db, backup = self._run(tmp_path)
 
         assert result.exit_code == 1

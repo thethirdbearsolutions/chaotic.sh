@@ -50,6 +50,9 @@ import kotlinx.serialization.encoding.Encoder
  * @param createdAt 
  * @param updatedAt 
  * @param budgetExplicit 
+ * @param inArrears 
+ * @param arrearsBy 
+ * @param pointsRemaining 
  */
 @Serializable
 
@@ -92,7 +95,16 @@ data class SprintResponse (
     val updatedAt: kotlin.String,
 
     @SerialName(value = "budget_explicit")
-    val budgetExplicit: kotlin.Boolean? = false
+    val budgetExplicit: kotlin.Boolean? = false,
+
+    @SerialName(value = "in_arrears")
+    val inArrears: kotlin.Boolean? = null,
+
+    @SerialName(value = "arrears_by")
+    val arrearsBy: kotlin.Int? = null,
+
+    @SerialName(value = "points_remaining")
+    val pointsRemaining: kotlin.Int? = null
 
 ) {
 

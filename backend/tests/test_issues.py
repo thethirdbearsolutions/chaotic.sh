@@ -946,7 +946,8 @@ async def test_apply_sort_random(db, test_project, test_user):
 @pytest.mark.asyncio
 async def test_check_sprint_limbo_blocks_operations(db, test_project, test_user):
     """Test that sprint limbo blocks issue operations."""
-    from app.services.issue_service import IssueService, SprintInLimboError
+    from app.services import sprint_gate
+    from app.services.sprint_gate import SprintInLimboError
     from app.oxyde_models.sprint import OxydeSprint
     from app.enums import SprintStatus
     from app.oxyde_models.ritual import OxydeRitual
@@ -968,11 +969,9 @@ async def test_check_sprint_limbo_blocks_operations(db, test_project, test_user)
         trigger=RitualTrigger.EVERY_SPRINT,
     )
 
-    service = IssueService()
-
     # Should raise SprintInLimboError
     with pytest.raises(SprintInLimboError) as exc_info:
-        await service._check_sprint_limbo(test_project.id)
+        await sprint_gate.refuse_if_stopped(test_project.id)
 
     assert "limbo" in str(exc_info.value).lower()
     assert "test-ritual" in str(exc_info.value)
@@ -981,7 +980,8 @@ async def test_check_sprint_limbo_blocks_operations(db, test_project, test_user)
 @pytest.mark.asyncio
 async def test_check_sprint_arrears_blocks_operations(db, test_project, test_user):
     """Test that sprint arrears blocks issue operations."""
-    from app.services.issue_service import IssueService, SprintInArrearsError
+    from app.services import sprint_gate
+    from app.services.sprint_gate import SprintInArrearsError
     from app.oxyde_models.sprint import OxydeSprint
     from app.enums import SprintStatus
 
@@ -994,11 +994,9 @@ async def test_check_sprint_arrears_blocks_operations(db, test_project, test_use
         points_spent=15,  # Over budget!
     )
 
-    service = IssueService()
-
     # Should raise SprintInArrearsError
     with pytest.raises(SprintInArrearsError) as exc_info:
-        await service._check_sprint_arrears(test_project.id)
+        await sprint_gate.refuse_if_stopped(test_project.id)
 
     assert "arrears" in str(exc_info.value).lower()
     assert exc_info.value.budget == 10
@@ -1024,7 +1022,7 @@ async def test_deduct_refusal_names_project_and_sprint(db, test_project, test_us
     )
 
     with pytest.raises(SprintInArrearsError) as exc_info:
-        await IssueService()._deduct_from_sprint_budget(test_issue, test_user.id)
+        await IssueService()._charge_sprint(test_issue, test_user.id)
 
     assert exc_info.value.project_id == test_project.id
     assert exc_info.value.project_key == test_project.key
