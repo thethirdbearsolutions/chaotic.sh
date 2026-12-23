@@ -44,9 +44,9 @@ from app.api import sprints as sprints_api
 from app.api import teams as teams_api
 from app.api import users as users_api
 from app.enums import IssuePriority, IssueRelationType, IssueStatus, IssueType, SprintStatus
-from app.api.deps import can_access_document, check_not_app_session
-from app.api.visibility import can_see_project
+from app.api.deps import check_not_app_session
 from app.auth.access import Access, access_of, authorize
+from app.auth.reach import can_access_document, can_see_project
 from app.config import get_settings
 from app.mcp_server import scope
 from app.mcp_server.context import get_current_mcp_principal, get_current_mcp_user

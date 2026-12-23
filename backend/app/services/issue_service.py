@@ -1086,7 +1086,7 @@ class IssueService:
     async def _can_hold(user_id: str, project_id: str) -> bool:
         """May ``user_id`` be assigned work in ``project_id`` now? The
         API's assignee rule (``is_eligible_project_member``, CHT-1830)."""
-        from app.api.deps import is_eligible_project_member
+        from app.auth.reach import is_eligible_project_member
         from app.oxyde_models.project import OxydeProject
 
         project = await OxydeProject.objects.get_or_none(id=project_id)
@@ -1670,7 +1670,7 @@ class IssueService:
         ``p``) meets ``scope_clause``; a current identifier wins over an
         old one. There is deliberately no unscoped lookup by identifier:
         an identifier is guessable, so the scope goes into the lookup
-        (``app.api.deps.project_access_sql`` for a caller's).
+        (``app.auth.reach.project_access_sql`` for a caller's).
 
         One statement, whether the issue is missing or out of scope, so
         no access check runs after a row is found that a missing one

@@ -5,7 +5,7 @@ profile (CHAOTIC_PROFILE config.json: current team, current project) to
 fill in what a tool call didn't say explicitly. This server has no
 profile -- only an API key. CHT-1266's scoping call: an API key belongs to
 a user, and tools resolve context from *that user's* memberships,
-mirroring the exact access rules ``app.api.deps`` already enforces for
+mirroring the exact access rules ``app.auth.reach`` already enforces for
 every other authenticated endpoint:
 
 * Team-wide tools (``activity_recent`` without a project, and
