@@ -2055,7 +2055,12 @@ def _clear_unfinished_backups() -> None:
     without it, one of these could be another command's, being written."""
     cut_off = [path for path in DATA_DIR.glob("chaotic.db.backup-*")
                if not path.name.endswith(_SQLITE_COMPANIONS) and _cut_off(path)]
-    leftovers = [*DATA_DIR.glob(f"{_UNFINISHED_BACKUP}*"), *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
+    unfinished = list(DATA_DIR.glob(f"{_UNFINISHED_BACKUP}*"))
+    # One killed just before it got its name has its archive under the final
+    # name (CHT-2507). The archive first: a kill in here must not lose track of it.
+    named = [get_backup_path(path.name.removeprefix(_UNFINISHED_BACKUP)) for path in unfinished]
+    archives = [attachments_backup_for(backup) for backup in named if not os.path.lexists(backup)]
+    leftovers = [*archives, *unfinished, *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
                  *(path.with_name(path.name + "-journal") for path in cut_off)]
     for path in leftovers:
         try:

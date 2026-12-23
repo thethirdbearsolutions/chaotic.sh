@@ -166,6 +166,13 @@ class TestACutOffBackup:
 
         assert system.list_backups() == [backup] and _count(backup) == 4050
         assert not [p for p in big_db.parent.iterdir() if "unfinished" in p.name or p.name.endswith(".partial")]
+        assert list(big_db.parent.glob("attachments.backup-*")) == [system.attachments_backup_for(backup)]
+
+    def test_the_archive_of_a_whole_backup_stays(self, big_db):
+        whole = system.create_backup()
+        big_db.with_name("chaotic.db.unfinished-backup-" + whole.name.removeprefix("chaotic.db.backup-")).touch()
+        system.create_backup()
+        assert system.attachments_backup_for(whole).exists()
 
     @pytest.fixture
     def from_an_older_cli(self, live_db):
