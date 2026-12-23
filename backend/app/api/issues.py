@@ -6,12 +6,17 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, status, Query
 from app.auth.access import reads, writes
 from app.auth.actor import is_human_request as actor_is_human_request
+from app.auth.authorize import authorize
+from app.auth.field_actions import (
+    IssueState, Need, issue_batch_update_actions, issue_create_actions, issue_update_actions,
+)
 from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import (
     CurrentUser, can_access_document, can_read_team_data,
     confined_project_id, is_eligible_project_member,
 )
+from app.auth.reach import accessible_project_ids
 from app.api.visibility import (
     team_data_refused,
     can_see_label, can_see_project, not_found, project_filter_in_team, shown_emails, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
@@ -487,7 +492,7 @@ async def _ritual_refusal_detail(
     }
 
 
-@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "label.apply", "sprint.modify")
+@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "sprint.modify")
 async def create_issue(
     project_id: str,
     issue_in: IssueCreate,
@@ -507,6 +512,7 @@ async def create_issue(
     # Team membership for humans, agent scope for agents; a project the
     # caller cannot see answers like a missing one (CHT-1785).
     project = await visible_project(current_user, project_id)
+    await authorize(issue_create_actions(issue_in), project_id=project.id)
 
     # Validate assignee, sprint, labels, and parent (CHT-293, CHT-294, CHT-296, CHT-295)
     await _validate_assignee(issue_in.assignee_id, project.team_id, project.id)
@@ -966,6 +972,10 @@ async def batch_update_issues(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Issues not found: {missing}",
         )
+
+    label_ids = await label_service.label_ids_by_issue(list(issues))
+    for issue in issues.values():
+        await authorize(issue_batch_update_actions(batch_in, IssueState.of(issue, label_ids[issue.id])), issue)
 
     # All issues must belong to the same team for label validation
     team_ids = {p.team_id for p in projects.values()}
@@ -1541,6 +1551,8 @@ async def _update_issue(
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
+    label_ids = await ready_rules.label_ids_of(issue.id) if issue_in.label_ids is not None else ()
+    await authorize(issue_update_actions(issue_in, IssueState.of(issue, label_ids), current_user.id), issue)
     old_status = issue.status
 
     # Validate assignee, sprint, labels, parent if provided (CHT-293, CHT-294, CHT-296, CHT-295)
@@ -1651,6 +1663,7 @@ async def delete_issue(issue_id: str, current_user: CurrentUser):
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("issue.delete", issue)
 
     # Broadcast before deleting (need the ID)
     # Title and actor let the web toast say what went and who did it (CHT-2034).
@@ -1681,10 +1694,13 @@ async def move_issue_to_project(
     reports the plan and writes nothing."""
     issue, source = await visible_issue(current_user, issue_id)
     target = await visible_project(current_user, body.project_id)
+    # Taken out of one project and put into the other, each issue that goes.
+    needs = [Need("issue.move"), Need("issue.move", moves_to_project=True, project_id=target.id)]
     try:
         plan = await move_issue(
             issue, source, target, current_user.id,
             with_children=body.with_children, dry_run=body.dry_run,
+            ask=lambda moving: authorize(needs, moving),
         )
     except IssueMoveError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -1712,6 +1728,7 @@ async def add_label_to_issue(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Label does not belong to this team",
         )
+    await authorize(Need("label.apply", label_ids=frozenset({label.id})), issue)
 
     issue = await label_service.add_label_to_issue(issue, label)
     response = await issue_response(issue)
@@ -1739,6 +1756,7 @@ async def remove_label_from_issue(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Label does not belong to this team",
         )
+    await authorize(Need("label.remove", label_ids=frozenset({label.id})), issue)
 
     issue = await label_service.remove_label_from_issue(issue, label)
     response = await issue_response(issue)
@@ -2008,6 +2026,7 @@ async def create_comment(
     """Create a comment on an issue. `warnings` names each @handle that
     reached nobody (CHT-1735)."""
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("comment.create", issue)
 
     warnings: list[str] = []
     comment = await issue_comments.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
@@ -2146,6 +2165,7 @@ async def update_comment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Comment not found",
         )
+    await authorize("comment.edit_own", comment, project_id=project.id)
 
     if comment.author_id != current_user.id:
         raise HTTPException(
@@ -2196,6 +2216,7 @@ async def delete_comment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Comment not found",
         )
+    await authorize("comment.delete_own", comment, project_id=project.id)
 
     if comment.author_id != current_user.id:
         raise HTTPException(
@@ -2232,6 +2253,9 @@ async def create_relation(
     related_issue, related_project = await visible_issue(
         current_user, relation_in.related_issue_id, detail="Related issue not found",
     )
+    # It changes both.
+    await authorize("issue.relate", issue)
+    await authorize("issue.relate", related_issue)
 
     # Prevent cross-team relations
     if project.team_id != related_project.team_id:
@@ -2343,6 +2367,11 @@ async def delete_relation(
     other_id = relation.related_issue_id if relation.issue_id == issue_id else relation.issue_id
     other = await issue_lookup.get_by_id(other_id)
     projects = {issue_id: project.id, other_id: other.project_id if other else None}
+    await authorize("issue.relate", issue)
+    # The other end too, unless the caller can't see it: then a refusal
+    # would say which project it is in.
+    if other is not None and await accessible_project_ids(current_user, [other.project_id]):
+        await authorize("issue.relate", other)
     await issue_relations.delete_relation(relation)
     await broadcast_relation_event(
         project.team_id, "deleted", relation_data,

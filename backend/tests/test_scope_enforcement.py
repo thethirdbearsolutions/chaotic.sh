@@ -15,7 +15,7 @@ from oxyde import execute_raw
 
 from app.api import deps
 from app.auth.access import (
-    ALL, ALL_SCOPES, MCP_READS_WITH_BOOKKEEPING, READS_WITH_BOOKKEEPING, SCOPE_GRANTS, Access, authorize,
+    ALL, ALL_SCOPES, MCP_READS_WITH_BOOKKEEPING, READS_WITH_BOOKKEEPING, SCOPE_GRANTS, Access, admit,
     reads, refuse_out_of_scope, scopes_permit, writes,
 )
 from app.auth.credentials import CredentialKind, Principal
@@ -38,7 +38,7 @@ WRITE = frozenset({"chaotic:write"})
 
 def _principal(user, scopes):
     # The kind an OAuth token will have; nothing here depends on it.
-    return Principal(user=user, holder_user_id=user.id, kind=CredentialKind.OAUTH_ACCESS, scopes=frozenset(scopes))
+    return Principal(user=user, holder_user_id=user.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write", scopes=frozenset(scopes))
 
 
 @reads
@@ -109,7 +109,7 @@ class TestScopeRule:
             can_register = True
 
         with pytest.raises(HTTPException) as refused:
-            authorize(_principal(_Registrar(), WRITE), _a_write)
+            admit(_principal(_Registrar(), WRITE), _a_write)
         assert refused.value.detail["error_code"] == "registrar_cannot_write"
 
     def test_the_wildcard_is_not_a_scope_string(self):

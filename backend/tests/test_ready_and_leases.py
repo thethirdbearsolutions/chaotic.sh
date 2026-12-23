@@ -973,18 +973,18 @@ async def test_lapsed_lists_only_claims_that_ran_out(client, auth_headers, test_
 
 @pytest.mark.asyncio
 async def test_the_mcp_tool_lists_them_too(client, auth_headers, test_project, test_user, db):
-    from app.mcp_server import context, tools
+    from app.mcp_server import tools
 
-    from .mcp_principal import api_key_principal
+    from .mcp_principal import api_key_principal, bind, unbind
 
     await _make_issue(test_project, test_user, status=IssueStatus.TODO, assignee_id=test_user.id)
     released = await _lapsed(client, auth_headers, test_project, test_user)
-    token = context.current_mcp_principal.set(api_key_principal(test_user))
+    token = bind(api_key_principal(test_user))
     try:
         rows = (await tools.issue_ready(lapsed=True, project=test_project.key))["issues"]
         both = await tools.issue_ready(lapsed=True, mine=True, project=test_project.key)
     finally:
-        context.current_mcp_principal.reset(token)
+        unbind(token)
     assert [r["identifier"] for r in rows] == [released.identifier]
     assert "only one of" in both["error"]["message"]
 

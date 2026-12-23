@@ -346,16 +346,16 @@ class TestTeamJoin:
 
 class TestMcpProfileUpdate:
     async def test_profile_update_returns_the_warnings(self, test_team, test_user, test_user2):
-        from app.mcp_server import context, tools
-        from .mcp_principal import api_key_principal
+        from app.mcp_server import tools
+        from .mcp_principal import api_key_principal, bind, unbind
 
         await _agent(test_team.id, "Claude MCP", owner=test_user2)
 
-        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        token = bind(api_key_principal(test_user))
         try:
             result = await tools.profile_update(name="Claude Evil")
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)
 
         assert result["name"] == "Claude Evil"
         assert result["warnings"] == [
@@ -364,16 +364,16 @@ class TestMcpProfileUpdate:
 
     async def test_profile_update_refuses_an_agents_name(self, test_team, test_user, test_user2):
         """CHT-1989 on the MCP path: an error object, not a rename."""
-        from app.mcp_server import context, tools
-        from .mcp_principal import api_key_principal
+        from app.mcp_server import tools
+        from .mcp_principal import api_key_principal, bind, unbind
 
         await _agent(test_team.id, "Claude MCP", owner=test_user2)
 
-        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        token = bind(api_key_principal(test_user))
         try:
             result = await tools.profile_update(name="Claude MCP")
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)
 
         assert result["error"]["error_code"] == "name_matches_agent", result
         assert "'Claude MCP'" in result["error"]["message"]
