@@ -3225,29 +3225,7 @@ input[type="checkbox"] {
         text-align: right;
     }
 
-    :is(#issues-list, #my-issues-list) .issue-row /* Project settings: the labels never ready (CHT-2150). */
-.never-ready-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 8px;
-}
-
-.never-ready-list:empty {
-    display: none;
-}
-
-.never-ready-remove {
-    margin-left: 4px;
-    padding: 2px 6px;
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-}
-
-.issue-label {
+    :is(#issues-list, #my-issues-list) .issue-row .issue-label {
         font-size: 11px;
         padding: 0 6px;
         line-height: 16px;
@@ -3536,6 +3514,38 @@ input[type="checkbox"] {
 }
 
 /* Labels inline */
+/* Project settings: the labels never ready (CHT-2150). */
+.never-ready-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.never-ready-list:empty {
+    display: none;
+}
+
+.never-ready-list .issue-label {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 0 0 0 10px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.never-ready-remove {
+    min-width: 32px;
+    min-height: 32px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 16px;
+    cursor: pointer;
+}
+
 .issue-labels {
     display: flex;
     gap: 4px;
