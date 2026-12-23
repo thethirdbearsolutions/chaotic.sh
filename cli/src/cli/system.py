@@ -2341,9 +2341,6 @@ def verify_deployed_commit(
         time.sleep(1)
 
 
-_INDEX_IS_DAMAGED = re.compile(r"index file (smaller than expected|corrupt)|bad index file|bad signature 0x")
-
-
 def checkout_version(version: str, force: bool = False) -> tuple[bool, str]:
     """Checkout a specific version (tag, branch, or commit).
 
@@ -2358,13 +2355,13 @@ def checkout_version(version: str, force: bool = False) -> tuple[bool, str]:
             reset = ["git", "reset", "--hard", version]
             try:
                 run_command(reset, cwd=SERVER_DIR, own_group=True)
-            except subprocess.CalledProcessError as e:
+            except subprocess.CalledProcessError:
                 # A power cut can leave git's index cut short, which git
                 # refuses. Make it again from HEAD, so that git still knows
                 # which files are its own to remove (CHT-2369).
-                if not _INDEX_IS_DAMAGED.search(f"{e.stderr}{e.stdout}"):
+                listing = _git_query(["ls-files"])
+                if listing is None or listing.returncode == 0:
                     raise
-                (SERVER_DIR / ".git" / "index").unlink(missing_ok=True)
                 run_command(["git", "read-tree", "HEAD"], cwd=SERVER_DIR)
                 run_command(reset, cwd=SERVER_DIR, own_group=True)
             upgrade_journal.remove_leftover_migrations(version)

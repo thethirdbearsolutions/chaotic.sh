@@ -6,6 +6,7 @@ import signal
 import sqlite3
 import subprocess
 import time
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -792,11 +793,13 @@ class TestGitCutShort:
         upgrade_journal._write(Unfinished(old, new, None, ROLLING_BACK, 0))
         return old, new
 
-    @pytest.mark.parametrize("index", [b"", b"x" * 60])
-    def test_an_index_lost_to_a_power_cut_is_made_again(self, server, versions, index):
+    @pytest.mark.parametrize("damage", [lambda index: b"", lambda index: b"x" * 60,
+                                        lambda index: index[:80] + bytes(len(index) - 80)])
+    def test_an_index_lost_to_a_power_cut_is_made_again(self, server, versions, damage):
         """And nothing of the newer version stays behind: a server refuses to
         start beside a migration it has not run."""
-        (server / ".git" / "index").write_bytes(index)
+        index = server / ".git" / "index"
+        index.write_bytes(damage(index.read_bytes()))
         (server / "a").write_text("half")
         assert system.checkout_version(versions[0], force=True) == (True, "")
         assert (server / "a").read_text() == "1"
@@ -814,11 +817,34 @@ class TestGitCutShort:
         assert system.checkout_version(versions[0], force=True)[0]
         assert not left.exists() and own.exists()
 
-    def test_another_error_does_not_cost_the_index(self, server):
-        error = subprocess.CalledProcessError(128, "git", "", "error: Could not write new index file.")
-        with patch.object(system, "run_command", side_effect=error):
-            assert system.checkout_version("HEAD", force=True)[0] is False
-        assert (server / ".git" / "index").exists()
+    def test_another_error_is_said_as_it_is(self, server, versions):
+        run, tried = system.run_command, []
+
+        def full(cmd, **kwargs):
+            tried.append(cmd[1])
+            if cmd[1] == "reset":
+                raise subprocess.CalledProcessError(128, "git", "", "error: Could not write new index file.")
+            return run(cmd, **kwargs)
+        with patch.object(system, "run_command", side_effect=full):
+            assert system.checkout_version("HEAD", force=True) == (False, "error: Could not write new index file.")
+        assert tried == ["reset"]
+
+    def test_no_migration_goes_when_git_cannot_say_which_are_needed(self, server, versions, monkeypatch):
+        old, new = versions
+        monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ref: None if ref == new else _migrations_at(ref))
+        upgrade_journal.remove_leftover_migrations(new)
+        assert len(list((server / "backend" / "migrations").iterdir())) == 2
+
+    @pytest.mark.parametrize("left_by", ["to", "from", "failed", "earlier"])
+    def test_what_any_version_of_this_upgrade_left_goes(self, server, versions, left_by):
+        old, new = versions
+        entry = Unfinished(old, old, None, ROLLING_BACK, 0)
+        whole = Unfinished(old, new, None, ROLLING_BACK, 0)
+        upgrade_journal._write(dict(
+            to=whole, failed=replace(entry, failed=[new]), earlier=replace(entry, earlier=upgrade_journal._as_json(whole)),
+            **{"from": replace(entry, from_commit=new)})[left_by])
+        upgrade_journal.remove_leftover_migrations(old)
+        assert [p.name for p in (server / "backend" / "migrations").iterdir()] == ["0001_old.py"]
 
     def test_locks_of_a_git_that_was_killed_go(self, server, monkeypatch):
         ref = server / ".git" / "refs" / "remotes" / "origin" / "main.lock"
