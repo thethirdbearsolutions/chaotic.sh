@@ -49,7 +49,8 @@ stops counting as claimed.
 
 Settled and ended both have `cleared_at`; `move_due` tells them apart. It is
 set when an answer settles a request, and cleared in the transaction that moves
-the ticket or says why it did not. `settle_orphans`, and `answered_by_itself`
+the ticket or says why it did not, or that changes its status by any other way:
+what people do since counts for more than an old request. `settle_orphans`, and `answered_by_itself`
 where nobody had asked, never set it: those rows are ended from the start.
 
 What is saved together: an answer with the blocker it resolves and the
@@ -840,6 +841,12 @@ async def _no_longer_due(intent_id: str) -> None:
     await OxydeTicketLimbo.objects.filter(id=intent_id).update(move_due=False)
 
 
+async def none_due(issue_id: str) -> None:
+    """The ticket's status was changed, or it left the project: a mark that a
+    failure left behind must not move it at some later start."""
+    await OxydeTicketLimbo.objects.filter(issue_id=issue_id, move_due=True).update(move_due=False)
+
+
 async def _forget(intent_id: str) -> None:
     """`_no_longer_due` where a failure must not fail the answer."""
     try:
@@ -851,7 +858,7 @@ async def _forget(intent_id: str) -> None:
 async def finish_interrupted() -> int:
     """At startup: finish each request that was answered just before the
     server stopped (CHT-2537). It moves its ticket, or ends with the reason,
-    as if the server had gone on; so none is tried twice."""
+    as if the server had gone on. Returns how many there were."""
     due = await OxydeTicketLimbo.objects.filter(move_due=True).order_by("cleared_at").all()
     for intent in due:
         try:
@@ -859,7 +866,7 @@ async def finish_interrupted() -> int:
         except Exception:
             logger.exception("Could not finish the interrupted request %s", intent.id)
     if due:
-        logger.info("Finished %d requests the last stop had interrupted", len(due))
+        logger.info("%d answered requests had yet to move their ticket when the server stopped", len(due))
     return len(due)
 
 
@@ -1258,6 +1265,7 @@ async def undo_claim(issue_id: str, actor_id: str) -> UndoneClaim | None:
     if status in (IssueStatus.DONE, IssueStatus.CANCELED):
         await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
         return None
+    await none_due(issue_id)
     intents = await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all()
     for intent in intents:
         await call_off(intent, actor_id, reason=CLAIM_REJECTED_REASON)
