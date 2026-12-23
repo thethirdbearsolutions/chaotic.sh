@@ -19,7 +19,8 @@ ROW_NAMES = {
     "activity_not_found", "agent_not_found", "api_key_not_found", "assignee_not_found", "attachment_not_found",
     "comment_not_found", "connection_not_found", "device_not_found", "document_not_found",
     "document_or_issue_not_found", "inbox_entry_not_found", "invitation_not_found", "issue_not_found",
-    "label_not_found", "lead_not_found", "member_not_found", "parent_issue_not_found", "project_not_found",
+    "label_not_found", "lead_not_found", "member_not_found", "owner_not_found", "parent_issue_not_found",
+    "project_not_found",
     "related_issue_not_found", "relation_not_found", "revision_not_found", "ritual_group_not_found",
     "ritual_not_found", "sprint_not_found", "team_not_found", "template_not_found", "user_not_found",
 }

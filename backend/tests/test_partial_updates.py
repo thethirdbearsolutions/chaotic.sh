@@ -13,16 +13,18 @@ from app.main import app
 from app.schemas.partial import PartialUpdate
 
 # What a field reads as once cleared, where that isn't null.
-CLEARED = {"never_ready_labels": []}
+CLEARED = {"never_ready_labels": [], "builds": [], "reviews": []}
 # Something to clear, where text won't do.
 SOMETHING = {
     "estimate": 5, "due_date": "2030-01-01T00:00:00Z", "default_sprint_budget": 20, "budget": 20,
     "artifact": "url", "conditions": {"estimate__gte": 3}, "percentage": 40,
+    "builds": ["src"], "reviews": ["docs"],
 }
 # Commands rather than stored fields: null is "not asked".
 COMMANDS = {"attest", "label_ids", "lease_seconds", "status_follows_children", "budget_follows_default"}
 # Refused with a sentence instead (app/schemas/user.py clean_name).
 REFUSED = {"name": {"/api/users/me", "/api/agents/{agent_id}"}}
+OWNER = "/api/projects/{project_id}/owners/{user_id}"
 # Bodies whose only fields are required.
 REQUIRED_ONLY = {
     "/api/issues/{issue_id}/comments/{comment_id}",
@@ -76,6 +78,7 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
         "team_id": test_team.id, "project_id": test_project.id, "issue_id": test_issue.id,
         "sprint_id": test_sprint.id, "document_id": test_document.id, "label_id": test_label.id,
         "ritual_id": (await make_ritual("gate")).id, "group_id": group.json()["id"], "agent_id": agent.json()["id"],
+        "user_id": test_user.id,
     }
     url = path.format(**ids)
     epic = await client.post(
@@ -93,6 +96,9 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
     async def patch(body):
         return await client.patch(url, json=body, headers=auth_headers)
 
+    if path == OWNER:
+        # Made by its first PATCH, and refused once nothing is left in it.
+        assert (await patch({"rule": "text", "builds": ["src"], "reviews": ["docs"]})).status_code == 200
     before = await patch({})
     assert before.status_code == 200, before.text
     before = before.json()
@@ -114,6 +120,8 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
             assert after == before[field] and after is not None, field
         else:
             assert after == CLEARED.get(field), field
+        if path == OWNER:
+            assert (await patch({field: something.get(field, "text")})).status_code == 200, field
 
 
 
