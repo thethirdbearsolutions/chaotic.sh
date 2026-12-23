@@ -5,6 +5,8 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+// Small pages, so crossing one is cheap to render (CHT-2514).
+vi.mock('./page-sizes.js', async (importOriginal) => ({ ...await importOriginal(), LOGBOOK_PAGE: 10 }));
 vi.mock('./event-delegation.js', () => ({ registerActions: vi.fn() }));
 vi.mock('./issue-detail-view.js', () => ({
     formatActivityText: (a) => `changed ${a.field_name} to ${a.new_value}`,
@@ -105,7 +107,7 @@ describe('viewLogbook', () => {
             entries: [{ user_id: 'u-q', issue_identifier: 'APP-1', issue_title: 'Channel', seen_at: new Date().toISOString() }],
         });
         expect(await viewLogbook('u-q', { push: false })).toBe(true);
-        expect(api.getTeamActivities).toHaveBeenCalledWith('t1', 0, 100, { userId: 'u-q' });
+        expect(api.getTeamActivities).toHaveBeenCalledWith('t1', 0, 10, { userId: 'u-q' });
         expect(document.querySelector('.logbook-card').textContent).toContain('APP-2');
         expect(document.querySelector('.logbook-presence-live').textContent).toContain('Listening on');
         expect(document.querySelector('.logbook-run-head').textContent).toContain('APP-1');
@@ -135,13 +137,14 @@ describe('viewLogbook', () => {
     });
 
     it('offers older rows when the first page is full, and appends them', async () => {
-        const page = Array.from({ length: 100 }, (_, i) => comment(`r${i}`, 'APP-1', 59 - (i % 60)));
+        const page = Array.from({ length: 10 }, (_, i) => comment(`r${i}`, 'APP-1', 59 - i));
         api.getTeamActivities.mockResolvedValueOnce(page).mockResolvedValueOnce([comment('old', 'APP-9', 0)]);
         await viewLogbook('u-q', { push: false });
         expect(document.querySelector('.logbook-more')).not.toBeNull();
         await actions['logbook-more']();
-        expect(api.getTeamActivities).toHaveBeenLastCalledWith('t1', 100, 100, { userId: 'u-q' });
-        expect(_book().rows).toHaveLength(101);
+        expect(api.getTeamActivities).toHaveBeenLastCalledWith('t1', 10, 10, { userId: 'u-q' });
+        expect(_book().rows).toHaveLength(11);
+        expect(_book().rows.at(-1).id).toBe('old');
         expect(document.querySelector('.logbook-more')).toBeNull();
     });
 
@@ -208,23 +211,23 @@ describe('PR #645 review fixes', () => {
     const page = (n, from = 0) => Array.from({ length: n }, (_, i) => comment(`r${from + i}`, 'APP-1', 59, { created_at: new Date(Date.UTC(2026, 11, 12, 15, 0, 0, 0) - (from + i) * 1000).toISOString() }));
 
     it('a refresh after Older keeps every loaded row', async () => {
-        api.getTeamActivities.mockResolvedValueOnce(page(100)).mockResolvedValueOnce(page(100, 100));
+        api.getTeamActivities.mockResolvedValueOnce(page(10)).mockResolvedValueOnce(page(10, 10));
         await viewLogbook('u-q', { push: false });
         await actions['logbook-more']();
         const newer = [comment('n1', 'APP-1', 59, { created_at: '2026-12-12T16:00:00.000Z' })];
-        api.getTeamActivities.mockResolvedValueOnce([...newer, ...page(99)]);
+        api.getTeamActivities.mockResolvedValueOnce([...newer, ...page(9)]);
         await refresh();
-        expect(_book().rows).toHaveLength(201);
+        expect(_book().rows).toHaveLength(21);
         expect(_book().rows[0].id).toBe('n1');
     });
 
     it('a refresh after a short first page keeps the oldest rows', async () => {
-        api.getTeamActivities.mockResolvedValueOnce(page(99));
+        api.getTeamActivities.mockResolvedValueOnce(page(9));
         await viewLogbook('u-q', { push: false });
         const newer = Array.from({ length: 5 }, (_, i) => comment(`n${i}`, 'APP-1', 0, { created_at: `2026-12-12T16:00:0${i}.000Z` }));
-        api.getTeamActivities.mockResolvedValueOnce([...newer, ...page(95)]);
+        api.getTeamActivities.mockResolvedValueOnce([...newer, ...page(5)]);
         await refresh();
-        expect(_book().rows).toHaveLength(104);
+        expect(_book().rows).toHaveLength(14);
     });
 
     it('a refresh shows a comment as it is now', async () => {
@@ -251,7 +254,7 @@ describe('PR #645 review fixes', () => {
     });
 
     it('Older stops being offered when the feed refuses to page further', async () => {
-        api.getTeamActivities.mockResolvedValueOnce(page(100)).mockRejectedValueOnce(new Error('422'));
+        api.getTeamActivities.mockResolvedValueOnce(page(10)).mockRejectedValueOnce(new Error('422'));
         await viewLogbook('u-q', { push: false });
         await actions['logbook-more']();
         expect(document.querySelector('.logbook-more')).toBeNull();
@@ -265,15 +268,15 @@ describe('PR #645 review fixes', () => {
     });
 
     it('Back to the logbook just left repaints what was loaded, without scrolling', async () => {
-        api.getTeamActivities.mockResolvedValueOnce(page(100)).mockResolvedValueOnce(page(100, 100));
+        api.getTeamActivities.mockResolvedValueOnce(page(10)).mockResolvedValueOnce(page(10, 10));
         await viewLogbook('u-q', { push: true });
         await actions['logbook-more']();
         abandonLogbookLoad();
         document.getElementById('logbook-view').classList.add('hidden');
         window.scrollTo.mockClear();
-        api.getTeamActivities.mockResolvedValue(page(100));
+        api.getTeamActivities.mockResolvedValue(page(10));
         expect(await viewLogbook('u-q', { push: false })).toBe(true);
-        expect(document.querySelectorAll('.logbook-msg').length).toBe(200);
+        expect(document.querySelectorAll('.logbook-msg').length).toBe(20);
         expect(window.scrollTo).not.toHaveBeenCalled();
     });
 

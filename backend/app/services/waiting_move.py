@@ -38,7 +38,8 @@ as sprint_rotation is for a sprint that waits.
                         said to whoever answered (CHT-2425).
                         `end_held`: the request that carried the answer moves
                         the ticket itself, or has not (INTENT_CANCELED).
-                        The server stops here: nothing finishes it (CHT-2537).
+                        The server stops here: `finish_interrupted` does the
+                        same when it starts again (CHT-2537).
     ended               nothing. Asking again opens another.
 
 A ticket started ahead of its review is not a request: the mark is on the
@@ -46,16 +47,18 @@ attestation (claim_review). When the review is rejected, `undo_claim` calls
 its requests off and puts work under way back in todo. A closed ticket only
 stops counting as claimed.
 
-Settled and ended look the same in the row: `cleared_at` is set. Only the
-activity tells them apart, and it has nothing to say of `settle_orphans` or
-of `answered_by_itself` where nobody had asked, which leaves a row that is
-ended from the start.
+Settled and ended both have `cleared_at`; `move_due` tells them apart. It is
+set when an answer settles a request, and cleared in the transaction that moves
+the ticket or says why it did not, or that changes its status by any other way:
+what people do since counts for more than an old request. `settle_orphans`, and `answered_by_itself`
+where nobody had asked, never set it: those rows are ended from the start.
 
 What is saved together: an answer with the blocker it resolves and the
 request it settles; then, in a transaction of its own, the move with its
 activity and the sprint's charge. An answer stands when its move is
 refused. `tests/test_waiting_move_stopped.py` stops both between each
-write.
+write. A request with an Idempotency-Key is one transaction as a whole, and
+these are savepoints in it: a stop loses both, and sending it again does both.
 
 RitualService and IssueService call this module and it imports neither. It
 asks a ticket to move through `Tickets`, which IssueService hands it.
@@ -648,6 +651,7 @@ async def end_held(issue, intent: "OxydeTicketLimbo", new_status: IssueStatus, u
     ticket nobody claimed asks for its claim too. Its row is stamped."""
     asked = {LimboType.CLAIM: (IssueStatus.IN_PROGRESS, IssueStatus.DONE), LimboType.CLOSE: (IssueStatus.DONE,)}
     met = intent.requested_by_id == user_id and new_status in asked[intent.limbo_type]
+    await _no_longer_due(intent.id)
     await _tell(
         issue, user_id, intent.limbo_type,
         ActivityType.INTENT_CLEARED if met else ActivityType.INTENT_CANCELED,
@@ -771,6 +775,7 @@ async def apply(
         # Moved already, by someone else perhaps: whoever asked still
         # hears that the wait is over.
         if intent_id:
+            await _no_longer_due(intent_id)
             await _tell(issue, user_id, limbo_type, ActivityType.INTENT_CLEARED)
         return None
 
@@ -794,14 +799,16 @@ async def apply(
         intents = await OxydeTicketLimbo.objects.filter(
             issue_id=issue.id, limbo_type=limbo_type,
         ).all()
-        for intent in [i for i in intents if i.id == intent_id] or intents[-1:]:
-            intent.cleared_at = intent.cleared_at or datetime.now(timezone.utc)
-            await intent.save(update_fields={"cleared_at"})
-            await OxydeIssueActivity.objects.create(
-                issue_id=issue.id, user_id=user_id,
-                activity_type=ActivityType.INTENT_CANCELED,
-                new_value=limbo_type.value, field_name=ended,
-            )
+        async with atomic():
+            for intent in [i for i in intents if i.id == intent_id] or intents[-1:]:
+                intent.cleared_at = intent.cleared_at or datetime.now(timezone.utc)
+                intent.move_due = False
+                await intent.save(update_fields={"cleared_at", "move_due"})
+                await OxydeIssueActivity.objects.create(
+                    issue_id=issue.id, user_id=user_id,
+                    activity_type=ActivityType.INTENT_CANCELED,
+                    new_value=limbo_type.value, field_name=ended,
+                )
         await announce(
             issue, user_id, limbo_type, ActivityType.INTENT_CANCELED,
             extra={"reason": ended},
@@ -814,6 +821,50 @@ async def apply(
         issue, user_id, limbo_type, ActivityType.INTENT_CLEARED,
     )
     return None
+
+
+class MoveNotDueError(Exception):
+    """The move of this request was made, or given up, by someone else."""
+
+
+async def take_move(intent_id: str) -> None:
+    """Call in the transaction that moves the ticket for a settled request.
+    Of two that try, one gets past this, so a sprint is charged once."""
+    if not await OxydeTicketLimbo.objects.filter(id=intent_id, move_due=True).update(move_due=False):
+        raise MoveNotDueError(intent_id)
+
+
+async def _no_longer_due(intent_id: str) -> None:
+    await OxydeTicketLimbo.objects.filter(id=intent_id).update(move_due=False)
+
+
+async def none_due(issue_id: str) -> None:
+    """The ticket's status was changed, or it left the project: a mark that a
+    failure left behind must not move it at some later start."""
+    await OxydeTicketLimbo.objects.filter(issue_id=issue_id, move_due=True).update(move_due=False)
+
+
+async def _forget(intent_id: str) -> None:
+    """`_no_longer_due` where a failure must not fail the answer."""
+    try:
+        await _no_longer_due(intent_id)
+    except Exception:
+        logger.exception("Request %s still says its ticket is to move", intent_id)
+
+
+async def finish_interrupted() -> int:
+    """At startup: finish each request that was answered just before the
+    server stopped (CHT-2537). It moves its ticket, or ends with the reason,
+    as if the server had gone on. Returns how many there were."""
+    due = await OxydeTicketLimbo.objects.filter(move_due=True).order_by("cleared_at").all()
+    for intent in due:
+        try:
+            await finish(intent.issue_id, intent, intent.cleared_by_id or intent.requested_by_id)
+        except Exception:
+            logger.exception("Could not finish the interrupted request %s", intent.id)
+    if due:
+        logger.info("%d answered requests had yet to move their ticket when the server stopped", len(due))
+    return len(due)
 
 
 async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str | None:
@@ -842,15 +893,21 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
             return None
         if issue.status == target:
             # It moved; what failed came after, before the event below.
+            await _forget(intent.id)
             await _tell(issue, user_id, intent.limbo_type, ActivityType.INTENT_CLEARED)
             return None
         try:
-            await OxydeIssueActivity.objects.create(
-                issue_id=issue.id, user_id=user_id, activity_type=ActivityType.INTENT_CANCELED,
-                new_value=intent.limbo_type.value, field_name=reason,
-            )
+            async with atomic():
+                await _no_longer_due(intent.id)
+                await OxydeIssueActivity.objects.create(
+                    issue_id=issue.id, user_id=user_id, activity_type=ActivityType.INTENT_CANCELED,
+                    new_value=intent.limbo_type.value, field_name=reason,
+                )
         except Exception:
             logger.exception("Failed to record why issue=%s did not move", issue_id)
+            # Whoever answered is told now that it did not move, so a later
+            # start of the server must not move it after all.
+            await _forget(intent.id)
         await announce(
             issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED, extra={"reason": reason},
         )
@@ -955,7 +1012,8 @@ async def answered(
         intent = intents_by_id[limbo_id]
         intent.cleared_at = now
         intent.cleared_by_id = cleared_by_id
-        await intent.save(update_fields={"cleared_at", "cleared_by_id"})
+        intent.move_due = True
+        await intent.save(update_fields={"cleared_at", "cleared_by_id", "move_due"})
         cleared.append(intent)
     return cleared
 
@@ -1204,6 +1262,7 @@ async def undo_claim(issue_id: str, actor_id: str) -> UndoneClaim | None:
     if status in (IssueStatus.DONE, IssueStatus.CANCELED):
         await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
         return None
+    await none_due(issue_id)
     intents = await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all()
     for intent in intents:
         await call_off(intent, actor_id, reason=CLAIM_REJECTED_REASON)

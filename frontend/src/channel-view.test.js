@@ -5,6 +5,8 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+// Small pages, so crossing one is cheap to render (CHT-2514).
+vi.mock('./page-sizes.js', async (importOriginal) => ({ ...await importOriginal(), CHAT_PAGE: 3 }));
 vi.mock('./event-delegation.js', () => ({ registerActions: vi.fn() }));
 vi.mock('./issue-detail-view.js', () => ({
     viewIssueByPath: vi.fn(),
@@ -115,17 +117,16 @@ describe('messageHtml', () => {
 
 describe('viewChannel', () => {
     it('loads every page of comments and shows them oldest first', async () => {
-        const many = Array.from({ length: 1000 }, (_, i) => comment(`c${i}`, 'u-q', 0));
+        const many = Array.from({ length: 3 }, (_, i) => comment(`c${i}`, 'u-q', 0));
         api.getCommentsPage
             .mockResolvedValueOnce(many)
             .mockResolvedValueOnce([comment('last', 'u-q', 1)]);
         await viewChannel('issue', 'APP-1', { push: false });
-        expect(api.getCommentsPage).toHaveBeenNthCalledWith(1, 'iss-1', { skip: 0, limit: 1000 });
-        expect(api.getCommentsPage).toHaveBeenNthCalledWith(2, 'iss-1', { skip: 1000, limit: 1000 });
+        expect(api.getCommentsPage).toHaveBeenNthCalledWith(1, 'iss-1', { skip: 0, limit: 3 });
+        expect(api.getCommentsPage).toHaveBeenNthCalledWith(2, 'iss-1', { skip: 3, limit: 3 });
         expect(runNavigationCleanup).toHaveBeenCalled();
         const ids = [...document.querySelectorAll('.chat-msg')].map(m => m.dataset.commentId);
-        expect(ids.length).toBe(1001);
-        expect(ids.at(-1)).toBe('last');
+        expect(ids).toEqual(['c0', 'c1', 'c2', 'last']);
     });
 
     it('says when there is nothing yet', async () => {
@@ -184,7 +185,7 @@ describe('live comments', () => {
         handlers['connection:reconnected']();
         await vi.waitFor(() => expect(document.querySelectorAll('.chat-msg').length).toBe(2));
         expect(document.querySelector('.chat-msg').textContent).toContain('edited meanwhile');
-        expect(api.getCommentsPage).toHaveBeenLastCalledWith('iss-1', { skip: 0, limit: 1000 });
+        expect(api.getCommentsPage).toHaveBeenLastCalledWith('iss-1', { skip: 0, limit: 3 });
     });
 
     it('keeps time order when an older comment arrives after a newer one', () => {
@@ -234,7 +235,7 @@ describe('review fixes (PR #644)', () => {
             .mockResolvedValueOnce([comment('c2', 'u-ada', 1)]);
         await viewChannel('issue', 'APP-1', { push: false });
         await vi.waitFor(() => expect(document.querySelectorAll('.chat-msg').length).toBe(2));
-        expect(api.getCommentsPage).toHaveBeenLastCalledWith('iss-1', { after: 'c1', limit: 1000 });
+        expect(api.getCommentsPage).toHaveBeenLastCalledWith('iss-1', { after: 'c1', limit: 3 });
     });
 
     it('a chat that cannot load, opened by address, falls back to Home', async () => {

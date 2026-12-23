@@ -95,6 +95,8 @@ def why_not_moved(exc: Exception) -> tuple[str | None, str | None]:
         return ARREARS_REASON, str(exc)
     if isinstance(exc, SprintInLimboError):
         return LIMBO_REASON, str(exc)
+    if isinstance(exc, waiting_move.MoveNotDueError):
+        return CHANGED_REASON, waiting_move.as_sentence(CHANGED_REASON)
     if isinstance(exc, RequirementMissingError):
         said = str(exc).rstrip(".")
         return said, f"{said}."
@@ -1051,12 +1053,17 @@ class IssueService:
         was_claimed = issue.claimed_at is not None
         closing = needs_budget_deduction
         works_on = update_data.get("status") in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
+        status_changes = update_data.get("status", issue.status) != issue.status
         # Apply field updates
         update_data["updated_at"] = datetime.now(timezone.utc)
         for field, value in update_data.items():
             setattr(issue, field, value)
 
         async with atomic():
+            if gate_intent_id:
+                await waiting_move.take_move(gate_intent_id)
+            if status_changes:
+                await waiting_move.none_due(issue.id)
             if update_data.get("parent_id"):
                 # The API checked the new parent's project before this
                 # transaction; a move may have taken it elsewhere since
