@@ -128,9 +128,11 @@ def test_labels_may_be_any_collection():
     assert PolicyContext(labels=["a", "b"]).labels == frozenset({"a", "b"})
 
 
-def test_a_projects_in_refusal_names_the_project():
+def test_a_projects_in_refusal_does_not_say_which_project():
+    """The caller may not be able to see it."""
     p = Policy.from_rules("p", {"allow": {"doc.update": {"projects_in": ["p1"]}}})
-    assert "p2" in p.allows("doc.update", PolicyContext(project_id="p2")).reason
+    reason = p.allows("doc.update", PolicyContext(project_id="p2")).reason
+    assert "not one of the policy's projects" in reason and "p2" not in reason
 
 
 def test_triage_creates_only_in_triage():
@@ -169,9 +171,9 @@ def _policy(rules):
 
 
 def test_constraints_fail_closed_on_missing_context():
-    full = {"status": "todo", "is_own": True, "labels": frozenset({"bug"}), "project_id": "p1"}
+    full = {"status": "done", "is_own": True, "labels": frozenset({"bug"}), "project_id": "p1"}
     for field, action, rule in [
-        ("status", "issue.close", {"status_in": ["todo"]}), ("is_own", "issue.close", {"own_only": True}),
+        ("status", "issue.close", {"status_in": ["done"]}), ("is_own", "issue.close", {"own_only": True}),
         ("labels", "label.apply", {"labels_in": ["bug"]}), ("project_id", "issue.close", {"projects_in": ["p1"]}),
     ]:
         p = _policy({"allow": {action: rule}})
@@ -340,6 +342,10 @@ def test_empty_intersection_is_refused():
     ({"allow": {"issue.create": {"own_only": True}}}, "own_only on issue.create could never pass"),
     ({"allow": {"issue.assign": {"status_in": ["todo"]}}}, "status_in on issue.assign could never pass"),
     ({"allow": {"issue.create": {"labels_in": ["bug"]}}}, "labels_in on issue.create could never pass"),
+    ({"allow": {"issue.update_status": {"status_in": ["done"]}}}, "status_in on issue.update_status could never pass"),
+    ({"allow": {"issue.close": {"status_in": ["todo", "triage"]}}}, "status_in on issue.close could never pass"),
+    ({"allow": {"issue.create": {"status_in": ["todo"]}, "issue.crea*": {"status_in": ["done"]}}},
+     "have no status_in in common"),
     ({"allow": {"team.*": {"projects_in": ["p1"]}}}, "projects_in on team.create, team.configure"),
     ({"allow": {"issue.read": []}}, "constraints must be an object"),
     ({"allow": ["issue.read"]}, "allow must be an object"),

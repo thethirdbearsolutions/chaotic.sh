@@ -156,6 +156,14 @@ JUDGED: dict[str, frozenset[str]] = {
 # written now and starts working when the status lands.
 STATUS_VALUES: frozenset[str] = frozenset(s.value for s in IssueStatus) | {"triage"}
 
+# ``status_in`` on these is judged on the status the issue goes to, and
+# which of the two is asked depends on it.
+_CLOSING = frozenset({IssueStatus.DONE.value, IssueStatus.CANCELED.value})
+_GOES_TO: dict[str, frozenset[str]] = {
+    "issue.close": _CLOSING,
+    "issue.update_status": STATUS_VALUES - _CLOSING,
+}
+
 # The built-in policies, as seeded by migration 0053 (team_id NULL).
 # Migrations are frozen, so 0053 carries its own copy; a test pins the
 # two together. Changing a built-in means a new migration that bumps its
@@ -284,7 +292,8 @@ def _check_constraint(name: str, value: Any, ctx: PolicyContext) -> str | None:
         if ctx.project_id is None:
             return "the project is not known"
         if ctx.project_id not in value:
-            return f"project {ctx.project_id} is not one of the policy's projects"
+            # Not which: the caller may not be able to see it.
+            return "the project is not one of the policy's projects"
     else:  # pragma: no cover -- Policy refuses unknown constraints when built
         return f"unknown constraint {name!r}"
     return None
@@ -345,6 +354,12 @@ def _refuse_unjudgeable(where: str, pattern: str, constraints: Mapping[str, Any]
             raise PolicyRuleError(
                 f"{where}: {name} on {', '.join(never)} could never pass, because nothing about that action "
                 f"says whether it holds; {name} works on {', '.join(sorted(JUDGED[name]))}")
+    for action in matched:
+        reached = _GOES_TO.get(action, STATUS_VALUES)
+        if "status_in" in constraints and not constraints["status_in"] & reached:
+            raise PolicyRuleError(
+                f"{where}: status_in on {action} could never pass with these statuses; "
+                f"{action} is for {', '.join(sorted(reached))}")
 
 
 def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -385,6 +400,12 @@ class Policy:
             _refuse_unjudgeable(f"policy {name!r} allow {p!r}", p, c, deny)
         object.__setattr__(self, "allow", MappingProxyType({p: MappingProxyType(c) for p, c in allow.items()}))
         object.__setattr__(self, "deny", deny)
+        for action in ACTIONS:
+            for constraint, value in (self.constraints_for(action) or {}).items():
+                if value == frozenset():
+                    raise PolicyRuleError(
+                        f"policy {name!r}: the entries that allow {action} have no {constraint} in common, "
+                        "so nothing could pass; deny the action instead")
 
     def rules(self) -> dict[str, Any]:
         """The rules as plain JSON-able data (lists, not sets)."""
