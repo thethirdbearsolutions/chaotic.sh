@@ -227,3 +227,49 @@ class TestOlderServer:
         become(OTHER_SESSION)
         assert _act() == held
         assert len(server.registrations) == 2
+
+
+class TestCommands:
+    """`chaotic wake` and `chaotic sleep` themselves."""
+
+    @pytest.fixture
+    def run(self, server, monkeypatch):
+        from click.testing import CliRunner
+
+        from cli import owner_life
+        from cli.main import cli
+
+        life = {
+            "me": {"name": "Search", "bio": "I look after search."}, "asleep_since": None, "inbox": [], "epics": [],
+            "tickets": [], "filed": [], "documents": [], "unread_parts": {},
+        }
+        monkeypatch.setattr(owner_life, "read", lambda client, since: life)
+        return lambda *args: CliRunner().invoke(cli, args)
+
+    def test_wake_then_sleep(self, run):
+        woken = run("wake", OWNER)
+        assert woken.exit_code == 0, woken.output
+        assert "You are Search." in woken.output and "I look after search." in woken.output
+        assert "chaotic sleep" in woken.output and "too old" not in woken.output
+        assert si.active_ref() == OWNER
+        assert "is asleep" in run("sleep").output
+        assert "has not woken" in run("sleep").output
+
+    def test_json_never_shows_the_key(self, run):
+        woken = run("wake", OWNER, "--json")
+        body = json.loads(woken.output)
+        assert body["external_ref"] == OWNER and body["one_session"] is True
+        assert "ck_" not in woken.output
+        assert json.loads(run("sleep", "--json").output) == {"external_ref": OWNER, "asleep": True}
+
+    def test_a_refusal_fails_and_says_what_to_do(self, run, become):
+        run("wake", OWNER)
+        become(OTHER_SESSION)
+        refused = run("wake", OWNER)
+        assert refused.exit_code == 1 and "--take-over" in refused.output
+        assert json.loads(run("wake", OWNER, "--json").output)["error_code"] == "identity_awake"
+        assert run("wake", OWNER, "--take-over").exit_code == 0
+
+    def test_an_old_server_is_pointed_out(self, run, server):
+        server.old = True
+        assert "too old" in run("wake", OWNER).output

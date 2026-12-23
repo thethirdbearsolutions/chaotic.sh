@@ -6,6 +6,8 @@ Only reads, all through endpoints an older server has too.
 """
 from __future__ import annotations
 
+import unicodedata
+
 from .client import APIError
 from .session_identity import _parse_time
 
@@ -115,4 +117,6 @@ def lines(life: dict) -> list[str]:
     section("Documents you wrote", life["documents"], lambda d: f"{d['title']}  {d['id']}", "chaotic doc list")
     for part, why in life["unread_parts"].items():
         out += ["", f"Could not read your {part}: {why}"]
-    return out
+    # Titles and bios are other people's text: no control characters reach
+    # the terminal.
+    return ["".join(c for c in line if c == "\n" or unicodedata.category(c) != "Cc") for line in out]

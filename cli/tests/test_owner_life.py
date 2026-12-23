@@ -86,3 +86,10 @@ def test_a_new_owner_is_told_to_write_a_bio_and_long_lists_are_cut():
     life["tickets"] = [_issue(n, "x") for n in range(25)]
     text = "\n".join(owner_life.lines(life))
     assert "chaotic auth profile --bio" in text and "and 5 more: `chaotic issue mine`" in text
+
+
+def test_no_control_characters_reach_the_terminal():
+    life = owner_life.read(Client({**ME, "bio": "two\nlines"}), None)
+    life["tickets"] = [_issue(1, "a\x1b[31mred")]
+    text = "\n".join(owner_life.lines(life))
+    assert "\x1b" not in text and "two\nlines" in text
