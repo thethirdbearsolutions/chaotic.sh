@@ -14,8 +14,9 @@ as sprint_rotation is for a sprint that waits.
     waiting             `ask` again by the asker: renewed, and any new ritual
                         is added.
                         `answered`: one ritual fewer; with the last, settled.
-                        rejected: still waiting. The asker sees why and asks
-                        again, which asks the admins again.
+                        rejected: still waiting. The asker sees why. For a
+                        gate, `ask` again asks the admins again; for a review,
+                        answering again does.
                         `is_stale`, and somebody else asks: called off, and
                         theirs is opened. One that waits on a person's
                         decision never goes stale.
@@ -26,14 +27,22 @@ as sprint_rotation is for a sprint that waits.
                         `force_clear`: called off by an admin.
                         `settle_orphans`: settled, for blockers whose ritual
                         turns out to be approved; the ticket does not move.
+                        the ticket is deleted: the request goes with it.
+                        the ritual is switched off (CHT-2557), or somebody
+                        rituals do not hold moves the ticket (CHT-2558):
+                        nothing. It stays open.
     settled, not moved  `go_on`: the ticket moves (INTENT_CLEARED), or it does
                         not and the reason is recorded (INTENT_CANCELED) and
                         said to whoever answered (CHT-2425).
+                        `end_held`: the request that carried the answer moves
+                        the ticket itself, or has not (INTENT_CANCELED).
                         The server stops here: nothing finishes it (CHT-2537).
     ended               nothing. Asking again opens another.
 
 Settled and ended look the same in the row: `cleared_at` is set. Only the
-activity tells them apart.
+activity tells them apart, and it has nothing to say of `settle_orphans` or
+of `answered_by_itself` where nobody had asked, which leaves a row that is
+ended from the start.
 
 What is saved together: an answer with the blocker it resolves and the
 request it settles; then, in a transaction of its own, the move with its
@@ -67,7 +76,8 @@ from app.services import claim_review
 
 logger = logging.getLogger(__name__)
 
-# Why a request ended without its move, as its activity row keeps it.
+# Why a request ended without its move, as its activity row keeps it
+# (CHT-2193); the feeds show it after "Canceled the pending close".
 TICKET_CANCELED_REASON = "ticket canceled"
 CLAIM_UNREVIEWED_REASON = "its claim is still waiting for review"  # CHT-1379
 CLAIM_REJECTED_REASON = "its claim was rejected"  # CHT-1379
