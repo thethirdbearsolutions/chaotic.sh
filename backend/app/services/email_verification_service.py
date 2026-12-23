@@ -108,7 +108,9 @@ def warn_if_app_base_url_is_local() -> None:
     address. The default, http://localhost:24267, is such a host.
 
     Every absolute link the server builds starts with APP_BASE_URL:
-    invitation accept links, and the issue link in a ritual-gate email.
+    invitation accept links, the issue link in a ritual-gate email, and
+    the `url` of every ticket and document in an API or MCP answer
+    (CHT-1871).
     On such a host nobody on another machine can open them. The host is
     never taken from the request (that would allow Host-header link
     poisoning), so setting APP_BASE_URL is the fix. The wording depends
@@ -118,6 +120,9 @@ def warn_if_app_base_url_is_local() -> None:
       can correct them.
     - Without SMTP, the invitation link is shown to the admin, and the
       web UI and the CLI rebuild it on the address they reached.
+    - The CLI does the same for a ticket's or document's `url`. An agent
+      on the hosted MCP endpoint gets it as it is, with
+      `web_base_url_is_local` in `server_info`.
 
     The message names only the host, never a token or a secret."""
     settings = get_settings()
@@ -131,15 +136,16 @@ def warn_if_app_base_url_is_local() -> None:
     if EmailService().is_configured():
         logger.warning(
             "APP_BASE_URL names %s, a host only this machine can reach, and SMTP is configured: "
-            "emailed links (team invitations, ritual-gate notifications) point there and cannot be "
-            "opened from another machine. %s",
+            "emailed links (team invitations, ritual-gate notifications) and the ticket and document links "
+            "agents get point there and cannot be opened from another machine. %s",
             host, fix,
         )
     else:
         logger.warning(
             "APP_BASE_URL names %s, a host only this machine can reach, and SMTP is not configured: "
-            "invitation links this server builds point there. The web UI and the CLI correct them "
-            "when they reached the server at another address; anything else does not. %s",
+            "invitation links, and the ticket and document links agents get, point there. The web UI and "
+            "the CLI correct them when they reached the server at another address; anything else, "
+            "hosted MCP included, does not. %s",
             host, fix,
         )
 

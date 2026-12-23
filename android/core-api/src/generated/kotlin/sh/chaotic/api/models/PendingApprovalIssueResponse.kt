@@ -44,6 +44,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param projectId 
  * @param projectName 
  * @param pendingApprovals 
+ * @param url 
  */
 @Serializable
 
@@ -68,7 +69,10 @@ data class PendingApprovalIssueResponse (
     val projectName: kotlin.String,
 
     @SerialName(value = "pending_approvals")
-    val pendingApprovals: kotlin.collections.List<PendingApprovalRitualInfo>
+    val pendingApprovals: kotlin.collections.List<PendingApprovalRitualInfo>,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null
 
 ) {
 

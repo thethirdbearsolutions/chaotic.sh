@@ -429,7 +429,8 @@ review the member invitations they sent and revoke those you don't want.
 **Where the link points.** Invitation links are
 `<APP_BASE_URL>/invite/<token>`. With SMTP they are emailed; without it
 they are shown once to the inviting admin. Ritual-gate emails link to
-`<APP_BASE_URL>/issue/<id>`. `APP_BASE_URL` defaults to
+`<APP_BASE_URL>/issue/<id>`, and so does the `url` of every ticket and
+document in an API or MCP answer (CHT-1871). `APP_BASE_URL` defaults to
 `http://localhost:24267`, so set it to the address people reach the
 server at (`chaotic system config set APP_BASE_URL
 https://your-chaotic-host`, then restart). The server never takes the
@@ -441,7 +442,10 @@ server logs a warning at startup. Such hosts are `localhost` and
 `*.localhost`, `127.0.0.0/8`, `::1` and `::ffff:127.x.y.z`, and the bind
 addresses `0.0.0.0` and `::`. The warning has two forms. With SMTP, it
 says emailed links are broken. Nothing corrects those. Without SMTP, it
-says the invitation links are wrong.
+says the invitation links are wrong. Both name the ticket and document
+links agents get. The CLI, and an MCP server it runs, correct those as
+below; the hosted `/mcp` endpoint does not, and its `server_info` says so
+with `web_base_url_is_local`.
 
 Until the setting is fixed, two clients correct an invitation link on
 such a host: the web UI's Invite dialog and `chaotic team invite`. They

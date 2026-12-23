@@ -1227,7 +1227,7 @@ class TestInboxTools:
         result = await _tools(fake)["inbox_list"]()
         assert result["count"] == 2 and result["truncated"] is False and result["unread_only"] is False
         assert set(result["entries"][0]) == {
-            "id", "kind", "title", "issue_identifier", "document_title", "source_user_name",
+            "id", "kind", "title", "url", "issue_identifier", "document_title", "source_user_name",
             "source_user", "created_at", "read_at",
         }
         assert "body" not in result["entries"][0]

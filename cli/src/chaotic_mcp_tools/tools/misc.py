@@ -48,6 +48,12 @@ async def server_info(backend: Backend) -> dict:
     same-count schema changes. A null field means the server predates it
     or could not compute it (CHT-1401).
 
+    `web_base_url` is where people open the web app. Issues, documents
+    and most rows about them already carry their own `url`. When
+    `web_base_url_is_local` is true, nobody set the server's public
+    address: those links open only on its own machine, so don't send
+    them to people elsewhere.
+
     `last_auto_upgrade` is how the server's own unattended upgrade last
     went (null when it has none): `outcome` (waiting, running, upgraded,
     nothing_new, held, skipped or failed), `at` (UTC), `from_commit`,
@@ -63,7 +69,7 @@ async def server_info(backend: Backend) -> dict:
         for key in (
             "git_sha", "git_sha_short", "git_commit_time", "git_dirty",
             "app_version", "start_time", "mcp_toolset_fingerprint", "mcp_tool_count",
-            "last_auto_upgrade",
+            "last_auto_upgrade", "web_base_url", "web_base_url_is_local",
         )
     }
     try:
