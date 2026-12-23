@@ -26,9 +26,10 @@ has returned; each runs on its own, and one that raises is logged and
 cannot fail the request, whose write has already committed. A callback
 that has slow work to do schedules it. The committing task waits for
 them, but they run in a task of their own, shielded from its
-cancellation: a request cancelled while they run (a client gone) is
-still cancelled, and the callbacks it has not reached still run, since
-what they report has committed (CHT-1632).
+cancellation: a request cancelled while they run (a client gone), or
+while the commit itself does (CHT-2389), is still cancelled, and the
+callbacks it has not reached still run, since what they report has
+committed (CHT-1632).
 
 Registering inside a transaction opened with Oxyde's own ``atomic()``
 raises RuntimeError: the callback could neither run now (the write is
@@ -151,19 +152,28 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
                     _dropped(frame.events[self._mark:])
                     del frame.events[self._mark:]
             return False
+        cancelled: BaseException | None = None
         try:
             await self._inner.__aexit__(exc_type, exc, tb)
-        except BaseException:
-            # The commit or the rollback itself failed: nothing registered
-            # will run (PR #620 review, finding 2).
-            _dropped(frame.events)
-            raise
+        except BaseException as failed:
+            if not getattr(failed, "committed", False):
+                # The commit or the rollback itself failed: nothing registered
+                # will run (PR #620 review, finding 2).
+                _dropped(frame.events)
+                raise
+            # Cancelled during a commit that landed all the same
+            # (app.oxyde_fixes.cancelled_transaction, CHT-2389).
+            cancelled = failed
         finally:
             try:
                 _frame.reset(self._token)
             finally:  # never kept: every later write would wait for it
                 if self._turn is not None:
                     await self._turn.__aexit__()
+        if cancelled is not None:
+            if frame.events:
+                _detach(asyncio.ensure_future(_run(frame.events)))
+            raise cancelled
         if exc_type is None and not frame.rollback:
             if frame.events:
                 await _dispatch(frame.events)
@@ -191,9 +201,13 @@ async def _dispatch(events: list[tuple[str, Any, Any]]) -> None:
         await asyncio.shield(task)
     except asyncio.CancelledError:
         if not task.done():
-            _detached.add(task)
-            task.add_done_callback(_detached_done)
+            _detach(task)
         raise
+
+
+def _detach(task: asyncio.Task) -> None:
+    _detached.add(task)
+    task.add_done_callback(_detached_done)
 
 
 def _detached_done(task: asyncio.Task) -> None:
