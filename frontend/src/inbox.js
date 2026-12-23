@@ -34,7 +34,7 @@ import { loadLimboStatus } from './sprints.js';
 import { stripMarkdown } from './plain-text.js';
 import { getCommentDraft, setCommentDraft } from './storage.js';
 import { uuid4 } from './attachments.js';
-import { openReassignBackDialog, commentAndReassign, forgetPostedComment, resetReassignBack } from './reassign-back.js';
+import { openReassignBackDialog, commentAndReassign, findAsk, forgetPostedComment, resetReassignBack } from './reassign-back.js';
 
 const KIND_LABELS = {
     gate_pending: 'Gate pending',
@@ -84,6 +84,8 @@ let kindFilter = 'all';
 // `ritual` is the pending ritual the entry is about (null once nothing is
 // waiting on it any more), `decided` the completed one if it was decided.
 const decisionDetails = new Map();
+// Assignment entry id -> the comment that came with it, or null (CHT-2398).
+const asks = new Map();
 // Entries whose approve / sign-off is in flight: a second press is ignored.
 const decisionInFlight = new Set();
 // Entries whose "What X asks" disclosure is open, so a re-render keeps it.
@@ -254,6 +256,7 @@ export function resetInboxLocalState() {
     archivedLocally.clear();
     readLocally.clear();
     decisionDetails.clear();
+    asks.clear();
     decisionInFlight.clear();
     asksOpen.clear();
     replyInFlight.clear();
@@ -748,6 +751,7 @@ export async function archiveInboxEntry(entryId, { onServer = false } = {}) {
     if (expandedEntryId === entryId) expandedEntryId = null; // it's leaving the list
     forgetPostedComment(entry.issue_id, entry.source_user_id); // review finding 5
     decisionDetails.delete(entryId); // PR #532 review
+    asks.delete(entryId);
     asksOpen.delete(entryId);
     archivedLocally.set(entryId, null); // until the server confirms (CHT-1514)
     setInboxEntries(entries.filter(e => e.id !== entryId));
@@ -790,6 +794,7 @@ export function toggleInboxEntryExpand(entryId) {
     if (expandedEntryId === entryId) {
         markEntryReadOptimistic(entryId);
         loadDecisionDetails(entries[idx]);
+        loadAsk(entries[idx]);
     }
     // Only the rows that changed are rebuilt (PR #260 review findings 3, 9).
     rerenderInboxRows([previous, entryId]);
@@ -898,6 +903,7 @@ export function openReassignInboxDialog(entryId) {
     const ref = entry.issue_identifier || 'this ticket';
     openReassignBackDialog({
         issueId: entry.issue_id, userId: entry.source_user_id, since: entry.created_at, ref, back,
+        question: asks.get(entryId) ? inboxRowById(entryId)?.querySelector('.inbox-ask .markdown-body') : null,
         stillThere: () => {
             if (getInboxEntries().some(x => x.id === entryId)) return true;
             // Archived elsewhere or dropped by a refresh (review finding 4).
@@ -1151,11 +1157,44 @@ async function loadDecisionDetails(entry, { force = false, settledRefresh = fals
     }
     if (decisionDetails.get(entry.id)?.token !== token) return; // superseded or decided
     decisionDetails.set(entry.id, next);
-    // The panel grows now: a row that was in view keeps its buttons in view
-    // (CHT-1759). One the reader has scrolled past is left where it is.
-    const follow = expandedEntryId === entry.id && isWhollyInView(inboxRowById(entry.id));
-    rerenderInboxRows([entry.id]);
-    if (follow) inboxRowById(entry.id)?.scrollIntoView?.({ block: 'nearest' });
+    redrawGrownRow(entry.id);
+}
+
+/**
+ * Redraw a row whose panel grows now: one that was in view keeps its
+ * buttons in view (CHT-1759). One the reader has scrolled past is left
+ * where it is.
+ */
+function redrawGrownRow(entryId) {
+    const follow = expandedEntryId === entryId && isWhollyInView(inboxRowById(entryId));
+    rerenderInboxRows([entryId]);
+    if (follow) inboxRowById(entryId)?.scrollIntoView?.({ block: 'nearest' });
+}
+
+/** Whether the entry says that someone else gave the reader a ticket they can hand back. */
+const canHandBack = (entry) => entry.kind === 'assignment' && !!entry.source_user_id && !!entry.issue_id
+    && !isInboxEntrySettled(entry);
+
+/**
+ * The question that came with an assignment (CHT-2398), by the ticket
+ * page's rule. Every open looks again: it may have been answered or edited
+ * since. What was shown stays meanwhile, and if it cannot be loaded.
+ */
+async function loadAsk(entry) {
+    if (!canHandBack(entry)) return;
+    let found;
+    try {
+        found = await findAsk(entry.issue_id, getCurrentUser()?.id);
+    } catch (e) {
+        console.error('Failed to load the question for inbox entry:', e);
+        return;
+    }
+    // Someone else gave it to the reader since: that has its own entry.
+    const ask = found?.giver.id === entry.source_user_id ? found.ask : null;
+    if (!getInboxEntries().some(e => e.id === entry.id)) return;
+    const shown = asks.get(entry.id) || null;
+    asks.set(entry.id, ask);
+    if (ask?.id !== shown?.id || ask?.content !== shown?.content) redrawGrownRow(entry.id);
 }
 
 /** True when no part of [row] is above or below the window. */
@@ -1376,6 +1415,8 @@ function renderEntryText(entry) {
         ? `<div class="inbox-expanded-body inbox-expanded-markdown"><div class="markdown-body">${renderMarkdown(entry.body)}</div></div>`
         : `<div class="inbox-expanded-body">${escapeHtml(entry.body)}</div>`;
 }
+
+const renderAskText = (ask) => `<div class="inbox-expanded-body inbox-expanded-markdown inbox-ask"><div class="markdown-body">${renderMarkdown(ask.content)}</div></div>`;
 
 /** "Ada attested": who did what (CHT-2081). When is the row's own time. */
 function metaLine(who, verb) {
@@ -1975,7 +2016,8 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
     // Nor once it is settled (the ticket deleted, say): there is nothing
     // left to hand back (CHT-1942).
     const settled = isInboxEntrySettled(entry);
-    const canReassign = !settled && entry.kind === 'assignment' && entry.source_user_id && entry.issue_id;
+    const canReassign = canHandBack(entry);
+    const ask = canReassign ? asks.get(entry.id) : null;
     // Settled: Open only once the ticket or document is known to be
     // there; a deleted one would only 404 (CHT-1942).
     const gone = deletedReferent(entry);
@@ -1993,8 +2035,8 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
                     data-entry-id="${escapeAttr(entry.id)}"${replyInFlight.has(entry.id) ? ' aria-disabled="true" aria-busy="true"' : ''}>Reply</button>`
             : '',
         canReassign
-            ? `<button type="button" class="inbox-action-btn" data-action="reassign-inbox-entry"
-                    data-entry-id="${escapeAttr(entry.id)}"${reassignInFlight.has(entry.id) ? ' aria-disabled="true" aria-busy="true"' : ''}>Reassign back${from ? ` to ${escapeHtml(from)}` : ''}</button>`
+            ? `<button type="button" class="${ask ? 'btn btn-primary btn-sm' : 'inbox-action-btn'}" data-action="reassign-inbox-entry"
+                    data-entry-id="${escapeAttr(entry.id)}"${reassignInFlight.has(entry.id) ? ' aria-disabled="true" aria-busy="true"' : ''}>${ask ? 'Answer and reassign' : 'Reassign back'}${from ? ` to ${escapeHtml(from)}` : ''}</button>`
             : '',
         canOpen
             ? `<button type="button" class="inbox-action-btn" data-action="open-inbox-full"
@@ -2017,10 +2059,10 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
     const fromSomeoneElse = from && entry.source_user_id !== entry.recipient_user_id;
     const meta = decision ? decision.meta
         : entry.handle_user_id ? escapeHtml(handleNoticeMeta(entry))
-            : (fromSomeoneElse && verb ? metaLine(from, verb) : '');
+            : (fromSomeoneElse && verb ? metaLine(from, ask ? 'asks you' : verb) : '');
     const body = decision
         ? decision.body
-        : renderEntryText(entry)
+        : (ask ? renderAskText(ask) : renderEntryText(entry))
             + (settled
                 ? `<div class="inbox-decision-status" role="status">${gone ? `Resolved: the ${gone} was deleted.` : 'Resolved. Nothing is waiting on you here.'}</div>`
                 : '');

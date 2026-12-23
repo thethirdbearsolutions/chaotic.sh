@@ -101,6 +101,29 @@ export function askWith(giver, issue, comments, me) {
     return ask && !mine.some(t => t > time(ask)) ? ask : null;
 }
 
+const ACTIVITY_PAGE = 500;
+const COMMENTS_MAX = 1000;
+
+/**
+ * What whoever gave you this ticket is asking you, for a place that has
+ * not loaded the ticket (the Inbox, CHT-2398): the same rule as its page.
+ * @param {string} issueId
+ * @param {string} me - the viewer's user id
+ * @returns {Promise<{giver: Object, ask: Object}|null>}
+ */
+export async function findAsk(issueId, me) {
+    const [issue, activities] = await Promise.all([
+        api.getIssue(issueId), api.getActivities(issueId, 0, ACTIVITY_PAGE),
+    ]);
+    const giver = assignedToMeBy(issue, activities, me, activities.length >= ACTIVITY_PAGE);
+    if (!giver) return null;
+    let comments = await api.getCommentsPage(issueId, { since: askedFrom(giver, issue), limit: COMMENTS_MAX });
+    // Past that many your answer may be among the newest.
+    if (comments.length >= COMMENTS_MAX) comments = [...comments, ...await api.getComments(issueId, COMMENTS_MAX)];
+    const ask = askWith(giver, issue, comments, me);
+    return ask && { giver, ask };
+}
+
 function reassignBackButton(issue, giver, { label, className }) {
     return `<button type="button" class="${className} reassign-back-btn" data-action="reassign-issue-back"
         data-issue-id="${escapeAttr(issue.id)}" data-identifier="${escapeAttr(issue.identifier)}"
