@@ -111,12 +111,12 @@ rituals for this sprint (`pending_rituals`):
   section) until rituals clear. The issue-spillover to `PLANNED`
   already happened either way.
 
-Limbo resolves via `finish_limbo(sprint)`. Whatever answers, changes or
-deletes a sprint ritual calls `finish_limbo_if_done(sprint_id)`, the one
-place that asks whether the sprint still waits on anything; reading the
-limbo (`check_limbo`) asks too. An admin's force-clear calls
-`finish_limbo` without asking. It's the actual transition to
-`COMPLETED` + next-sprint activation for the limbo path — an atomic
+Limbo resolves via `finish_limbo(sprint)`, the actual transition to
+`COMPLETED` + next-sprint activation for the limbo path. Answering or
+deleting a sprint ritual, or changing its trigger, calls
+`finish_limbo_if_done(sprint_id)`, the one place that asks whether the
+sprint still waits on anything; reading the limbo (`check_limbo`) asks
+too. An admin's force-clear calls `finish_limbo` even if it does. An atomic
 `UPDATE ... WHERE limbo = 1` guards against two racing callers both
 trying to activate the next sprint (CHT-1278). Both guards are for a
 caller whose copy went stale, since the pre-checks run outside the
@@ -126,9 +126,9 @@ first statement (CHT-1411, `backend/app/db/write_queue.py`). So the
 second one's guard reads what the first committed, and it returns the
 row as the winner left it instead of failing.
 
-Both paths end in the same `_rotate()`, which also advances every ROUND_ROBIN sprint ritual
-group past the ritual that gated the closing sprint (CHT-1280), so the
-next sprint's close selects the sibling. A group's members must share a
+Both paths end in the same `_rotate()`, which also advances every
+ROUND_ROBIN sprint ritual group past the ritual that gated the closing
+sprint (CHT-1280), so the next sprint's close selects the sibling. A group's members must share a
 trigger (CHT-1403): the rotation advances one pointer over one event, so
 `ritual create` / `ritual update` refuse joining a group, changing
 trigger, or reactivating into a mismatch with the group's active members.

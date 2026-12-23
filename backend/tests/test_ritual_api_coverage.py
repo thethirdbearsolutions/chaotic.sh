@@ -929,7 +929,6 @@ async def test_pending_ticket_rituals_issue_not_found(db, test_project):
 @pytest.mark.asyncio
 async def test_is_ritual_pending_gate_mode(db, test_project, test_user):
     """is_pending returns True for GATE mode without approval (covers L427)."""
-    from app.services.ritual_service import RitualService
 
     ritual = await OxydeRitual.objects.create(
         project_id=test_project.id,
@@ -953,7 +952,6 @@ async def test_is_ritual_pending_gate_mode(db, test_project, test_user):
         approved_at=None,
     )
 
-    service = RitualService()
     assert is_pending(ritual, attestation) is True
 
 
@@ -1005,7 +1003,6 @@ async def test_selection_includes_orphans_of_a_deleted_group(db, test_project):
     """A ritual whose group row is gone counts as ungrouped: the service's
     one-query group load finds nothing for it and select() passes it
     through."""
-    from app.services.ritual_service import RitualService
     from oxyde import execute_raw
 
     # Insert a ritual with a non-existent group_id using raw SQL to bypass FK checks
@@ -1021,7 +1018,6 @@ async def test_selection_includes_orphans_of_a_deleted_group(db, test_project):
 
     r1 = await OxydeRitual.objects.get(id=ritual_id)
 
-    service = RitualService()
     assert await sprint_rotation.load_groups([r1]) == {}
     assert r1 in (await sprint_rotation._offer([r1], "s1")).chosen
 
@@ -1029,7 +1025,6 @@ async def test_selection_includes_orphans_of_a_deleted_group(db, test_project):
 @pytest.mark.asyncio
 async def test_selection_skips_a_group_with_no_active_rituals(db, test_project):
     """A group whose members are all inactive offers nothing."""
-    from app.services.ritual_service import RitualService
     from app.oxyde_models.ritual import OxydeRitualGroup
     from app.enums import SelectionMode
 
@@ -1043,7 +1038,6 @@ async def test_selection_skips_a_group_with_no_active_rituals(db, test_project):
         group_id=group.id, is_active=False,
     )
 
-    service = RitualService()
     assert list((await sprint_rotation.load_groups([r1])).keys()) == [group.id]  # one query, keyed by id
     assert (await sprint_rotation._offer([r1], "s1")).chosen == []
 

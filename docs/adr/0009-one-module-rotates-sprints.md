@@ -23,7 +23,9 @@ first and the other later.
   pending.
 * `finish_limbo(sprint)`: rotate a sprint out of limbo.
 * `finish_limbo_if_done(sprint_id)`: the one question "does it still wait on
-  anything?". Answering, changing or deleting a sprint ritual ends here.
+  anything?". Answering or deleting a sprint ritual, or changing its
+  trigger, ends here; `check_limbo` asks again on every read, which covers
+  the changes that don't (CHT-2503).
 * `_rotate`: what both steps end in. The only place a sprint's round-robin
   groups advance.
 

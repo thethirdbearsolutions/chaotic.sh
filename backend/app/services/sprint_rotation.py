@@ -10,9 +10,10 @@ wins whatever the others had read:
 
 `_rotate` is what rotating means, the same for both, and the one place a
 round-robin sprint group moves on. `finish_limbo_if_done` is the one place
-that asks whether a waiting sprint still waits for anything: whatever
-answers, changes or deletes a sprint ritual calls it, and so does
-`check_limbo` on every read.
+that asks whether a waiting sprint still waits for anything. Answering a
+sprint ritual calls it, and so do deleting one and changing its trigger.
+Whatever doesn't call it (CHT-2503) is caught by `check_limbo`, on the next
+read.
 
 SprintService and RitualService both call this module. It imports neither,
 and neither imports the other.
@@ -242,9 +243,9 @@ async def _gating(project_id: str, sprint_id: str) -> Selection:
     """The sprint rituals this sprint is gated on, answered or not. Reads
     only: the same answer until the sprint rotates."""
     rituals = await OxydeRitual.objects.join("group").filter(
-        project_id=project_id, is_active=True, trigger=RitualTrigger.EVERY_SPRINT,
+        project_id=project_id, is_active=True,
     ).order_by("created_at").all()
-    return await _offer(rituals, sprint_id)
+    return await _offer([r for r in rituals if r.trigger == RitualTrigger.EVERY_SPRINT], sprint_id)
 
 
 async def pending_rituals(project_id: str, sprint_id: str) -> list[OxydeRitual]:

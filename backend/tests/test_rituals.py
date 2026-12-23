@@ -416,7 +416,6 @@ class TestRitualGroupSelectionLogic:
             trigger=RitualTrigger.EVERY_SPRINT,
         )
 
-        service = RitualService()
         selected = (await sprint_rotation._offer([ritual1, ritual2], "test-sprint")).chosen
         assert len(selected) == 2
 
@@ -443,7 +442,6 @@ class TestRitualGroupSelectionLogic:
             )
             rituals.append(r)
 
-        service = RitualService()
         # Same seed should give same result
         result1 = (await sprint_rotation._offer(rituals, "fixed-seed")).chosen
         result2 = (await sprint_rotation._offer(rituals, "fixed-seed")).chosen
@@ -484,7 +482,6 @@ class TestRitualGroupSelectionLogic:
             weight=1,
         )
 
-        service = RitualService()
         # Run multiple times - high weight should be selected more often
         high_count = 0
         for i in range(50):
@@ -518,8 +515,6 @@ class TestRitualGroupSelectionLogic:
                 weight=1,
             )
             rituals.append(r)
-
-        service = RitualService()
 
         # Listing reports what a rotation would record, and writes nothing.
         offered = await sprint_rotation._offer(rituals, "s1")
@@ -557,7 +552,6 @@ class TestRitualGroupSelectionLogic:
             percentage=50,
         )
 
-        service = RitualService()
         # Same seed should give same result
         result1 = (await sprint_rotation._offer([ritual], "fixed-seed")).chosen
         result2 = (await sprint_rotation._offer([ritual], "fixed-seed")).chosen
@@ -584,7 +578,6 @@ class TestRitualGroupSelectionLogic:
             percentage=100,
         )
 
-        service = RitualService()
         for i in range(10):
             result = (await sprint_rotation._offer([always_ritual], f"seed-{i}")).chosen
             assert len(result) == 1
@@ -619,7 +612,6 @@ class TestRitualGroupSelectionLogic:
             is_active=False,
         )
 
-        service = RitualService()
         result = (await sprint_rotation._offer([active, inactive], "test")).chosen
         assert len(result) == 1
         assert result[0].name == "active"
@@ -655,7 +647,6 @@ class TestRitualGroupSelectionLogic:
         # Delete the group - rituals still have the group_id but group no longer exists
         await group.delete()
 
-        service = RitualService()
         # Should include all rituals from deleted group
         result = (await sprint_rotation._offer([ritual1, ritual2], "test")).chosen
         assert len(result) == 2

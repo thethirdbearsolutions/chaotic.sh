@@ -178,7 +178,7 @@ async def test_complete_limbo_idempotent(db, test_project):
     # return early WITHOUT activating or creating anything. PR #223
     # review fixed the guard to check the UPDATE's row count (via
     # RETURNING) -- the old refresh-based check was dead code, so every
-    # racer proceeded to _activate_next_sprint and could double-rotate.
+    # racer proceeded to activate the next sprint and could double-rotate.
     result2 = await sprint_service.complete_limbo(active_sprint)
     assert result2.status == SprintStatus.COMPLETED
     assert result2.limbo is False

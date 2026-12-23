@@ -14,7 +14,7 @@ SERVICES = Path(app.services.__file__).parent
 
 
 def _imports(name: str) -> set[str]:
-    """Every service module `name` imports, inside functions too."""
+    """Every service module or class `name` imports, inside functions too."""
     found = set()
     for node in ast.walk(ast.parse((SERVICES / f"{name}.py").read_text())):
         if isinstance(node, ast.ImportFrom) and node.module == "app.services":
@@ -27,11 +27,12 @@ def _imports(name: str) -> set[str]:
 
 
 def test_neither_service_imports_the_other():
-    pair = {"sprint_service", "ritual_service"}
-    assert not _imports("sprint_rotation") & pair
-    for service in pair:
+    # The package exports the classes too: `from app.services import SprintService`.
+    either = {"sprint_service", "ritual_service", "SprintService", "RitualService"}
+    assert not _imports("sprint_rotation") & either
+    for service in ("sprint_service", "ritual_service"):
         assert "sprint_rotation" in _imports(service)
-        assert not _imports(service) & pair
+        assert not _imports(service) & either
 
 
 @pytest.mark.parametrize("held", [False, True])
