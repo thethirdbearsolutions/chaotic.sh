@@ -38,12 +38,12 @@ Constraint context: a ``Need`` carries a status only where a status is
 being set, labels only on ``label.apply``/``label.remove``, and a project
 only when a document moves. A constraint judged on a need that carries
 none of what it reads fails closed: ``status_in`` on ``issue.assign``, or
-``labels_in`` on ``issue.create``, never passes. Rejecting such rules
-when a policy is written belongs with ``authorize()`` (CHT-1439).
+``labels_in`` on ``issue.create``, never passes. Such a rule is refused
+when a policy is read (``policy.JUDGED``, CHT-2462).
 
 Nothing calls these on a request path yet: ``authorize()`` at every
 write is CHT-1439. It fills in what a ``Need`` leaves to the caller (the
-subject's project, whether the actor owns it, the hourly count) and
+subject's project, whether the actor owns it) and
 resolves label ids to names for ``labels_in``.
 
 State-dependent writes (PR #630 re-review): attesting or approving a

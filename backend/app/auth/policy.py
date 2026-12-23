@@ -50,8 +50,12 @@ evaluator never guesses (fail closed).
 * ``own_only``: the actor authored the subject or holds its lease.
 * ``labels_in``: every label being applied is one of these (names).
 * ``projects_in``: the subject's project is one of these (project ids).
-* ``max_per_hour``: the actor did this action fewer than N times in the
-  last hour (the caller counts; the evaluator compares).
+
+A constraint is refused, when the rules are read, on an action it can
+never pass (``JUDGED``) and on a read, where nothing asks it: a rule that
+reads as a limit must be one (CHT-2462). A pattern is held to this for
+every action it matches that ``deny`` does not take away. The spec's
+``max_per_hour`` is refused altogether until something counts.
 """
 from __future__ import annotations
 
@@ -128,12 +132,37 @@ ACTIONS: tuple[str, ...] = (
     "owner.set",
 )
 
-CONSTRAINTS: tuple[str, ...] = ("status_in", "own_only", "labels_in", "projects_in", "max_per_hour")
+CONSTRAINTS: tuple[str, ...] = ("status_in", "own_only", "labels_in", "projects_in")
+
+# The actions each constraint can be judged on: what ``authorize()`` is
+# told about at the writes that perform them.
+_ON_A_ROW = frozenset({
+    "issue.update_fields", "issue.update_status", "issue.close", "issue.delete", "issue.assign", "issue.lease",
+    "issue.relate", "issue.move", "comment.create", "comment.edit_own", "comment.delete_own", "label.apply",
+    "label.remove", "doc.update", "doc.delete", "doc.comment", "attachment.create", "attachment.delete",
+    "sprint.modify", "ritual.attest", "ritual.approve", "ritual.override",
+})
+JUDGED: dict[str, frozenset[str]] = {
+    "status_in": frozenset({"issue.create", "issue.update_status", "issue.close"}),
+    "own_only": _ON_A_ROW,
+    "labels_in": frozenset({"label.apply", "label.remove"}),
+    "projects_in": _ON_A_ROW | {
+        "issue.create", "doc.create", "ritual.configure", "project.configure", "project.delete", "owner.set",
+    },
+}
 
 # What ``status_in`` may name: every IssueStatus value, plus the triage
 # status the spec plans (§5.4), so the built-in ``triage`` policy can be
 # written now and starts working when the status lands.
 STATUS_VALUES: frozenset[str] = frozenset(s.value for s in IssueStatus) | {"triage"}
+
+# ``status_in`` on these is judged on the status the issue goes to, and
+# which of the two is asked depends on it.
+_CLOSING = frozenset({IssueStatus.DONE.value, IssueStatus.CANCELED.value})
+_GOES_TO: dict[str, frozenset[str]] = {
+    "issue.close": _CLOSING,
+    "issue.update_status": STATUS_VALUES - _CLOSING,
+}
 
 # The built-in policies, as seeded by migration 0053 (team_id NULL).
 # Migrations are frozen, so 0053 carries its own copy; a test pins the
@@ -203,23 +232,14 @@ class PolicyContext:
     labels: frozenset[str] | None = None
     # The actor authored the subject, or holds its lease.
     is_own: bool | None = None
-    # How many times the actor did this action in the last hour, before
-    # this one.
-    actions_last_hour: int | None = None
 
     def __post_init__(self):
         # A caller bug must not turn into an allow or a crash: a str of
-        # labels would be read letter by letter, a str count compared
-        # with an int.
+        # labels would be read letter by letter.
         if self.labels is not None:
             if isinstance(self.labels, (str, bytes)) or not isinstance(self.labels, (set, frozenset, list, tuple)):
                 raise TypeError("PolicyContext.labels must be a set of label names")
             object.__setattr__(self, "labels", frozenset(self.labels))
-        if self.actions_last_hour is not None and (
-            isinstance(self.actions_last_hour, bool) or not isinstance(self.actions_last_hour, int)
-            or self.actions_last_hour < 0
-        ):
-            raise TypeError("PolicyContext.actions_last_hour must be a non-negative int")
         if self.is_own is not None and not isinstance(self.is_own, bool):
             raise TypeError("PolicyContext.is_own must be a bool")
 
@@ -272,12 +292,8 @@ def _check_constraint(name: str, value: Any, ctx: PolicyContext) -> str | None:
         if ctx.project_id is None:
             return "the project is not known"
         if ctx.project_id not in value:
-            return f"project {ctx.project_id} is not one of the policy's projects"
-    elif name == "max_per_hour":
-        if ctx.actions_last_hour is None:
-            return "the hourly count is not known"
-        if ctx.actions_last_hour >= value:
-            return f"the limit of {value} per hour is reached"
+            # Not which: the caller may not be able to see it.
+            return "the project is not one of the policy's projects"
     else:  # pragma: no cover -- Policy refuses unknown constraints when built
         return f"unknown constraint {name!r}"
     return None
@@ -288,6 +304,8 @@ def _validate_constraints(where: str, constraints: Any) -> dict[str, Any]:
         raise PolicyRuleError(f"{where}: constraints must be an object, got {type(constraints).__name__}")
     out: dict[str, Any] = {}
     for name, value in constraints.items():
+        if name == "max_per_hour":
+            raise PolicyRuleError(f"{where}: max_per_hour can't be used yet, because nothing counts actions")
         if name not in CONSTRAINTS:
             raise PolicyRuleError(f"{where}: unknown constraint {name!r} (known: {', '.join(CONSTRAINTS)})")
         if name in ("status_in", "labels_in", "projects_in"):
@@ -301,14 +319,10 @@ def _validate_constraints(where: str, constraints: Any) -> dict[str, Any]:
                     raise PolicyRuleError(
                         f"{where}: status_in names unknown statuses {unknown} (known: {', '.join(sorted(STATUS_VALUES))})")
             out[name] = frozenset(value)
-        elif name == "own_only":
+        else:  # own_only
             if value is not True:
                 raise PolicyRuleError(f"{where}: own_only must be true (omit it to not constrain)")
             out[name] = True
-        else:  # max_per_hour
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise PolicyRuleError(f"{where}: max_per_hour must be a positive integer")
-            out[name] = value
     return out
 
 
@@ -324,6 +338,28 @@ def _validate_pattern(where: str, pattern: Any) -> str:
     if not any(fnmatchcase(a, pattern) for a in ACTIONS):
         raise PolicyRuleError(f"{where}: {pattern!r} names no known action")
     return pattern
+
+
+def _refuse_unjudgeable(where: str, pattern: str, constraints: Mapping[str, Any], deny: tuple[str, ...]) -> None:
+    """Refuse a constraint on an action it could never pass, or on a read."""
+    matched = [a for a in ACTIONS if fnmatchcase(a, pattern) and not any(fnmatchcase(a, d) for d in deny)]
+    for name in constraints:
+        reads = [a for a in matched if a.endswith(".read")]
+        if reads:
+            raise PolicyRuleError(
+                f"{where}: {name} on {', '.join(reads)}: a read can't be limited this way; "
+                f"put {name} on the writes it is for, by name")
+        never = [a for a in matched if a not in JUDGED[name]]
+        if never:
+            raise PolicyRuleError(
+                f"{where}: {name} on {', '.join(never)} could never pass, because nothing about that action "
+                f"says whether it holds; {name} works on {', '.join(sorted(JUDGED[name]))}")
+    for action in matched:
+        reached = _GOES_TO.get(action, STATUS_VALUES)
+        if "status_in" in constraints and not constraints["status_in"] & reached:
+            raise PolicyRuleError(
+                f"{where}: status_in on {action} could never pass with these statuses; "
+                f"{action} is for {', '.join(sorted(reached))}")
 
 
 def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -360,8 +396,16 @@ class Policy:
             for p, c in self.allow.items()
         }
         deny = tuple(_validate_pattern(f"policy {name!r} deny", p) for p in self.deny)
+        for p, c in allow.items():
+            _refuse_unjudgeable(f"policy {name!r} allow {p!r}", p, c, deny)
         object.__setattr__(self, "allow", MappingProxyType({p: MappingProxyType(c) for p, c in allow.items()}))
         object.__setattr__(self, "deny", deny)
+        for action in ACTIONS:
+            for constraint, value in (self.constraints_for(action) or {}).items():
+                if value == frozenset():
+                    raise PolicyRuleError(
+                        f"policy {name!r}: the entries that allow {action} have no {constraint} in common, "
+                        "so nothing could pass; deny the action instead")
 
     def rules(self) -> dict[str, Any]:
         """The rules as plain JSON-able data (lists, not sets)."""
@@ -403,7 +447,7 @@ class Policy:
         """The constraints this policy puts on ``action``, or None if it
         does not allow it at all (or it is not an action). Constraints
         from every matching entry are conjoined: a list constraint becomes
-        the intersection of its lists, ``max_per_hour`` the smallest."""
+        the intersection of its lists."""
         if action not in ACTIONS or any(fnmatchcase(action, p) for p in self.deny):
             return None
         matching = [c for p, c in self.allow.items() if fnmatchcase(action, p)]
@@ -433,8 +477,6 @@ def _conjoin(constraint_sets: list[Mapping[str, Any]]) -> dict[str, Any]:
         for name, value in cs.items():
             if name not in out:
                 out[name] = value
-            elif name == "max_per_hour":
-                out[name] = min(out[name], value)
             elif name == "own_only":
                 out[name] = True
             else:
@@ -466,8 +508,8 @@ class EffectivePolicy:
 
     def constraints_for(self, action: str) -> dict[str, Any] | None:
         """The conjoined constraints on ``action``, or None if any policy
-        refuses it. Lets a caller compute only the context it needs (an
-        hourly count only when some policy has ``max_per_hour``)."""
+        refuses it. Lets a caller compute only the context it needs (label
+        names only when some policy has ``labels_in``)."""
         parts = [p.constraints_for(action) for p in self.policies]
         if any(c is None for c in parts):
             return None

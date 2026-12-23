@@ -103,9 +103,9 @@ class TestOwn:
 
 class TestProjects:
     async def test_the_rows_own_project(self, test_user, test_issue, make_policy):
-        under(test_user, *await make_policy("here", {"allow": {"issue.*": {"projects_in": [test_issue.project_id]}}}))
+        under(test_user, *await make_policy("here", {"allow": {"issue.relate": {"projects_in": [test_issue.project_id]}}}))
         await authorize("issue.relate", test_issue)
-        under(test_user, *await make_policy("there", {"allow": {"issue.*": {"projects_in": ["elsewhere"]}}}))
+        under(test_user, *await make_policy("there", {"allow": {"issue.relate": {"projects_in": ["elsewhere"]}}}))
         assert (await _refusal("issue.relate", test_issue))["constraint"] == "projects_in"
 
     async def test_a_move_is_judged_on_where_the_row_goes(self, test_user, test_document, make_policy):
@@ -119,7 +119,7 @@ class TestProjects:
             assert (await _refusal([Need("doc.update"), move], test_document))["constraint"] == "projects_in"
 
     async def test_the_caller_cannot_talk_over_the_row(self, test_user, test_issue, make_policy):
-        under(test_user, *await make_policy("there", {"allow": {"issue.*": {"projects_in": ["elsewhere"]}}}))
+        under(test_user, *await make_policy("there", {"allow": {"issue.relate": {"projects_in": ["elsewhere"]}}}))
         await _refusal("issue.relate", test_issue, project_id="elsewhere")
 
 
