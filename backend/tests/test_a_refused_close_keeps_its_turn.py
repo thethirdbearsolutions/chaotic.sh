@@ -178,3 +178,28 @@ async def test_an_answer_that_waits_for_approval_keeps_nothing(turns):
     assert await service._answered_and_not_used(first.id, [ritual], ritual.trigger) == []
     await service.attest_for_issue(ritual, first.id, first.creator_id, note="ran")
     assert await service._answered_and_not_used(first.id, [ritual], ritual.trigger) == []
+
+
+async def test_an_old_answer_approved_after_reopening_is_no_turn(turns, test_user):
+    first, second = await turns.begin()
+    await OxydeRitual.objects.filter(id=turns.rituals["one"].id).update(approval_mode=ApprovalMode.REVIEW)
+    turns.rituals["one"] = await OxydeRitual.objects.get(id=turns.rituals["one"].id)
+    service = RitualService()
+    answer = await service.attest_for_issue(turns.rituals["one"], first.id, test_user.id, note="ran")
+    await OxydeIssue.objects.filter(id=first.id).update(status=IssueStatus.DONE)
+    await turns.move(first, IssueStatus.TODO)
+    await service.approve_for_issue(answer, test_user.id)
+    await OxydeRitualGroup.objects.filter(id=turns.group.id).update(last_selected_ritual_id=turns.rituals["one"].id)
+    assert await turns.move(first) == ["two"]
+
+
+async def test_a_start_that_need_not_wait_for_its_review_keeps_its_turn(turns):
+    """Written is enough to start there, so written is enough to keep it."""
+    first, second = await turns.begin(RitualTrigger.TICKET_CLAIM, status=IssueStatus.TODO, claimed_at=None)
+    await OxydeRitual.objects.filter(group_id=turns.group.id).update(
+        approval_mode=ApprovalMode.REVIEW, claim_before_approval=True)
+    ritual = await OxydeRitual.objects.get(id=turns.rituals["one"].id)
+    await RitualService().attest_for_issue(ritual, first.id, first.creator_id, note="plan")
+    await OxydeRitualGroup.objects.filter(id=turns.group.id).update(last_selected_ritual_id=ritual.id)
+    assert await turns.move(first, IssueStatus.IN_PROGRESS) == []
+    assert await _status(first) == IssueStatus.IN_PROGRESS

@@ -922,14 +922,18 @@ class RitualService:
         issue_id: str, rituals: list[OxydeRitual], trigger: RitualTrigger,
     ) -> list[OxydeRitual]:
         """Those of `rituals` that wait for nothing more on this ticket,
-        latest answer first. The first start uses the claim rituals' answers
-        up, and a close all of them: none counts from before the ticket was
-        last reopened."""
+        latest answer first. A claim uses the claim rituals' answers up for
+        as long as it stands, and a close all of them: none given before the
+        ticket was last reopened counts, even if it is approved after."""
         attestations = {a.ritual_id: a for a in await OxydeRitualAttestation.objects.filter(
             issue_id=issue_id, ritual_id__in=[r.id for r in rituals]).all()}
         answered = {
-            r.id: attestations[r.id].approved_at or attestations[r.id].attested_at
-            for r in rituals if not is_pending(r, attestations.get(r.id))
+            r.id: attestations[r.id].attested_at for r in rituals
+            if r.id in attestations and (
+                # Written is enough to start on there (CHT-1379).
+                (trigger == RitualTrigger.TICKET_CLAIM and r.claim_before_approval)
+                or not is_pending(r, attestations[r.id])
+            )
         }
         if not answered:
             return []
