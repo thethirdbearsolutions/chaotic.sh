@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import unicodedata
 
+import httpx
+
 from .client import APIError
 from .session_identity import _parse_time
 
@@ -64,7 +66,7 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     documents = part("documents", lambda: client.get_documents(
         team_id, project_id=me.get("agent_project_id"), limit=200))
     return {
-        "me": {k: me.get(k) for k in ("id", "name", "pronouns", "tagline", "bio")},
+        "me": {k: me.get(k) for k in ("id", "name", "pronouns", "tagline", "bio", "agent_team_id")},
         "asleep_since": asleep_since,
         "inbox": part("inbox", lambda: client.get_inbox(team_id, unread=True)),
         "epics": epics,
@@ -74,6 +76,29 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
             (d for d in documents if d.get("author_id") == me["id"]), key=lambda d: d["updated_at"], reverse=True),
         "unread_parts": failed,
     }
+
+
+def _alike(name: str) -> str:
+    """How the server compares names, near enough: spaces, invisible
+    characters, width and case do not count."""
+    folded = unicodedata.normalize("NFKC", name)
+    return "".join("".join(c for c in folded if unicodedata.category(c) != "Cf").split()).casefold()
+
+
+def same_name(client, me: dict) -> list[dict]:
+    """The other active agents on the team with this owner's name, as
+    {id, handle}, for a new owner to be told of: none of them can then be
+    mentioned by the plain name. Best effort: [] when it cannot be read."""
+    if not me.get("name") or not me.get("agent_team_id"):
+        return []
+    try:
+        agents = client.get_team_agents(me["agent_team_id"])
+    except (APIError, httpx.HTTPError):
+        return []
+    return [
+        {"id": a["id"], "handle": a.get("mention_handle")} for a in agents
+        if a["id"] != me.get("id") and a.get("is_active", True) and _alike(a["name"]) == _alike(me["name"])
+    ]
 
 
 def summary(life: dict) -> dict:
