@@ -1,5 +1,5 @@
 """Authentication API routes."""
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from app.auth.access import reads, writes
 from app.api.deps import CurrentUser, NotAppSession
 from app.auth.actor import get_current_actor
@@ -18,6 +18,7 @@ from app.schemas.user import (
     UserResponse,
     is_agent_address,
 )
+from app.services import sign_in_limits
 from app.services.email_service import EmailService
 from app.services.email_verification_service import EmailVerificationService, VerificationRefused
 from app.services.signup_claim_service import SignupClaimService, check_signup_rate
@@ -93,7 +94,7 @@ async def signup(user_in: UserCreate, request: Request) -> UserResponse:
 
 @router.post("/login", response_model=Token)
 @writes("session.create")
-async def login(user_in: UserLogin):
+async def login(user_in: UserLogin, request: Request, response: Response):
     """Login and get access token.
 
     401 "Incorrect email or password" for a wrong address or password.
@@ -101,6 +102,15 @@ async def login(user_in: UserLogin):
     ``session-<hex>@agent.local``) gets 401 ``agent_uses_api_key``
     instead, decided on the address's shape alone: agents sign in with an
     API key, never a password (CHT-2195).
+
+    429 ``sign_in_rate_limited`` (Retry-After) after too many failures in
+    an hour, even with the right password: past
+    ``SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`` (default 30) from one source
+    address, or ``SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`` (default 50)
+    at one account from anywhere. It says nothing about whether the
+    account exists. A successful sign-in sets a cookie for that account;
+    a sign-in that brings it back is held to a cap of its own instead, so
+    strangers cannot keep a browser out that has signed in (CHT-2349).
     """
     if is_agent_address(user_in.email):
         raise HTTPException(
@@ -113,10 +123,20 @@ async def login(user_in: UserLogin):
             },
             headers={"WWW-Authenticate": "Bearer"},
         )
-    user_service = UserService()
-
-    user = await user_service.authenticate(user_in.email, user_in.password)
-    if not user:
+    try:
+        attempt = await sign_in_limits.Attempt.start(
+            user_in.email, request.client.host if request.client else None, request.cookies)
+    except VerificationRefused as refused:
+        raise _refusal(refused) from refused
+    try:
+        user = await UserService().authenticate(user_in.email, user_in.password)
+    except BaseException:  # nothing was learned about the password
+        attempt.take_back()
+        raise
+    if user:
+        attempt.take_back()
+        sign_in_limits.remember_device(response, user, secure=request.url.scheme == "https")
+    else:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -248,6 +268,7 @@ async def change_email(
 @writes("account.manage")
 async def change_password(
     body: PasswordChange, current_user: CurrentUser, _app_session: NotAppSession,
+    request: Request, response: Response,
 ) -> UserResponse:
     """Change the signed-in person's own password (CHT-2136), confirmed
     with the current one, and return the account.
@@ -269,6 +290,8 @@ async def change_password(
         raise HTTPException(
             status_code=refused.status_code, detail=refused.detail(), headers=refused.headers,
         ) from refused
+    # The old password's device cookies are void now (CHT-2349).
+    sign_in_limits.remember_device(response, user, secure=request.url.scheme == "https")
     return UserResponse.model_validate(user)
 
 

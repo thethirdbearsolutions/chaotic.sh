@@ -1193,8 +1193,8 @@ async def list_team_activities(
     emails = await shown_emails(current_user, [a.user for a in issue_activities + doc_activities])
 
     # A logbook shows whom each comment reached, and the comment as it is
-    # now: the activity row keeps the text as first posted, edits and
-    # deletes notwithstanding (PR #645 review 5). A poll asks for neither.
+    # now: rows of comments edited or deleted before CHT-2255 still have
+    # the first text (PR #645 review 5). A poll asks for neither.
     comment_ids = [a.comment_id for a in issue_activities if a.comment_id] if user_id else []
     reached = await issue_service.comment_recipients(comment_ids) if comment_ids else {}
     live = {

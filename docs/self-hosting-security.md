@@ -170,14 +170,43 @@ still costs one bcrypt round in a worker thread. Prefixes are shown only
 to the key's owner, so this needs a leaked prefix, and it ends the moment
 the real key is used once (or the key is rotated). Password login
 (`/api/auth/login`) still uses bcrypt on purpose (passwords are
-low-entropy) and remains the one endpoint where request-rate limiting
-matters. **Decision (CHT-1369):
-the backend does not rate-limit; put that at the reverse proxy** (e.g.
-nginx `limit_req` on `/api/auth/` and `/mcp`, or Caddy's `rate_limit`),
-which sees the real client IP, survives restarts, and covers `/health`
-too. An in-process per-IP counter behind a proxy would see one IP for
-everyone; a per-key-prefix counter would let an attacker lock a real key
-out with wrong guesses.
+low-entropy), and the server limits how often it may fail (next section).
+**Any other request-rate limit belongs at the reverse proxy** (CHT-1369;
+e.g. nginx `limit_req` on `/api/auth/` and `/mcp`, or Caddy's
+`rate_limit`), which survives restarts and covers `/health` too. A
+per-key-prefix counter would let an attacker lock a real key out with
+wrong guesses.
+
+## Guessing passwords
+
+Failed sign-ins are capped per hour (CHT-2349). Successful ones never count.
+
+- **From one source address** (an IPv4 address or an IPv6 /64):
+  `SIGN_IN_FAILURES_MAX_PER_IP_PER_HOUR`, default 30.
+- **At one account, from all sources together**:
+  `SIGN_IN_FAILURES_MAX_PER_ACCOUNT_PER_HOUR`, default 50.
+- **A browser that has signed in to the account** in the last 180 days
+  brings a cookie that says so. It has a cap of its own (30 again) and
+  neither of the others, so strangers cannot keep the owner out of a browser
+  they use, whatever its network address and after a server restart too.
+  The cookie opens nothing without the password. A new address or password
+  voids it, and so does a new `SECRET_KEY`; the next sign-in sets another. A
+  browser that signed in before this existed has none until then.
+
+While strangers go on guessing at an account, its owner cannot sign in with
+the password in a new browser, or with `chaotic auth login`. API keys, app
+sessions and browsers already signed in are not affected.
+
+Past a cap, sign-in answers 429 `sign_in_rate_limited` with `Retry-After`,
+for the right password too, and in the same words whether or not the account
+exists. The counts are kept in memory per server process, so a restart
+clears them.
+
+Behind a reverse proxy that does not pass on the client's address, or that
+`FORWARDED_ALLOW_IPS` does not trust, every client looks like the proxy. If
+that is a loopback address, or there is none (a Unix socket), only the cap
+per account applies. Otherwise one client's 30 failures block sign-in in new
+browsers for everyone for up to an hour.
 
 ## Signup says whether an address has an account
 
@@ -385,14 +414,17 @@ invitee reads, and revoke an invitation that may have leaked
 (`DELETE /api/teams/{team_id}/invitations/{id}`). If you run a
 multi-user server where that is not good enough, configure SMTP.
 
-**When the sender goes.** An invitation is the team's, not its sender's:
-removing the admin who sent it from the team, or deactivating them,
-leaves it pending, and so does deleting their account for a member
-invitation (CHT-1504). Deleting an account (a person's or an agent's)
-voids the admin and owner invitations it sent, and an owner invitation
-is refused at acceptance unless its sender is still an owner (CHT-1868).
-After removing or deactivating an admin you no longer trust, review the
-team's pending invitations and revoke what they sent.
+**When the sender goes.** A member invitation is the team's, not its
+sender's: it stays pending when they are removed, made a plain member or
+deactivated, or their account is deleted (CHT-1504). The admin and owner
+invitations they sent are voided when they are removed from the team or
+made a plain member (CHT-2374), or their account (a person's or an
+agent's) is deleted. An admin invitation is also refused at acceptance
+unless its sender is still an admin or owner with an active account, and
+an owner invitation unless its sender is still an owner (CHT-1868), so
+one sent by someone deactivated, or demoted before you upgraded, gives
+nothing. After removing or deactivating an admin you no longer trust,
+review the member invitations they sent and revoke those you don't want.
 
 **Where the link points.** Invitation links are
 `<APP_BASE_URL>/invite/<token>`. With SMTP they are emailed; without it
