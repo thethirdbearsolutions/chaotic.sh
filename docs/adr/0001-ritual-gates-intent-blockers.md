@@ -68,7 +68,9 @@ Lifecycle:
 3. **Intent clear** — when the last unresolved blocker for an intent
    resolves, the parent intent's `cleared_at` is stamped and the
    requested status transition fires automatically (one-step). Emits
-   `INTENT_CLEARED` activity + broadcast.
+   `INTENT_CLEARED` activity + broadcast. If the transition is refused
+   or fails, the answers stay saved, `INTENT_CANCELED` says why, and so
+   does the answering request's `warnings` (CHT-2425).
 4. **Force-clear** — admin scrubs an open intent. Emits
    `INTENT_CANCELED`; user must re-attempt.
 

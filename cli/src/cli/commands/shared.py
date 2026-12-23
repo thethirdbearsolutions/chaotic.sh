@@ -604,9 +604,10 @@ def _warn_off_scale_estimate(project_id, estimate):
         click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
 
 
-def _warn_unreached_mentions(result) -> None:
-    """Print, to stderr so --json stays clean, each warning about an
-    @handle in the description that reached nobody (CHT-2270)."""
+def print_warnings(result) -> None:
+    """Print, to stderr so --json stays clean, each of the server's
+    ``warnings``: an @handle that reached nobody (CHT-2270), a ticket that
+    did not move when its last ritual was answered (CHT-2425)."""
     for warning in (result or {}).get("warnings") or []:
         click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
 

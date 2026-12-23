@@ -72,6 +72,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Answering the last ritual a ticket or sprint waits on now says so when the ticket or sprint did not move: `chaotic ritual attest`, `approve` and `complete`, the MCP tools and the web app show why, such as a sprint over its budget, and what to do. Your answer is kept. It used to say only that it had worked. The ticket's activity records it too, so `chaotic await` stops waiting for a close that is not coming. (CHT-2425, CHT-2426)
 - `--json` as the value of another option, as in `chaotic issue create --title --json`, is no longer taken for the flag (CHT-2313).
 - `chaotic project clear-attachments` honors `chaotic --yes`, and closing a sprint that is waiting on its rituals names the commands to run (CHT-2470).
 - The first ticket closed in a new project now counts toward its first sprint. Before, a ticket closed before anyone had looked at the sprint was charged to none, and Sprint 1 then showed 0 points. So the project's budget, and its rule that tickets need an estimate before they close, now hold from the first ticket on. The fix is in the server (CHT-2348).
