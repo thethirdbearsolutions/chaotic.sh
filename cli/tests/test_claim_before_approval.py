@@ -62,3 +62,58 @@ def test_a_refused_claim_says_attesting_is_enough(verb, opted_in, says):
     })
     assert ("Attesting it is enough to claim" in text) is says
     assert ("Review mode: attesting does not approve it" in text) is not says
+
+
+def test_owners_can_be_turned_off_too(cli_runner, client):
+    client.get_rituals = MagicMock(return_value=[{"id": "r1", "name": "seen", "trigger": "ticket_close"}])
+    client.update_ritual = MagicMock(return_value={"name": "seen"})
+    _run(cli_runner, "ritual", "update", "seen", "--no-owner-review")
+    client.update_ritual.assert_called_once_with("r1", owner_review=None)
+
+
+@pytest.mark.parametrize("flag, where", [
+    ("--owner-review", "Who can approve"), ("--claim-before-approval", "Let work start before a person approves")])
+def test_turning_a_gate_looser_is_refused_not_guessed(cli_runner, client, flag, where):
+    """Without these, Click offers the flag that turns it off."""
+    client.update_ritual = MagicMock()
+    from cli.main import cli
+
+    result = cli_runner.invoke(cli, ["ritual", "update", "seen", flag])
+    assert result.exit_code == 1 and f"can turn on {flag}" in result.output and where in result.output
+    assert not client.update_ritual.called and f"{flag} " not in _run(cli_runner, "ritual", "update", "--help")
+
+
+@pytest.mark.parametrize("answer, says", [
+    ({"asked": ["Post", "Bea"]}, "pending Post or Bea's approval"),
+    ({"no_owner_because": "the ticket has no owner"}, "No owner can answer it: the ticket has no owner."),
+    ({}, "pending human approval"),
+    ({"approved_at": "now", "approval_note": "Nobody else looked at this: x."}, "Nobody else looked at this: x."),
+])
+def test_attesting_says_who_answers(cli_runner, client, answer, says):
+    """CHT-2456."""
+    client.get_rituals = MagicMock(return_value=[
+        {"id": "r1", "name": "seen", "trigger": "ticket_close", "approval_mode": "review", "owner_review": "wait"}])
+    client.get_issue_by_identifier = MagicMock(return_value={"id": "i1", "identifier": "ENG-1"})
+    client.attest_ritual_for_issue = MagicMock(return_value={"approved_at": None, "approved_by": None, **answer})
+    out = _run(cli_runner, "ritual", "attest", "seen", "--ticket", "ENG-1", "--note", "Done.")
+    assert says in " ".join(out.split())
+
+
+def test_a_ritual_that_passed_unseen_was_approved_by_nobody(capsys):
+    import cli.main  # noqa: F401 - the commands look themselves up there
+    from cli.commands.ritual_cmd import print_approval_note
+
+    print_approval_note({"approval_note": "Nobody else looked at this: x.", "approved_by": None})
+    assert "Approved by" not in (said := capsys.readouterr().out) and "Nobody else looked" in said
+
+
+def test_the_history_says_it_was_let_through(cli_runner, client, monkeypatch):
+    from cli.commands.shared import console
+
+    monkeypatch.setattr(console._stdout_console, "_width", 200)
+    client.get_ritual_history = MagicMock(return_value=[{
+        "attested_at": "2026-12-01T00:00:00Z", "ritual_name": "seen", "ritual_trigger": "ticket_close",
+        "approval_mode": "review", "approved_at": "2026-12-01T00:00:00Z", "approved_by": None,
+        "approval_note": "Nobody else looked at this: the ticket has no owner."}])
+    out = _run(cli_runner, "ritual", "history")
+    assert "Let through" in " ".join(out.split()) and "Approver" not in out and "Approved" not in out

@@ -43,10 +43,14 @@ import pytest
 import httpx
 import uvicorn
 
+from app.db import write_guard
 from app.main import app
 from app.utils.security import get_password_hash, create_access_token
 from app.oxyde_models.user import OxydeUser
 from cli.client import Client
+
+# As in backend/tests: a write that nothing asked about fails (CHT-2467).
+write_guard.STRICT = True
 
 
 # --- Async helper ---

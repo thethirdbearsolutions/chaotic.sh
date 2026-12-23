@@ -65,6 +65,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.config import get_settings
 from app.db.transactions import atomic
+from app.db.write_guard import system_work
 
 from app.enums import HolderVia, RevocationTarget, TokenKind
 from app.oauth.builtin import is_builtin
@@ -765,6 +766,7 @@ class TokenService:
 
     # --- validation ----------------------------------------------------------
 
+    @system_work("when a token was last used")
     async def validate_access(self, raw: str, *, resource: str) -> ValidatedToken:
         """Check an access token for use at `resource` (design §4.2): an
         unexpired, unrevoked ``ACCESS`` token on an unrevoked session

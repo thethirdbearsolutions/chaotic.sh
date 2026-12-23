@@ -17,8 +17,12 @@ import pytest_asyncio
 from unittest.mock import patch
 from httpx import AsyncClient, ASGITransport
 
+from app.db import write_guard
 from app.utils.security import get_password_hash, create_access_token
 from app.enums import TeamRole
+
+# A write that nothing asked about fails the test, whoever makes it (CHT-2467).
+write_guard.STRICT = True
 
 
 # The test database is built by the real migration chain, once per session,
@@ -101,7 +105,8 @@ def _copy_database(src: str, dst: str) -> None:
         source.backup(target)
 
 
-_PUSH_LOGGERS = ("app.services.push_sender", "app.db.transactions")
+# And the write guard, whose refusal a best-effort caller may swallow (CHT-2467).
+_PUSH_LOGGERS = ("app.services.push_sender", "app.db.transactions", "app.db.write_guard")
 # ERROR records from those loggers during the current test.
 push_errors: list[str] = []
 
@@ -208,7 +213,7 @@ async def db(tmp_path, schema_template):
             logging.getLogger(name).removeHandler(_push_error_handler)
     errors = list(push_errors)
     push_errors.clear()
-    assert not errors, f"the push path logged errors: {errors}"
+    assert not errors, f"the push path or the write guard logged errors: {errors}"
 
     # Restore original create
     QueryManager.create = _original_create

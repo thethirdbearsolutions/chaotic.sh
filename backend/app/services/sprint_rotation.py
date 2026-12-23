@@ -25,7 +25,9 @@ from datetime import datetime, timezone
 
 from oxyde import execute_raw
 
+from app.auth.authorize import authorize_consequence
 from app.db.transactions import atomic
+from app.db.write_guard import system_work
 from app.enums import ApprovalMode, IssueStatus, RitualTrigger, SprintStatus
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualGroup
@@ -434,6 +436,16 @@ async def finish_limbo_if_done(sprint_id: str) -> None:
         await finish_limbo(sprint)
 
 
+async def authorize_moving_on(project_id: str) -> None:
+    """The write just made may leave the project's waiting sprint with
+    nothing to wait for. Then it moves on, now or on the next read
+    (`check_limbo`), so the caller's policy has to allow that. Call it in
+    the write's own transaction: a refusal undoes the write (CHT-2465)."""
+    sprint = await limbo_sprint(project_id)
+    if sprint is not None and not await pending_rituals(project_id, sprint.id):
+        await authorize_consequence("sprint.modify", sprint)
+
+
 async def finish_after_answer(sprint_id: str) -> str | None:
     """`finish_limbo_if_done`, for whoever just answered a sprint ritual.
     The answer is saved whatever happens here, so nothing is raised: a
@@ -461,6 +473,7 @@ async def finish_project_limbo_if_done(project_id: str) -> None:
         await finish_limbo_if_done(sprint.id)
 
 
+@system_work("a sprint with nothing left to wait for moves on")
 async def check_limbo(project_id: str) -> tuple[bool, OxydeSprint | None, list[OxydeRitual]]:
     """Check if project is in limbo and get pending rituals.
 

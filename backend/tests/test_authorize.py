@@ -151,9 +151,11 @@ def test_a_granted_token_must_name_its_policy(test_user):
         Principal(user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS, scopes=frozenset())
 
 
-def test_nothing_narrower_can_be_granted_until_every_write_asks():
-    """Offer another policy only once every write calls ``authorize()``
-    (CHT-2468): one that forgets ignores the policy's conditions."""
+def test_nothing_narrower_can_be_granted_yet():
+    """Every write asks now, and a request that did not can't write
+    (CHT-2467). Before another policy is offered, a ticket's update must
+    judge what it changes in the transaction that saves it (CHT-2572), and
+    `triage` and `worker` need rules somebody can work under (CHT-2586)."""
     assert AVAILABLE_POLICIES == {"write"}
 
 

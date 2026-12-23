@@ -45,6 +45,7 @@ import json
 import re
 from dataclasses import dataclass
 
+from app.db.write_guard import system_work
 from app.config import get_settings
 from app.enums import HolderVia, OAuthClientRegistration, TokenKind
 from app.oauth.builtin import builtin_of
@@ -165,6 +166,7 @@ class OAuthGrantService:
 
     # --- /oauth/token ----------------------------------------------------------------
 
+    @system_work("signing in: nobody to ask about yet")
     async def token(self, request: TokenRequest) -> TokenResponse:
         if not request.grant_type:
             raise GrantError("invalid_request", "grant_type is required")
@@ -293,6 +295,7 @@ class OAuthGrantService:
 
     # --- /oauth/revoke (RFC 7009) -----------------------------------------------------
 
+    @system_work("an app gives up its own token")
     async def revoke(self, *, token: str | None, client_id: str | None, client_secret: str | None) -> None:
         """Revoke the holder session behind an access or refresh token
         issued to this client. The client must authenticate

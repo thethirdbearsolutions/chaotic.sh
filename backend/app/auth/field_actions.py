@@ -36,6 +36,13 @@ Out of scope on purpose:
   ``DELETE`` of one ``label.remove``): their ``@writes`` declaration is
   already the answer, so they need no mapping.
 
+* What goes with the thing itself. Removing a member ends their agents'
+  keys; retiring or deleting an agent ends its own; deleting a team,
+  project or account deletes what is in it. Each is only the named action
+  (``team.manage_members``, ``agent.manage``, ``project.delete``...):
+  nobody can do more afterwards. Making a key is the other way round, and
+  is always asked about (``authorize.authorize_new_key``).
+
 Constraint context: a ``Need`` carries a status only where a status is
 being set, labels only on ``label.apply``/``label.remove``, and a project
 only when a document moves. A constraint judged on a need that carries
@@ -43,8 +50,7 @@ none of what it reads fails closed: ``status_in`` on ``issue.assign``, or
 ``labels_in`` on ``issue.create``, never passes. Such a rule is refused
 when a policy is read (``policy.JUDGED``, CHT-2462).
 
-Nothing calls these on a request path yet: ``authorize()`` at every
-write is CHT-1439. It fills in what a ``Need`` leaves to the caller (the
+``authorize()`` fills in what a ``Need`` leaves to the caller (the
 subject's project, whether the actor owns it) and
 resolves label ids to names for ``labels_in``.
 

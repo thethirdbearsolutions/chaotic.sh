@@ -5,6 +5,7 @@ The server runs SQLite in WAL mode. Committed transactions sit in
 server is up produced backups missing recent writes, and restoring a
 copy next to a stale WAL would replay that WAL onto the restored file.
 """
+import contextlib
 import hashlib
 import io
 import os
@@ -888,9 +889,139 @@ class TestWhatARestoreReplacesIsKept:
 
         restore()
         lines = CliRunner().invoke(system.system, ["backup", "--list"]).output.splitlines()
-        assert lines[0] == "Available backups:" and "(latest)" in lines[1]
-        assert lines[2] == "Databases that a restore replaced:"
+        assert lines[0] == "Available backups (times are UTC):" and "(latest)" in lines[1]
+        assert lines[2] == "Set aside when a restore or a failed upgrade put another one back:"
         assert self._kept()[0].name.removeprefix("chaotic.db.") in lines[3]
+
+    @pytest.fixture
+    def newer(self, restore, monkeypatch, tmp_path):
+        """A backup, the newest, with a migration the checkout does not have (CHT-2555)."""
+        migrations = tmp_path / "server" / "backend" / "migrations"
+        migrations.mkdir(parents=True)
+        for name in ("0001_first.py", "__init__.py"):
+            (migrations / name).write_text("")
+        monkeypatch.setattr(system, "SERVER_DIR", tmp_path / "server")
+
+        def applied(path, *names):
+            with contextlib.closing(sqlite3.connect(path)) as conn:
+                conn.execute("CREATE TABLE oxyde_migrations (name TEXT)")
+                conn.executemany("INSERT INTO oxyde_migrations VALUES (?)", [(name,) for name in names])
+                conn.commit()
+        path = system.create_backup()
+        applied(path, "0001_first", "0002_second")
+        applied(restore.backup, "0001_first")
+        os.utime(restore.backup, (1_000_000_000, 1_000_000_000))
+        return path
+
+    def test_latest_passes_over_one_from_a_newer_version(self, restore, newer):
+        output = restore()
+        assert f"Skipping {newer.name}" in output and _count(restore.db) == 50
+
+    def test_one_from_before_the_last_database_changes_says_how_to_make_them(self, restore, newer, monkeypatch):
+        (system.SERVER_DIR / "backend" / "migrations" / "0002_second.py").write_text("")
+        monkeypatch.setattr(system, "get_current_commit", lambda: "c" * 40)
+        output = restore(system._backup_stamp(restore.backup))
+        assert "make the database changes again and start the server" in output
+        assert f"'chaotic system upgrade --yes --version {'c' * 12}'" in output
+        assert "database changes" not in restore(system._backup_stamp(newer))
+
+    def test_and_so_it_does_if_the_server_was_running(self, restore, newer, monkeypatch):
+        (system.SERVER_DIR / "backend" / "migrations" / "0002_second.py").write_text("")
+        monkeypatch.setattr(system, "get_current_commit", lambda: "c" * 40)
+        running = iter([True])
+        monkeypatch.setattr(system, "is_service_running", lambda: next(running, False))
+        for name, answer in (("stop_service", True), ("wait_for_service_stop", True), ("start_service", True),
+                             ("health_check", False)):
+            monkeypatch.setattr(system, name, lambda *_, answer=answer, **__: answer)
+        output = restore(system._backup_stamp(restore.backup), exit_code=1)
+        assert "to go on with this backup" in output and "'chaotic system upgrade --yes --version" in output
+
+    def test_it_is_not_told_to_start_on_a_newer_one(self, restore, newer):
+        output = restore(system._backup_stamp(newer))
+        assert "upgraded to that version first" in output and "chaotic system start" not in output
+
+    def test_one_that_is_locked_after_the_look_is_not_copied(self, restore, monkeypatch):
+        def locked(*_):
+            raise sqlite3.OperationalError("database is locked")
+        monkeypatch.setattr(system, "_snapshot", locked)
+        with pytest.raises(OSError, match="locked"):
+            system._keep_database()
+        monkeypatch.setattr(system, "_snapshot", lambda *_: (_ for _ in ()).throw(TimeoutError("too long")))
+        with pytest.raises(OSError, match="too long"):
+            system._keep_database()
+        assert not self._kept()
+
+    def test_what_is_kept_is_a_checked_copy(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "_copy_database", None)  # not needed
+        assert _count(system._keep_database()) == 1
+
+    def test_one_that_does_not_check_out_is_copied_as_it_is(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "_snapshot", lambda target, *_: bool(target.write_bytes(b"torn") and 0))
+        assert _count(system._keep_database()) == 1
+
+    def test_without_the_servers_migrations_none_is_newer(self, restore, newer):
+        for path in (system.SERVER_DIR / "backend" / "migrations").iterdir():
+            path.unlink()
+        assert "Skipping" not in restore()
+
+    def test_looking_leaves_nothing_beside_a_backup(self, newer):
+        with contextlib.closing(sqlite3.connect(newer)) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+        before = set(newer.parent.iterdir())
+        assert system._too_new(newer) and set(newer.parent.iterdir()) == before
+
+    def test_the_list_marks_what_was_set_aside_too(self, restore, newer):
+        from click.testing import CliRunner
+
+        restore(system._backup_stamp(newer))
+        restore()
+        lines = CliRunner().invoke(system.system, ["backup", "--list"], env={"COLUMNS": "200"}).output.splitlines()
+        aside = lines[lines.index("Set aside when a restore or a failed upgrade put another one back:") + 1:]
+        assert sum("from a newer version" in line for line in aside) == 1
+
+    def test_a_database_being_written_to_is_not_kept_by_halves(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "_database_lock_holder", lambda path: "the database is locked")
+        with pytest.raises(OSError, match="locked"):
+            system._keep_database()
+        assert not self._kept()
+
+    def test_latest_changes_nothing_if_all_are(self, restore, newer):
+        restore.backup.unlink()
+        assert "Every backup is from a newer version" in restore(exit_code=1)
+        assert _count(restore.db) == 1 and not self._kept()
+
+    def test_one_that_is_named_is_restored_with_a_warning(self, restore, newer):
+        assert "is from a newer version" in restore(system._backup_stamp(newer))
+        assert len(self._kept()) == 1
+
+    def test_the_list_marks_them(self, restore, newer):
+        from click.testing import CliRunner
+
+        lines = CliRunner().invoke(system.system, ["backup", "--list"], env={"COLUMNS": "200"}).output.splitlines()
+        assert "from a newer version" in lines[1] and "(latest)" not in lines[1]
+        assert "(latest)" in lines[2] and "newer" not in lines[2]
+
+    def test_one_the_server_does_not_start_on_says_how_to_go_back(self, restore, monkeypatch):
+        running = iter([True])
+        monkeypatch.setattr(system, "is_service_running", lambda: next(running, False))
+        for name, answer in (("stop_service", True), ("wait_for_service_stop", True), ("start_service", True),
+                             ("health_check", False)):
+            monkeypatch.setattr(system, name, lambda *_, answer=answer, **__: answer)
+        output = restore(exit_code=1)
+        assert "Server is DOWN" in output
+        stamp = self._kept()[0].name.removeprefix("chaotic.db.")
+        assert f"To undo this restore: 'chaotic system stop', 'chaotic system backup --restore {stamp}', then 'chaotic system start'." in output
+        assert "not started. To start it: 'chaotic system start'" in restore(stamp), "as printed, it says how it ends"
+        assert _count(restore.db) == 1
+
+    def test_without_a_copy_there_is_no_way_back_to_offer(self, restore, monkeypatch):
+        restore()  # leaves a copy, which is not of this restore
+        running = iter([True])
+        monkeypatch.setattr(system, "is_service_running", lambda: next(running, False))
+        for name, answer in (("stop_service", True), ("wait_for_service_stop", True), ("start_service", True),
+                             ("health_check", False)):
+            monkeypatch.setattr(system, name, lambda *_, answer=answer, **__: answer)
+        assert "To undo" not in restore("latest", "--no-copy", exit_code=1)
 
     @pytest.fixture
     def full_disk(self, monkeypatch):
@@ -901,7 +1032,12 @@ class TestWhatARestoreReplacesIsKept:
                 return real(src, dst)
             Path(dst).write_bytes(b"half")
             raise OSError(28, "No space left on device")
+
+        def snapshot(target, timeout=None):
+            Path(target).write_bytes(b"half")
+            raise sqlite3.OperationalError("database or disk is full")
         monkeypatch.setattr(system.shutil, "copy", copy)
+        monkeypatch.setattr(system, "_snapshot", snapshot)
 
     def test_if_it_cannot_be_kept_nothing_is_replaced(self, restore, full_disk):
         before = restore.db.read_bytes()
@@ -924,6 +1060,7 @@ class TestWhatARestoreReplacesIsKept:
 
         [kept] = self._kept()
         assert kept.read_bytes() == damaged and _count(restore.db) == 50
+        assert system._restore_command(kept).endswith(" --even-if-damaged"), "or it would be refused"
 
     def test_what_sqlite_left_in_the_wal_is_kept_too(self, live_db, restore, monkeypatch):
         """As when the disk is too full to write it into the database."""

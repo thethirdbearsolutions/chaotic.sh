@@ -22,6 +22,7 @@ async def test_next_says_how_to_build_it(client, tmp_path, monkeypatch):
     monkeypatch.setattr(main, "FRONTEND_DIR", str(tmp_path))
     response = await client.get("/next")
     assert response.status_code == 404
+    assert "chaotic system upgrade" in response.text, "on a server, that builds it (CHT-2594)"
     assert "npm run build" in response.text
 
 
