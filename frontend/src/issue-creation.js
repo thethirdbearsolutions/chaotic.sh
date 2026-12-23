@@ -19,6 +19,8 @@ import { formatAssigneeName, formatAssigneeOptionLabel, getAssigneeOptionList } 
 import { registerActions } from './event-delegation.js';
 import { BOARD_STATUSES, PRIORITY_OPTIONS } from './constants.js';
 import { enhanceSelect } from './select-picker.js';
+import { refreshAttachments } from './attachments.js';
+import { renderAttachChip, renderNewIssueFiles, setupNewIssueFiles, submittingNewIssueFiles, sendNewIssueFiles, createdMessage } from './new-issue-files.js';
 
 const ISSUE_TEMPLATES = [
     {
@@ -101,7 +103,7 @@ function renderCreateChips({ sprint = false, more = '' } = {}) {
                         ${icon}
                         <span id="create-issue-${type}-label">${label}</span>
                     </button>`;
-    return `
+    return `${renderNewIssueFiles()}
             <div class="create-issue-toolbar">
                 <div class="toolbar-buttons">
                     ${chip('status', getStatusIcon('backlog'), 'Backlog')}
@@ -111,6 +113,7 @@ function renderCreateChips({ sprint = false, more = '' } = {}) {
                     ${chip('assignee', CHIP_ICON.assignee, 'Assignee')}
                     ${chip('estimate', CHIP_ICON.estimate, 'Estimate')}
                     ${sprint ? chip('sprint', CHIP_ICON.sprint, 'Sprint') : ''}
+                    ${renderAttachChip()}
                     ${more}
                 </div>
             </div>`;
@@ -194,6 +197,7 @@ export function showCreateIssueModal(preselectedProjectId = null) {
     enhanceSelect(document.getElementById('create-issue-template'));
     showModal();
     submitOnCmdEnter();
+    setupNewIssueFiles();
     updateCreateIssueLabelsLabel();
 
     // Restore draft title/description if available (CHT-1041)
@@ -267,6 +271,7 @@ export function showCreateSubIssueModal(parentId, projectId) {
     `;
     showModal();
     submitOnCmdEnter();
+    setupNewIssueFiles();
     updateCreateIssueLabelsLabel();
     document.getElementById('create-issue-title').focus();
 }
@@ -288,7 +293,10 @@ export async function handleCreateSubIssue(parentId, projectId) {
 
     const submit = document.querySelector('.create-issue-footer .btn-primary');
     if (submit) submit.disabled = true;
+    const dialog = submittingNewIssueFiles();
+    const labelIds = getCreateIssueLabelIds();
     try {
+        await dialog.ready();
         const issue = await api.createIssue(projectId, {
             title,
             description: description || null,
@@ -297,16 +305,21 @@ export async function handleCreateSubIssue(parentId, projectId) {
             issue_type: issueType,
             assignee_id: assigneeId,
             estimate,
-            label_ids: getCreateIssueLabelIds(),
+            label_ids: labelIds,
             parent_id: parentId
         });
 
+        const files = await dialog.take();
+        showToast(createdMessage(`sub-issue ${issue.identifier}`, files), 'success');
+        sendNewIssueFiles(issue, files);
+        // Another dialog opened meanwhile stays, with the page behind it.
+        if (dialog.isReplaced()) return;
         closeModal();
-        showToast(`Created sub-issue ${issue.identifier}`, 'success');
         viewIssue(parentId);
     } catch (e) {
         showApiError('create sub-issue', e);
     } finally {
+        dialog.done();
         if (submit) submit.disabled = false;
     }
 }
@@ -533,8 +546,11 @@ async function submitCreateIssue({ keepOpen = false } = {}) {
     const btnCreateAndNew = document.getElementById('btn-create-and-new');
     if (btnCreate) btnCreate.disabled = true;
     if (btnCreateAndNew) btnCreateAndNew.disabled = true;
+    const dialog = submittingNewIssueFiles();
+    const labelIds = getCreateIssueLabelIds();
 
     try {
+        await dialog.ready();
         const issue = await api.createIssue(projectId, {
             title,
             description: description || null,
@@ -544,12 +560,13 @@ async function submitCreateIssue({ keepOpen = false } = {}) {
             assignee_id: assigneeId,
             estimate,
             sprint_id: sprintId,
-            label_ids: getCreateIssueLabelIds(),
+            label_ids: labelIds,
             due_date: dueDate
         });
 
-        showToast(`Created ${issue.identifier}`, 'success');
-        clearCreateIssueDraft();
+        const files = await dialog.take();
+        showToast(createdMessage(issue.identifier, files), 'success');
+        const sent = sendNewIssueFiles(issue, files);
 
         if (getCurrentView() === 'issues') {
             loadIssues();
@@ -557,20 +574,27 @@ async function submitCreateIssue({ keepOpen = false } = {}) {
             loadMyIssues();
         }
 
-        if (keepOpen) {
+        // Another dialog opened meanwhile stays, with its text and draft.
+        if (dialog.isReplaced()) return;
+        clearCreateIssueDraft();
+        if (keepOpen && dialog.isOpen()) {
             document.getElementById('create-issue-title').value = '';
             document.getElementById('create-issue-description').value = '';
             // The form is reset for the next issue; what it held was just
             // saved, so Escape may close it again (CHT-1231).
             clearModalDirty();
             document.getElementById('create-issue-title').focus();
-        } else {
+        } else if (!keepOpen) {
             closeModal();
-            viewIssue(issue.id);
+            const shown = viewIssue(issue.id);
+            // The page may have asked for its list before the last file was
+            // in: ask again once both are done.
+            if (files.length) Promise.allSettled([shown, sent]).then(() => refreshAttachments(issue.id));
         }
     } catch (e) {
         showApiError('create issue', e);
     } finally {
+        dialog.done();
         if (btnCreate) btnCreate.disabled = false;
         if (btnCreateAndNew) btnCreateAndNew.disabled = false;
     }

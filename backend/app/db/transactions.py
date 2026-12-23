@@ -35,6 +35,13 @@ raises RuntimeError: the callback could neither run now (the write is
 not committed) nor later (nothing would call it). A task that does not
 own the transaction (one created inside it) is outside it, as it is for
 Oxyde, so its callbacks run at once.
+
+On SQLite a transaction is a writer from its first moment (CHT-1411): it
+waits its turn in ``app.db.write_queue`` and then takes the database's
+write lock, before anything inside it runs. So what it reads cannot
+change under it, its writes cannot fail for having read first, and the
+next writer starts when it has committed, before its callbacks run. Keep
+slow work, and reads that need no transaction, outside.
 """
 from __future__ import annotations
 
@@ -46,7 +53,10 @@ from datetime import timedelta
 from typing import Any
 
 from oxyde import atomic as _oxyde_atomic
+from oxyde import execute_raw
 from oxyde.db.transaction import get_active_transaction
+
+from app.db import write_queue
 
 logger = logging.getLogger(__name__)
 
@@ -83,25 +93,53 @@ def _unhooked() -> RuntimeError:
 
 
 class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
-    """``oxyde.atomic()`` that runs on-commit callbacks (module docstring)."""
+    """``oxyde.atomic()`` that runs on-commit callbacks (module docstring).
+    ``wait`` is how long to stand in line to write (``write_queue.turn``)."""
 
-    def __init__(self, *, timeout: float | int | timedelta | None = None):
+    def __init__(self, *, timeout: float | int | timedelta | None = None, wait: float | None = None):
+        self._wait = wait
         self._inner = _oxyde_atomic(timeout=timeout)
         self._frame: _Frame | None = None
         self._token = None
         self._mark: int | None = None
+        self._turn: write_queue.turn | None = None
 
     async def __aenter__(self) -> "atomic":
         outer = _current()
         if outer is None and get_active_transaction() is not None:
             raise _unhooked()
-        await self._inner.__aenter__()
+        if outer is None:
+            await self._begin()
+        else:
+            await self._inner.__aenter__()
         if outer is None:
             self._frame = _Frame()
             self._token = _frame.set(self._frame)
         else:
             self._frame, self._mark = outer, len(outer.events)
         return self
+
+    async def _begin(self) -> None:
+        """Begin the outermost transaction, as SQLite's writer."""
+        if not await write_queue.is_sqlite():
+            await self._inner.__aenter__()
+            return
+        turn = write_queue.turn(self._wait)
+        await turn.__aenter__()
+        try:
+            await self._inner.__aenter__()
+            try:
+                # A write that changes nothing: BEGIN IMMEDIATE, which
+                # Oxyde cannot say.
+                with write_queue.busy_as_writer_busy():
+                    await execute_raw("UPDATE users SET id = id WHERE 0")
+            except BaseException as exc:
+                await self._inner.__aexit__(type(exc), exc, exc.__traceback__)
+                raise
+        except BaseException:
+            await turn.__aexit__()
+            raise
+        self._turn = turn
 
     async def __aexit__(self, exc_type, exc, tb) -> bool:
         frame = self._frame
@@ -121,7 +159,11 @@ class atomic:  # noqa: N801 -- a drop-in for oxyde.atomic
             _dropped(frame.events)
             raise
         finally:
-            _frame.reset(self._token)
+            try:
+                _frame.reset(self._token)
+            finally:  # never kept: every later write would wait for it
+                if self._turn is not None:
+                    await self._turn.__aexit__()
         if exc_type is None and not frame.rollback:
             if frame.events:
                 await _dispatch(frame.events)

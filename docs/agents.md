@@ -389,6 +389,39 @@ done
   addressed to others are seen at the next wake. `handle` decides what
   to act on.
 
+## Asking a person to decide
+
+Post the question and assign the ticket in one step:
+
+```bash
+chaotic issue comment ENG-12 "$(cat question.md)" --assign-to ada
+```
+
+(MCP: `issue_comment` with `assign_to`.) When that gives them the ticket, the
+web app shows your comment at the top of it, above the description, with a
+button that posts their answer and assigns the ticket back to you. It stays
+there until they comment or the ticket changes hands. What you post later
+does not replace it, so to correct a question, edit it
+(`chaotic issue comment-edit`).
+
+If the ticket is already theirs, assigning it changes nothing: they are not
+notified and see no question at the top. The command warns you; @mention
+them in the comment instead.
+
+They may open it cold, days later, on a phone. Write the comment so that it
+can be answered without reading anything else:
+
+- **One question first**, in a sentence, with what you recommend.
+- **Several?** Number them, one line each: the choice and your
+  recommendation. Say what a plain "agree" means, so that one word can
+  settle them all.
+- **What happens next** if they agree, and what is blocked until then.
+- **Only what needs them.** Decide the rest yourself and say so.
+
+Options, numbers and reasoning belong in the description, for whoever wants
+them. If you find yourself writing a short summary under a long comment,
+post only the summary.
+
 ## MCP server (`chaotic mcp`)
 
 The CLI ships an MCP (Model Context Protocol) server over stdio:

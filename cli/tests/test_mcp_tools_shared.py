@@ -841,6 +841,14 @@ class TestIssueCommentBody:
         (_, kwargs), = fake.calls_to("update_issue")
         assert kwargs == {"assignee_id": "user-gone"}
 
+    async def test_asking_whoever_holds_it_says_they_were_not_notified(self, fake):
+        """CHT-2146: assigning it to them again changes nothing."""
+        fake.issues["CHT-1"]["assignee_id"] = "user-ada"
+        result = await _tools(fake)["issue_comment"]("CHT-1", "A or B?", assign_to="user-ada")
+        assert "did not notify them" in result["warnings"][-1]
+        result = await _tools(fake)["issue_comment"]("CHT-1", "hi")
+        assert "warnings" not in result
+
     async def test_a_refused_assignment_posts_nothing(self, fake):
         """CHT-1858: assigned before posting, so a retry after a refused
         assignment does not post the comment twice."""
