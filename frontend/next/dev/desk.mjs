@@ -93,6 +93,27 @@ try {
     await want('so 1 approves nothing else', async () => (await lines(p, 'needs')).some((t) => /Not looked/.test(t)) || await lines(p, 'needs'));
     await press(p, 'j'); await want('until you go on', async () => is(/Decided by/.test((await p.locator('.letters').innerText())), false));
 
+    // The mouse, then the keys.
+    await p.locator('.letter', { hasText: 'Not looked at yet' }).click(); await press(p, 'j'); const next = await on(p); await press(p, 'Enter');
+    await want('Enter after a click opens the line you’re on now', async () => is(await p.locator('.issue textarea.name').inputValue().catch(() => null), next) && /\/next\/issue\//.test(p.url()) || p.url());
+    await press(p, 'Escape');
+
+    // An agent's long words, cut short by the server, and two that ask nothing.
+    const tell = (id, content) => call('wren', 'POST', `/issues/${id}/comments`, { content });
+    const long = await call('ada', 'POST', `/projects/${seed.project}/issues`, { title: 'A long story' });
+    await tell(long.id, `@ada ${'The export writes one row after another to the file. '.repeat(85)} So: 7 or 30?`);
+    await want('a long question cut short still needs you', async () => (await lines(p, 'needs')).includes('A long story') || await lines(p, 'look'));
+    const [t1, t2] = [await call('ada', 'POST', `/projects/${seed.project}/issues`, { title: 'Told first' }), await call('ada', 'POST', `/projects/${seed.project}/issues`, { title: 'Told second' })];
+    await tell(t1.id, '@ada merged.'); await want('one told', async () => (await lines(p, 'look')).includes('Told first'));
+    await to(p, 'Told first'); await tell(t2.id, '@ada merged too.');
+    await want('two told become one line, and it says where the first went', async () => /Now under “Agents mentioned/.test(await text(p, '.letter[data-focus]')) || await text(p, '.letter[data-focus]'));
+    await press(p, 'Backspace'); await want('and putting it away does nothing, and says so', async () => /Nothing was put away/.test((await p.locator('.toast').allInnerTexts()).join()) && (await lines(p, 'look')).some((t) => /Agents mentioned/.test(t)));
+
+    // Somebody touches a quiet agent's ticket.
+    const alert = (await call('ada', 'GET', `/issues?team_id=${seed.team}&limit=20000`)).find((x) => x.title.startsWith('Alert before'));
+    await call('bob', 'PATCH', `/issues/${alert.id}`, { priority: 'high' }); await wait(2500);
+    await want('a quiet agent stays quiet when somebody else changes its ticket', async () => (await lines(p, 'look')).includes('Alert before the disk is full') || await lines(p, 'look'));
+
     // Writing in a description when an approval comes for it.
     const i = await asking('Approval on its way');
     const q = await open(`/next/issue/${i.identifier}`); await press(q, 'Shift+d', 'Control+End'); await q.keyboard.type(' Half a w');
@@ -126,7 +147,7 @@ try {
     for (let n = 0; n < 25; n++) await press(p, 'j');
     await to(p, 'Engine').catch(async () => { for (let n = 0; n < 25; n++) await press(p, 'k'); await to(p, 'Engine'); });
     await press(p, 'Backspace'); await wait(600);
-    await want('with no room, it says what it couldn’t keep', async () => is(/sprint/i.test(await text(p, '.toasts') ?? await text(p, '.toast') ?? ''), false));
+    await want('with no room, it says what it couldn’t keep', async () => { const t = await p.locator('.toast').allInnerTexts(); return t.some((x) => /Putting it away was not saved/.test(x)) || t; });
 } catch (e) { bad++; console.log('BAD ', e.message.slice(0, 400)); for (const p of ctx.pages()) console.log('     ', p.url(), JSON.stringify(await text(p, 'body'))?.slice(0, 600)); }
 clearTimeout(late);
 await Promise.race([browser.close(), wait(5000)]);

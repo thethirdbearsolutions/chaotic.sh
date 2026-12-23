@@ -2,7 +2,7 @@
  * What needs you, what is in your hands, what is worth a look, and what you
  * can skip. All the judging is here, in functions of the data alone.
  */
-import type { Approval, Comment, Entry, Issue, Person, Principal, Project, Sprint } from './types.ts';
+import type { Activity, Approval, Comment, Entry, Issue, Person, Principal, Project, Sprint } from './types.ts';
 import { count, lasting, plain, points, priorityRank, when } from './words.ts';
 
 export interface World {
@@ -11,7 +11,8 @@ export interface World {
     /** What waits for you to approve, and what waits for anybody. */ approvals: ReadonlyMap<string, Approval[]>; waiting: ReadonlyMap<string, Approval[]>;
     /** Every comment in the team since then is here. Of older ones, some are. */ heard: string;
     /** When you were last here, before now. */ since: string;
-    /** What you've put away that isn't a notice, and what it was about then. */ away: ReadonlySet<string>;
+    /** What you've put away that isn't a notice, what it was about then, and when. */ away: ReadonlyMap<string, string>;
+    /** What was done to a ticket and by whom, for those we've asked about. */ activity: ReadonlyMap<string, Activity[]>;
 }
 export type Part = 'needs' | 'yours' | 'look' | 'rest';
 export const PARTS: [Part, string][] = [['needs', 'Needs you'], ['yours', 'In your hands'], ['look', 'Worth a look'], ['rest', 'While you were away']];
@@ -22,7 +23,7 @@ export interface Line {
     kind: 'stopped' | 'limbo' | 'approve' | 'back' | 'question' | 'yours' | 'told' | 'quiet' | 'nobody' | 'drift' | 'project' | 'new' | 'skip' | 'notice';
     who: string | null; issue?: Issue; entries: Entry[]; fresh: boolean;
     /** Said to you: shown first, in full. */ words?: Words; said?: (Words & { issue: Issue })[];
-    /** Remembered when it's put away, for it stays away until it would be about something else. */ asides?: string[];
+    /** Remembered when it's put away, for it stays away until it would be about something else. */ asides?: string[]; /** When it was last about something new. */ news?: string;
     project?: Project; sprint?: Sprint; report?: Report; sections?: Section[];
 }
 export interface Words { by: string | null; text: string; at: string; asks: boolean }
@@ -45,9 +46,10 @@ export function byName(people: ReadonlyMap<string, Person>, name: string, likely
  */
 export function asks(text: string | null) {
     // The server cuts a long comment short in its notice, and the question may be in the rest.
-    if (!text || text.length >= 4000) return !!text;
-    const t = text.replace(/```[\s\S]*?```|`[^`]*`|https?:\/\/\S+/g, ' ');
-    return /[?？]/.test(t) || /\b(blocked|stuck|waiting (for|on)|need(s|ed)?|decide|decision|approv\w+|confirm|your call|up to you|let me know|please|can you|could you|would you)\b/i.test(t);
+    if (!text) return false;
+    if (text.length > 3700 && /…\s*$/.test(text)) return true;
+    const t = text.replace(/```[\s\S]*?```|`[^`]*`|https?:\/\/\S+|\b(no|nothing|not)\b( \w+)? needed\b/gi, ' ');
+    return /[?？]/.test(t) || /\b(blocked|stuck|waiting (for|on)|need(s|ed)?|decide|decision|approv(e|al)|prefer|tell me|can(no|’|')?t (continue|go on|proceed)|confirm|your call|up to you|let me know|please|can you|could you|would you)\b/i.test(t);
 }
 /** Does it speak to somebody, and not to you? */
 const elsewhere = (w: World, text: string) => { const to = [...text.matchAll(/(?<![\w.])@([\w.:-]*\w)/g)].map((m) => m[1].toLowerCase()), me = w.people.get(w.me)?.mention_handle?.toLowerCase(); return to.length > 0 && !(me && to.includes(me)); };
@@ -74,6 +76,42 @@ export function reportOn(w: World, project: string): Report {
     return { asked, unasked, doing, goals: [...goals.values()].filter((g) => g.done).sort((a, b) => b.done - a.done), drifting: over.length >= 4 && unasked.length > asked.length };
 }
 
+/**
+ * When each of them last gave a sign of life: something they said, filed or
+ * did, or a ticket handed to them, which starts the clock. A ticket's own time
+ * doesn't say who changed it. Where that matters and we haven't asked, it
+ * counts as theirs for now, and it's in `ask`.
+ */
+export function life(w: World) {
+    const signs = new Map<string, string>(), ask: string[] = [], working = new Set<string>();
+    const sign = (id: string | null, at: string) => { if (id && at > (signs.get(id) ?? '')) signs.set(id, at); };
+    for (const list of w.comments.values()) for (const c of list) sign(c.author_id, c.created_at);
+    for (const list of w.activity.values()) for (const a of list) {
+        sign(a.user_id, a.created_at);
+        if (a.activity_type === 'assigned') sign(a.new_value, a.created_at);
+    }
+    for (const i of w.issues.values()) {
+        sign(i.creator_id, i.created_at);
+        if (i.status === 'in_progress' && agent(w, i.assignee_id, i.assignee)) working.add(i.assignee_id!);
+    }
+    const recent = (at?: string) => !!at && age(at) < 4 * HOUR, own = new Map(signs);
+    for (const i of w.issues.values()) {
+        const id = i.assignee_id, known = w.activity.get(i.id), moved = known?.findLast((a) => a.activity_type === 'status_changed');
+        if (!id) continue;
+        if (moved) sign(id, moved.created_at);
+        // Changed again since we asked, or never asked.
+        if (known && !(i.updated_at > (known.at(-1)?.created_at ?? '') && Date.parse(i.updated_at) - Date.parse(known.at(-1)?.created_at ?? i.created_at) > 60_000)) continue;
+        sign(id, i.updated_at);
+        if (!known && working.has(id) && !recent(own.get(id)) && recent(i.updated_at)) ask.push(i.id);
+    }
+    return { signs, ask };
+}
+/** Is what this line was about in another one now? Several of a kind become one line, and one again. */
+export function movedTo(was: Line, lines: Line[]): Line | undefined {
+    const tickets = (l: Line) => [l.issue, ...(l.sections ?? []).flatMap((s) => s.issues), ...(l.said ?? []).map((x) => x.issue)].flatMap((i) => (i ? [i.id] : [])), mine = new Set(tickets(was));
+    return lines.find((l) => l.id !== was.id && ((was.report && l.report && was.project?.id === l.project?.id) || (l.kind === was.kind && ['told', 'nobody', 'quiet', 'new'].includes(l.kind) && tickets(l).some((id) => mine.has(id)))));
+}
+
 // ---- the desk ------------------------------------------------------------------------
 /** Notices that tell you something and want nothing. Any kind not listed here is shown on its own. */
 const SKIP = ['assignment', 'mention', 'review_approved', 'review_requested', 'gate_pending', 'gate_rejected', 'part_changed'];
@@ -82,27 +120,25 @@ export function desk(w: World): Line[] {
     const add = (l: Omit<Line, 'entries' | 'fresh'> & { entries?: Entry[] }, to = lines) => {
         const entries = l.entries ?? [];
         if (l.issue) had.add(l.issue.id);
-        if (entries.length || !l.asides?.length || !l.asides.every((a) => w.away.has(a))) to.push({ ...l, entries, fresh: entries.some((e) => !e.read_at) });
+        if (entries.length || !l.asides?.length || !l.asides.every((a) => w.away.has(a) && w.away.get(a)! >= (l.news ?? ''))) to.push({ ...l, entries, fresh: entries.some((e) => !e.read_at) });
     };
-    // Who is working on something, and when each agent last gave a sign of life. What others say or do to them isn't one.
-    const busy = new Set<string | null>(), signs = new Map<string, string>(), on = new Map<string, Issue[]>(), waits = new Set<string | null>();
-    const sign = (id: string | null, at: string) => { if (id && at > (signs.get(id) ?? '')) signs.set(id, at); };
+    // Who is working on something.
+    const busy = new Set<string | null>(), { signs } = life(w), on = new Map<string, Issue[]>(), waits = new Set<string | null>();
     for (const i of w.issues.values()) {
-        sign(i.assignee_id, i.updated_at); sign(i.creator_id, i.created_at);
         if (w.waiting.get(i.id)?.length && !i.claim_pending_review) { waits.add(i.assignee_id); continue; }
         if (i.status !== 'in_progress' || !i.assignee_id || i.issue_type === 'epic') continue;
         busy.add(i.assignee_id);
         if (agent(w, i.assignee_id, i.assignee)) (on.get(i.assignee_id) ?? on.set(i.assignee_id, []).get(i.assignee_id)!).push(i);
     }
-    for (const list of w.comments.values()) for (const c of list) sign(c.author_id, c.created_at);
     const idle = (id: string | null) => agent(w, id) && !busy.has(id);
     /** The last thing said there, if it was said by somebody else. */
     const lastOf = (id: string) => { const c = w.comments.get(id)?.reduce((a, x) => (x.created_at > a.created_at ? x : a)); return c && c.author_id && c.author_id !== w.me ? c : undefined; };
+    const theirs = (id: string) => w.comments.get(id)?.reduce((at, c) => (c.author_id !== w.me && c.created_at > at ? c.created_at : at), '');
     const heardOut = (id: string) => { const c = lastOf(id); return c ? [`said ${c.id}`] : []; };
 
     for (const p of w.projects) {
         const s = w.sprints.find((x) => x.project_id === p.id && x.status === 'active'), limbo = w.sprints.find((x) => x.project_id === p.id && x.limbo);
-        if (limbo) { if (!w.inbox.some((e) => e.kind === 'sprint_ritual')) add({ id: `limbo:${limbo.id}`, part: 'look', kind: 'limbo', who: null, project: p, sprint: limbo, at: '', asides: [`limbo ${limbo.id}`], title: `${p.name} is between sprints`, line: `${limbo.name} has rituals to finish before anything can move` }); } else if (s && !s.closing && s.budget !== null && s.points_spent > s.budget)
+        if (limbo) { if (!w.inbox.some((e) => e.kind === 'sprint_ritual' && (e.project_id ?? p.id) === p.id)) add({ id: `limbo:${limbo.id}`, part: 'look', kind: 'limbo', who: null, project: p, sprint: limbo, at: '', asides: [`limbo ${limbo.id}`], title: `${p.name} is between sprints`, line: `${limbo.name} has rituals to finish before anything can move` }); } else if (s && !s.closing && s.budget !== null && s.points_spent > s.budget)
             add({ id: `sprint:${s.id}`, part: 'needs', kind: 'stopped', who: null, project: p, sprint: s, at: s.activated_at ?? '', title: `${p.name} has stopped`, line: `${s.name} has spent ${s.points_spent} of its ${points(s.budget)}. Nothing can start or finish until it's closed.` });
     }
     // Every notice about one ticket is one line.
@@ -134,9 +170,10 @@ export function desk(w: World): Line[] {
         else if (!mine) skip.push(...entries);
     }
     // Agents who spoke to you and seem to want nothing. That's a guess, so their words are one key away.
-    if (told.length < 2) lines.push(...told);
-    else lines.push({ id: 'told', part: 'look', kind: 'told', who: null, entries: told.flatMap((l) => l.entries), fresh: told.some((l) => l.fresh), at: told.reduce((at, l) => (l.at > at ? l.at : at), ''), title: `Agents mentioned you on ${told.length} tickets`, line: 'No question that we can see',
-        said: told.flatMap((l) => (l.issue ? [{ ...l.words!, issue: l.issue }] : [])).sort((a, b) => b.at.localeCompare(a.at)) });
+    const many = told.filter((l) => l.issue);
+    lines.push(...(many.length < 2 ? told : told.filter((l) => !l.issue)));
+    if (many.length > 1) lines.push({ id: 'told', part: 'look', kind: 'told', who: null, entries: many.flatMap((l) => l.entries), fresh: many.some((l) => l.fresh), at: many.reduce((at, l) => (l.at > at ? l.at : at), ''), title: `Agents mentioned you on ${many.length} tickets`, line: 'No question that we can see',
+        said: many.map((l) => ({ ...l.words!, issue: l.issue! })).sort((a, b) => b.at.localeCompare(a.at)) });
 
     const running = new Set(w.sprints.filter((s) => s.status === 'active').map((s) => s.id));
     for (const i of w.issues.values()) {
@@ -147,16 +184,16 @@ export function desk(w: World): Line[] {
         if (yours && !w.away.has(`said ${last.id}`)) add({ id: i.id, part: 'needs', kind: 'question', issue: i, entries, who: last.author_id, at: last.created_at, title: i.title, asides: [`said ${last.id}`],
             line: `${nameOf(w, last.author_id, last.author_name)}: ${plain(last.content)}`, words: { by: last.author_id, text: last.content, at: last.created_at, asks: asks(last.content) } });
         else if (['in_progress', 'in_review'].includes(i.status) || given || (i.status === 'todo' && i.sprint_id && running.has(i.sprint_id)))
-            add({ id: i.id, part: 'yours', kind: 'yours', issue: i, entries, who: given?.source_user_id ?? null, at: given?.created_at ?? i.updated_at, title: i.title, asides: [`yours ${i.id} ${i.status} ${last?.id ?? ''}`],
+            add({ id: i.id, part: 'yours', kind: 'yours', issue: i, entries, who: given?.source_user_id ?? null, at: given?.created_at ?? i.updated_at, title: i.title, asides: [`yours ${i.id} ${i.status}`], news: theirs(i.id),
                 line: i.status === 'in_progress' ? 'You are on this' : i.status === 'in_review' ? 'In review' : from ? `${from} assigned it to you` : 'In this sprint, not started' });
     }
     // Agents who have said and done nothing for hours, on anything. Only where we'd have heard, and not where they wait for somebody.
     const waiting = new Set(lines.filter((l) => l.part === 'needs').map((l) => l.who)), quiet = 4 * HOUR;
     if (!w.heard || age(w.heard) >= quiet) for (const [id, list] of on) {
-        const at = signs.get(id)!, [i, ...others] = list.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-        if (waiting.has(id) || waits.has(id) || had.has(i.id) || age(at) < quiet) continue;
-        const long = at < w.heard ? `over ${lasting(w.heard)}` : lasting(at);
-        add({ id: i.id, part: 'look', kind: 'quiet', issue: i, who: id, at, title: i.title, asides: [`quiet ${id} ${at}`], line: `Nothing from ${nameOf(w, id, i.assignee?.name)} for ${long}${others.length ? `, with ${others.length} more under way` : ''}` });
+        const at = signs.get(id) ?? '', [i, ...others] = list.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        if (waiting.has(id) || waits.has(id) || had.has(i.id) || (at && age(at) < quiet)) continue;
+        const from = at || i.created_at, long = from < w.heard ? `over ${lasting(w.heard)}` : lasting(from);
+        add({ id: i.id, part: 'look', kind: 'quiet', issue: i, who: id, at: from, title: i.title, asides: [`quiet ${id} ${at}`], line: `Nothing from ${nameOf(w, id, i.assignee?.name)} for ${long}${others.length ? `, with ${others.length} more under way` : ''}` });
     }
     for (const p of w.projects) {
         const here = [...w.issues.values()].filter((i) => i.project_id === p.id), aside = (what: string, i: Issue) => `${what} ${i.id}`, still = (what: string) => (i: Issue) => !w.away.has(aside(what, i));

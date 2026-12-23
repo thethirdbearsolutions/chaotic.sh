@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { askedFor, asks, desk, reportOn, type Line, type World } from './desk.ts';
-import type { Approval, Comment, Entry, Issue, Person, Sprint } from './types.ts';
+import { askedFor, asks, desk, life, movedTo, reportOn, type Line, type World } from './desk.ts';
+import type { Activity, Approval, Comment, Entry, Issue, Person, Sprint } from './types.ts';
 
 const h = (n: number) => new Date(Date.now() - n * 3600e3).toISOString();
 let n = 0;
@@ -12,11 +12,12 @@ const world = (issues: Issue[], x: Partial<Omit<World, 'comments'>> & { comments
     const comments = new Map<string, Comment[]>();
     for (const c of x.comments ?? []) comments.set(c.issue_id, [...(comments.get(c.issue_id) ?? []), c]);
     return { me: 'ada', projects: [{ id: 'p', key: 'ENG', name: 'Eng', color: '' }], people: new Map([person('ada', false), person('bob', false), person('wren', true), person('rook', true)]),
-        issues: new Map(issues.map((i) => [i.id, i])), sprints: [], approvals: new Map(), waiting: x.approvals ?? new Map(), inbox: [], since: h(24), heard: '', away: new Set(), ...x, comments };
+        issues: new Map(issues.map((i) => [i.id, i])), sprints: [], approvals: new Map(), waiting: x.approvals ?? new Map(), inbox: [], since: h(24), heard: '', away: new Map(), activity: new Map(), ...x, comments };
 };
+const did = (user_id: string, activity_type: string, at: string, new_value: string | null = null): Activity => ({ id: `a${++n}`, user_id, user_name: null, activity_type, field_name: null, old_value: null, new_value, sprint_name: null, created_at: at });
 const approval = (requested_by_name: string, x: Partial<Approval> = {}): Approval => ({ ritual_id: 'r', ritual_name: 'review', ritual_prompt: '', trigger: 'ticket_close', approval_mode: 'review', requested_by_name, requested_at: h(2), attestation_note: null, rejected_at: null, ...x });
 /** What putting these lines away leaves behind. */
-const away = (...lines: Line[]) => new Set(lines.flatMap((l) => l.asides ?? []));
+const away = (...lines: Line[]) => new Map(lines.flatMap((l) => (l.asides ?? []).map((a) => [a, h(0)] as const)));
 const at = (w: World, id: string) => desk(w).find((l) => l.id === id);
 
 describe('what needs you', () => {
@@ -27,8 +28,8 @@ describe('what needs you', () => {
         expect(at(w, c.id)).toMatchObject({ part: 'look', kind: 'told', words: { text: 'done, cc @ada', asks: false } });
     });
     it('hears a request without a question mark, and one cut short', () => {
-        for (const text of ['@ada I am blocked. I need your decision on the schema.', 'Really?!', 'Is it `a.b`?', 'x'.repeat(4000), 'Your call.']) expect(asks(text)).toBe(true);
-        for (const text of ['done, cc @ada', 'see https://a.test/?q=1', 'now uses `a?.b`', '', null]) expect(asks(text)).toBe(false);
+        for (const text of ['@ada I am blocked. I need your decision on the schema.', 'Really?!', 'Is it `a.b`?', `${'word '.repeat(790)}…`, 'I cannot continue without the key', 'Tell me how to go on', 'Your call.']) expect(asks(text)).toBe(true);
+        for (const text of ['done, cc @ada', 'Approved and merged, cc @ada', 'No decision needed', 'Nothing needed from you', 'And so on…', 'see https://a.test/?q=1', 'now uses `a?.b`', '', null]) expect(asks(text)).toBe(false);
         const i = issue();
         expect(at(world([i], { inbox: [entry('mention', i, '@ada I am blocked on the schema.')] }), i.id)!.part).toBe('needs');
     });
@@ -102,12 +103,41 @@ describe('what needs you', () => {
         const i = issue(), inbox = [entry('mention', i, 'which one?')];
         expect(desk(world([i], { inbox, comments: [said(i, 'ada', 'The first.')] })).filter((l) => l.part === 'needs')).toEqual([]);
     });
+    it('shows a review of your part, and no rejection that has been settled', () => {
+        const [a, b] = [issue(), issue()], w = world([a, b], { inbox: [entry('part_review', a, 'Look at this'), entry('gate_rejected', b, 'no tests', { state: 'resolved' })] });
+        expect(desk(w).map((l) => [l.part, l.kind])).toEqual([['needs', 'notice'], ['rest', 'skip']]);
+    });
+    it('puts away one question on your ticket, and not the next', () => {
+        const i = issue({ assignee_id: 'ada', status: 'in_progress' }), first = said(i, 'wren', 'Which one?', h(2)), gone = away(...desk(world([i], { comments: [first] })));
+        expect(at(world([i], { away: gone, comments: [first] }), i.id)!.part).toBe('yours');
+        expect(at(world([i], { away: gone, comments: [first, said(i, 'wren', 'And now?')] }), i.id)!.part).toBe('needs');
+    });
+    it('comes back for a new notice, though it was put away before', () => {
+        const i = issue({ assignee_id: 'ada' }), c = said(i, 'wren', 'Which one?', h(3)), gone = away(...desk(world([i], { inbox: [entry('assignment', i)], comments: [c] })), ...desk(world([i], { inbox: [entry('assignment', i)] })));
+        expect(desk(world([i], { away: gone, inbox: [entry('assignment', i)] }))).toMatchObject([{ part: 'yours' }]);
+    });
+    it('keeps a mention that is in no ticket on a line of its own', () => {
+        const all = [issue(), issue()], doc = entry('mention', null, 'done, cc @ada'), w = world(all, { inbox: [...all.map((i) => entry('mention', i, 'done, cc @ada')), doc] });
+        expect(at(w, 'told')!.entries).toHaveLength(2); expect(at(w, doc.id)).toMatchObject({ kind: 'told', words: { text: 'done, cc @ada' } });
+    });
+    it('knows where a line has gone when several become one', () => {
+        const [a, b] = [issue(), issue()], first = entry('mention', a, 'done, cc @ada'), before = desk(world([a, b], { inbox: [first] })), after = desk(world([a, b], { inbox: [first, entry('mention', b, 'done, cc @ada')] }));
+        expect(movedTo(before[0], after)?.id).toBe('told'); expect(movedTo(before[0], [])).toBeUndefined();
+        const u = [1, 2].map(() => issue({ priority: 'urgent' }));
+        expect(movedTo(desk(world([u[0]]))[0], desk(world(u)))?.id).toBe('nobody:p');
+        expect(movedTo(before[0], desk(world(u)))).toBeUndefined();
+    });
     it('says so when a spent sprint has stopped a project, before anything else', () => {
         const i = issue(), s: Sprint = { id: 's', project_id: 'p', name: 'Sprint 1', status: 'active', budget: 10, points_spent: 11, limbo: false, activated_at: h(1) };
         const w = (x: Partial<Sprint>) => world([i], { sprints: [{ ...s, ...x }], inbox: [entry('mention', i, 'which?')] });
         expect(desk(w({}))[0].kind).toBe('stopped');
         for (const x of [{ points_spent: 10 }, { budget: null }, { limbo: true }, { closing: true }]) expect(desk(w(x))[0].kind).toBe('question');
-        expect(at(w({ limbo: true }), 'limbo:s')).toMatchObject({ part: 'look', title: 'Eng is between sprints' });
+        const limbo = (inbox: Entry[], away = new Map<string, string>()) => at(world([], { sprints: [{ ...s, limbo: true }], inbox, away }), 'limbo:s');
+        expect(limbo([])).toMatchObject({ part: 'look', title: 'Eng is between sprints' });
+        // A notice about this project says it already; one about another doesn't.
+        expect(limbo([entry('sprint_ritual', null, '', { project_id: 'p' })])).toBeUndefined();
+        expect(limbo([entry('sprint_ritual', null, '', { project_id: 'q' })])).toBeDefined();
+        expect(limbo([], away(limbo([])!))).toBeUndefined();
     });
     it('shows a notice about something that isn’t a ticket here', () => {
         const e = entry('sprint_ritual', null, 'Say how it went');
@@ -116,6 +146,16 @@ describe('what needs you', () => {
 });
 
 describe('what is in your hands', () => {
+    it('has your tickets in review last, and brings one back when somebody else writes, or it moves', () => {
+        const i = issue({ assignee_id: 'ada', status: 'in_review' }), on = issue({ assignee_id: 'ada', status: 'in_progress' }), gone = away(...desk(world([i])));
+        expect(desk(world([i, on])).map((l) => [l.id, l.line])).toEqual([[on.id, 'You are on this'], [i.id, 'In review']]);
+        expect(desk(world([i], { away: gone }))).toEqual([]);
+        expect(desk(world([i], { away: gone, comments: [said(i, 'ada', 'mine', h(-1))] }))).toEqual([]);
+        expect(desk(world([i], { away: gone, comments: [said(i, 'bob', 'older')] }))).toEqual([]);
+        expect(desk(world([i], { away: gone, comments: [said(i, 'bob', 'Please stop', h(-1))] }))).toHaveLength(1);
+        expect(desk(world([i], { away: gone, comments: [said(i, 'bob', 'Merged', h(-1))] }))).toHaveLength(1);
+        expect(desk(world([{ ...i, status: 'in_progress' }], { away: gone }))).toHaveLength(1);
+    });
     it('is what you are on, were given, or have in this sprint, and not everything with your name on it', () => {
         const s: Sprint = { id: 's', project_id: 'p', name: 'Sprint 1', status: 'active', budget: null, points_spent: 0, limbo: false, activated_at: h(1) }, mine = { assignee_id: 'ada' };
         const [on, given, next, some, over] = [issue({ ...mine, status: 'in_progress' }), issue(mine), issue({ ...mine, sprint_id: 's' }), issue(mine), issue({ ...mine, status: 'done', completed_at: h(90) })];
@@ -147,6 +187,22 @@ describe('what is worth a look', () => {
     it('knows an agent that has left the roster', () => {
         const i = quiet({ assignee_id: 'finch', assignee: { id: 'finch', name: 'Finch', is_agent: true } });
         expect(desk(world([i]))[0].line).toBe('Nothing from Finch for 6 hours');
+    });
+    it('isn’t fooled by what a person does to the ticket, once it has asked', () => {
+        const i = quiet({ updated_at: h(1) }), own = did('wren', 'status_changed', h(9)), w = (...all: Activity[]) => world([i], { activity: new Map([[i.id, all]]) });
+        expect(life(world([i])).ask).toEqual([i.id]);
+        expect(desk(world([i]))).toEqual([]);
+        expect(desk(w(own, did('ada', 'priority_changed', h(1))))).toMatchObject([{ kind: 'quiet', line: 'Nothing from Wren for 9 hours' }]);
+        expect(life(w(own)).ask).toEqual([]);
+        expect(desk(w(own, did('wren', 'labeled', h(1))))).toEqual([]);
+        expect(desk(w(own, did('ada', 'assigned', h(1), 'wren')))).toEqual([]);
+        // No need to ask about an agent we've heard from.
+        expect(life(world([i], { comments: [said(i, 'wren', 'here')] })).ask).toEqual([]);
+    });
+    it('is one line a ticket: not quiet too when it waits, or has a line already', () => {
+        const i = quiet(), other = quiet();
+        expect(desk(world([i, other], { approvals: new Map([[other.id, [approval('Bob')]]]) })).map((l) => l.kind)).toEqual(['approve']);
+        expect(desk(world([i], { inbox: [entry('children_closed', i, '', { source_user_id: 'bob' })] })).map((l) => l.kind)).toEqual(['notice']);
     });
     it('is not an agent who waits for you', () => {
         const a = issue(), w = world([quiet(), a], { inbox: [entry('mention', a, 'which one?')] });
@@ -194,6 +250,7 @@ describe('drift', () => {
         const three = [1, 2, 3].map(() => done('wren', null)), gone = away(...desk(world(three)));
         expect(desk(world(three, { away: gone }))).toEqual([]);
         expect(desk(world([...three, done('wren', null)], { away: gone }))).toMatchObject([{ kind: 'drift' }]);
+        expect(desk(world(three, { away: gone, since: h(23) }))).toMatchObject([{ kind: 'project' }]);
     });
     it('counts what was finished for each goal', () => {
         const w = world([mine, done('wren', mine.id), done('ada', mine.id), issue({ status: 'in_progress', assignee_id: 'bob', parent_id: mine.id })]), goal = at(w, 'project:p')!.sections![0];

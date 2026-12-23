@@ -1,7 +1,7 @@
 /** The front door: what needs you, and the one you're on with all you need to answer it. */
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { changed, data, loadThread, markRead } from './data.ts';
-import { PARTS, type Line } from './desk.ts';
+import { PARTS, movedTo, type Line } from './desk.ts';
 import { Prose } from './editor.tsx';
 import { current, putAway } from './commands.tsx';
 import { Choice, IssueView, Row as Kid } from './issue.tsx';
@@ -34,7 +34,7 @@ function useLine() {
 
 export function Desk() {
     const { all, p, now, gone, move } = useLine(), needs = all.filter((l) => l.part === 'needs').length;
-    const line = now ?? gone, shown = line?.issue && data.issues.get(line.issue.id), list = gone ? [...all.slice(0, p.at), gone, ...all.slice(p.at)] : all;
+    const under = gone && movedTo(gone, all), line = now ?? gone, shown = line?.issue && data.issues.get(line.issue.id), list = gone ? [...all.slice(0, p.at), gone, ...all.slice(p.at)] : all;
     current.ids = all.flatMap((l) => (l.issue ? [l.issue.id] : [])); current.title = 'Desk';
     current.move = move;
     const rows = useRef<HTMLDivElement>(null);
@@ -42,7 +42,7 @@ export function Desk() {
     // Reading it is what marks it read; passing over it is not.
     useEffect(() => { if (!now?.fresh) return; const t = setTimeout(() => markRead(now.entries), 700); return () => clearTimeout(t); }, [p.focus, now?.fresh]);
     // Only the team's newest words are here from the start. Yours may hide a question, or your answer to one.
-    const unheard = all.filter((l) => l.issue && ['yours', 'question', 'told'].includes(l.kind) && !data.activity.has(l.id)).slice(0, 20).map((l) => l.id).join();
+    const unheard = all.filter((l) => l.issue && ['yours', 'question', 'told'].includes(l.kind) && !data.activity.has(l.id)).slice(0, 20).map((l) => l.id).concat(data.doubts.slice(0, 20)).join();
     useEffect(() => { for (const id of unheard.split(',')) if (id) loadThread(id).catch(() => {}); }, [unheard]);
     return (
         <main className="panel">
@@ -53,9 +53,9 @@ export function Desk() {
                     {PARTS.map(([part, name]) => { const some = list.filter((l) => l.part === part); return some.length > 0 && <section key={part} role="group" aria-label={name}>
                         <div className="group"><b>{name}</b>{part !== 'rest' && <span className="note">{some.filter((l) => l !== gone).length}</span>}</div>
                         {some.map((l) => (
-                            <button key={l.id} className="letter" role="option" aria-selected={l.id === p.focus} data-focus={l.id === p.focus || undefined} data-fresh={l.fresh || undefined} data-gone={l === gone || undefined} data-warn={['stopped', 'drift'].includes(l.kind) || undefined} onClick={() => { p.focus = l.id; changed(); }}>
+                            <button key={l.id} className="letter" role="option" tabIndex={-1} aria-selected={l.id === p.focus} data-focus={l.id === p.focus || undefined} data-fresh={l.fresh || undefined} data-gone={l === gone || undefined} data-warn={['stopped', 'drift'].includes(l.kind) || undefined} onClick={() => { p.focus = l.id; changed(); }}>
                                 {ICON[l.kind] && !l.who ? <span className="tile"><Icon is={ICON[l.kind]!} /></span> : <Face id={l.who ?? l.issue?.assignee_id ?? null} size={26} />}
-                                <span className="text"><span className="title">{l.title}</span><span className="line">{l === gone ? 'No longer waiting here' : l.line}</span></span>
+                                <span className="text"><span className="title">{l.title}</span><span className="line">{l === gone ? (under ? `Now under “${under.title}”` : 'No longer waiting here') : l.line}</span></span>
                                 <span className="end">{l.issue && <StatusIcon is={l.issue.status} />}{(!l.issue && l.kind !== 'notice') || !l.at ? null : <time>{ago(l.at)}</time>}</span>
                             </button>))}
                     </section>; })}

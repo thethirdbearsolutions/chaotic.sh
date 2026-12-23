@@ -4,6 +4,7 @@
  */
 import { flushSync } from 'react-dom';
 import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
+import { movedTo } from './desk.ts';
 import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon } from './ui.tsx';
@@ -162,7 +163,11 @@ gate.ask = (issue, rites, answer) => {
 export function putAway() {
     const p = at(), l = line();
     // It has left the desk already, and stayed only because you were on it.
-    if (!l) { p.hold = null; p.last = null; return changed(); }
+    if (!l) {
+        const under = p.last && movedTo(p.last, data.desk);
+        p.hold = null; p.last = null;
+        return under ? void toast('Nothing was put away', { detail: `It’s under “${under.title}” now.` }) : changed();
+    }
     if (l.kind === 'approve') return void toast('This one stays', { detail: `It waits for an answer. ${keyOf('first')} approves it, ${keyOf('second')} sends it back.` });
     if (l.kind === 'stopped') return void toast('This one stays', { detail: 'Nothing in the project can finish until the sprint is closed.' });
     p.hold = null;
@@ -343,8 +348,8 @@ export function onKey(e: KeyboardEvent) {
     else field = null;
     if (screen.menu || screen.prompt) return;
     if (typing && !(mod && !['mod+z', 'mod+shift+z', 'mod+a', 'mod+i', 'mod+backspace'].includes(key))) return;
-    // A button or link you have tabbed to keeps its own Enter and Space.
-    if ((key === 'enter' || key === 'space') && el.closest('button, a') && el !== document.body && el.matches(':focus-visible')) return;
+    // A button or link you have tabbed to keeps its own Enter and Space. A line you clicked doesn't: you may have moved on.
+    if ((key === 'enter' || key === 'space') && el.closest('button, a') && !el.closest('[role=option]') && el.matches(':focus-visible')) return;
     const full = chord ? `${chord} ${key}` : key;
     chord = '';
     clearTimeout(chordTimer);
@@ -354,7 +359,7 @@ export function onKey(e: KeyboardEvent) {
     if (!c) {
         // It's a key somewhere, so say why it does nothing here.
         const other = !typing && !screen.draft && full !== 'mod+a' && COMMANDS.find((x) => x.keys?.includes(full));
-        if (other) { e.preventDefault(); toast(`${other.title.replace('…', '')}: not here`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
+        if (other) { e.preventDefault(); toast(`“${other.title.replace('…', '')}” does nothing here`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
         return;
     }
     e.preventDefault();

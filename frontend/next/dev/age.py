@@ -41,4 +41,8 @@ for column, hours in (("created_at", 9), ("updated_at", 7), ("completed_at", 8))
         f"where {column} is not null and (assignee_id in {QUILL} or creator_id in {QUILL})"
     )
 db.execute(f"update issue_comments set created_at = min(created_at, datetime('now', '-8 hours')) where author_id in {QUILL}")
+db.execute(
+    "update issue_activities set created_at = min(created_at, datetime('now', '-8 hours')) "
+    f"where user_id in {QUILL} or issue_id in (select id from issues where assignee_id in {QUILL})"
+)
 db.commit()

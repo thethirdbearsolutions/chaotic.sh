@@ -8,7 +8,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
-import { desk } from './desk.ts';
+import { desk, life } from './desk.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, stillMe, token } from './server.ts';
@@ -187,7 +187,9 @@ export const data = {
     /** The server tells every member what waits, and takes an answer only from a person who runs the team. */
     get decides() { const i = data.people.get(data.me); return !!i && !i.is_agent && (i.role === 'owner' || i.role === 'admin'); },
     /** When you were last here, before this time. */ since: new Date(Date.now() - 864e5).toISOString(),
-    get away() { return derive('away', () => new Set([...views.aside.view.values()].filter((a) => a.away).map((a) => a.id))); },
+    get away() { return derive('away', () => new Map([...views.aside.view.values()].filter((a) => a.away).map((a) => [a.id, a.at]))); },
+    /** Tickets whose history would tell whether an agent has gone quiet. */
+    get doubts() { return derive('doubts', () => life(data).ask); },
     get desk() { return derive('desk', () => desk(data)); },
     get inbox() {
         return derive('inbox', () => [...views.entry.view.values()].filter((e) => !e.archived_at
@@ -236,14 +238,16 @@ const load = {
     /** The newest words in the team, so the desk can quote them without asking. */
     async talk() {
         const asked = changes.ask(), all: Comment[] = [], size = 200;
+        let heard = '';
         // Far enough back to know who has been quiet for hours, within reason.
         for (let page = 0; page < 6; page++) {
             const some = await api<Comment[]>('GET', `/issues/comments?team_id=${data.team.id}&limit=${size}&skip=${page * size}`);
             all.push(...some);
-            data.heard = some.length < size ? '' : some.at(-1)!.created_at;
-            if (!data.heard || Date.now() - Date.parse(data.heard) > 12 * 3600e3) break;
+            heard = some.length < size ? '' : some.at(-1)!.created_at;
+            if (!heard || Date.now() - Date.parse(heard) > 12 * 3600e3) break;
         }
         for (const c of all.reverse()) changes.take('comment', c, asked);
+        data.heard = heard;
     },
 };
 type Loads = keyof typeof load;
