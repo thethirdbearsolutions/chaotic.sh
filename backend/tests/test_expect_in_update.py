@@ -65,7 +65,7 @@ async def test_every_field_as_the_server_sent_it_is_as_seen(client, auth_headers
 
     other = {
         "title": "x", "description": None, "status": "canceled", "priority": "low", "issue_type": "bug",
-        "estimate": None, "assignee_id": None, "sprint_id": "x", "parent_id": "x", "due_date": None, "label_ids": None,
+        "estimate": None, "assignee_id": None, "owner_id": "x", "sprint_id": "x", "parent_id": "x", "due_date": None, "label_ids": None,
     }
     assert set(other) == fields
     r = await patch(client, test_issue, auth_headers, title="No", expect=other)

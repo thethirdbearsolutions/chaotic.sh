@@ -53,6 +53,7 @@ class IssueExpect(BaseModel):
     issue_type: IssueType | None = None
     estimate: int | None = None
     assignee_id: str | None = None
+    owner_id: str | None = None
     sprint_id: str | None = None
     parent_id: str | None = None
     due_date: datetime | None = None

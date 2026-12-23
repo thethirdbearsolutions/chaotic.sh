@@ -16018,6 +16018,17 @@
             ],
             "title": "Assignee Id"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "sprint_id": {
             "anyOf": [
               {
