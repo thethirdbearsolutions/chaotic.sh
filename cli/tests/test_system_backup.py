@@ -344,7 +344,8 @@ class TestAttachmentsBackup:
         from click.testing import CliRunner
 
         db, writer = live_db
-        backup = system.create_backup()
+        # Not of this second: the rollback keeps a copy of its own.
+        backup = system.create_backup().rename(db.with_name("chaotic.db.backup-20260101-000000"))
         writer.execute("DELETE FROM issues")
         writer.commit()
         writer.close()
