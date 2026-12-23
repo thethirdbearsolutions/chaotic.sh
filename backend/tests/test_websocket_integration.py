@@ -117,7 +117,8 @@ async def test_update_issue_broadcasts_activity(client, auth_headers, test_issue
 @pytest.mark.asyncio
 async def test_create_comment_broadcasts_event(client, auth_headers, test_issue):
     """POST /issues/{id}/comments should broadcast comment event."""
-    with patch("app.websocket.broadcast_comment_event", new_callable=AsyncMock) as mock_broadcast:
+    with patch("app.websocket.broadcast_comment_event", new_callable=AsyncMock) as mock_broadcast, \
+            patch("app.websocket.broadcast_activity_event", new_callable=AsyncMock) as activity:
         response = await client.post(
             f"/api/issues/{test_issue.id}/comments",
             headers=auth_headers,
@@ -125,6 +126,8 @@ async def test_create_comment_broadcasts_event(client, auth_headers, test_issue)
         )
         assert response.status_code == 201
 
+        activity.assert_awaited_once()
+        assert activity.call_args[0][1:] == ("created", {"issue_id": test_issue.id})
         mock_broadcast.assert_awaited_once()
         call_args = mock_broadcast.call_args
         assert call_args[0][1] == "created"

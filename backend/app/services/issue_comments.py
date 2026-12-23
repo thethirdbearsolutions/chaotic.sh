@@ -73,7 +73,8 @@ async def create_comment(
     issue_id: str, comment_in: IssueCommentCreate, author_id: str,
     *, warnings: list[str] | None = None,
 ) -> OxydeIssueComment:
-    """Create a comment on an issue. `warnings`, when given, receives
+    """Save a comment on an issue, asking nothing and showing it to
+    nobody: `post` does. `warnings`, when given, receives
     the author's @mention warnings (CHT-1735, see resolve_mentions).
 
     Who the comment's @mentions reach is resolved once, just before,

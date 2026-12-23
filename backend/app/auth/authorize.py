@@ -14,6 +14,9 @@ An ``app.api`` write asks the second right after the loader answers::
     issue, project = await visible_issue(current_user, issue_id)
     await authorize("issue.relate", issue)
 
+A write that a service makes for more than one route asks there instead,
+just before it (``issue_comments.post``).
+
 It cannot be a decorator or a route dependency: a policy may turn on the
 row (whose it is, which project), and that is not loaded yet. A write
 whose actions depend on the body passes ``Need``s from

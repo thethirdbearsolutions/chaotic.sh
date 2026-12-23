@@ -3,9 +3,10 @@ is about (CHT-2394, CHT-2300)."""
 import pytest
 
 from app.enums import ApprovalMode, InboxEntryKind, RitualTrigger, SprintStatus
-from app.oxyde_models.document import OxydeDocument
+from app.oxyde_models.document import OxydeDocument, OxydeDocumentComment
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssueComment
+from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.ritual import RitualCreate
@@ -155,6 +156,39 @@ class TestReply:
         resp = await client.post(f"/api/inbox/{question['id']}/reply", json={"note": "x"}, headers=auth_headers)
         assert resp.status_code == 404
         assert len(await _comments(test_issue)) == 1
+
+    @pytest.mark.parametrize("kind", ["ticket", "document"])
+    async def test_what_has_moved_out_of_reach_cannot_be_answered(
+        self, client, db, test_team, test_project, test_user, auth_headers, kind,
+    ):
+        """An agent of one project, mentioned on something now in another."""
+        made = await client.post(
+            f"/api/projects/{test_project.id}/agents", headers=auth_headers, json={"name": "Finch"})
+        agent, headers = made.json()["id"], {"Authorization": f"Bearer {made.json()['api_key']}"}
+        other = await OxydeProject.objects.create(team_id=test_team.id, name="Other", key="OTH")
+        if kind == "ticket":
+            filed = await client.post(f"/api/projects/{other.id}/issues", headers=auth_headers, json={"title": "T"})
+            comments, on = OxydeIssueComment, {"issue_id": filed.json()["id"]}
+        else:
+            document = await OxydeDocument.objects.create(
+                team_id=test_team.id, project_id=other.id, author_id=test_user.id, title="Plan", content="x")
+            comments, on = OxydeDocumentComment, {"document_id": document.id}
+        entry = await OxydeInboxEntry.objects.create(
+            recipient_user_id=agent, kind=InboxEntryKind.MENTION, team_id=test_team.id, project_id=other.id,
+            **on, actor_user_id=test_user.id, title="t")
+
+        resp = await client.post(f"/api/inbox/{entry.id}/reply", json={"note": "x"}, headers=headers)
+
+        assert resp.status_code == 404, resp.text
+        assert await comments.objects.filter(**on).count() == 0
+        assert (await OxydeInboxEntry.objects.get(id=entry.id)).archived_at is None
+
+    async def test_a_reply_takes_the_entry_off_the_other_screens(
+        self, client, db, question, test_issue, auth_headers, captured_broadcasts,
+    ):
+        await client.post(f"/api/inbox/{question['id']}/reply", json={"note": "x"}, headers=auth_headers)
+        told = [m for _, m in captured_broadcasts]
+        assert [m["data"]["id"] for m in told if (m["entity"], m["type"]) == ("inbox", "archived")] == [question["id"]]
 
     @pytest.mark.parametrize("note", ["", "  \n"])
     async def test_an_empty_reply_is_refused_and_the_entry_stays(

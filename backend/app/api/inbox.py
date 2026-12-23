@@ -453,13 +453,7 @@ async def archive_inbox_entry(
     if not await inbox_service.is_member_of_entry_team(current_user.id, entry):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Inbox entry not found")
 
-    entry = await inbox_service.archive(entry)
-    try:
-        await broadcast_inbox_event(entry.team_id, "archived", {
-            "id": entry.id, "recipient_user_id": entry.recipient_user_id,
-        }, recipient_user_id=entry.recipient_user_id)
-    except Exception:
-        pass
+    entry = await inbox_service.put_away(entry)
     return await _build_response(entry, current_user, principal)
 
 
@@ -502,7 +496,9 @@ async def reply_to_inbox_entry(
             },
         )
 
-    await authorize("inbox.update")  # it archives the entry; the comment asks for itself
+    # Commenting and archiving each ask for themselves; this one also before
+    # there is a comment.
+    await authorize("inbox.update")
     content = await inbox_service.reply_text(entry, reply_in.note.strip())
     if entry.issue_id:
         issue, project = await visible_issue(current_user, entry.issue_id)
@@ -510,9 +506,10 @@ async def reply_to_inbox_entry(
     else:
         document = await visible_document(current_user, entry.document_id)
         comment = await DocumentService().post_comment(document, DocumentCommentCreate(content=content), current_user)
-    archived = await archive_inbox_entry(entry_id, current_user, principal)
+    entry = await inbox_service.put_away(entry)
     return InboxReplyResponse(
-        comment_id=comment.id, content=comment.content, warnings=comment.warnings, entry=archived,
+        comment_id=comment.id, content=comment.content, warnings=comment.warnings,
+        entry=await _build_response(entry, current_user, principal),
     )
 
 

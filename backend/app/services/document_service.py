@@ -21,6 +21,7 @@ from app.oxyde_models.document import (
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.user import OxydeUser
 from app.enums import DocumentActivityType
 from app.schemas.document import (
     DocumentCommentCreate, DocumentCommentCreated, DocumentCommentResponse, DocumentCommentUpdate, DocumentCreate,
@@ -387,7 +388,7 @@ class DocumentService:
 
     # Comment methods
     async def post_comment(
-        self, document: OxydeDocument, comment_in: DocumentCommentCreate, author,
+        self, document: OxydeDocument, comment_in: DocumentCommentCreate, author: OxydeUser,
     ) -> DocumentCommentCreated:
         """Comment on a document ``author`` can see, once their credential's
         policy allows it, and show it to whoever is looking. The answer's
@@ -409,7 +410,8 @@ class DocumentService:
         self, document_id: str, comment_in: DocumentCommentCreate, author_id: str,
         *, warnings: list[str] | None = None,
     ) -> OxydeDocumentComment:
-        """Create a comment on a document. `warnings`, when given, receives
+        """Save a comment on a document, asking nothing and showing it to
+        nobody: `post_comment` does. `warnings`, when given, receives
         the author's @mention warnings (CHT-1735). As for an issue's
         comment, it is saved with everyone it mentions told, or not at all
         (CHT-2427)."""
