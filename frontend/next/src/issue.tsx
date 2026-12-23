@@ -94,8 +94,8 @@ function say(a: Activity): string | null {
         case 'unlabeled': return `removed the label ${a.old_value ?? ''}`;
         case 'moved_to_sprint': return `moved it to ${a.sprint_name ?? 'a sprint'}`;
         case 'removed_from_sprint': return `took it out of ${a.sprint_name ?? 'the sprint'}`;
-        case 'ritual_attested': return `answered ${a.field_name ?? 'a ritual'}`;
-        case 'ritual_approved': return `approved ${a.field_name ?? 'a ritual'}`;
+        case 'ritual_attested': return a.field_name ? `answered ${a.field_name}` : 'said what was done';
+        case 'ritual_approved': return a.field_name ? `approved ${a.field_name}` : 'approved the work';
         case 'ritual_rejected': return `sent it back${a.new_value ? `: ${a.new_value}` : ''}`;
         case 'lease_expired': return 'let the claim run out';
         case 'moved': return `moved it from ${a.old_value} to ${a.new_value}`;
