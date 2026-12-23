@@ -469,7 +469,7 @@ class TestComments:
         refused = await _upload(client, auth_headers, test_issue.id, PNG, comment_id=comment.id)
 
         assert refused.status_code == 404
-        assert refused.json() == {"detail": "Comment not found"}
+        assert refused.json()["detail"] == "Comment not found"
 
     async def test_only_to_your_own_comment(self, client, member_headers, test_issue, test_user):
         comment = await OxydeIssueComment.objects.create(issue_id=test_issue.id, author_id=test_user.id, content="c")
@@ -477,7 +477,7 @@ class TestComments:
         refused = await _upload(client, member_headers, test_issue.id, PNG, comment_id=comment.id)
 
         assert refused.status_code == 403
-        assert refused.json() == {"detail": "Can only attach files to your own comments"}
+        assert refused.json()["detail"] == "Can only attach files to your own comments"
         assert await OxydeAttachment.objects.count() == 0
 
     async def test_deleting_the_comment_keeps_the_file(self, client, auth_headers, test_issue, test_user):
@@ -581,7 +581,7 @@ class TestDownload:
         served = await client.get("/api/attachments/nope/content", headers=auth_headers)
 
         assert served.status_code == 404
-        assert served.json() == {"detail": "Attachment not found"}
+        assert served.json()["detail"] == "Attachment not found"
 
 
 class TestDelete:
@@ -610,7 +610,7 @@ class TestDelete:
         refused = await client.delete(f"/api/attachments/{uploaded['id']}", headers=member_headers)
 
         assert refused.status_code == 403
-        assert refused.json() == {"detail": "Only the uploader or a team admin can delete an attachment"}
+        assert refused.json()["detail"] == "Only the uploader or a team admin can delete an attachment"
         assert await OxydeAttachment.objects.count() == 1
 
     async def test_deleting_the_issue_deletes_its_attachments(self, client, auth_headers, test_issue):

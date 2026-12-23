@@ -435,7 +435,8 @@ class TestIssuePatch:
             first = await _comment(client, auth_headers, test_issue, key="k-1")
         again = await _comment(client, auth_headers, test_issue, key="k-1")
         assert first.status_code == again.status_code == 400
-        assert again.json() == first.json() == {"detail": {"status": "done", "issue_ids": ["a", "b"]}}
+        assert again.json() == first.json()
+        assert again.json()["detail"] == {"status": "done", "issue_ids": ["a", "b"]}
         assert again.headers[REPLAYED_HEADER] == "true"
 
     async def test_the_interactive_signal_is_part_of_the_request(self, client, auth_headers, test_issue):
@@ -857,6 +858,7 @@ class TestInbox:
         first = await client.post(url, headers=_keyed(auth_headers, "k-1"))
         again = await client.post(url, headers=_keyed(auth_headers, "k-1"))
         assert first.status_code == again.status_code == 404
-        assert again.json() == first.json() == {"detail": "Inbox entry not found"}
+        assert again.json() == first.json()
+        assert again.json()["detail"] == "Inbox entry not found"
         record = await OxydeIdempotencyRecord.objects.get(idempotency_key="k-1")
         assert json.loads(record.response_body) == "Inbox entry not found"

@@ -114,7 +114,7 @@ class TestValidationExceptionHandlerDirectly:
         exc = RequestValidationError(errors=[])
         response = await validation_exception_handler(None, exc)
         assert response.status_code == 422
-        assert json_body(response) == {"detail": []}
+        assert json_body(response)["detail"] == []
 
 
 def json_body(response) -> dict:

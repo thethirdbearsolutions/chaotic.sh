@@ -95,7 +95,8 @@ class TestPermissionsMatchApprove:
         approve, reject = await self._both(client, auth_headers2, review_close_ritual, test_issue)
         # Outside the team the ritual is not there at all (CHT-1785).
         assert approve.status_code == reject.status_code == 404
-        assert approve.json() == reject.json() == {"detail": "Ritual not found"}
+        assert approve.json() == reject.json()
+        assert approve.json()["detail"] == "Ritual not found"
 
     async def test_plain_member(self, client, test_team, test_issue, review_close_ritual, test_user2, auth_headers2):
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)

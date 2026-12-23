@@ -38,3 +38,4 @@ What we rejected and why. The most useful section for future readers.
 * [ADR-0006](0006-mcp-error-envelope.md): One MCP error envelope on both transports (CHT-1350)
 * [ADR-0007](0007-one-mcp-tool-body-two-backends.md): One MCP tool body, two backends (CHT-1374)
 * [ADR-0008](0008-api-key-principal-and-holder.md): An API key names its principal and its holder (CHT-1537)
+* [ADR-0009](0009-rest-error-envelope.md): Every REST error carries the MCP envelope, beside `detail` (CHT-2475)
