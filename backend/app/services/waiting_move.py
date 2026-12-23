@@ -56,7 +56,8 @@ What is saved together: an answer with the blocker it resolves and the
 request it settles; then, in a transaction of its own, the move with its
 activity and the sprint's charge. An answer stands when its move is
 refused. `tests/test_waiting_move_stopped.py` stops both between each
-write.
+write. A request with an Idempotency-Key is one transaction as a whole, and
+these are savepoints in it: a stop loses both, and sending it again does both.
 
 RitualService and IssueService call this module and it imports neither. It
 asks a ticket to move through `Tickets`, which IssueService hands it.
