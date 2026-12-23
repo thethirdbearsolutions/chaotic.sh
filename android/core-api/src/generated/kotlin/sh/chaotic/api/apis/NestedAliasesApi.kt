@@ -300,7 +300,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/projects/{project_id}/issues/ready
         * List Project Ready Issues
-        * What can I start right now, project-scoped (CHT-1245): only &#x60;todo&#x60; in a project whose &#x60;ready_statuses&#x60; is &#x60;todo&#x60; (CHT-2357), and nothing with one of its &#x60;never_ready_labels&#x60; (CHT-2150). &#x60;lapsed&#x60; lists only tickets still assigned to someone whose claim ran out (CHT-2010). New endpoint, path-nested from the start per CHT-1223&#39;s convention -- see module docstring.
+        * What can I start right now, project-scoped (CHT-1245): only &#x60;todo&#x60; in a project whose &#x60;ready_statuses&#x60; is &#x60;todo&#x60; (CHT-2357), and nothing with one of its &#x60;never_ready_labels&#x60; (CHT-2150), unless the caller held it until their claim ran out (CHT-2547). &#x60;lapsed&#x60; lists only tickets still assigned to someone whose claim ran out (CHT-2010). New endpoint, path-nested from the start per CHT-1223&#39;s convention -- see module docstring.
          * @param projectId  
          * @param mine  (optional, default to false)
          * @param includeAssigned  (optional, default to false)

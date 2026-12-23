@@ -55,9 +55,9 @@ def configure(client, auth_headers, test_project):
 
 @pytest.fixture
 def ready(client, auth_headers, test_project):
-    async def _ready(path=None, **params):
+    async def _ready(path=None, headers=auth_headers, **params):
         r = await client.get(
-            f"/api/{path or f'projects/{test_project.id}'}/issues/ready", headers=auth_headers, params=params)
+            f"/api/{path or f'projects/{test_project.id}'}/issues/ready", headers=headers, params=params)
         assert r.status_code == 200, r.text
         return {i["title"] for i in r.json()}
     return _ready
@@ -178,7 +178,8 @@ class TestReady:
         monkeypatch.setattr(ready_rules, "execute_raw", _spy)
         await configure(["From-Visitors"])
         for assignee in (None, "any", held.creator_id):
-            await ready_rules.list_ready_issues(project_id=test_project.id, assignee_id=assignee)
+            await ready_rules.list_ready_issues(
+                project_id=test_project.id, assignee_id=assignee, viewer_id=held.creator_id)
         assert len(plans) == 3
         for plan in plans:
             assert any("LIST SUBQUERY" in step and "CORRELATED" not in step for step in plan), plan
@@ -228,13 +229,18 @@ class TestStart:
         await claim_leases.release_expired_leases(project_id=test_project.id)
 
     async def test_its_holder_can_take_it_up_again_after_a_lapse(
-        self, client, auth_headers, test_project, configure, held, ready,
+        self, client, auth_headers, agent_headers, test_project, configure, held, ready,
     ):
-        """And nobody else can, not by taking it over either."""
+        """And nobody else can, not by taking it over either. Each is
+        offered it exactly when their start is let through (CHT-2547)."""
         await self._lapse(client, auth_headers, held, test_project)
         await configure(["From-Visitors"])
         assert await ready(mine=True) == {"held"}
-        assert await ready(include_assigned=True) == set()
+        for shown in ("include_assigned", "lapsed"):
+            assert await ready(**{shown: True}) == {"held"}
+            assert await ready(f"teams/{test_project.team_id}", **{shown: True}) == {"held"}
+            assert await ready(headers=agent_headers, **{shown: True}) == set()
+        assert await ready() == set()
         for change in ({}, {"assignee_id": "someone-else"}):
             issue = await OxydeIssue.objects.get(id=held.id)
             with pytest.raises(LabelNotReadyError):

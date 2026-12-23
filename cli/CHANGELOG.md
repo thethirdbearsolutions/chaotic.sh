@@ -74,6 +74,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- When your claim on a ticket runs out, and one of the project's never-ready labels is on it, `chaotic issue ready --include-assigned` and `--lapsed` now list it for you, as `--mine` did: you may start it again. Nobody else sees it there, since only you can. Needs an up-to-date server (CHT-2547).
 - Every error from the MCP tools has an `error_code` now, as the command line's do. Both use the names the server's own API uses, such as `not_authenticated` and `label_not_found` (CHT-2536).
 - A label name that fits two labels, such as `Bug` and `bug`, is refused by every command, with both ids to choose from. Before, `issue create` took the first and `issue update` the last (CHT-2231).
 - Assigning by name (`issue create`, `issue update`, `issue assign`, `issue comment --assign-to`) picks the agent who can have the work when another of the same name is confined to a different project, and looks in the issue's own team, not the current one (CHT-2495).

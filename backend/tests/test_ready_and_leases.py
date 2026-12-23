@@ -228,7 +228,7 @@ async def test_ready_requires_team_access(client, auth_headers2, test_team, db):
 @pytest.mark.asyncio
 async def test_list_ready_issues_service_requires_scope(db):
     with pytest.raises(ValueError):
-        await ready_rules.list_ready_issues()
+        await ready_rules.list_ready_issues(viewer_id=None)
 
 
 # ============================================================================
@@ -1041,7 +1041,10 @@ async def test_a_ticket_started_for_its_holder_is_no_lapsed_claim(
 
 
 @pytest.mark.asyncio
-async def test_a_never_ready_label_keeps_a_lapsed_ticket_out(client, auth_headers, test_project, test_user, db):
+async def test_a_never_ready_label_keeps_a_lapsed_ticket_out(
+    client, auth_headers, agent_headers, test_project, test_user, db,
+):
+    """Out of everyone's list but its holder's, who may resume it (CHT-2547)."""
     from app.oxyde_models.issue import OxydeIssueLabel
     from app.oxyde_models.label import OxydeLabel
 
@@ -1049,10 +1052,11 @@ async def test_a_never_ready_label_keeps_a_lapsed_ticket_out(client, auth_header
     label = await OxydeLabel.objects.create(team_id=test_project.team_id, name="ideas")
     await OxydeIssueLabel.objects.create(issue_id=released.id, label_id=label.id)
     path = f"/projects/{test_project.id}"
-    assert await _lapsed_ids(client, auth_headers, path) == [released.id]
+    assert await _lapsed_ids(client, agent_headers, path) == [released.id]
     r = await client.patch(f"/api{path}", headers=auth_headers, json={"never_ready_labels": ["ideas"]})
     assert r.status_code == 200, r.text
-    assert await _lapsed_ids(client, auth_headers, path) == []
+    assert await _lapsed_ids(client, agent_headers, path) == []
+    assert await _lapsed_ids(client, auth_headers, path) == [released.id]
 
 
 @pytest.mark.asyncio
