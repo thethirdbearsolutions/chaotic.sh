@@ -26,6 +26,7 @@ vi.mock('./ui.js', () => ({
     closeModal: vi.fn(),
     showToast: vi.fn(),
     showApiError: vi.fn(),
+    showMentionWarnings: vi.fn(),
 }));
 
 import { setCurrentTeam, setCurrentProject, getSelectedEpicIndex, setSelectedEpicIndex } from './state.js';

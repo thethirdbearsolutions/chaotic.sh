@@ -154,9 +154,20 @@ class OpenChildrenWarning(BaseModel):
     message: str
 
 
+class IssueCreateResponse(IssueResponse):
+    """A new issue, as its author sees it: with `warnings` about
+    @handles in the description that reached nobody (CHT-2270)."""
+
+    warnings: list[str] = Field(default_factory=list)
+
+
 class IssueUpdateResponse(IssueResponse):
     """PATCH /issues/{id}: the issue, plus what closing it leaves for
-    the caller to decide. Both are null unless this update closed it."""
+    the caller to decide. Both are null unless this update closed it.
+    `warnings` names each @handle this update added to the description
+    that reached nobody (CHT-2270)."""
+
+    warnings: list[str] = Field(default_factory=list)
 
     parent_prompt: ParentPrompt | None = None
     open_children: OpenChildrenWarning | None = None

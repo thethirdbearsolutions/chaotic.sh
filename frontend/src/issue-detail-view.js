@@ -1827,7 +1827,7 @@ export async function editDescription(issueId) {
         }
         const scrollY = window.scrollY;
         try {
-            await api.updateIssue(issueId, { description });
+            const saved = await api.updateIssue(issueId, { description });
             // Text typed during the request stays a draft, now based on the
             // description just saved, so the next Edit does not take this
             // save for someone else's change (PR #710 re-review N1, N2).
@@ -1838,6 +1838,7 @@ export async function editDescription(issueId) {
                 setDescriptionDraft(issueId, stored, description);
             }
             showToast('Description updated', 'success');
+            showMentionWarnings(saved);
             // Re-render only while this editor is still the one on screen:
             // someone who moved on meanwhile, to another issue or to a list
             // (which only hides the detail view), is not pulled back

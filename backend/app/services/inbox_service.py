@@ -71,6 +71,12 @@ MAX_MENTION_WARNINGS = 10
 MAX_MENTION_CANDIDATES = 10
 
 
+def _mention_tokens(text: str | None) -> list[str]:
+    """The @handles in `text`, normalized, once each, in order."""
+    found = (normalize_token(m) for m in _MENTION_RE.findall(_strip_code_spans(text or "")))
+    return [t for t in dict.fromkeys(found) if t]
+
+
 def _unknown_mention_warning(token: str) -> str:
     return f"@{token} matches nobody who can be mentioned here; nobody was notified."
 
@@ -875,6 +881,7 @@ class InboxService:
 
     async def resolve_mentions(
         self, *, content: str, team_id: str, author, project_id: str | None,
+        before: str | None = None, what: str = "comment",
     ) -> tuple[list[str], list[str]]:
         """Who the @handles in `content` reach, and the author's warnings.
         Reads only: an issue comment records the result with itself
@@ -900,13 +907,15 @@ class InboxService:
         here (never a principal they could not mention), and one when the
         recipient cap cut the list. A word with an '@' inside it (an
         email) is no mention, so it never warns.
+
+        `before` is what an edited text said until now: a handle that was
+        a mention there already is left out, so editing tells nobody twice
+        (CHT-2270). `what` names the text in the cap's warning.
         """
         # In order of appearance, so the cap below keeps the first ones;
         # "@ada" and "@Ada." are one token.
-        tokens = list(dict.fromkeys(
-            normalize_token(m) for m in _MENTION_RE.findall(_strip_code_spans(content or ""))
-        ))
-        tokens = [t for t in tokens if t]
+        already = set(_mention_tokens(before))
+        tokens = [t for t in _mention_tokens(content) if t not in already]
         if not tokens:
             return [], []
 
@@ -940,7 +949,7 @@ class InboxService:
                 author.id, len(others), MAX_MENTION_RECIPIENTS,
             )
             warnings.append(
-                f"This comment mentions {len(others)} members; only the first "
+                f"This {what} mentions {len(others)} members; only the first "
                 f"{MAX_MENTION_RECIPIENTS} were notified."
             )
         return list(matched), warnings

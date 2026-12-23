@@ -61,6 +61,22 @@ class TestEpicCreate:
         assert result.exit_code == 0, result.output
         assert "Warning" not in result.output
 
+    def test_create_and_update_say_which_handles_reached_nobody(self, cli_runner):
+        """CHT-2270: on stderr, so --json stays clean."""
+        from cli.main import cli, client
+
+        row = {"id": "new-id", "identifier": "CHT-200", "title": "E", "project_id": "proj-1", "status": "todo",
+               "warnings": ["@nobody matches nobody"]}
+        client.create_issue = MagicMock(return_value=row)
+        client.update_issue = MagicMock(return_value=row)
+        client.get_issue_by_identifier = MagicMock(return_value=row)
+        for args in (['epic', 'create', 'E', '--description', 'ask @nobody'],
+                     ['issue', 'create', 'E', '--description', 'ask @nobody'],
+                     ['issue', 'update', 'CHT-200', '--description', 'ask @nobody']):
+            result = cli_runner.invoke(cli, args)
+            assert result.exit_code == 0, result.output
+            assert "Warning: @nobody matches nobody" in result.stderr, args
+
     def test_show_renders_a_zero_point_estimate_as_zero(self, cli_runner):
         """CHT-1406: 0 is a real estimate, not "-"."""
         from cli.main import cli, client

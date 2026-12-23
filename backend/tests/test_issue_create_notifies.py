@@ -154,3 +154,72 @@ class TestMcpCreate:
         assert "error" not in created, created
         assert [e.issue_id for e in await _entries(bob.id, InboxEntryKind.ASSIGNMENT)] == [created["id"]]
         assert [e.issue_id for e in await _entries(zara.id, InboxEntryKind.MENTION)] == [created["id"]]
+
+
+class TestDescriptionEdit:
+    """CHT-2270: an @handle added by editing reaches its person, and the
+    author hears about one that reached nobody, on create and on edit."""
+
+    @pytest.fixture
+    async def zara(self, db, test_team):
+        user = await _add_distinct_member(test_team.id, "Zara")
+        return user, _member_handle(user.name, user.email)
+
+    async def _edit(self, client, headers, issue, text, **more):
+        resp = await client.patch(f"/api/issues/{issue.id}", headers=headers, json={"description": text, **more})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    async def test_only_the_added_handle_is_told(self, client, db, zara, test_issue, test_user, auth_headers):
+        user, handle = zara
+        assert (await self._edit(client, auth_headers, test_issue, f"cc @{handle}"))["warnings"] == []
+        [entry] = await _entries(user.id, InboxEntryKind.MENTION)
+        assert (entry.issue_id, entry.source_user_id) == (test_issue.id, test_user.id)
+        await self._edit(client, auth_headers, test_issue, f"cc @{handle}. More words, and again @{handle.upper()}")
+        await self._edit(client, auth_headers, test_issue, f"cc @{handle}. More words, and again @{handle.upper()}")
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_a_handle_taken_out_of_code_is_added(self, client, db, zara, test_issue, auth_headers):
+        user, handle = zara
+        await self._edit(client, auth_headers, test_issue, f"`@{handle}`")
+        assert await _entries(user.id, InboxEntryKind.MENTION) == []
+        await self._edit(client, auth_headers, test_issue, f"@{handle}")
+        assert len(await _entries(user.id, InboxEntryKind.MENTION)) == 1
+
+    async def test_a_new_assignee_mentioned_too_is_told_once(self, client, db, zara, test_issue, auth_headers):
+        user, handle = zara
+        await self._edit(client, auth_headers, test_issue, f"@{handle} please", assignee_id=user.id)
+        assert len(await _entries(user.id, InboxEntryKind.ASSIGNMENT)) == 1
+        assert await _entries(user.id, InboxEntryKind.MENTION) == []
+
+    async def test_an_edit_warns_once_about_a_handle_that_reached_nobody(
+        self, client, db, test_issue, auth_headers,
+    ):
+        said = (await self._edit(client, auth_headers, test_issue, "ask @nobody"))["warnings"]
+        assert said == ["@nobody matches nobody who can be mentioned here; nobody was notified."]
+        assert (await self._edit(client, auth_headers, test_issue, "do ask @nobody"))["warnings"] == []
+        renamed = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"title": "T"})
+        assert renamed.json()["warnings"] == []
+
+    async def test_create_warns_the_author_only(self, client, db, test_project, auth_headers, monkeypatch):
+        from app.api import issues as issues_api
+        sent = []
+
+        async def record(team_id, event, data, **kwargs):
+            sent.append(data)
+        monkeypatch.setattr(issues_api, "broadcast_issue_event", record)
+        resp = await client.post(
+            f"/api/projects/{test_project.id}/issues", headers=auth_headers,
+            json={"title": "T", "description": "ask @nobody"},
+        )
+        assert resp.status_code == 201, resp.text
+        assert len(resp.json()["warnings"]) == 1
+        assert sent and all("warnings" not in data for data in sent)
+
+    async def test_a_failing_inbox_leaves_the_edit(
+        self, client, db, zara, test_issue, auth_headers, monkeypatch,
+    ):
+        async def boom(*a, **k):
+            raise RuntimeError("inbox down")
+        monkeypatch.setattr(InboxService, "resolve_mentions", boom)
+        assert (await self._edit(client, auth_headers, test_issue, f"@{zara[1]}"))["description"] == f"@{zara[1]}"

@@ -1508,9 +1508,10 @@ class IssueService:
 
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
-        is_human_request: bool = True
+        is_human_request: bool = True, warnings: list[str] | None = None,
     ) -> OxydeIssue:
-        """Create a new issue."""
+        """Create a new issue. `warnings`, when given, gets what the author
+        should know about @handles in the description (CHT-2270)."""
         project_id = project.id
         project_key = project.key
 
@@ -1647,7 +1648,9 @@ class IssueService:
                         await self._deduct_from_sprint_budget(issue, creator_id)
 
                 await self.rederive_parents([issue.parent_id], creator_id)
-                await self._notify_on_create(issue, project, creator_id)
+                said = await self._notify_on_create(issue, project, creator_id)
+                if warnings is not None:
+                    warnings.extend(said)
                 # Reload with relations
                 return await self.get_by_id(issue.id)
 
@@ -1690,8 +1693,11 @@ class IssueService:
         is_human_request: bool = True,
         skip_ritual_check: bool = False,
         gate_intent_id: str | None = None,
+        warnings: list[str] | None = None,
     ) -> OxydeIssue:
-        """Update an issue and log activity.
+        """Update an issue and log activity. `warnings`, when given, gets
+        what the editor should know about @handles they added to the
+        description (CHT-2270).
 
         skip_ritual_check is used by the one-step intent transition: once
         an intent's limbo has fully cleared (rituals satisfied by
@@ -1732,9 +1738,10 @@ class IssueService:
         # concurrent edit had already moved away from would otherwise
         # put the row back without a revision saying so. An issue with
         # no history (created outside the service) falls back to the row.
+        description_before = await self._recorded_description(issue) if "description" in update_data else None
         description_changed = (
             "description" in update_data
-            and update_data["description"] != await self._recorded_description(issue)
+            and update_data["description"] != description_before
         )
 
         # Track changes for activity log
@@ -2125,45 +2132,74 @@ class IssueService:
                 logger.exception(
                     "Failed to write assignment inbox entry for issue=%s", issue.id,
                 )
+        if description_changed:
+            said = await self._notify_description_edit(issue, user_id, description_before, new_assignee_id)
+            if warnings is not None:
+                warnings.extend(said)
 
         # Reload with relations
         return await self.get_by_id(issue.id)
 
-    async def _notify_on_create(self, issue: OxydeIssue, project, creator_id: str) -> None:
+    async def _notify_on_create(self, issue: OxydeIssue, project, creator_id: str) -> list[str]:
         """Inbox entries a new issue owes (CHT-2201): the assignee gets the
         "assigned you" entry a later reassignment would give them, and
         @mentions in the description notify as a comment's do. The
         assignee is told once, by the assignment, not again by a mention.
         Best-effort, like every other notification: the issue exists
-        whatever happens here."""
-        from app.services.inbox_service import InboxService
+        whatever happens here. Returns the author's warnings."""
         from app.services.user_service import UserService
 
         try:
             author = await UserService().get_by_id(creator_id)
         except Exception:
             logger.exception("Failed to load the creator of new issue=%s", issue.id)
-            return
+            return []
         if issue.assignee_id:
             try:
                 await self._notify_assignment(issue, creator_id, issue.assignee_id, project=project, actor=author)
             except Exception:
                 logger.exception("Failed to write assignment inbox entry for issue=%s", issue.id)
-        if not issue.description or author is None:
-            return
+        return await self._notify_description_mentions(issue, project, author, told=issue.assignee_id)
+
+    async def _notify_description_mentions(
+        self, issue: OxydeIssue, project, author, *, before: str | None = None, told: str | None = None,
+    ) -> list[str]:
+        """Tell whoever the description @mentions, by a comment's rules; for
+        an edit, only the handles not in `before` (CHT-2270). `told` just
+        got an assignment entry, so no second one. Returns the author's
+        warnings about handles that reached nobody. Best-effort."""
+        from app.services.inbox_service import InboxService
+
+        if not issue.description or author is None or project is None:
+            return []
+        warnings: list[str] = []
         try:
             inbox = InboxService()
-            recipient_ids, _warnings = await inbox.resolve_mentions(
+            recipient_ids, warnings = await inbox.resolve_mentions(
                 content=issue.description, team_id=project.team_id, author=author,
-                project_id=issue.project_id,
+                project_id=issue.project_id, before=before, what="description",
             )
-            recipient_ids = [i for i in recipient_ids if i != issue.assignee_id]
             await inbox.write_mention_entries(
-                recipient_ids=recipient_ids, content=issue.description,
+                recipient_ids=[i for i in recipient_ids if i != told], content=issue.description,
                 team_id=project.team_id, author=author, issue=issue,
             )
         except Exception:
-            logger.exception("Failed to write mention inbox entries for new issue=%s", issue.id)
+            logger.exception("Failed to write mention inbox entries for issue=%s", issue.id)
+        return warnings
+
+    async def _notify_description_edit(
+        self, issue: OxydeIssue, user_id: str | None, before: str | None, told: str | None,
+    ) -> list[str]:
+        """_notify_description_mentions for an edit by `user_id`."""
+        from app.services.user_service import UserService
+
+        try:
+            author = await UserService().get_by_id(user_id) if user_id else None
+            project = await OxydeProject.objects.get_or_none(id=issue.project_id)
+        except Exception:
+            logger.exception("Failed to load who edited the description of issue=%s", issue.id)
+            return []
+        return await self._notify_description_mentions(issue, project, author, before=before, told=told)
 
     async def _notify_assignment(
         self, issue, actor_id: str | None, assignee_id: str, *, project=None, actor=None,

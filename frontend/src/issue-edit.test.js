@@ -23,6 +23,7 @@ vi.mock('./ui.js', () => ({
     closeModal: vi.fn(),
     showToast: vi.fn(),
     showApiError: vi.fn(),
+    showMentionWarnings: vi.fn(),
 }));
 
 vi.mock('./utils.js', () => ({

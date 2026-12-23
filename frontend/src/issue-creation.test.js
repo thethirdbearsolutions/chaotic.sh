@@ -51,6 +51,7 @@ vi.mock('./ui.js', () => ({
     closeModal: vi.fn(),
     showToast: vi.fn(),
     showApiError: vi.fn(),
+    showMentionWarnings: vi.fn(),
     closeAllDropdowns: vi.fn(),
     registerDropdownClickOutside: vi.fn(),
     markModalDirty: vi.fn(),
@@ -115,7 +116,7 @@ import { getCreateIssueLabelIds, setCreateIssueLabelIds, updateCreateIssueLabels
 import { getCreateIssueDraft, setCreateIssueDraft, clearCreateIssueDraft } from './storage.js';
 import { api } from './api.js';
 import { getCurrentView, getLabels, setLabels, getCurrentTeam, getCurrentProject } from './state.js';
-import { showModal, closeModal, showToast, showApiError, closeAllDropdowns, registerDropdownClickOutside } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, closeAllDropdowns, registerDropdownClickOutside, showMentionWarnings } from './ui.js';
 import { viewIssue } from './issue-detail-view.js';
 import { loadIssues } from './issues-view.js';
 import { loadMyIssues } from './dashboard.js';
@@ -677,6 +678,8 @@ describe('issue-creation', () => {
             await handleCreateIssueNew();
 
             expect(showToast).toHaveBeenCalledWith('Created TST-1', 'success');
+            // An @handle that reached nobody (CHT-2270).
+            expect(showMentionWarnings).toHaveBeenCalledWith(expect.objectContaining({ identifier: 'TST-1' }));
         });
 
         it('reloads issues when on issues view', async () => {
