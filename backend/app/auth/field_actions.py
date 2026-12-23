@@ -171,7 +171,8 @@ _UNKNOWN = _Unknown()
 
 
 def issue_update_actions(update: IssueUpdate, state: IssueState, actor_id: str | None) -> tuple[Need, ...]:
-    """``PATCH /issues/{id}``: what ``update`` does to an issue in ``state``
+    """``PATCH /issues/{id}``, and each change of ``POST /issues/batch``:
+    what ``update`` does to an issue in ``state``
     when ``actor_id`` sends it. ``actor_id`` is None only for a call with
     no acting principal (the service's ``user_id=None``), which never
     self-claims.

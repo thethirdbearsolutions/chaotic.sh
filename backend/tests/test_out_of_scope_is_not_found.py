@@ -242,6 +242,11 @@ def principal_headers(world, auth_headers2):
 # (method, path, json body, the placeholder replaced by a missing id).
 # The body must be valid, so the request reaches the handler: a 422 would
 # make the two answers trivially equal.
+IN_A_BATCH = [
+    ({"sprint_id": "{sprint}"}, "sprint"), ({"parent_id": "{issue}"}, "issue"),
+    ({"assignee_id": "{user}"}, "user"), ({"owner_id": "{user}"}, "user"), ({"label_ids": ["{label}"]}, "label"),
+]
+
 ROUTES = [
     # Issues, by id and by identifier.
     ("GET", "/api/issues/{issue}", None, "issue"),
@@ -257,6 +262,11 @@ ROUTES = [
     ("POST", "/api/issues/{issue}/labels", {"label_id": "{label}"}, "issue"),
     ("DELETE", "/api/issues/{issue}/labels/{label}", None, "issue"),
     ("POST", "/api/issues/batch-update", {"issue_ids": ["{issue}"], "priority": "high"}, "issue"),
+    # Many tickets at once (CHT-2551): the answer is 200, with the 404 or
+    # 400 a PATCH would give in it.
+    ("POST", "/api/issues/batch", {"changes": [{"issue_id": "{issue}", "update": {"title": "x"}}]}, "issue"),
+    *(("POST", "/api/issues/batch", {"changes": [{"issue_id": "{own_issue}", "update": update}]}, row)
+      for update, row in IN_A_BATCH),
     # Moving an issue (CHT-2106): either the issue or the target project out of scope.
     ("POST", "/api/issues/{issue}/move", {"project_id": "{own_project}", "dry_run": True}, "issue"),
     ("POST", "/api/issues/{own_issue}/move", {"project_id": "{project}", "dry_run": True}, "project"),
@@ -630,6 +640,7 @@ REFUSED_ALIKE = {
 # removing a label a document does not carry is a no-op that looks
 # nothing up. Any other entry answering 2xx fails: it reached nothing.
 SUCCEED_ALIKE = {
+    **{("POST", "/api/issues/batch", row): 200 for row in ("issue", "sprint", "user", "label")},
     ("GET", "/api/issues?project_id={own_project}&assignee_id={user}", "user"): 200,
     ("GET", "/api/issues?project_id={own_project}&exclude_assignee_id={user}", "user"): 200,
     ("GET", "/api/issues?project_id={own_project}&parent_id={issue}", "issue"): 200,
@@ -764,7 +775,9 @@ _EXPECTED = (
 )
 
 NOT_ROW_KEYED = {
-    **{("PATCH", "/api/issues/{issue_id}", f"expect.{field}"): _EXPECTED
+    **{(*route, f"{at}expect.{field}"): _EXPECTED
+       for *route, at in (
+           ("PATCH", "/api/issues/{issue_id}", ""), ("POST", "/api/issues/batch", "changes.update."))
        for field in ("assignee_id", "owner_id", "sprint_id", "parent_id", "label_ids")},
     **{(method, "/mcp/{api_key}", "api_key"): _CREDENTIAL for method in ("GET", "HEAD", "POST", "DELETE")},
     ("GET", "/{full_path:path}", "full_path"): "the SPA catch-all serves index.html for any path; it looks nothing up",

@@ -54,6 +54,7 @@ ROUTES_NOT_FOR_THE_CLIENT = {
     ("GET", "/health"): "operator health probe; `chaotic system` hits it with raw httpx, not Client",
     ("GET", "/cli-auth"): "browser login page the CLI opens with webbrowser, not an API call",
     ("GET", "/api/issues/{issue_id}/epic-overview"): "the web epic page's aggregate (CHT-2097); the CLI reads the same tickets with `issue list --parent`",
+    ("POST", "/api/issues/batch"): "the web app's bulk changes and their undo (CHT-2551); the CLI sends each change as a PATCH of its own",
     ("GET", "/api/avatars/{sha256}"): "an uploaded profile picture (CHT-1992), loaded by <img src> from avatar_url, never by the client",
     # OAuth consent (CHT-1519): the SPA's consent page only. They require a
     # human's web-login session; the CLI's API key is refused by design (I18).

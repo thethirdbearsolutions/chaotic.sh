@@ -441,6 +441,10 @@ def test_issue_update_needs_are_declared_by_update_issue():
             assert set(acts(issue_update_actions(u, s, ME))) <= declared
 
 
+def test_a_batch_of_changes_declares_what_update_issue_does():
+    assert _declared("app.api.issues.change_issues") == _declared("app.api.issues.update_issue")
+
+
 def test_create_needs_are_declared_by_create_issue():
     declared = _declared("app.api.issues.create_issue")
     c = IssueCreate(title="t", status=IssueStatus.DONE, assignee_id=ME, label_ids=["a"], sprint_id="s")
