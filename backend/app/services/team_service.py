@@ -302,7 +302,8 @@ class TeamService:
         MembershipChanged when the role changed meanwhile.
 
         Becoming a plain member ends, in the same transaction, what they
-        hold for agents they may no longer manage (CHT-2352); the agents
+        hold for agents they may no longer manage (CHT-2352), and voids
+        the admin and owner invitations they sent (CHT-2374); the agents
         it changed are told to the team's admins.
         """
         from app.services.agent_service import AgentService
@@ -335,6 +336,8 @@ class TeamService:
                 target_user_id=member.user_id, role=role, old_role=old_role,
             )
             if role == TeamRole.MEMBER:
+                await self.void_privileged_invitations_sent_by(
+                    member.user_id, team_id=member.team_id, actor_id=actor_id)
                 heirs = await self.acting_owner_ids(member.team_id, excluding=member.user_id)
                 heir_id = heirs[0] if heirs else None
                 released = await AgentService().release_after_demotion(
@@ -446,6 +449,9 @@ class TeamService:
         row not to be an owner, so a member made an owner after the
         caller read it is not removed: MembershipChanged. The role logged
         is the one the row held when it was deleted.
+
+        The admin and owner invitations they sent for the team are voided
+        with it (CHT-2374); member invitations stay, being the team's.
         """
         owner = TeamRole.OWNER.name
         guard = f"(role != ? OR {_ANOTHER_OWNER})" if may_remove_owner else "role != ?"
@@ -462,6 +468,8 @@ class TeamService:
                 member.team_id, TeamActivityAction.MEMBER_REMOVED, actor_id=actor_id,
                 target_user_id=member.user_id, role=TeamRole[deleted[0]["role"]],
             )
+            await self.void_privileged_invitations_sent_by(
+                member.user_id, team_id=member.team_id, actor_id=actor_id)
         return True
 
     async def record_account_deleted(self, user_id: str) -> None:
@@ -483,21 +491,27 @@ class TeamService:
                 member.team_id, TeamActivityAction.MEMBER_REMOVED, actor_id=user_id,
                 target_user_id=user_id, role=member.role,
             )
-        await self.void_privileged_invitations_sent_by(user_id)
+        await self.void_privileged_invitations_sent_by(user_id, actor_id=user_id)
 
-    async def void_privileged_invitations_sent_by(self, user_id: str) -> None:
-        """Void (EXPIRED, logged INVITATION_INVALIDATED) the pending admin
-        and owner invitations ``user_id`` sent, before that account is
-        deleted: see record_account_deleted. Called for a person's account
-        and for every agent deleted (an agent may hold a team role)."""
+    async def void_privileged_invitations_sent_by(
+        self, user_id: str, *, actor_id: str | None, team_id: str | None = None,
+    ) -> None:
+        """Void (EXPIRED, logged INVITATION_INVALIDATED by ``actor_id``)
+        the pending admin and owner invitations ``user_id`` sent: for
+        ``team_id`` when they stop being an admin there, or accepting one
+        would give back what they lost (CHT-2374); for every team before
+        their account is deleted, a person's or an agent's (an agent may
+        hold a team role), see record_account_deleted. Call it inside that
+        change's transaction."""
+        sent = {"team_id": team_id} if team_id else {}
         privileged = await OxydeTeamInvitation.objects.filter(
             invited_by_id=user_id, status=InvitationStatus.PENDING,
-            role__in=[TeamRole.ADMIN, TeamRole.OWNER],
+            role__in=[TeamRole.ADMIN, TeamRole.OWNER], **sent,
         ).all()
         for invitation in privileged:
             await OxydeTeamInvitation.objects.filter(id=invitation.id).update(status=InvitationStatus.EXPIRED)
             await self.record_activity(
-                invitation.team_id, TeamActivityAction.INVITATION_INVALIDATED, actor_id=user_id,
+                invitation.team_id, TeamActivityAction.INVITATION_INVALIDATED, actor_id=actor_id,
                 invitation_id=invitation.id, email=invitation.email, role=invitation.role,
             )
 
@@ -507,7 +521,9 @@ class TeamService:
         invitation_in: TeamInvitationCreate,
         invited_by: OxydeUser,
     ) -> OxydeTeamInvitation:
-        """Create a team invitation (logged: INVITATION_CREATED, never the token)."""
+        """Create a team invitation (logged: INVITATION_CREATED, never the
+        token). Raises MembershipChanged when ``invited_by`` stopped being
+        an admin meanwhile: their demotion voided what it could see."""
         async with atomic():
             invitation = await OxydeTeamInvitation.objects.create(
                 team_id=team.id,
@@ -519,6 +535,9 @@ class TeamService:
                 invited_by_id=invited_by.id,
                 expires_at=datetime.now(timezone.utc) + timedelta(days=7),
             )
+            # Under the writer lock the insert took.
+            if not await self.is_team_admin(team.id, invited_by.id):
+                raise MembershipChanged()
             await self.record_activity(
                 team.id, TeamActivityAction.INVITATION_CREATED, actor_id=invited_by.id,
                 invitation_id=invitation.id, email=invitation_in.email, role=invitation_in.role,

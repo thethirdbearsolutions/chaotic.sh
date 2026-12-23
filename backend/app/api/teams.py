@@ -779,7 +779,10 @@ async def create_invitation(
             },
         )
 
-    invitation = await team_service.create_invitation(team, invitation_in, current_user)
+    try:
+        invitation = await team_service.create_invitation(team, invitation_in, current_user)
+    except MembershipChanged:
+        raise _membership_changed() from None
 
     # CHT-1251: the invitation token is otherwise undeliverable without DB
     # access (TeamInvitationResponse deliberately omits it) -- email the
