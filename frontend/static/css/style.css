@@ -5399,6 +5399,7 @@ textarea.field-locked {
     overflow-y: auto;
 }
 .create-issue-files:empty { display: none; }
+@media (max-width: 640px) { .create-issue-files { max-height: 154px; } } /* its rows are taller */
 .create-issue-files li {
     display: flex;
     align-items: center;
