@@ -424,6 +424,8 @@ function news(step: Step) {
         toast(`${none ? (turn === 'undid' ? 'Could not undo' : 'Could not do again') : turn === 'undid' ? (part ? 'Only partly undone' : 'Undone') : part ? 'Only partly done again' : 'Done again'}: ${label}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
         return;
     }
+    // The list of what isn't saved says it already, and stays.
+    if (left.every((l) => l.kept)) return dismiss(step.id);
     const kept = left.some((l) => l.kept), n = left.length, whole = n > 1 && n >= step.changes.length + n;
     const first = about(left[0].change).what;
     toast(n > 1 ? (whole ? `Not saved: ${label}` : `${n} of ${step.changes.length + n} were not saved: ${label}`) : `${first} was not saved`, { id: step.id, bad: true, detail: `${detail ?? ''}${kept ? ' What you wrote is kept.' : ''}`.trim() });
