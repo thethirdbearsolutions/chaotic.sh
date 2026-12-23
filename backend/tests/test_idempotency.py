@@ -38,6 +38,7 @@ from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.issue import IssueUpdate
+from app.services import issue_comments
 from app.services.issue_service import IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
 
@@ -582,19 +583,19 @@ async def pool_of_four_impatient(client, monkeypatch):
 
 
 def _slow_comment(entered: asyncio.Event, seconds: float, *, before_write: bool):
-    original = IssueService.create_comment
+    original = issue_comments.create_comment
 
-    async def slow(self, *args, **kwargs):
+    async def slow(*args, **kwargs):
         if before_write:
             entered.set()
             await asyncio.sleep(seconds)
-            return await original(self, *args, **kwargs)
-        comment = await original(self, *args, **kwargs)
+            return await original(*args, **kwargs)
+        comment = await original(*args, **kwargs)
         entered.set()
         await asyncio.sleep(seconds)
         return comment
 
-    return patch.object(IssueService, "create_comment", slow)
+    return patch.object(issue_comments, "create_comment", slow)
 
 
 class TestConcurrentResend:
@@ -648,16 +649,16 @@ class TestConcurrentResend:
         took the write lock first, so the other writer waits for it
         (within the busy timeout) instead of overtaking it; both succeed,
         and nothing answers 503."""
-        original = IssueService.create_comment
+        original = issue_comments.create_comment
         entered = asyncio.Event()
 
-        async def read_then_pause(self, *args, **kwargs):
+        async def read_then_pause(*args, **kwargs):
             await OxydeIssue.objects.filter(id=test_issue.id).first()
             entered.set()
             await asyncio.sleep(0.15)
-            return await original(self, *args, **kwargs)
+            return await original(*args, **kwargs)
 
-        with patch.object(IssueService, "create_comment", read_then_pause):
+        with patch.object(issue_comments, "create_comment", read_then_pause):
             keyed = asyncio.ensure_future(_comment(client, auth_headers, test_issue, key="k-1"))
             await entered.wait()
             other = await client.patch(f"/api/issues/{test_issue.id}", json={"title": "Meanwhile"}, headers=auth_headers)
@@ -772,14 +773,14 @@ class TestConcurrentResend:
     async def test_a_request_that_lost_its_claim_does_not_commit(self, client, auth_headers, test_issue):
         """A request that outlived STALE_CLAIM, whose claim another resend
         took over, rolls its write back rather than doing it twice."""
-        original = IssueService.create_comment
+        original = issue_comments.create_comment
 
-        async def taken_over(self, *args, **kwargs):
-            comment = await original(self, *args, **kwargs)
+        async def taken_over(*args, **kwargs):
+            comment = await original(*args, **kwargs)
             await execute_raw("UPDATE idempotency_records SET claim_token = 'someone-else'", [])
             return comment
 
-        with patch.object(IssueService, "create_comment", taken_over):
+        with patch.object(issue_comments, "create_comment", taken_over):
             resp = await _comment(client, auth_headers, test_issue, key="k-1")
         assert resp.status_code == 409
         assert resp.json()["detail"]["error_code"] == "idempotency_in_flight"

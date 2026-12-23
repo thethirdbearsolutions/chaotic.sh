@@ -14,7 +14,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.user import OxydeUser
 from app.schemas.issue import IssueCommentCreate
-from app.services.issue_service import IssueService
+from app.services import issue_comments
 from app.services.mention_handles import (
     MentionDirectory, agent_name_handles, candidates, handle_words, named_candidates, slugify,
 )
@@ -415,7 +415,7 @@ async def _mentions_of(user_id):
 class TestNotifyMentionsReachesAgents:
     async def test_agent_without_a_team_members_row_is_mentioned(self, db, test_team, test_issue, test_user):
         mcp = await _team_agent(test_team.id, "Claude MCP", parent=test_user)
-        await IssueService().create_comment(
+        await issue_comments.create_comment(
             test_issue.id, IssueCommentCreate(content="@claude-mcp please look"), author_id=test_user.id,
         )
         entries = await _mentions_of(mcp.id)

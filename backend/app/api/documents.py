@@ -10,7 +10,8 @@ from app.api.visibility import (
     team_data_refused,
     can_see_label, can_see_project, not_found, project_filter_in_team, visible_document, visible_issue, visible_project_in_team, visible_sprint,
 )
-from app.api.issues import ensure_utc, issues_to_responses
+from app.services.issue_responses import issues_to_responses
+from app.utils import ensure_utc
 from app.schemas.document import (
     DocumentCreate,
     DocumentUpdate,

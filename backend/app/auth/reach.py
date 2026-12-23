@@ -206,7 +206,7 @@ def project_access_sql(user: User, project_alias: str = "p") -> tuple[str, list]
     never handed back, so no access check runs after it that a missing
     row would skip. Whether the work inside the statement is also the
     same depends on how the lookup drives it (see
-    ``app.services.issue_service.identifier_lookup_sql``). The two must
+    ``app.services.issue_lookup.identifier_lookup_sql``). The two must
     agree; change them together (``tests/test_lookup_cost_uniform.py``
     checks they do for every kind of caller). Every branch
     is the same single condition, whatever the user's standing, and an

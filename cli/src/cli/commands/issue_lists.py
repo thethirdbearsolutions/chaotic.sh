@@ -459,7 +459,8 @@ def register(issue):
         issues with an unresolved blocking relation (a 'blocks' relation
         whose blocker isn't done or canceled), and issues with a label the
         project never counts as ready ('chaotic project update
-        --never-ready-label'), which 'issue start' refuses too. Unassigned by default;
+        --never-ready-label'), which 'issue start' refuses too, unless you
+        held one until your claim ran out. Unassigned by default;
         --mine restricts to your own assigned-but-not-started issues;
         --include-assigned widens to all issues regardless of assignee.
         A lease that just expired (CHT-1246) is auto-released before this
