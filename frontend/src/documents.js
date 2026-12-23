@@ -1010,9 +1010,9 @@ async function renderDocumentCommentsSection(doc) {
         <h3>Comments</h3>
         <div class="comments-list">${commentsListHtml}</div>
         <form class="comment-form comment-form-sticky" data-action="add-document-comment" data-document-id="${escapeAttr(doc.id)}">
-          <textarea id="new-doc-comment" placeholder="Write a comment... (${platformHint}+Enter to submit)" rows="1"></textarea>
+          <textarea id="new-doc-comment" placeholder="Write a comment…" aria-label="Write a comment" rows="1"></textarea>
           <div id="doc-mention-suggestions" class="mention-suggestions hidden"></div>
-          <button type="submit" class="btn btn-primary btn-sm comment-submit-btn">Comment</button>
+          <button type="submit" class="btn btn-primary btn-sm comment-submit-btn" title="Comment (${platformHint}+Enter)">Comment</button>
         </form>
       </div>
     `;

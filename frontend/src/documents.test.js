@@ -1288,12 +1288,13 @@ describe('viewDocument (CHT-1213 polish)', () => {
   });
 
   describe('comment form', () => {
-    it('shows a platform-aware Cmd/Ctrl+Enter hint in the placeholder', async () => {
+    it('names the Cmd/Ctrl+Enter shortcut on the button, not in the box, where a phone cut it off (CHT-2100)', async () => {
       api.getDocument.mockResolvedValue({ id: 'doc-1', title: 'Test', updated_at: '2024-01-01' });
       api.getDocumentComments.mockResolvedValue([]);
       await viewDocument('doc-1');
       const textarea = document.getElementById('new-doc-comment');
-      expect(textarea.placeholder).toMatch(/Enter to submit/);
+      expect(textarea.placeholder).toBe('Write a comment…');
+      expect(textarea.closest('form').querySelector('[type="submit"]').title).toMatch(/^Comment \((⌘|Ctrl)\+Enter\)$/);
     });
 
     it('submits the form on Cmd/Ctrl+Enter', async () => {
