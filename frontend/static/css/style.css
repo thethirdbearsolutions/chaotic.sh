@@ -11556,7 +11556,7 @@ body.theme-light {
     resize: none;
     font-size: var(--font-md);
 }
-#issue-detail-view .comment-box textarea { padding: 10px 12px 2px; }
+#issue-detail-view .comment-box textarea { padding: 10px 12px 2px; line-height: 1.6; min-height: calc(1.6em + 12px); }
 /* The editor takes the textarea's place without the words changing size or
    moving. */
 #issue-detail-view .comment-box .rich-editor-content { padding: 10px 12px 2px; font-size: inherit; }
@@ -11564,6 +11564,8 @@ body.theme-light {
 #issue-detail-view .comment-box textarea[hidden],
 #issue-detail-view .comment-box .rich-composer[hidden] { display: none; }
 #issue-detail-view .comment-box-foot { display: flex; align-items: center; gap: var(--space-xs); padding: 2px 6px 6px 8px; }
+/* Inside the button: the row scrolls on a phone and would clip a ring. */
+#issue-detail-view .comment-box-foot .rich-composer-toolbar button:focus-visible { outline-offset: -2px; }
 #issue-detail-view .comment-box-foot .rich-composer-toolbar { width: auto; flex: 0 1 auto; flex-basis: auto; margin: 0; padding: 0; border: 0; }
 /* The same fill as .btn-primary. */
 #issue-detail-view .comment-submit-btn { background: var(--accent-color); color: var(--on-accent); border-radius: var(--radius-md); }
@@ -11579,9 +11581,19 @@ body.theme-light {
        hung out of the side of it on a phone (CHT-2100). */
     #issue-detail-view .comment-box-foot .rich-composer-toolbar { min-width: 0; overflow-x: auto; scrollbar-width: none; }
     #issue-detail-view .comment-box-foot .rich-composer-toolbar > * { flex-shrink: 0; }
-    #issue-detail-view .comment-box-foot .rich-composer-toolbar .icon-btn { width: 32px; }
+    /* The Markdown switch stays in sight while the icons slide under it. */
+    #issue-detail-view .comment-box-foot .rich-mode-toggle {
+        position: sticky;
+        right: 0;
+        background: var(--bg-secondary);
+        box-shadow: -8px 0 8px var(--bg-secondary);
+    }
     #issue-detail-view .comment-submit-btn { flex-shrink: 0; }
     #issue-detail-view .issue-detail-title { font-size: var(--font-2xl); }
+}
+/* Touch icons are 40px wide; a row of them leaves no room on a phone. */
+@media (max-width: 900px) and (hover: none) {
+    #issue-detail-view .comment-box-foot .rich-composer-toolbar .icon-btn { width: 32px; }
 }
 
 /* The epic page's sub-issue chips sit above /issues' own rows (CHT-2097). */
