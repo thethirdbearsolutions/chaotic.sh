@@ -1,0 +1,170 @@
+/** Nothing you write is lost or lands in the wrong place, whatever happens around you. On a fresh server: node next/dev/writing.mjs seed.json [name…] */
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const seed = JSON.parse(readFileSync(process.argv[2], 'utf8')), only = process.argv.slice(3), base = process.env.BASE ?? 'http://127.0.0.1:24399';
+const call = async (who, method, path, body) => {
+    const r = await fetch(`${base}/api${path}`, { method, headers: { Authorization: `Bearer ${seed.tok[who]}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
+    return r.status === 204 ? null : r.json();
+};
+const get = (path) => call('ada', 'GET', path), make = (title, more = {}, by = 'ada') => call(by, 'POST', `/projects/${seed.project}/issues`, { title, status: 'todo', estimate: 1, ...more });
+const browser = await chromium.launch(), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+let bad = 0;
+async function open(path, { ctx, who = 'ada', before } = {}) {
+    ctx ??= await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const p = await ctx.newPage();
+    p.setDefaultTimeout(4000);
+    p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
+    await p.goto(`${base}/health`); await p.evaluate((t) => localStorage.setItem('chaotic_token', t), seed.tok[who]);
+    await before?.(p);
+    await p.goto(base + path); await p.waitForSelector('.app'); await wait(1200);
+    return p;
+}
+const press = async (p, ...ks) => { for (const k of ks) { await p.keyboard.press(k); await wait(80); } };
+const type = (p, words) => p.keyboard.type(words);
+const text = (p, where) => p.locator(where).first().innerText({ timeout: 300 }).catch(() => null);
+const want = async (what, f) => { let got; for (let n = 0; n < 25; n++) { got = await f(); if (got === true) break; await wait(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
+const is = (a, b) => a === b || { got: a, not: b };
+const find = async (p, words) => { await press(p, '/'); await type(p, words); await wait(250); await press(p, 'Enter'); await wait(300); };
+const hold = async (p, url, method, ms) => p.route(url, async (r) => { if (r.request().method() === method) await wait(ms); await r.continue().catch(() => {}); });
+
+const checks = {
+    async sendback() {
+        const p = await open(`/next/issue/${seed.csv}`);
+        await p.keyboard.press('2'); await type(p, 'Typed at once, without a pause.');
+        await want('why you send something back can be typed straight away', async () => is((await text(p, '.ask .prose'))?.trim(), 'Typed at once, without a pause.'));
+        await press(p, 'Escape', '2'); await want('and is still there after Escape', async () => is((await text(p, '.ask .prose'))?.trim(), 'Typed at once, without a pause.'));
+    },
+    async tables() {
+        const md = 'Limits:\n\n| Plan | Limit |\n| --- | --- |\n| Free | 100 |\n\n- [x] told support\n\n![chart](/chart.png)\n\nEnd.';
+        const i = await make('Has a table', { description: md }), p = await open(`/next/issue/${i.identifier}`);
+        await press(p, 'Shift+d', 'Control+End'); await type(p, ' Done.'); await press(p, 'Escape');
+        await want('a description with a table and a picture keeps them when edited', async () => is((await get(`/issues/${i.id}`)).description, `${md} Done.`));
+    },
+    async comments() {
+        const i = await make('A long talk');
+        for (let n = 1; n <= 104; n++) await call('bob', 'POST', `/issues/${i.id}/comments`, { content: `Remark ${n}` });
+        const p = await open(`/next/issue/${i.identifier}`);
+        await want('all of 104 comments are there', async () => is(await p.locator('.comment').count(), 104));
+        await press(p, 'r'); await type(p, 'My own'); await press(p, 'Control+Enter'); await wait(1500);
+        await want('and mine after them', async () => is(await p.locator('.comment', { hasText: 'My own' }).count(), 1));
+    },
+    async signout() {
+        const p = await open(`/next/issue/${seed.csv}`);
+        await press(p, '1', 'Control+k'); await type(p, 'sign out'); await wait(200); await press(p, 'Enter');
+        await want('signing out sends an approval still held back', async () => !(await get(`/rituals/pending-approvals?project_id=${seed.project}`)).some((x) => JSON.stringify(x).includes(seed.csv)));
+        await want('and then signs out', async () => (await p.locator('.signin').count()) === 1);
+        const q = await open(`/next/issue/${seed.cookie}`);
+        await press(q, 'r'); await type(q, 'Half an answer'); await press(q, 'Escape', 'Control+k'); await type(q, 'sign out'); await wait(200); await press(q, 'Enter');
+        await want('it asks first when words are unsent', async () => /1 thing you wrote is not sent/.test(await q.locator('.menu').innerHTML()) || await text(q, '.menu'));
+        await press(q, 'Enter');
+        await want('and staying keeps them', async () => is((await text(q, '.reply .prose'))?.trim(), 'Half an answer'));
+    },
+    async triage() {
+        const p = await open('/next/ENG/triage'), [first, next] = await p.evaluate(() => [...document.querySelectorAll('.row')].slice(0, 2).map((r) => r.dataset.id));
+        await press(p, 'r'); await type(p, 'I think th'); await call('bob', 'PATCH', `/issues/${first}`, { priority: 'high' }); await wait(800); await type(p, 'is is mine');
+        await want('a reply stays put when its ticket leaves triage', async () => is((await text(p, '.reply .prose'))?.trim(), 'I think this is mine'));
+        await press(p, 'Control+Enter');
+        await want('and goes to that ticket', async () => is((await get(`/issues/${first}/comments`)).at(-1)?.content, 'I think this is mine'));
+        await want('the next one is untouched', async () => is((await get(`/issues/${next}/comments`)).length, 0));
+    },
+    async inbox() {
+        const p = await open('/next/inbox'); await p.locator('.letter', { hasText: 'Login cookie' }).click(); await wait(300);
+        await press(p, 'r'); await type(p, 'Let me th');
+        for (const e of (await get(`/inbox?team_id=${seed.team}&limit=200`)).filter((x) => JSON.stringify(x).includes('Login cookie'))) await call('ada', 'POST', `/inbox/${e.id}/archive`);
+        await wait(900); await type(p, 'ink');
+        await want('a reply stays put when its line leaves the inbox', async () => is((await text(p, '.reply .prose'))?.trim(), 'Let me think'));
+        await press(p, 'Escape', 'j');
+        await want('J then goes on', async () => (await p.locator('.letter[data-focus]').count()) === 1);
+    },
+    async number() {
+        const p = await open('/next/ENG/active'); await hold(p, '**/api/projects/*/issues', 'POST', 2500);
+        await press(p, 'c'); await type(p, 'Slowly made'); await press(p, 'Control+Enter'); await find(p, 'Slowly made');
+        await press(p, 'r'); await type(p, 'These words matter, and th'); await p.waitForURL(/issue\/ENG-/); await type(p, 'is is the rest');
+        await want('a reply survives its new ticket getting a number', async () => is((await text(p, '.reply .prose'))?.trim(), 'These words matter, and this is the rest'));
+        await p.reload(); await want('and a reload', async () => is((await text(p, '.reply .prose'))?.trim(), 'These words matter, and this is the rest'));
+    },
+    async deleted() {
+        const i = await make('Soon gone', { description: 'Old.' }), j = await make('Soon gone too'), p = await open(`/next/issue/${i.identifier}`);
+        await press(p, 'Shift+d', 'Control+End'); await type(p, ' Long words.'); await call('ada', 'DELETE', `/issues/${i.id}`); await wait(900);
+        await want('a description outlives its ticket', async () => /Long words/.test(await text(p, '.kept')) || await text(p, 'body'));
+        const q = await open(`/next/issue/${j.identifier}`);
+        await press(q, 'r'); await type(q, 'What I fou'); await call('ada', 'DELETE', `/issues/${j.id}`); await wait(700); await type(q, 'cxd');
+        await want('so does a reply', async () => /What I fou/.test(await text(q, '.kept')) || await text(q, 'body'));
+        await want('and the rest of the sentence opens nothing', async () => is(await q.locator('.draft, .menu').count(), 0));
+    },
+    async gates() {
+        const [a, b] = [await make('Gate one', { estimate: 5 }), await make('Gate two', { estimate: 5 })];
+        for (const x of [a, b]) await call('ada', 'PATCH', `/issues/${x.id}`, { status: 'in_progress' });
+        const p = await open(`/next/issue/${a.identifier}`), note = async (x) => (await get(`/rituals/issue/${x.id}/pending`)).pending_rituals?.map((r) => r.attestation?.note ?? null).join();
+        let n = 0; await p.route('**/api/issues/*', async (r) => { if (r.request().method() === 'PATCH') await wait(n++ ? 2000 : 500); await r.continue(); });
+        await press(p, 's', '5'); await find(p, 'Gate two'); await press(p, 's', '5');
+        await want('the first question comes', async () => (await text(p, '.ask header'))?.includes(a.identifier) || await text(p, '.ask header'));
+        await type(p, 'About the first'); await wait(2500);
+        await want('the second waits for its turn', async () => is((await text(p, '.ask .prose'))?.trim(), 'About the first'));
+        await press(p, 'Control+Enter');
+        await want('and comes after it, empty', async () => ((await text(p, '.ask header'))?.includes(b.identifier) && !(await text(p, '.ask .prose')).trim()) || await text(p, '.ask'));
+        await type(p, 'About the second'); await press(p, 'Escape');
+        await want('the answer went to its own ticket', async () => is(await note(a), 'About the first'));
+        await want('and none to the other', async () => is(await note(b), ''));
+        await press(p, 's', '5'); await wait(2500);
+        await want('a question closed half-way kept its words', async () => is((await text(p, '.ask .prose'))?.trim(), 'About the second'));
+        const c = await make('Gate three', { estimate: 5 }); await call('ada', 'PATCH', `/issues/${c.id}`, { status: 'in_progress' });
+        const q = await open(`/next/issue/${c.identifier}`); await hold(q, '**/api/issues/*', 'PATCH', 1200);
+        await press(q, 's', '5', 'r'); await type(q, 'Shipping th'); await wait(1800); await type(q, 'is today');
+        await want('a question doesn’t cut into a reply', async () => is((await text(q, '.reply .prose'))?.trim(), 'Shipping this today'));
+        await press(q, 'Escape'); await want('it comes when you leave the reply', async () => is(await q.locator('.ask').count(), 1));
+    },
+    async quick() {
+        const i = await make('Quick hands', { description: 'Old.' }), p = await open(`/next/issue/${i.identifier}`);
+        await p.keyboard.press('r'); await type(p, 'Half a word');
+        await want('a reply takes every letter from the first', async () => is((await text(p, '.reply .prose'))?.trim(), 'Half a word'));
+        await press(p, 'Escape'); await p.keyboard.press('r'); await type(p, ' more');
+        await want('and goes on at the end', async () => is((await text(p, '.reply .prose'))?.trim(), 'Half a word more'));
+        await press(p, 'Escape'); await p.keyboard.press('Shift+d'); await type(p, ' And new.');
+        await want('so does a description', async () => is((await text(p, '.description .prose'))?.trim(), 'Old. And new.'));
+        await press(p, 'Escape'); await p.keyboard.press('c'); await type(p, 'pas a title');
+        await want('and a new issue', async () => is(await p.locator('.draft textarea').first().inputValue(), 'pas a title'));
+    },
+    async drafts() {
+        const p = await open(`/next/issue/${seed.csv}`), title = () => p.locator('.draft textarea').first().inputValue();
+        await press(p, 'c'); await type(p, 'A careful draft'); await press(p, 'Escape', 'Control+Shift+o'); await wait(200);
+        await want('a new issue under this one starts empty', async () => is(await title(), ''));
+        await press(p, 'Escape', 'c'); await want('and leaves the first draft alone', async () => is(await title(), 'A careful draft'));
+        await press(p, 'Escape');
+        const q = await open('/next/ENG/active', { ctx: p.context(), who: 'bob' }); await press(q, 'c'); await wait(200);
+        await want('nobody else is shown it', async () => is(await q.locator('.draft textarea').first().inputValue(), ''));
+    },
+    async tabs() {
+        const p = await open(`/next/issue/${seed.csv}`), q = await open(`/next/issue/${seed.csv}`, { ctx: p.context() });
+        await p.bringToFront(); await press(p, 'r'); await type(p, 'A long answer'); await q.bringToFront(); await press(q, 'r'); await type(q, 'Short'); await press(q, 'Control+Enter'); await wait(800);
+        await p.bringToFront(); await p.reload(); await want('sending in one tab leaves the other tab’s reply', async () => is((await text(p, '.reply .prose'))?.trim(), 'A long answer'));
+    },
+    async asking() {
+        const i = await make('Hard to hear'); await call('bob', 'POST', `/issues/${i.id}/comments`, { content: 'Do not ship this' });
+        const p = await open('/next/inbox'); await p.route('**/comments?*', (r) => r.abort()); await find(p, 'Hard to hear');
+        await want('a thread that didn’t load says so', async () => /could not be loaded/.test(await text(p, '.thread')) || await text(p, '.thread'));
+        await p.unrouteAll(); await wait(3000);
+        await want('and comes by itself', async () => (await p.locator('.comment', { hasText: 'Do not ship' }).count()) === 1 && !/could not be loaded/.test(await text(p, '.thread')));
+        let ws, n = 0;
+        const q = await open(`/next/issue/${i.identifier}`, { before: (p) => p.routeWebSocket(/\/ws/, (w) => { ws = w; w.connectToServer(); }) });
+        await q.route('**/api/teams/*/projects', (r) => n++ ? r.continue() : r.fulfill({ status: 503, body: '{}' }));
+        await ws.close({ code: 3000 }); await call('bob', 'PATCH', `/issues/${i.id}`, { title: 'Renamed meanwhile' }); await wait(3000);
+        await want('a change made while the line was down is caught up with, though the first try fails', async () => is(await q.locator('textarea.name').inputValue(), 'Renamed meanwhile'));
+    },
+    async looks() {
+        const i = await make('Nice picture'); await call('bob', 'POST', `/issues/${i.id}/comments`, { content: '<div class="veil"><div class="signin float"><h1>Sign in</h1><textarea></textarea></div></div>' });
+        const p = await open(`/next/issue/${i.identifier}`);
+        await want('a comment can’t dress up as part of the page', async () => is(await p.locator('.comment .prose [class], .comment .prose textarea').count(), 0));
+        const q = await open(`/next/issue/${seed.rotate}`, { who: 'alice' }); await want('approving isn’t offered to somebody who can’t', async () => is(await q.locator('.decide').count(), 0));
+        const r = await fetch(`${base}/static/next/index.html`); await want('the built page can’t be framed either', async () => /frame-ancestors/.test(r.headers.get('content-security-policy') ?? ''));
+    },
+};
+for (const [name, check] of Object.entries(checks)) {
+    if (only.length && !only.includes(name)) continue;
+    try { await check(); } catch (e) { bad++; console.log('BAD ', name, e.message.slice(0, 300)); }
+    for (const c of browser.contexts()) await c.close();
+}
+await browser.close();
+process.exit(bad ? 1 : 0);

@@ -64,16 +64,17 @@ export function List({ version }: { version: number }) {
     const { ref, from, to, onScroll } = useWindow(lines.length, TALL, p.scroll);
     const [byKey, setByKey] = useState(true);
     // An issue that left the list hands its place to the one that took its spot.
-    if (p.focus && !ids.includes(p.focus)) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
+    const held = split && !!p.focus && p.hold === p.focus && !ids.includes(p.focus) && data.issues.has(p.focus);
+    if (p.focus && !ids.includes(p.focus) && !held) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
     if (split && !p.focus) p.focus = ids[0] ?? null;
-    if (p.focus) p.at = ids.indexOf(p.focus);
+    if (p.focus && !held) p.at = ids.indexOf(p.focus);
     if (p.picked.size) { const gone = [...p.picked].filter((id) => !ids.includes(id)); if (gone.length) p.picked = new Set([...p.picked].filter((id) => ids.includes(id))); }
     const title = w.view === 'sprint' ? activeSprint(project()?.id ?? '')?.name ?? 'Sprint' : TITLES[w.view];
     current.ids = ids; current.title = title;
     current.move = (d, grow) => {
         if (!ids.length) return;
         const was = p.focus ? ids.indexOf(p.focus) : -1;
-        const next = ids[Math.max(0, Math.min(ids.length - 1, was < 0 ? (d > 0 ? 0 : ids.length - 1) : was + d))];
+        const next = ids[Math.max(0, Math.min(ids.length - 1, held ? p.at + Math.min(d, 0) : was < 0 ? (d > 0 ? 0 : ids.length - 1) : was + d))];
         if (grow) { p.picked = new Set(p.picked); if (p.picked.has(next) && p.focus) p.picked.delete(p.focus); else { if (p.focus) p.picked.add(p.focus); p.picked.add(next); } }
         p.focus = next; setByKey(true); changed();
     };

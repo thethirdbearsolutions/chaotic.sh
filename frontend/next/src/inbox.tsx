@@ -37,22 +37,23 @@ export function letters(): Letter[] {
 
 export function Inbox() {
     const all = letters(), p = place('inbox/'), ids = all.map((l) => l.id);
-    if (p.focus && !ids.includes(p.focus)) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
+    const held = p.focus && p.hold === p.focus && !ids.includes(p.focus) ? data.issues.get(p.focus) : undefined;
+    if (p.focus && !ids.includes(p.focus) && !held) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
     if (!p.focus) p.focus = ids[0] ?? null;
-    if (p.focus) p.at = ids.indexOf(p.focus);
+    if (p.focus && !held) p.at = ids.indexOf(p.focus);
     current.ids = ids.filter((i) => data.issues.has(i)); current.title = 'Inbox';
-    current.move = (d) => { p.focus = ids[Math.max(0, Math.min(ids.length - 1, ids.indexOf(p.focus!) + d))] ?? null; changed(); };
-    const now = all.find((l) => l.id === p.focus);
+    current.move = (d) => { p.focus = ids[Math.max(0, Math.min(ids.length - 1, held ? p.at + Math.min(d, 0) : ids.indexOf(p.focus!) + d))] ?? null; changed(); };
+    const now = all.find((l) => l.id === p.focus), shown = held ?? now?.issue;
     const list = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => { list.current?.querySelector('[data-focus]')?.scrollIntoView({ block: 'nearest' }); }, [p.focus]);
     // Reading it is what marks it read; passing over it is not.
     useEffect(() => { if (!now?.fresh) return; const t = setTimeout(() => markRead(now.entries), 700); return () => clearTimeout(t); }, [p.focus, now?.fresh]);
     const away = COMMANDS.find((c) => c.id === 'archive')!;
     away.when = () => location.pathname.startsWith('/next/inbox') || location.pathname === '/next';
-    away.run = () => { const l = letters().find((x) => x.id === place('inbox/').focus); if (l) archive(l.entries, `${l.issue?.identifier ?? l.title} put away`); };
+    away.run = () => { p.hold = null; const l = letters().find((x) => x.id === place('inbox/').focus); if (l) archive(l.entries, `${l.issue?.identifier ?? l.title} put away`); };
     return (
         <main className="panel">
-            <Bar title="Inbox">{now?.issue && <span className="note">{data.projects.find((x) => x.id === now.issue!.project_id)?.name} › {now.issue.identifier}</span>}<span className="gap" /></Bar>
+            <Bar title="Inbox">{shown && <span className="note">{data.projects.find((x) => x.id === shown.project_id)?.name} › {shown.identifier}</span>}<span className="gap" /></Bar>
             <div className="body">
                 <div className="rows letters" ref={list} role="listbox" aria-label="Inbox" data-split>
                     {all.map((l, n) => <div key={l.id}>
@@ -65,7 +66,7 @@ export function Inbox() {
                     </div>)}
                     {!all.length && <div className="empty"><b>Nothing needs you</b><p>Go to what is active with <Keys k="g a" /></p></div>}
                 </div>
-                {now?.issue ? <IssueView issue={now.issue} /> : now ? <article className="issue"><div className="page"><h2 className="name">{now.title}</h2><p>{now.entries[0].body}</p><p className="note">Open it in the current app: this one has no page for it yet.</p></div></article> : <div className="issue" />}
+                {shown ? <IssueView issue={shown} /> : now ? <article className="issue"><div className="page"><h2 className="name">{now.title}</h2><p>{now.entries[0].body}</p><p className="note">Open it in the current app: this one has no page for it yet.</p></div></article> : <div className="issue" />}
             </div>
         </main>
     );

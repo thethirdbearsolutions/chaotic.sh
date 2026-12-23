@@ -1,19 +1,53 @@
 /** The one field for writing, and the one way writing is shown. */
 import { Extension } from '@tiptap/core';
 import { Placeholder } from '@tiptap/extensions';
-import { Markdown } from '@tiptap/markdown';
-import { EditorContent, useEditor, type Editor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import DOMPurify from 'dompurify';
-import { marked } from 'marked';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { EditorContent, useEditor } from '@tiptap/react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { data, issueOf } from './data.ts';
+import { safeHtml } from './prose.ts';
+import { RICH, editable } from './rich.ts';
 import { openIssue } from './screen.ts';
 import { Face } from './ui.tsx';
 
-interface Props { value: string; hint: string; label: string; focus?: boolean; /** `before`: the text this editor started from, which may not be what the server has by now. */ onChange: (md: string, before: string) => void; onSend?: (how: 'send' | 'send+') => void; onLeave?: () => void; onEscape?: () => void; into?: (e: Editor) => void }
+interface Props { value: string; hint: string; label: string; focus?: boolean; /** `before`: the text this editor started from, which may not be what the server has by now. */ onChange: (md: string, before: string) => void; onSend?: (how: 'send' | 'send+') => void; onLeave?: () => void; onEscape?: () => void; /** Hands over how to go there, and how to empty it. */ into?: (h: Hand) => void }
+export interface Hand { focus: () => void; clear: () => void }
 
+/**
+ * The rich editor, or the Markdown itself where the rich editor would lose
+ * part of it. Which one is settled when a text arrives, and never while
+ * somebody is writing in it.
+ */
 export function Writing(props: Props) {
+    const box = useRef<HTMLDivElement>(null), typed = useRef<string | null>(null);
+    const [, left] = useState(0);
+    const is = useRef({ value: '', rich: true });
+    if (props.value !== is.current.value && props.value !== typed.current && !box.current?.contains(document.activeElement)) is.current = { value: props.value, rich: editable(props.value) };
+    const more = { ...props, onChange: (md: string, before: string) => { typed.current = md; props.onChange(md, before); }, onLeave: () => { typed.current = null; props.onLeave?.(); left((n) => n + 1); } };
+    return <div ref={box}>{is.current.rich ? <Rich {...more} /> : <Plain {...more} />}</div>;
+}
+
+/** Shown as everybody sees it, and edited as it's written. */
+function Plain(p: Props) {
+    const [text, setText] = useState<string | null>(p.focus ? p.value : null);
+    const field = useRef<HTMLTextAreaElement>(null), given = useRef(p.value), mouse = useRef(false);
+    const start = () => { given.current = p.value; setText(p.value); };
+    useLayoutEffect(() => { if (text !== null) { field.current!.focus(); field.current!.setSelectionRange(text.length, text.length); } }, [text === null]);
+    useEffect(() => { p.into?.({ focus: start, clear: () => setText(null) }); });
+    if (text === null) return (
+        <div tabIndex={0} role="textbox" aria-label={p.label} aria-multiline onMouseDown={() => { mouse.current = true; }} onFocus={() => { if (!mouse.current) start(); }}
+            onClick={(e) => { mouse.current = false; if (!(e.target as HTMLElement).closest('a, summary') && getSelection()?.isCollapsed !== false) start(); }}><Prose md={p.value} /></div>
+    );
+    return <>
+        <textarea ref={field} className="plain" aria-label={p.label} placeholder={p.hint} value={text} onChange={(e) => { setText(e.target.value); p.onChange(e.target.value, given.current); }} onBlur={() => { setText(null); p.onLeave?.(); }}
+            onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && p.onSend) { e.preventDefault(); p.onSend(e.shiftKey || e.altKey ? 'send+' : 'send'); }
+                else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (p.onEscape) p.onEscape(); else field.current!.blur(); }
+            }} />
+        <p className="note">Written as Markdown: it has a table, a picture or HTML, which the usual editor would lose.</p>
+    </>;
+}
+
+function Rich(props: Props) {
     const now = useRef(props);
     now.current = props;
     const [ask, setAsk] = useState<{ q: string; from: number; to: number; x: number; y: number } | null>(null);
@@ -29,13 +63,13 @@ export function Writing(props: Props) {
     const given = useRef(props.value);
     const [left, setLeft] = useState(0);
     const editor = useEditor({
-        extensions: [StarterKit.configure({ link: { openOnClick: false } }), Markdown, Placeholder.configure({ placeholder: () => now.current.hint }), Extension.create({ name: 'sending', priority: 1000, addKeyboardShortcuts: () => ({
+        extensions: [...RICH, Placeholder.configure({ placeholder: () => now.current.hint }), Extension.create({ name: 'sending', priority: 1000, addKeyboardShortcuts: () => ({
             'Mod-Enter': () => { now.current.onSend?.('send'); return !!now.current.onSend; },
             'Mod-Alt-Enter': () => { now.current.onSend?.('send+'); return !!now.current.onSend; },
             'Mod-Shift-Enter': () => { now.current.onSend?.('send+'); return !!now.current.onSend; },
             Escape: () => { if (live.current.ask) { setAsk(null); return true; } if (now.current.onEscape) now.current.onEscape(); else (document.activeElement as HTMLElement).blur(); return true; },
         }) })],
-        content: props.value, contentType: 'markdown', autofocus: props.focus ? 'end' : false,
+        content: props.value, contentType: 'markdown',
         editorProps: {
             attributes: { class: 'prose', 'aria-label': props.label, role: 'textbox' },
             handleKeyDown: (_v, e) => {
@@ -56,7 +90,9 @@ export function Writing(props: Props) {
         },
         onBlur: () => { setAsk(null); now.current.onLeave?.(); setLeft((n) => n + 1); },
     });
-    useEffect(() => { if (editor) props.into?.(editor); }, [editor]);
+    // The editor's own way to focus waits for the next frame, and the first letters would run as commands.
+    const focus = () => { editor.commands.setTextSelection(editor.state.doc.content.size); editor.view.focus(); };
+    useEffect(() => { if (!editor) return; props.into?.({ focus, clear: () => editor.commands.clearContent() }); if (props.focus) focus(); }, [editor]);
     // While somebody is writing, what arrives waits until they leave.
     useEffect(() => {
         if (!editor || (editor.isFocused && editor.getMarkdown().trim() !== props.value.trim())) return;
@@ -73,9 +109,8 @@ export function Writing(props: Props) {
 
 export function Prose({ md }: { md: string }) {
     const html = useMemo(() => {
-        const clean = DOMPurify.sanitize(marked.parse(md, { async: false, breaks: true, gfm: true }), { FORBID_TAGS: ['form', 'input', 'button', 'style', 'iframe'], FORBID_ATTR: ['style'] });
         const handles = new Set([...data.people.values()].map((p) => p.mention_handle));
-        const box = new DOMParser().parseFromString(clean, 'text/html').body;
+        const box = new DOMParser().parseFromString(safeHtml(md), 'text/html').body;
         const walk = box.ownerDocument.createTreeWalker(box, NodeFilter.SHOW_TEXT);
         const texts: Text[] = [];
         while (walk.nextNode()) if (!walk.currentNode.parentElement!.closest('a, code, pre')) texts.push(walk.currentNode as Text);

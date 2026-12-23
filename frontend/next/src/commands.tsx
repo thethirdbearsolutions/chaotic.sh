@@ -2,15 +2,15 @@
  * The one list of things you can do and the keys that do them.
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
-import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, gate, issueOf, markRead, named, redo, signOut, toast, undo } from './data.ts';
-import { go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
+import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, named, redo, signOut, toast, undo, until } from './data.ts';
+import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon } from './ui.tsx';
 import { KIND, PRIORITY, STATUS, match, points, statusName, kindName, plain } from './words.ts';
 
 // ---- the thing in front of you -----------------------------------------------
 /** What a list tells us about itself while it is on the screen. */
-export const current = { ids: [] as string[], title: '', move: (_d: number, _grow?: boolean) => {}, draft: null as Subject | null, reply: () => {}, editTitle: () => {} };
+export const current = { ids: [] as string[], title: '', move: (_d: number, _grow?: boolean) => {}, draft: null as Subject | null, reply: () => {}, describe: () => {}, editTitle: () => {} };
 const at = () => place(listKey(where()));
 
 export function targets(): string[] {
@@ -20,7 +20,8 @@ export function targets(): string[] {
     if (p.picked.size) return [...p.picked];
     return p.focus && data.issues.has(p.focus) ? [p.focus] : [];
 }
-const real = (ids: string[]): Subject => ({ issues: ids.map((id) => data.issues.get(id)!).filter(Boolean), apply: (patch, label) => {
+/** As they are now, not as they were when a menu opened: several labels can be picked from one. */
+const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
     const p = at();
     if (where().view === 'triage' && ids.length === 1) p.stay.add(ids[0]);
     change(ids, patch, label);
@@ -124,21 +125,24 @@ export function decision(): { kind: 'approval' | 'triage'; issue: Issue } | null
 const first = () => {
     const d = decision();
     const ids = targets();
+    at().hold = null;
     if (d?.kind === 'approval') decide(d.issue.id, data.approvals.get(d.issue.id)![0], true, '');
     else change(ids, { status: 'todo' }, 'accepted', true);
 };
 const second = () => {
     const d = decision();
     const ids = targets();
-    if (d?.kind === 'approval') { const a = data.approvals.get(d.issue.id)![0]; screen.prompt = { title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, done: (t) => decide(d.issue.id, a, false, t) }; changed(); }
+    at().hold = null;
+    if (d?.kind === 'approval') { const a = data.approvals.get(d.issue.id)![0]; askNow({ slot: `back:${d.issue.id}/${a.ritual_id}`, issue: d.issue.id, title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, done: (t) => decide(d.issue.id, a, false, t) }); }
     else change(ids, { status: 'canceled' }, 'canceled', true);
 };
 /** A ticket that a ritual holds asks its question here, then carries on with what you were doing. */
 gate.ask = (issue, rites, answer) => {
     const i = data.issues.get(issue)!, next = rites.find((r) => !r.attestation);
     if (!next) { toast(`${i.identifier} is waiting for approval`, { detail: data.approvals.get(issue)?.length ? 'Approve it first: open it and press 1.' : `${rites[0].name} has been answered, and someone has to approve it.`, bad: true }); return true; }
-    screen.prompt = { title: `${i.identifier}: ${next.name}`, hint: next.prompt, action: 'Continue', need: true, done: (note) => answer(next, note) };
-    changed();
+    const now = ask({ slot: `ask:${issue}/${next.id}`, issue, title: `${i.identifier}: ${next.name}`, hint: next.prompt, action: 'Continue', need: true, done: (note) => answer(next, note),
+        left: (text) => toast(`${i.identifier} stays ${statusName[i.status]}`, { detail: `${next.name} has to be answered first.${text.trim() ? ' What you wrote is kept for when you try again.' : ''}` }) });
+    if (!now) toast(`${i.identifier} needs an answer first`, { detail: 'You will be asked when you finish what you are writing.' });
     return true;
 };
 const triaging = () => where().view === 'triage' && targets().length > 0;
@@ -161,11 +165,11 @@ export const COMMANDS: Command[] = [
     prop('kind', 'Change type…', ['shift+t'], <Icon is="kind" />, pickKind),
     { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => !!only() && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { openIssue(targets()[0], { ids: current.ids, title: current.title }); setTimeout(() => current.reply(), 60); } } },
     { id: 'edit', title: 'Edit title', keys: ['e'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.issue h1, .issue .name'), run: () => current.editTitle() },
-    { id: 'describe', title: 'Edit description', keys: ['shift+d'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.description .prose'), run: () => (document.querySelector('.description .prose') as HTMLElement).focus() },
+    { id: 'describe', title: 'Edit description', keys: ['shift+d'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.description'), run: () => { current.describe(); } },
     { id: 'copyid', title: 'Copy issue ID', keys: ['mod+.'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => data.issues.get(t)!.identifier).join(', '), 'ID') },
     { id: 'copyurl', title: 'Copy issue link', keys: ['mod+shift+c'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => `${location.origin}/next/issue/${data.issues.get(t)!.identifier}`).join('\n'), 'Link') },
     { id: 'parent', title: 'Open its epic', keys: ['mod+shift+up'], section: 'Issue', icon: <Icon is="up" />, when: () => !!only()?.parent_id, run: () => openIssue(only()!.parent_id!) },
-    { id: 'sub', title: 'New issue under this one', keys: ['mod+shift+o'], section: 'Issue', icon: <Icon is="plus" />, when: () => !!only(), run: () => draft({ parent_id: only()!.id }) },
+    { id: 'sub', title: 'New issue under this one', keys: ['mod+shift+o'], section: 'Issue', icon: <Icon is="plus" />, when: () => !!only() && !screen.draft, run: () => draft({ parent_id: only()!.id }, `new:under:${only()!.id}`) },
 
     { id: 'create', title: 'New issue', keys: ['c'], section: 'Issues', icon: <Icon is="plus" />, run: () => draft() },
     { id: 'search', title: 'Search issues…', keys: ['/'], section: 'Issues', icon: <Icon is="search" />, run: search },
@@ -184,7 +188,7 @@ export const COMMANDS: Command[] = [
     { id: 'project', title: 'Switch project…', keys: ['g p'], section: 'Go to', icon: <Icon is="list" />, run: () => ({ hint: 'Go to project…', items: () => data.projects.map((p) => ({ id: p.id, label: p.name, note: p.key, icon: <Dot c={p.color} />, checked: p.key === screen.project, run: () => go(`/next/${p.key}/active`) })) }) },
     { id: 'team', title: 'Switch team…', section: 'Go to', icon: <Icon is="person" />, when: () => data.teams.length > 1, run: () => ({ hint: 'Go to team…', items: () => data.teams.map((t) => ({ id: t.id, label: t.name, checked: t.id === data.team.id, run: () => { localStorage.setItem('chaotic_next_team', t.id); location.assign('/next'); } })) }) },
 
-    { id: 'archive', title: 'Put away', keys: ['backspace'], section: 'Inbox', icon: <Icon is="trash" />, when: () => where().view === 'inbox' && targets().length > 0, run: () => { const ids = targets(); archive(data.inbox.filter((e) => ids.includes(e.issue_id!)), `${named(ids)} put away`); } },
+    { id: 'archive', title: 'Put away', keys: ['backspace'], section: 'Inbox', icon: <Icon is="trash" />, when: () => where().view === 'inbox' && targets().length > 0, run: () => { const ids = targets(); at().hold = null; archive(data.inbox.filter((e) => ids.includes(e.issue_id!)), `${named(ids)} put away`); } },
     { id: 'readall', title: 'Mark everything read', keys: ['alt+u'], section: 'Inbox', icon: <Icon is="inbox" />, when: () => where().view === 'inbox', run: () => markRead(data.inbox) },
 
     { id: 'line', title: 'Scroll down a little', keys: ['down'], section: 'Moving', hide: true, when: onIssue, run: () => scroll(80) },
@@ -218,13 +222,7 @@ export const COMMANDS: Command[] = [
     { id: 'theme', title: 'Switch between light and dark', section: 'App', icon: <Icon is="theme" />, run: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('chaotic_next_theme', t); } },
     { id: 'help', title: 'Keyboard shortcuts', keys: ['?'], section: 'App', icon: <Icon is="keys" />, run: () => { screen.help = !screen.help; changed(); } },
     { id: 'old', title: 'Open the current app', section: 'App', icon: <Icon is="right" />, run: () => location.assign('/') },
-    { id: 'out', title: 'Sign out', section: 'App', icon: <Icon is="right" />, run: () => {
-        const s = changes.status(), n = s.waiting + s.kept;
-        if (!n) return void signOut();
-        return { hint: `${n} ${n === 1 ? 'change is' : 'changes are'} not saved`, items: () => [
-            { id: 'stay', label: 'Stay signed in', icon: <Icon is="check" />, run: () => {} },
-            { id: 'go', label: 'Sign out and lose them', icon: <Icon is="x" />, run: () => { void signOut(); } }] };
-    } },
+    { id: 'out', title: 'Sign out', section: 'App', icon: <Icon is="right" />, run: () => { void leave(); } },
 ];
 const wording = (c: Command) => {
     const d = c.section === 'Decide' ? decision() : null;
@@ -253,20 +251,48 @@ export function box(): MenuSpec {
     } };
 }
 
-export function draft(fields: Partial<Issue> = {}) {
-    const p = data.projects.find((x) => x.id === data.issues.get(fields.parent_id ?? '')?.project_id) ?? project();
+const DRAFTED = ['project_id', 'title', 'description', 'status', 'priority', 'issue_type', 'estimate', 'assignee_id', 'labels', 'parent_id', 'sprint_id'] as const;
+/** Write down the new ticket you're filling in, in a place of its own. */
+export function keepDraft() {
+    const d = screen.draft;
+    if (d) drafts.set(d.slot, d.title.trim() || d.description?.trim() ? Object.fromEntries(DRAFTED.map((f) => [f, d[f]])) : null);
+}
+/** A new ticket. `slot` is where it's kept; plain "New issue" goes on with any you had begun. */
+export function draft(fields: Partial<Issue> = {}, slot = 'new') {
+    keepDraft();
+    let kept = drafts.get(slot) as Partial<Issue> | null;
+    if (!kept && slot === 'new') { const other = drafts.all().find((d) => d.slot.startsWith('new:')); if (other) { slot = other.slot; kept = drafts.get(slot) as Partial<Issue>; } }
+    if (kept && !data.projects.some((x) => x.id === kept!.project_id)) kept = { ...kept, project_id: undefined };
+    const p = data.projects.find((x) => x.id === (fields.project_id ?? kept?.project_id ?? data.issues.get(fields.parent_id ?? '')?.project_id)) ?? project();
     if (!p) return;
     const w = where();
-    const kept = JSON.parse(localStorage.getItem('chaotic_next_draft') ?? 'null');
-    screen.draft = { id: 'draft', project_id: p.id, identifier: p.key, number: 0, title: '', description: '', status: w.view === 'active' || w.view === 'sprint' ? 'todo' : 'backlog', priority: 'no_priority', issue_type: 'task', estimate: null,
+    screen.draft = { id: 'draft', slot, identifier: p.key, number: 0, title: '', description: '', status: w.view === 'active' || w.view === 'sprint' ? 'todo' : 'backlog', priority: 'no_priority', issue_type: 'task', estimate: null,
         assignee_id: w.view === 'mine' ? data.me : null, creator_id: data.me, creator_name: null, sprint_id: w.view === 'sprint' ? activeSprint(p.id)?.id ?? null : null, parent_id: w.view === 'epic' ? issueOf(w.key!)?.id ?? null : null, labels: [], created_at: '', updated_at: '', completed_at: null,
-        ...(Object.keys(fields).length ? {} : kept ?? {}), ...fields };
+        ...kept, ...fields, project_id: p.id };
+    keepDraft();
     screen.menu = null; changed();
+}
+
+/** Sign out, once what you did has gone. Whatever is left is asked about first. */
+async function leave() {
+    flush.forEach((f) => f());
+    changes.hurry();
+    const left = () => changes.status().waiting;
+    if (left()) { toast('Saving what you did…', { id: 'leaving' }); await until(() => !left() || changes.status().unreached || changes.status().signedOut, 6000); dismiss('leaving'); }
+    const n = left() + changes.kept().length, words = drafts.all().length;
+    if (!n && !words) return signOut();
+    const parts = [n && `${n} ${n === 1 ? 'change is' : 'changes are'} not saved`, words && `${words} ${words === 1 ? 'thing you wrote is' : 'things you wrote are'} not sent`].filter(Boolean).join(', ');
+    show({ hint: parts, items: () => [
+        { id: 'stay', label: 'Stay signed in', icon: <Icon is="check" />, run: () => {} },
+        { id: 'go', label: n + words === 1 ? 'Sign out and lose it' : 'Sign out and lose them', icon: <Icon is="x" />, run: () => { void signOut(); } }] });
 }
 
 // ---- the keyboard ---------------------------------------------------------------
 const NAMES: Record<string, string> = { ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', Escape: 'escape', Enter: 'enter', Backspace: 'backspace', Delete: 'backspace' };
 let chord = '', chordTimer = 0;
+let field: HTMLElement | null = null, typedAt = 0;
+/** The mouse was used: whatever closed, closed on purpose. */
+export const onPointer = () => { field = null; };
 export function onKey(e: KeyboardEvent) {
     if (['Shift', 'Meta', 'Control', 'Alt'].includes(e.key) || e.isComposing) return;
     const el = e.target as HTMLElement;
@@ -276,6 +302,12 @@ export function onKey(e: KeyboardEvent) {
     const letter = /^[a-z]$/.test(key) || key.length > 1 || mod;
     if (mod && e.shiftKey && e.code === 'Period') key = '.';
     key = `${mod ? 'mod+' : ''}${e.altKey ? 'alt+' : ''}${e.shiftKey && letter ? 'shift+' : ''}${key}`;
+    // What you're typing in went away under your hands (somebody deleted the ticket, say).
+    // The rest of the sentence isn't a string of commands.
+    const plain = !mod && !e.altKey && (e.key.length === 1 || e.key === 'Backspace');
+    if (typing) { field = plain && !e.defaultPrevented ? el : null; typedAt = Date.now(); }
+    else if (field && !field.isConnected && plain && Date.now() - typedAt < 1200) { typedAt = Date.now(); e.preventDefault(); return; }
+    else field = null;
     if (screen.menu || screen.prompt) return;
     if (typing && !(mod && !['mod+z', 'mod+shift+z', 'mod+a', 'mod+i', 'mod+backspace'].includes(key))) return;
     // A button or link you have tabbed to keeps its own Enter and Space.
@@ -283,7 +315,7 @@ export function onKey(e: KeyboardEvent) {
     const full = chord ? `${chord} ${key}` : key;
     chord = '';
     clearTimeout(chordTimer);
-    const fits = (k: string) => COMMANDS.find((c) => c.keys?.includes(k) && (!c.when || c.when()) && (!screen.draft || c.section === 'Issue' || c.id === 'menu') && (!typing || c.typing || !!screen.draft));
+    const fits = (k: string) => COMMANDS.find((c) => c.keys?.includes(k) && (!c.when || c.when()) && (!screen.draft || (c.section === 'Issue' && !['edit', 'describe', 'reply'].includes(c.id)) || c.id === 'menu') && (!typing || c.typing || !!screen.draft));
     if (!typing && !screen.draft && full === 'g') { chord = 'g'; chordTimer = window.setTimeout(() => { chord = ''; }, 1500); e.preventDefault(); return; }
     const c = fits(full);
     if (!c) return;

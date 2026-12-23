@@ -2,19 +2,21 @@ import '@fontsource-variable/inter/wght.css';
 import './style.css';
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Refusal, changed, changes, create, data, flush, isNew, isOpen, issueOf, start, token, useData } from './data.ts';
-import { COMMANDS, current, draft, onKey, targets } from './commands.tsx';
+import { Refusal, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, token, useData, write } from './data.ts';
+import { COMMANDS, current, draft, keepDraft, onKey, onPointer, targets } from './commands.tsx';
 import { Writing } from './editor.tsx';
 import { Inbox, letters } from './inbox.tsx';
 import { IssueView, Properties } from './issue.tsx';
 import { SignIn, Unsaved } from './kept.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
-import { arrive, go, leaveIssue, pathOf, project, screen, show, step, where, type Subject } from './screen.ts';
+import { arrive, go, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
 import type { Issue } from './types.ts';
-import { Icon, Keys, Menu, Toasts } from './ui.tsx';
+import { Icon, Keys, Menu, Toasts, within } from './ui.tsx';
 
 function App() {
     const version = useData();
+    // A question may have been waiting for what was open to close.
+    useEffect(nextAsk);
     const w = where();
     const issue = w.view === 'issue' ? issueOf(w.key!) : null;
     useEffect(() => { document.title = issue ? `${issue.identifier} ${issue.title}` : 'Chaotic'; }, [issue?.id, issue?.title]);
@@ -24,9 +26,9 @@ function App() {
             {screen.side && <Side version={version} />}
             {w.view === 'inbox' ? <Inbox /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : <List key={screen.path} version={version} />}
             {screen.draft && <Create />}
-            {screen.prompt && <Ask />}
+            {screen.prompt && <Ask key={screen.prompt.slot} prompt={screen.prompt} />}
             {screen.help && <Help />}
-            {screen.menu && <Menu spec={screen.menu} />}
+            {screen.menu && <Menu spec={screen.menu} version={version} />}
             <div className="corner"><Unsaved /><Toasts /></div>
         </div>
     );
@@ -82,28 +84,28 @@ function Create() {
     const d = screen.draft!;
     const title = useRef<HTMLTextAreaElement>(null);
     const [again, setAgain] = useState(0);
-    const set = (patch: Partial<Issue>) => { screen.draft = { ...screen.draft!, ...patch }; changed(); };
-    const subject: Subject = { issues: [d], apply: (make) => {
+    const set = (patch: Partial<Issue>) => { screen.draft = { ...screen.draft!, ...patch }; keepDraft(); changed(); };
+    const subject: Subject = { get issues() { return [screen.draft ?? d]; }, apply: (make) => {
         const { label_ids, ...rest } = typeof make === 'function' ? make(screen.draft!) : make;
         set({ ...rest, ...(label_ids ? { labels: label_ids.map((id) => data.labels.find((l) => l.id === id)!) } : {}) });
     } };
     current.draft = subject;
-    useLayoutEffect(() => { title.current!.focus(); return () => { current.draft = null; }; }, [again]);
-    useEffect(() => { const f = () => { if (screen.draft) keep(); }; flush.add(f); return () => { flush.delete(f); }; }, []);
-    const keep = () => { const { title: t, description, status, priority, issue_type, estimate, assignee_id, labels, parent_id } = screen.draft!; if (t || description) localStorage.setItem('chaotic_next_draft', JSON.stringify({ title: t, description, status, priority, issue_type, estimate, assignee_id, labels, parent_id })); else localStorage.removeItem('chaotic_next_draft'); };
-    const shut = () => { keep(); screen.draft = null; changed(); };
+    useLayoutEffect(() => { title.current!.focus(); title.current!.setSelectionRange(9999, 9999); return () => { current.draft = null; }; }, [again]);
+    const shut = () => { keepDraft(); screen.draft = null; changed(); nextAsk(); };
     const send = (more: boolean) => {
         const x = screen.draft!;
         if (!x.title.trim()) { title.current!.focus(); return; }
         const fields = { title: x.title.trim(), description: x.description || null, status: x.status, priority: x.priority, issue_type: x.issue_type, estimate: x.estimate, assignee_id: x.assignee_id, parent_id: x.parent_id, sprint_id: x.sprint_id, label_ids: x.labels.map((l) => l.id) };
-        localStorage.removeItem('chaotic_next_draft');
-        if (more) { set({ title: '', description: '' }); setAgain((n) => n + 1); } else { screen.draft = null; changed(); }
+        drafts.set(x.slot, null);
+        // The next one is another ticket, kept apart from any you had begun before.
+        if (more) { screen.draft = { ...x, slot: `new:${Date.now()}`, title: '', description: '' }; changed(); setAgain((n) => n + 1); } else { screen.draft = null; changed(); nextAsk(); }
         create(x.project_id, fields);
     };
     const p = data.projects.find((x) => x.id === d.project_id);
     return (
         <div className="veil" onMouseDown={shut}>
-            <section className="draft float" role="dialog" aria-label="New issue" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => {
+            <section className="draft float" role="dialog" aria-modal="true" aria-label="New issue" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => {
+                within(e);
                 if (screen.menu) return;
                 if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(); }
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.defaultPrevented) { e.preventDefault(); send(e.shiftKey); }
@@ -118,18 +120,19 @@ function Create() {
     );
 }
 
-/** A decision that needs words. */
-function Ask() {
-    const p = screen.prompt!;
-    const text = useRef('');
-    const shut = () => { screen.prompt = null; changed(); };
-    const send = () => { if (p.need && !text.current.trim()) return; shut(); p.done(text.current.trim()); };
+/** A decision that needs words. They're kept as you write them, so closing this loses nothing. */
+function Ask({ prompt: p }: { prompt: Prompt }) {
+    const [was] = useState(() => (drafts.get(p.slot) as string | null) ?? '');
+    const text = useRef(was);
+    const shut = () => { screen.prompt = null; changed(); setTimeout(nextAsk); };
+    const leave = () => { shut(); p.left?.(text.current); };
+    const send = () => { if (p.need && !text.current.trim()) return; drafts.set(p.slot, null); shut(); p.done(text.current.trim()); };
     return (
-        <div className="veil" onMouseDown={shut}>
-            <section className="draft ask float" role="dialog" aria-label={p.title} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="veil" onMouseDown={leave}>
+            <section className="draft ask float" role="dialog" aria-modal="true" aria-label={p.title} onMouseDown={(e) => e.stopPropagation()} onKeyDown={within}>
                 <header><b>{p.title}</b></header>
-                <Writing value="" focus label={p.title} hint={p.hint} onChange={(md) => { text.current = md; }} onSend={send} onEscape={shut} />
-                <footer><span className="gap" /><button onClick={shut}>Cancel</button><button className="main" onClick={send}>{p.action} <Keys k="mod+enter" /></button></footer>
+                <Writing value={was} focus label={p.title} hint={p.hint} onChange={(md) => { text.current = md; write(p.slot, p.issue, md); }} onSend={send} onEscape={leave} />
+                <footer><span className="gap" /><button onClick={leave}>Cancel</button><button className="main" onClick={send}>{p.action} <Keys k="mod+enter" /></button></footer>
             </section>
         </div>
     );
@@ -150,8 +153,12 @@ function Help() {
 
 const root = createRoot(document.getElementById('root')!);
 addEventListener('popstate', arrive);
+addEventListener('keydown', pressed, true);
 addEventListener('keydown', onKey);
-if (!token.get()) root.render(<SignIn said="" />);
+addEventListener('pointerdown', onPointer, true);
+// A question may be waiting for you to finish writing.
+addEventListener('focusout', () => setTimeout(nextAsk));
+if (!token.get()) { void forget(); root.render(<SignIn said="" />); }
 else {
     root.render(<StrictMode><App /></StrictMode>);
     screen.path = location.pathname;

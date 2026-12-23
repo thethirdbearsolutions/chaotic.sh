@@ -1,10 +1,9 @@
 /** One issue: on its own page, beside the inbox, beside triage, and in a peek. */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Editor } from '@tiptap/react';
-import { answerOn, change, childrenOf, data, flush, isOpen, loadThread, reply } from './data.ts';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { answerOn, change, changes, childrenOf, data, flush, isOpen, loadThread, renamed, reply } from './data.ts';
 import { COMMANDS, current, decision, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus } from './commands.tsx';
-import { Prose, Writing } from './editor.tsx';
-import { openIssue, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
+import { Prose, Writing, type Hand } from './editor.tsx';
+import { listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
 import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon } from './ui.tsx';
 import { ago, day, kindName, points, priorityName, priorityRank, statusName, statusRank } from './words.ts';
@@ -12,21 +11,32 @@ import { ago, day, kindName, points, priorityName, priorityRank, statusName, sta
 const run = (id: string) => { const next = COMMANDS.find((c) => c.id === id)!.run(); if (next) show(next); };
 
 export function IssueView({ issue: i, quick }: { issue: Issue; quick?: boolean }) {
-    useEffect(() => { const t = setTimeout(() => loadThread(i.id).catch(() => {}), 60); return () => clearTimeout(t); }, [i.id]);
+    // Asked again until it comes, and whenever this page has been out of touch.
+    useEffect(() => {
+        let t = 0;
+        const load = (next: number) => { loadThread(i.id).catch(() => { t = window.setTimeout(load, next, Math.min(30000, next * 2)); }); };
+        t = window.setTimeout(load, 60, 2000);
+        return () => clearTimeout(t);
+    }, [i.id, data.caught]);
+    // A new ticket gets its number while you write on it. It's still the same one, so what you're writing in stays.
+    const born = useRef(i.id);
+    if (born.current !== i.id && changes.real(born.current) !== i.id) born.current = i.id;
+    useLayoutEffect(() => { if (born.current !== i.id) renamed(born.current, i.id); }, [i.id]);
+    const same = born.current;
     const scroller = useRef<HTMLDivElement>(null);
-    useEffect(() => { scroller.current!.scrollTop = 0; }, [i.id]);
     const kids = [...childrenOf(i.id)].sort((a, b) => statusRank[a.status] - statusRank[b.status] || priorityRank[a.priority] - priorityRank[b.priority]);
     const over = kids.filter((k) => !isOpen(k)).length;
+    useEffect(() => { scroller.current!.scrollTop = 0; }, [same]);
     return (
-        <article className="issue" aria-label={i.identifier}>
+        <article className="issue" aria-label={i.identifier} onFocus={(e) => { if (where().view !== 'issue' && (e.target.isContentEditable || e.target.tagName === 'TEXTAREA')) place(listKey(where())).hold = i.id; }}>
             <div className="scroll" ref={scroller}>
                 <div className="page">
                     {i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}
-                    <Title key={`n${i.id}`} issue={i} />
+                    <Title key={`n${same}`} issue={i} />
                     <Decide issue={i} />
-                    <Description key={`d${i.id}`} issue={i} />
+                    <Description key={`d${same}`} issue={i} />
                     {kids.length > 0 && <Kids kids={kids} over={over} />}
-                    {!quick && <Thread key={`t${i.id}${screen.redraw}`} issue={i} />}
+                    {!quick && <Thread key={`t${same}${screen.redraw}`} issue={i} />}
                 </div>
             </div>
             {screen.details && !quick && <Details issue={i} />}
@@ -69,18 +79,20 @@ function Decide({ issue: i }: { issue: Issue }) {
 
 function Description({ issue: i }: { issue: Issue }) {
     /** What's been typed since the last save, and the text it was typed over. */
-    const text = useRef<string | null>(null), over = useRef<string | null>(null), timer = useRef(0);
+    const text = useRef<string | null>(null), over = useRef<string | null>(null), timer = useRef(0), sent = useRef<string | undefined>(undefined);
     const save = () => {
         clearTimeout(timer.current);
         const t = text.current;
         text.current = null;
         if (t === null || t.trim() === over.current!.trim()) return;
-        change([i.id], { description: t }, 'description edited', false, { description: over.current });
+        // An earlier part of these words that was refused: this has it all, so it takes its place.
+        if (sent.current && changes.group(sent.current).length) changes.discard(sent.current);
+        sent.current = change([i.id], { description: t }, 'description edited', false, { description: over.current })?.changes[0]?.id;
         over.current = t;
     };
-    const leave = () => { save(); over.current = null; };
+    const leave = () => { save(); over.current = null; sent.current = undefined; };
     useEffect(() => { flush.add(save); return () => { flush.delete(save); leave(); }; }, []);
-    return <div className="description"><Writing value={i.description ?? ''} label="Description" hint="Add a description…" onLeave={leave}
+    return <div className="description"><Writing value={i.description ?? ''} label="Description" hint="Add a description…" onLeave={leave} into={(h) => { current.describe = h.focus; }}
         onChange={(md, before) => { over.current ??= before; text.current = md; clearTimeout(timer.current); timer.current = window.setTimeout(save, 2500); }} /></div>;
 }
 
@@ -124,9 +136,12 @@ function Thread({ issue: i }: { issue: Issue }) {
     const comments = data.comments.get(i.id), activity = data.activity.get(i.id);
     const [every, setEvery] = useState(false);
     const [text, setText] = useState(() => reply.get(i.id));
-    const editor = useRef<Editor>(null);
+    const editor = useRef<Hand>(null), words = useRef(text);
+    words.current = text;
+    // Another page may have started from these words and cleared them away. They're still on this screen, so they're kept.
+    useEffect(() => { const f = () => { if (words.current.trim()) reply.set(i.id, words.current); }; flush.add(f); return () => { flush.delete(f); }; }, [i.id]);
     const end = useRef<HTMLDivElement>(null);
-    useEffect(() => { current.reply = () => { editor.current?.commands.focus('end'); end.current?.scrollIntoView({ block: 'nearest' }); }; }, []);
+    useEffect(() => { current.reply = () => { editor.current?.focus(); end.current?.scrollIntoView({ block: 'nearest' }); }; }, []);
     const bits = useMemo(() => {
         const all: Bit[] = [...(comments ?? []).map((c) => ({ at: c.created_at, c })), ...(activity ?? []).map((a) => ({ at: a.created_at, a, text: say(a) ?? undefined })).filter((b) => b.text)];
         return all.sort((a, b) => a.at.localeCompare(b.at));
@@ -138,7 +153,9 @@ function Thread({ issue: i }: { issue: Issue }) {
         const say = text.trim();
         if (!say) return;
         setText(''); reply.set(i.id, '');
-        editor.current?.commands.clearContent();
+        editor.current?.clear();
+        // Answered: the list may go on to the next one.
+        place(listKey(where())).hold = null;
         (document.activeElement as HTMLElement)?.blur();
         // Answered is dealt with: it leaves the inbox.
         const asked = where().view === 'inbox' ? data.inbox.filter((e) => e.issue_id === i.id && ['mention', 'assignment'].includes(e.kind)) : [];
@@ -147,6 +164,7 @@ function Thread({ issue: i }: { issue: Issue }) {
     return (
         <section className="thread">
             <h2>Activity {bits.length > folded.length && <button className="quiet" onClick={() => setEvery(true)}>Show {bits.length - folded.length} more {bits.length - folded.length === 1 ? 'change' : 'changes'}</button>}</h2>
+            {data.unread.has(i.id) && <p className="event" role="alert"><span>What was said here could not be loaded. Trying again…</span></p>}
             {folded.map((b) => b.c ? (
                 <div key={b.c.id} className="comment" data-unsent={b.c.unsent || undefined}><header><Face id={b.c.author_id} /><b>{who(b.c.author_id, b.c.author_name)}</b><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></header><Prose md={b.c.content} /></div>
             ) : (
@@ -165,7 +183,7 @@ function Thread({ issue: i }: { issue: Issue }) {
 }
 
 export function Properties({ issue: i, on }: { issue: Issue; on?: Subject }) {
-    const s: Subject = on ?? { issues: [i], apply: (p, label) => { change([i.id], p, label); } };
+    const s: Subject = on ?? { get issues() { return [data.issues.get(changes.real(i.id)) ?? i]; }, apply: (p, label) => { change([i.id], p, label); } };
     const sprint = data.sprints.find((x) => x.id === i.sprint_id), epic = i.parent_id ? data.issues.get(i.parent_id) : null;
     const row = (part: string, name: string, make: (s: Subject) => MenuSpec, icon: React.ReactNode, value: React.ReactNode, empty = false) => (
         <button className="prop" data-prop={part} data-empty={empty || undefined} title={name} onClick={(e) => show({ ...make(s), at: e.currentTarget.getBoundingClientRect(), about: undefined })}>{icon}<span>{value}</span></button>

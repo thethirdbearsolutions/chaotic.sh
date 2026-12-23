@@ -91,11 +91,17 @@ function rank(items: Item[], q: string) {
         return { item, n, s: label === w ? 9 : label.startsWith(w) ? 7 : ` ${label}`.includes(` ${w}`) ? 5 : words.every((x) => ` ${text}`.includes(` ${x}`)) ? 3 : 1 };
     }).filter((x) => x.s).sort((a, b) => b.s - a.s || a.n - b.n).map((x) => x.item);
 }
-export function Menu({ spec }: { spec: MenuSpec }) {
+/** Tab goes round inside a dialog, and not to what lies behind it. */
+export function within(e: React.KeyboardEvent<HTMLElement>) {
+    if (e.key !== 'Tab' || e.defaultPrevented) return;
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), textarea, input, [contenteditable=true]')], to = e.shiftKey ? all.at(-1) : all[0];
+    if (document.activeElement === (e.shiftKey ? all[0] : all.at(-1))) { e.preventDefault(); to?.focus(); }
+}
+export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
     const [q, setQ] = useState('');
     const [at, setAt] = useState(0);
     const box = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
-    const items = useMemo(() => { const all = spec.items(q); return spec.ranked ? all : rank(all, q); }, [spec, q]);
+    const items = useMemo(() => { const all = spec.items(q); return spec.ranked ? all : rank(all, q); }, [spec, q, version]);
     // Focus goes back to where it was, so the next key lands where you expect.
     useLayoutEffect(() => { const was = document.activeElement as HTMLElement | null; return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body) was.focus(); }); }, []);
     useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(Math.max(0, on)); }, [spec.hint, spec.about]);
@@ -125,7 +131,7 @@ export function Menu({ spec }: { spec: MenuSpec }) {
         <div className="veil" data-clear={!!r || undefined} onMouseDown={() => show(null)}>
             <div className="menu float" ref={box} style={style} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={spec.hint}>
                 {spec.about && <div className="about"><span>{spec.about}</span></div>}
-                <input ref={input} value={q} placeholder={spec.hint} spellCheck={false} role="combobox" aria-expanded="true" aria-controls="menu-items" onKeyDown={key}
+                <input ref={input} value={q} placeholder={spec.hint} spellCheck={false} role="combobox" aria-expanded="true" aria-controls="menu-items" aria-activedescendant={items[at] && `item-${at}`} onKeyDown={key}
                     onChange={(e) => { setQ(e.target.value); setAt(0); }} />
                 <div className="items" id="menu-items" role="listbox">
                     {items.map((item, n) => {
@@ -133,7 +139,7 @@ export function Menu({ spec }: { spec: MenuSpec }) {
                         return (
                             <div key={item.id}>
                                 {head && <div className="head">{head}</div>}
-                                <div className="item" role="option" aria-selected={n === at} data-on={n === at || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => pick(item)}>
+                                <div className="item" id={`item-${n}`} role="option" aria-selected={n === at} data-on={n === at || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => pick(item)}>
                                     {spec.many && <span className="tick" data-checked={item.checked || undefined}>{item.checked === 'some' ? '–' : item.checked ? <Icon is="check" /> : null}</span>}
                                     {item.icon}<span className="label">{item.label}</span>
                                     {item.note && <span className="note">{item.note}</span>}

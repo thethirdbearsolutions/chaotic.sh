@@ -8,6 +8,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
+import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, stillMe, token } from './server.ts';
 import type { Activity, Approval, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint } from './types.ts';
@@ -43,6 +44,8 @@ const wrote = (what: { user_id?: string | null; user_name?: string | null; autho
     const id = what.user_id ?? what.author_id;
     return id === data.me ? 'you, somewhere else' : data.people.get(id ?? '')?.name ?? what.user_name ?? what.author_name ?? 'somebody';
 };
+/** Every one of them: the route gives the first hundred unless asked for more, and the oldest first. */
+const commentsOf = (ref: string) => `/issues/${ref}/comments?limit=1000000`;
 const newest = <T extends { created_at: string }>(all: T[]) => all.sort((a, b) => b.created_at.localeCompare(a.created_at));
 const history = async (ref: string) => newest(await api<Activity[]>('GET', `/issues/${ref}/activities?limit=200`));
 
@@ -86,7 +89,7 @@ const issue: Kind<Issue> = {
         });
     },
     async touched(ref) {
-        const [acts, said] = await Promise.all([history(ref), api<Comment[]>('GET', `/issues/${ref}/comments`)]).catch((e) => (orNull(e), [[], []] as [Activity[], Comment[]]));
+        const [acts, said] = await Promise.all([history(ref), api<Comment[]>('GET', commentsOf(ref))]).catch((e) => (orNull(e), [[], []] as [Activity[], Comment[]]));
         const other = acts.find((a) => a.user_id !== data.me) ?? said.find((c) => c.author_id !== data.me);
         return other ? wrote(other) : null;
     },
@@ -156,7 +159,9 @@ const views = {
 
 // ---- the data ---------------------------------------------------------------
 export const data = {
-    ready: false, live: false, signedOut: false, me: '', team: { id: '', name: '' }, teams: [] as { id: string; name: string }[],
+    ready: false, live: false, signedOut: false,
+    /** Goes up each time everything has been asked for again. */
+    caught: 0, /** Threads that could not be loaded. */ unread: new Set<string>(), me: '', team: { id: '', name: '' }, teams: [] as { id: string; name: string }[],
     projects: [] as Project[], people: new Map<string, Person>(), labels: [] as Label[],
     blockers: new Map<string, string[]>(), activity: new Map<string, Activity[]>(), relations: new Map<string, Relation[]>(),
     issues: views.issue.view,
@@ -164,7 +169,9 @@ export const data = {
     get sprints() { return derive('sprints', () => [...views.sprint.view.values()]); },
     get comments() { return derive('comments', () => groupBy(views.comment.view.values(), (c) => c.issue_id)); },
     /** Work waiting for your answer. One you have answered is gone from here at once. */
-    get approvals() { return derive('approvals', () => groupBy([...views.decision.view.values()].filter((d) => !d.verdict && !d.rejected_at), (d) => d.issue_id)); },
+    get approvals() { return derive('approvals', () => groupBy([...views.decision.view.values()].filter((d) => !d.verdict && !d.rejected_at && data.decides), (d) => d.issue_id)); },
+    /** The server tells every member what waits, and takes an answer only from a person who runs the team. */
+    get decides() { const i = data.people.get(data.me); return !!i && !i.is_agent && (i.role === 'owner' || i.role === 'admin'); },
     get inbox() {
         return derive('inbox', () => [...views.entry.view.values()].filter((e) => !e.archived_at
             && !(['review_requested', 'gate_pending'].includes(e.kind) && views.decision.view.get(`${e.issue_id}/${e.ritual_id}`)?.verdict)));
@@ -219,22 +226,27 @@ type Loads = keyof typeof load;
 const soon = new Map<string, number>();
 function later(key: string, run: () => Promise<unknown>, ms = 150) {
     clearTimeout(soon.get(key));
-    soon.set(key, window.setTimeout(() => run().then(learned, unheard), ms));
+    // Asked again until it's answered: nothing else would say that what's shown is old.
+    soon.set(key, window.setTimeout(() => run().then(learned, (e) => { unheard(e); if (!(e instanceof Refusal && e.status >= 400 && e.status < 500)) later(key, run, Math.min(30000, Math.max(1000, ms * 2))); }), ms));
 }
-/** A question nobody answered: the next one will do. Unless it's that we're signed out. */
+/** Did a question go unanswered because we're signed out? */
 function unheard(e: unknown) { if (e instanceof Refusal && e.status === 401) { data.signedOut = true; changed(); } }
 const refresh = (...parts: Loads[]) => parts.forEach((p) => later(p, load[p]));
 
 /** One issue's thread: comments, history, relations. */
 export async function loadThread(id: string) {
     if (isNew(id)) return;
+    try { await threadOf(id); } catch (e) { data.unread.add(id); unheard(e); changed(); throw e; }
+}
+async function threadOf(id: string) {
     const asked = changes.ask();
     const [comments, activity, relations] = await Promise.all([
-        api<Comment[]>('GET', `/issues/${id}/comments`), api<Activity[]>('GET', `/issues/${id}/activities?limit=200`), api<Relation[]>('GET', `/issues/${id}/relations`),
+        api<Comment[]>('GET', commentsOf(id)), api<Activity[]>('GET', `/issues/${id}/activities?limit=200`), api<Relation[]>('GET', `/issues/${id}/relations`),
     ]);
     changes.takeAll('comment', comments, asked, (c: Comment) => c.issue_id === id);
     data.activity.set(id, activity.sort((a, b) => a.created_at.localeCompare(b.created_at)));
     data.relations.set(id, relations);
+    data.unread.delete(id);
     learned();
 }
 
@@ -245,28 +257,44 @@ export async function start() {
         if (!(e instanceof Refusal && e.status === 0 && localStorage.getItem(LAST))) throw e;
         data.me = localStorage.getItem(LAST)!;
     }
-    outbox = createOutbox(data.me, { full: () => toast('This browser has no room left', { detail: 'What you do now is lost if you close this tab before it’s saved.', bad: true, id: 'full' }) });
+    const full = () => toast('This browser has no room left', { detail: 'What you do now is lost if you close this tab before it’s saved.', bad: true, id: 'full' });
+    outbox = createOutbox(data.me, { full });
+    drafts = createDrafts(data.me, { full });
     const kept = await shelf.read(data.me);
-    if (kept) {
+    const chosen = localStorage.getItem('chaotic_next_team');
+    if (kept && (!chosen || kept.data.team.id === chosen)) {
         Object.assign(data, kept.data);
         for (const [kind, things] of Object.entries(kept.things)) for (const t of things as unknown[]) changes.take(kind, t);
         await outbox.take(changes.adopt); changes.begin();
         data.ready = true; learned();
+        return void connect();
     }
-    try {
-        data.teams = await api<{ id: string; name: string }[]>('GET', '/teams');
-        const team = data.teams.find((t) => t.id === localStorage.getItem('chaotic_next_team')) ?? data.teams[0];
-        if (!team) throw new Refusal('You are not in a team yet. Make one in the current app first.', 404);
-        data.team = { id: team.id, name: team.name };
-        await catchUp();
-        if (!kept) { await outbox.take(changes.adopt); changes.begin(); }
-        data.ready = true; learned();
-    } catch (e) { if (!data.ready || !(e instanceof Refusal) || e.status) throw e; tries = 1; }
-    listen();
+    // The first visit has nothing to show yet, so it waits, and says so if it can't.
+    await findTeam();
+    // The line first: what happens while the lists load is then heard, not missed.
+    connect();
+    await until(() => data.caught > 0 || data.signedOut, 4000);
+    if (!data.caught) await catchUp();
+    await outbox.take(changes.adopt); changes.begin();
+    data.ready = true; learned();
+}
+/** Wait for something on this page to come true, but not for ever. */
+export const until = (yes: () => boolean, ms: number) => new Promise<boolean>((ok) => {
+    const over = (is: boolean) => { listeners.delete(look); clearTimeout(t); ok(is); }, look = () => { if (yes()) over(true); }, t = setTimeout(() => over(yes()), ms);
+    listeners.add(look); look();
+});
+async function findTeam() {
+    data.teams = await api<{ id: string; name: string }[]>('GET', '/teams');
+    const team = data.teams.find((t) => t.id === (localStorage.getItem('chaotic_next_team') ?? data.team.id)) ?? data.teams[0];
+    if (!team) throw new Refusal('You are not in a team yet. Make one in the current app first.', 404);
+    const moved = data.team.id !== team.id;
+    data.team = { id: team.id, name: team.name };
+    return moved;
 }
 async function catchUp() {
     data.projects = await api<Project[]>('GET', `/teams/${data.team.id}/projects`);
     await Promise.all([load.issues(), load.people(), load.labels(), load.needs(), load.sprints(), load.talk()]);
+    data.caught++;
     learned();
     load.blockers().then(learned, () => {});
     later('keep', () => shelf.write(data.me, {
@@ -289,19 +317,34 @@ const shelf = {
 
 // ---- live -------------------------------------------------------------------
 let tries = 0, line: WebSocket | undefined, calling = 0;
-function listen() {
+const wait = () => Math.min(30000, 500 * 2 ** ++tries) * (0.5 + Math.random() / 2);
+/**
+ * Open the line, then ask for everything: in that order, nothing that happens
+ * meanwhile is missed. `live` means both have worked. If the asking fails, the
+ * line stays open and we ask again.
+ */
+function connect() {
     clearTimeout(calling);
     const ws = line = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?team_id=${data.team.id}`, ['chaotic', `chaotic.bearer.${token.get()}`]);
-    let settled = 0;
-    ws.onopen = () => { settled = window.setTimeout(() => { if (tries) { catchUp().catch(unheard); changes.resume(); } tries = 0; data.live = true; changed(); }, 400); };
+    const mine = () => ws === line && ws.readyState === WebSocket.OPEN;
+    const catching = async () => {
+        if (!mine()) return;
+        try {
+            // No longer in that team: what this browser kept of it goes too.
+            if (!data.teams.length && await findTeam()) { await shelf.write(data.me, null); return void location.reload(); }
+            await catchUp();
+            if (!mine()) return;
+            tries = 0; data.live = true; changed(); changes.resume();
+        } catch (e) { unheard(e); if (mine() && !data.signedOut) calling = window.setTimeout(catching, wait()); }
+    };
+    ws.onopen = () => void catching();
     ws.onmessage = (m) => hear(JSON.parse(m.data));
     ws.onclose = (e) => {
-        clearTimeout(settled);
         if (ws !== line) return;
+        clearTimeout(calling);
         data.live = false; changed();
         if (e.code === 4001 || e.code === 4003) return void api('GET', '/auth/me').catch(unheard);
-        tries++;
-        calling = window.setTimeout(listen, Math.min(30000, 500 * 2 ** tries) * (0.5 + Math.random() / 2));
+        calling = window.setTimeout(connect, wait());
     };
 }
 /** The line may be back, or somebody has signed in again: don't wait for the next try. */
@@ -309,14 +352,14 @@ export function reconnect() {
     data.signedOut = false;
     changes.resume();
     if (!data.ready || (data.live && line?.readyState === WebSocket.OPEN)) return;
-    tries ||= 1;
-    line?.close();
-    listen();
+    const old = line;
+    line = undefined; old?.close();
+    connect();
 }
 function hear(m: { type: string; entity: string; data: any }) {
     const { type, entity, data: d } = m;
     if (entity === 'issue') {
-        if (type === 'deleted') changes.lose('issue', d.id);
+        if (type === 'deleted') { const was = data.issues.get(d.id); if (was) gone.set(d.id, was.identifier); changes.lose('issue', d.id); }
         else if (d.identifier && d.title && 'description' in d) changes.take('issue', { ...views.issue.truth.get(d.id), ...d });
         else if (d.id) later(`issue${d.id}`, async () => { const asked = changes.ask(), i = await issue.read!(d.id); if (i) changes.take('issue', i, asked); });
         if (type === 'updated') refresh('sprints', 'needs');
@@ -349,19 +392,37 @@ addEventListener('storage', async (e) => {
 });
 /** Leave nothing of yours in this browser. */
 export async function signOut() {
+    flush.clear();
+    drafts.clear();
     await outbox?.clear();
-    for (const k of Object.keys(localStorage)) if (k.startsWith(`chaotic_next_reply:${data.me}:`) || k === LAST || k === 'chaotic_next_draft') localStorage.removeItem(k);
+    localStorage.removeItem(LAST);
     await shelf.write(data.me, null);
     token.set(''); location.assign('/next');
 }
+/** Nobody is signed in: no copy of anybody's tickets stays here. What they were writing does, for them alone. */
+export const forget = () => shelf.open().then((s) => { s.clear(); }).catch(() => {});
 addEventListener('online', reconnect);
 
-/** A reply that isn't sent yet, kept until it is. */
-const replyKey = (id: string) => `chaotic_next_reply:${data.me}:${id}`;
-export const reply = {
-    get: (id: string) => localStorage.getItem(replyKey(id)) ?? '',
-    set: (id: string, text: string) => { try { if (text.trim()) localStorage.setItem(replyKey(id), text); else localStorage.removeItem(replyKey(id)); } catch { /* it's still on the screen */ } },
-};
+/** What is being written, letter by letter, until it's sent. */
+export let drafts: Drafts;
+/** The words for one ticket: a reply, or why you send it back. They know its name, should it be deleted. */
+const onTicket = (id: string) => ({ team: data.team.id, name: nameOf(id) });
+export const write = (slot: string, id: string, text: string) => drafts.set(slot, text, onTicket(id));
+export const reply = { get: (id: string) => (drafts.get(`reply:${id}`) as string | null) ?? '', set: (id: string, text: string) => write(`reply:${id}`, id, text) };
+/** A ticket got its number, and what was being written on it goes along. */
+export function renamed(from: string, to: string) { for (const d of drafts.all()) if (d.slot.endsWith(`:${from}`)) drafts.move(d.slot, d.slot.replace(from, to)); }
+/** Words for tickets that aren't here any more. Nothing else on the page would show them. */
+export function strays() {
+    if (!data.caught) return [];
+    return drafts.all().flatMap((d) => {
+        const at = d.slot.indexOf(':'), what = d.slot.slice(0, at), id = d.slot.slice(at + 1).split('/')[0];
+        if (!['reply', 'back', 'ask'].includes(what) || d.about?.team !== data.team.id) return [];
+        const now = changes.real(id);
+        if (now !== id) renamed(id, now);
+        if (data.issues.has(now)) return [];
+        return [{ slot: d.slot, text: String(d.value), what: `${what === 'reply' ? 'Your reply on' : 'What you wrote about'} ${d.about.name}`, at: d.at }];
+    });
+}
 
 // ---- saying what happened ----------------------------------------------------
 export interface Toast { id: string; text: string; detail?: string; bad?: boolean; undo?: boolean }
@@ -379,7 +440,9 @@ export function toast(text: string, more: Partial<Omit<Toast, 'text'>> = {}) {
 export function dismiss(id: string) { fading.delete(id); const at = toasts.findIndex((t) => t.id === id); if (at >= 0) { toasts.splice(at, 1); changed(); } }
 
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s);
-export const nameOf = (id: string) => { const i = data.issues.get(changes.real(id)) ?? views.issue.truth.get(changes.real(id)); return !i ? 'an issue' : isNew(i.id) ? `“${short(i.title)}”` : i.identifier; };
+/** What a deleted ticket was called. */
+const gone = new Map<string, string>();
+export const nameOf = (id: string) => { const i = data.issues.get(changes.real(id)) ?? views.issue.truth.get(changes.real(id)); return !i ? gone.get(id) ?? 'an issue' : isNew(i.id) ? `“${short(i.title)}”` : i.identifier; };
 export const named = (ids: string[]) => (ids.length === 1 ? nameOf(ids[0]) : `${ids.length} issues`);
 /** The server names people by their ids. */
 const readable = (s: string) => s.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => data.people.get(id)?.name ?? 'someone');
@@ -455,15 +518,18 @@ export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label
     for (const id of ids) {
         const i = data.issues.get(changes.real(id));
         if (i) parts.push({ kind: 'issue', ref: i.id, set: typeof make === 'function' ? make(i) : make, was });
+        // Somebody deleted it while you were writing. It can't be saved, but the words are kept.
+        else if (was && typeof make !== 'function') parts.push({ kind: 'issue', ref: changes.real(id), set: make, was });
     }
-    const moves = parts.filter((p) => 'set' in p && Object.entries(p.set).some(([f, v]) => JSON.stringify(v) !== JSON.stringify(issue.get!(data.issues.get(p.ref)!, f))));
+    const moves = parts.filter((p) => 'set' in p && data.issues.has(p.ref) && Object.entries(p.set).some(([f, v]) => JSON.stringify(v) !== JSON.stringify(issue.get!(data.issues.get(p.ref)!, f))));
     return act(`${named(moves.map((p) => (p as { ref: string }).ref))} ${label}`, was ? parts : moves, say || moves.length > 1 || moves.some((p) => 'set' in p && ['done', 'canceled'].includes(p.set.status as string)));
 }
 
 export function create(project: string, fields: Patch & { title: string }) {
     const label = `“${short(fields.title)}” created`, step = act(label, [{ kind: 'issue', make: { ...fields, project_id: project } }])!;
     // Its number comes from the server, a moment later.
-    void step.settled.then(() => { const id = step.changes[0]?.ref, t = toasts.find((x) => x.id === step.id && x.text === label); if (t && id && !isNew(id)) { t.text = `${nameOf(id)} created`; t.detail = fields.title; changed(); } });
+    const early = step.changes[0]?.ref;
+    void step.settled.then(() => { const id = step.changes[0]?.ref; if (early && id && id !== early) renamed(early, id); const t = toasts.find((x) => x.id === step.id && x.text === label); if (t && id && !isNew(id)) { t.text = `${nameOf(id)} created`; t.detail = fields.title; changed(); } });
     return step;
 }
 
