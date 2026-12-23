@@ -38,6 +38,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - When you rename yourself or an agent and the new name takes someone's @handle, Chaotic now warns you, and each person or agent whose handle changed, plus the agent's owner, gets an inbox note with the handle that reaches them now. Applies to `chaotic auth profile --name`, your web profile and `chaotic agent update --name` (CHT-1778).
 - In the web app, the People page can show only who is on one project, or only who is working right now, or both together. The project is the one chosen in the sidebar. Someone is on a project if they hold an open ticket in it, or are an agent made for it; working now means having a ticket in progress, and the list keeps itself current. If only an idle session matches, the page says so (CHT-2151).
 - In the web app, **Reassign back to …** is now on the issue page too, not only in the Inbox. When someone assigned you a ticket, the button sits under its title: write a comment, and the ticket goes back to them. A comment you had already begun on the page is carried over, and the ticket leaves your Inbox (CHT-2145).
+- In the web app, you can attach files while you write a new issue or sub-issue: drop them on the dialog, paste a screenshot, or press **Attach**. They are listed there, where you can remove one, and are sent once the issue is created. If one can't be sent, the issue is still created and the message names the file (CHT-2148).
 
 ### Changed
 

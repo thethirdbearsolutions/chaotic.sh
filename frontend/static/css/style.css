@@ -5385,6 +5385,43 @@ textarea.field-locked {
 .toolbar-btn.is-set { color: var(--text-primary); }
 .toolbar-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
 
+/* Files waiting for the issue to exist (CHT-2148). */
+.create-issue-files {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    margin: 0 0 var(--space-xl);
+    padding: 0 var(--dialog-inset);
+    /* A few files, the last one cut in half to say there are more; the
+       buttons below stay in reach. */
+    max-height: 144px;
+    overflow-y: auto;
+}
+.create-issue-files:empty { display: none; }
+@media (max-width: 640px) { .create-issue-files { max-height: 154px; } } /* its rows are taller */
+.create-issue-files li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: var(--font-sm);
+}
+.create-issue-files svg, .create-issue-files li, .create-issue-files .icon-btn { flex-shrink: 0; }
+.create-issue-files .icon-btn { margin-left: auto; }
+.create-issue-file-name {
+    overflow: hidden;
+    color: var(--text-primary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.create-issue-file-size { flex-shrink: 0; }
+.modal:has(.create-issue-modal.is-dragover) {
+    background: linear-gradient(var(--accent-subtle), var(--accent-subtle)), var(--bg-secondary);
+    box-shadow: 0 0 0 2px var(--accent-border);
+}
+
 /* Template and due date: the only fields still behind a disclosure. */
 .more-options-toggle {
     display: inline-flex;
