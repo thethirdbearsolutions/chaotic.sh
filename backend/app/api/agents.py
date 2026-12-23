@@ -823,4 +823,6 @@ async def register_agent(
         api_key=reg.full_key,
         api_key_id=reg.api_key.id,
         expires_at=reg.api_key.expires_at,
+        session=reg.api_key.session,
+        asleep_since=reg.asleep_since,
     )

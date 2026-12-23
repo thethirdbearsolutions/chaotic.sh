@@ -28,6 +28,8 @@ class OxydeAPIKey(Model):
     last_used_at: datetime | None
     expires_at: datetime | None
     is_active: bool
+    session: str | None
+    session_label: str | None
     objects: ClassVar["OxydeAPIKeyManager"]
 
 
@@ -120,6 +122,26 @@ class OxydeAPIKeyQuery(Query[OxydeAPIKey]):
         principal_user_id__iexact: str | None = None,
         principal_user_id__in: list[str] | None = None,
         principal_user_id__isnull: bool | None = None,
+        session: str | None = None,
+        session__contains: str | None = None,
+        session__icontains: str | None = None,
+        session__startswith: str | None = None,
+        session__istartswith: str | None = None,
+        session__endswith: str | None = None,
+        session__iendswith: str | None = None,
+        session__iexact: str | None = None,
+        session__in: list[str] | None = None,
+        session__isnull: bool | None = None,
+        session_label: str | None = None,
+        session_label__contains: str | None = None,
+        session_label__icontains: str | None = None,
+        session_label__startswith: str | None = None,
+        session_label__istartswith: str | None = None,
+        session_label__endswith: str | None = None,
+        session_label__iendswith: str | None = None,
+        session_label__iexact: str | None = None,
+        session_label__in: list[str] | None = None,
+        session_label__isnull: bool | None = None,
     ) -> "OxydeAPIKeyQuery":
         """Filter by Q-expressions or field lookups."""
         ...
@@ -208,11 +230,31 @@ class OxydeAPIKeyQuery(Query[OxydeAPIKey]):
         principal_user_id__iexact: str | None = None,
         principal_user_id__in: list[str] | None = None,
         principal_user_id__isnull: bool | None = None,
+        session: str | None = None,
+        session__contains: str | None = None,
+        session__icontains: str | None = None,
+        session__startswith: str | None = None,
+        session__istartswith: str | None = None,
+        session__endswith: str | None = None,
+        session__iendswith: str | None = None,
+        session__iexact: str | None = None,
+        session__in: list[str] | None = None,
+        session__isnull: bool | None = None,
+        session_label: str | None = None,
+        session_label__contains: str | None = None,
+        session_label__icontains: str | None = None,
+        session_label__startswith: str | None = None,
+        session_label__istartswith: str | None = None,
+        session_label__endswith: str | None = None,
+        session_label__iendswith: str | None = None,
+        session_label__iexact: str | None = None,
+        session_label__in: list[str] | None = None,
+        session_label__isnull: bool | None = None,
     ) -> "OxydeAPIKeyQuery":
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["created_at", "-created_at", "expires_at", "-expires_at", "holder_user_id", "-holder_user_id", "id", "-id", "is_active", "-is_active", "key_hash", "-key_hash", "key_prefix", "-key_prefix", "last_used_at", "-last_used_at", "name", "-name", "principal_user_id", "-principal_user_id"]) -> "OxydeAPIKeyQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["created_at", "-created_at", "expires_at", "-expires_at", "holder_user_id", "-holder_user_id", "id", "-id", "is_active", "-is_active", "key_hash", "-key_hash", "key_prefix", "-key_prefix", "last_used_at", "-last_used_at", "name", "-name", "principal_user_id", "-principal_user_id", "session", "-session", "session_label", "-session_label"]) -> "OxydeAPIKeyQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -228,7 +270,7 @@ class OxydeAPIKeyQuery(Query[OxydeAPIKey]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id"]) -> "OxydeAPIKeyQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id", "session", "session_label"]) -> "OxydeAPIKeyQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -252,7 +294,7 @@ class OxydeAPIKeyQuery(Query[OxydeAPIKey]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id"]) -> "OxydeAPIKeyQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id", "session", "session_label"]) -> "OxydeAPIKeyQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -260,11 +302,11 @@ class OxydeAPIKeyQuery(Query[OxydeAPIKey]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id"]) -> "OxydeAPIKeyQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id", "session", "session_label"]) -> "OxydeAPIKeyQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id"], flat: bool = False) -> "OxydeAPIKeyQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id", "session", "session_label"], flat: bool = False) -> "OxydeAPIKeyQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -469,6 +511,26 @@ class OxydeAPIKeyManager(QueryManager[OxydeAPIKey]):
         principal_user_id__iexact: str | None = None,
         principal_user_id__in: list[str] | None = None,
         principal_user_id__isnull: bool | None = None,
+        session: str | None = None,
+        session__contains: str | None = None,
+        session__icontains: str | None = None,
+        session__startswith: str | None = None,
+        session__istartswith: str | None = None,
+        session__endswith: str | None = None,
+        session__iendswith: str | None = None,
+        session__iexact: str | None = None,
+        session__in: list[str] | None = None,
+        session__isnull: bool | None = None,
+        session_label: str | None = None,
+        session_label__contains: str | None = None,
+        session_label__icontains: str | None = None,
+        session_label__startswith: str | None = None,
+        session_label__istartswith: str | None = None,
+        session_label__endswith: str | None = None,
+        session_label__iendswith: str | None = None,
+        session_label__iexact: str | None = None,
+        session_label__in: list[str] | None = None,
+        session_label__isnull: bool | None = None,
     ) -> OxydeAPIKeyQuery:
         """Filter by Q-expressions or field lookups."""
         ...
@@ -557,15 +619,35 @@ class OxydeAPIKeyManager(QueryManager[OxydeAPIKey]):
         principal_user_id__iexact: str | None = None,
         principal_user_id__in: list[str] | None = None,
         principal_user_id__isnull: bool | None = None,
+        session: str | None = None,
+        session__contains: str | None = None,
+        session__icontains: str | None = None,
+        session__startswith: str | None = None,
+        session__istartswith: str | None = None,
+        session__endswith: str | None = None,
+        session__iendswith: str | None = None,
+        session__iexact: str | None = None,
+        session__in: list[str] | None = None,
+        session__isnull: bool | None = None,
+        session_label: str | None = None,
+        session_label__contains: str | None = None,
+        session_label__icontains: str | None = None,
+        session_label__startswith: str | None = None,
+        session_label__istartswith: str | None = None,
+        session_label__endswith: str | None = None,
+        session_label__iendswith: str | None = None,
+        session_label__iexact: str | None = None,
+        session_label__in: list[str] | None = None,
+        session_label__isnull: bool | None = None,
     ) -> OxydeAPIKeyQuery:
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id"]) -> OxydeAPIKeyQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id", "session", "session_label"]) -> OxydeAPIKeyQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id"], flat: bool = False) -> OxydeAPIKeyQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["created_at", "expires_at", "holder_user_id", "id", "is_active", "key_hash", "key_prefix", "last_used_at", "name", "principal_user_id", "session", "session_label"], flat: bool = False) -> OxydeAPIKeyQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -726,6 +808,8 @@ class OxydeAPIKeyManager(QueryManager[OxydeAPIKey]):
         last_used_at: datetime | None = None,
         name: str | None = None,
         principal_user_id: str | None = None,
+        session: str | None = None,
+        session_label: str | None = None,
     ) -> OxydeAPIKey:
         """Create new object."""
         ...

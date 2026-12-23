@@ -130,6 +130,18 @@ class AgentRegister(BaseModel):
     # (CHT-1499: the CLI's `<registrar> · <branch> · <session>` label must
     # not undo a rename when it registers again). `name` wins if both.
     default_name: str | None = Field(default=None, min_length=1, max_length=255)
+    # Waking as a lasting owner (CHT-2358). `session` is the caller's own
+    # opaque tag for itself: naming one means "one session at a time", so
+    # an owner another session is awake as is refused (409
+    # `identity_awake`). `session_label` tells people which session it is.
+    session: str | None = Field(default=None, min_length=1, max_length=100, pattern=EXTERNAL_REF_PATTERN)
+    session_label: str | None = Field(default=None, max_length=255)
+    # `if_asleep`: refuse if another session is awake as it. `take_over`:
+    # replace that session. `renew`: a new key for a session that is
+    # already awake as it, refused (409 `identity_replaced`) once another
+    # session has woken since, so a replaced session never takes it back
+    # by itself.
+    wake: Literal["if_asleep", "renew", "take_over"] = "if_asleep"
     # Only session identities can be registered in this slice.
     kind: Literal["session"] = "session"
     # Narrow a team-scoped registrar's identity to one project of its
@@ -149,3 +161,9 @@ class AgentRegistered(BaseModel):
     api_key: str
     api_key_id: str
     expires_at: DateTimeUTC
+    # The `session` this key was minted for, echoed: a server that does
+    # not know the field cannot keep two sessions apart (CHT-2358).
+    session: str | None = None
+    # When any other session (or a key registered by hand) was last heard
+    # from as this identity; null if none ever was, or with no `session`.
+    asleep_since: DateTimeUTC | None = None
