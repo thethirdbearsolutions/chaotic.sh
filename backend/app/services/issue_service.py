@@ -23,19 +23,17 @@ from app.oxyde_models.issue import (
     OxydeIssueLabel,
     OxydeTicketLimbo,
     OxydeTicketLimboBlocker,
-    OxydeBudgetTransaction,
     OxydeIssueDescriptionRevision,
 )
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
-from app.oxyde_models.sprint import OxydeSprint
-from app.enums import IssueStatus, IssueType, ActivityType
 from app.oxyde_models.user import OxydeUser
-from app.enums import SprintStatus, UnestimatedHandling
+from app.enums import IssueStatus, IssueType, ActivityType
+from app.enums import UnestimatedHandling
 from app.enums import LimboType
 from app.enums import ApprovalMode, RitualTrigger
-from app.services import claim_review, issue_history, ready_rules
+from app.services import claim_review, issue_history, ready_rules, sprint_gate
 from app.services.issue_errors import (
     AssigneeRequiredError, EpicRequiredError, EstimateRequiredError, LabelNotReadyError, NotChosenError,
     RequirementMissingError,
@@ -47,8 +45,7 @@ from app.services.notices import (
     Deleted, GateRequested, Mentioned, NothingToDecide, SubIssuesAnswered, SubIssuesDone, TicketAssigned, tell, try_to_tell,
 )
 from app.services.ritual_service import RitualService
-from app.services.sprint_service import SprintService
-from app.schemas.sprint import SprintResponse
+from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError
 from app.schemas.issue import (
     IssueCreate,
     IssueUpdate,
@@ -66,77 +63,6 @@ IssueDescriptionRevision = OxydeIssueDescriptionRevision
 Label = OxydeLabel
 
 
-class SprintInArrearsError(Exception):
-    """Raised when sprint is in arrears and budget-consuming operations are blocked.
-
-    Carries which project's sprint is over budget (CHT-1270): arrears is
-    keyed on the ticket's project, and a caller whose current project is
-    a different one would otherwise "close the current sprint" in the
-    wrong project, over and over, without ever unblocking this one.
-    """
-
-    def __init__(
-        self, budget: int, points_spent: int, *,
-        sprint_id: str | None = None, sprint_name: str | None = None,
-        project_id: str | None = None, project_key: str | None = None,
-        team_id: str | None = None,
-    ):
-        self.budget = budget
-        self.points_spent = points_spent
-        self.arrears_by = points_spent - budget
-        self.sprint_id = sprint_id
-        self.sprint_name = sprint_name
-        self.project_id = project_id
-        self.project_key = project_key
-        self.team_id = team_id
-        where = f" in project {project_key}" if project_key else ""
-        super().__init__(
-            f"Sprint is in arrears{where}. Close that project's active sprint to continue; "
-            f"a spent budget ends a sprint, not a date. "
-            f"(budget: {budget}, spent: {points_spent}, arrears by: {self.arrears_by})"
-        )
-
-
-class SprintInLimboError(Exception):
-    """Raised when sprint is in limbo (pending rituals) and operations are blocked.
-
-    Carries the pending ``OxydeRitual`` rows, so the API layer can report
-    each one as the full row GET /rituals/limbo returns (approval_mode,
-    artifact, attestation; CHT-1422). ``pending_rituals`` is the
-    name/prompt list derived from them, for the log line.
-    """
-
-    def __init__(
-        self, sprint_id: str, *,
-        project_id: str | None = None, project_key: str | None = None,
-        team_id: str | None = None, rituals=None, heal_failed: bool = False,
-    ):
-        self.sprint_id = sprint_id
-        # Nothing was left to attest, but clearing the limbo failed
-        # (CHT-2196 review I1): the refusal says to retry, not to attest.
-        self.heal_failed = heal_failed
-        self.rituals = list(rituals or [])
-        self.pending_rituals = [{"name": r.name, "prompt": r.prompt} for r in self.rituals]
-        # Like arrears, limbo is the refused ticket's project's, not the
-        # caller's current one; say which (CHT-1270).
-        self.project_id = project_id
-        self.project_key = project_key
-        self.team_id = team_id
-        ritual_names = [r["name"] for r in self.pending_rituals]
-        where = f" in project {project_key}" if project_key else ""
-        super().__init__(
-            limbo_heal_failed_message(where) if heal_failed else
-            f"Sprint is in limbo{where}. Complete pending rituals to continue: {', '.join(ritual_names)}"
-        )
-
-
-def limbo_heal_failed_message(where: str) -> str:
-    """The refusal when a limbo has nothing left to attest but clearing it
-    failed (CHT-2196 review I1)."""
-    return (
-        f"Sprint is in limbo{where} with no rituals left to do, but clearing the limbo failed. "
-        "Try again; if it keeps failing, an admin can run `chaotic ritual force-clear`."
-    )
 
 
 class TicketRitualsError(Exception):
@@ -405,16 +331,6 @@ def _without_status_conditions(ritual):
     return SimpleNamespace(conditions=json.dumps(kept))
 
 
-async def _warn_if_no_active_sprint(project_id: str, consequence: str) -> None:
-    """A project that has sprints but none ACTIVE is broken (a rotation
-    that did not finish, CHT-1721): the arrears gate passes, and the next
-    close opens a new sprint to be charged to (CHT-2348). This only makes it
-    loud. A project that has never had a sprint stays quiet."""
-    if await OxydeSprint.objects.filter(project_id=project_id).exists():
-        logger.warning(
-            "Project %s has sprints but no active one: %s (CHT-1721)",
-            project_id, consequence,
-        )
 
 
 def identifier_lookup_sql(scope_clause: str) -> str:
@@ -473,59 +389,6 @@ class IssueService:
     def __init__(self, db=None):
         # db parameter kept for ritual_service interop during migration.
         self.db = db
-
-    async def _check_sprint_limbo(self, project_id: str) -> None:
-        """Check if project has a sprint in limbo and raise error if so.
-
-        A limbo with nothing left to attest heals here as it does on any
-        read of the limbo status (`RitualService.check_limbo`, CHT-1278),
-        so a claim or close is never refused with an empty ritual list
-        that only a status read would clear (CHT-2196).
-        """
-        limbo_sprint = await OxydeSprint.objects.filter(
-            project_id=project_id, limbo=True,
-        ).first()
-        if not limbo_sprint:
-            return
-
-        # check_limbo reads the limbo row again itself: it may have healed
-        # since the read above.
-        ritual_service = RitualService()
-        in_limbo, limbo_sprint, pending_rituals = await ritual_service.check_limbo(project_id)
-        if not in_limbo:
-            return
-        heal_failed = False
-        if not pending_rituals:
-            # The heal failed. Another request may have rotated the sprint
-            # meanwhile (review I2): refuse only if the limbo is still there.
-            limbo_sprint = await OxydeSprint.objects.filter(project_id=project_id, limbo=True).first()
-            if limbo_sprint is None:
-                return
-            heal_failed = True
-        project = await OxydeProject.objects.get_or_none(id=project_id)
-        raise SprintInLimboError(
-            limbo_sprint.id, rituals=pending_rituals,
-            project_id=project_id, project_key=project.key if project else None,
-            team_id=project.team_id if project else None, heal_failed=heal_failed,
-        )
-
-    async def _check_sprint_arrears(self, project_id: str) -> None:
-        """Check if the current sprint is in arrears and raise error if so."""
-        current_sprint = await OxydeSprint.objects.filter(
-            project_id=project_id, status=SprintStatus.ACTIVE,
-        ).first()
-        if not current_sprint:
-            await _warn_if_no_active_sprint(project_id, "the arrears gate is off")
-            return
-
-        if current_sprint.budget is not None and current_sprint.points_spent > current_sprint.budget:
-            project = await OxydeProject.objects.get_or_none(id=project_id)
-            raise SprintInArrearsError(
-                current_sprint.budget, current_sprint.points_spent,
-                sprint_id=current_sprint.id, sprint_name=current_sprint.name,
-                project_id=project_id, project_key=project.key if project else None,
-                team_id=project.team_id if project else None,
-            )
 
     async def intent_is_stale(self, intent: "OxydeTicketLimbo") -> bool:
         """Whether an open intent has outlived its TTL and can be taken
@@ -1192,27 +1055,13 @@ class IssueService:
                 extra={"intent_initiator_id": intent.requested_by_id, "reason": CLAIM_REJECTED_REASON},
             )
 
-    async def _deduct_from_sprint_budget(self, issue, user_id: str | None = None) -> None:
-        """Deduct issue estimate from the current sprint's budget."""
-        from app.websocket import broadcast_sprint_event
-
-        created = False
+    async def _charge_sprint(self, issue, user_id: str | None = None) -> None:
+        """Charge a ticket that is being closed to the project's active
+        sprint: its estimate, or what the project says an unestimated one
+        costs."""
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if not project:
             return
-
-        current_sprint = await OxydeSprint.objects.filter(
-            project_id=issue.project_id, status=SprintStatus.ACTIVE,
-        ).first()
-        if not current_sprint:
-            # Sprints are made when something first asks for them, and a
-            # new project's first close can come before that. It charges
-            # Sprint 1, as a close a moment later would (CHT-2348).
-            await _warn_if_no_active_sprint(
-                issue.project_id, f"{issue.identifier}'s close is charged to a new one",
-            )
-            current_sprint, _, created = await SprintService().ensure_sprints_exist_reporting(project.id)
-
         if issue.estimate is not None:
             points = issue.estimate
         elif project.unestimated_handling == UnestimatedHandling.DEFAULT_ONE_POINT:
@@ -1222,63 +1071,7 @@ class IssueService:
                 f"Issue {issue.identifier} must be estimated before it can be completed. "
                 f"Project '{project.name}' requires estimates on completion."
             )
-
-        # Race-safe budget deduction (CHT-329). The arrears gate earlier
-        # in the flow (_check_sprint_arrears) is a *read*, taken BEFORE
-        # atomic() opens: two concurrent DONE closes could both pass that
-        # stale read and both increment, overshooting budget without
-        # either being blocked. This conditional UPDATE is what actually
-        # closes the window -- same shape as the claim-lease CAS above:
-        # increment ONLY while the sprint isn't already over budget, and
-        # RETURNING tells us whether it applied. A NULL budget means "no
-        # cap". The serialization boundary is the enclosing atomic()
-        # itself: SQLite (WAL) takes the DB-wide writer lock at the
-        # transaction's first write (the issue.save above, before this)
-        # and holds it to commit, so two racing closes fully serialize
-        # there. When the second finally gets the lock, this WHERE
-        # re-validates against the just-committed points_spent, matches
-        # zero rows, and we raise inside the caller's atomic() so the
-        # issue's status change rolls back with it. `points_spent <=
-        # budget` mirrors the fast-path boundary (block only once *over*
-        # budget, so the ticket that crosses the line is still allowed).
-        # raw: the guard compares two columns
-        won = await execute_raw(
-            "UPDATE sprints SET points_spent = points_spent + ? "
-            "WHERE id = ? AND (budget IS NULL OR points_spent <= budget) "
-            "RETURNING id",
-            [points, current_sprint.id],
-        )
-        if not won:
-            # Lost the race (or entered already in arrears). Re-read the
-            # live row for accurate budget+spent figures in the 409 body.
-            fresh = await OxydeSprint.objects.filter(id=current_sprint.id).first() or current_sprint
-            raise SprintInArrearsError(
-                fresh.budget, fresh.points_spent,
-                sprint_id=fresh.id, sprint_name=fresh.name,
-                project_id=project.id, project_key=project.key, team_id=project.team_id,
-            )
-
-        # Record the transaction only after the increment actually applied,
-        # so a blocked deduction never leaves an orphan transaction row.
-        await OxydeBudgetTransaction.objects.create(
-            sprint_id=current_sprint.id,
-            issue_id=issue.id,
-            user_id=user_id,
-            points=points,
-            issue_identifier=issue.identifier,
-            issue_title=issue.title,
-            sprint_name=current_sprint.name,
-        )
-
-        if created:
-            # Whoever made the sprint announces it, here with the charge in
-            # it. Inside a transaction this waits for the commit.
-            await current_sprint.refresh()
-            await broadcast_sprint_event(
-                project.team_id, "created",
-                SprintResponse.model_validate(current_sprint, from_attributes=True).model_dump(mode="json"),
-                project_id=project.id,
-            )
+        await sprint_gate.charge(issue, project, points, user_id)
 
     @staticmethod
     async def _is_agent(user_id: str | None) -> bool:
@@ -1722,8 +1515,7 @@ class IssueService:
 
         # Check constraints for non-default statuses (CHT-536)
         if issue_in.status in {IssueStatus.DONE, IssueStatus.CANCELED, IssueStatus.IN_PROGRESS}:
-            await self._check_sprint_limbo(project_id)
-            await self._check_sprint_arrears(project_id)
+            await sprint_gate.refuse_if_stopped(project_id)
 
         if issue_in.status == IssueStatus.IN_PROGRESS:
             await ready_rules.refuse_never_ready("This ticket", project, issue_in.label_ids or [])
@@ -1844,7 +1636,7 @@ class IssueService:
 
                     # Deduct from sprint budget if creating as DONE
                     if issue_in.status == IssueStatus.DONE:
-                        await self._deduct_from_sprint_budget(issue, creator_id)
+                        await self._charge_sprint(issue, creator_id)
 
                     said = await self._tell_whom_it_names(
                         issue, project, creator_id, assignee_id=issue.assignee_id, mentions=mentions,
@@ -2026,8 +1818,7 @@ class IssueService:
             # until the sprint is closed.
             blocked_statuses = {IssueStatus.DONE, IssueStatus.CANCELED, IssueStatus.IN_PROGRESS}
             if new_status in blocked_statuses and old_status != new_status:
-                await self._check_sprint_limbo(issue.project_id)
-                await self._check_sprint_arrears(issue.project_id)
+                await sprint_gate.refuse_if_stopped(issue.project_id)
 
             project = None
             if new_status != old_status and new_status in (IssueStatus.IN_PROGRESS, IssueStatus.DONE):
@@ -2364,7 +2155,7 @@ class IssueService:
 
             # Deduct from sprint budget inside transaction (CHT-974 review fix)
             if needs_budget_deduction:
-                await self._deduct_from_sprint_budget(issue, user_id)
+                await self._charge_sprint(issue, user_id)
 
             # A canceled ticket will never be claimed or closed: an intent
             # still waiting on its rituals ends here, saying so (CHT-2193).
