@@ -4,7 +4,7 @@ import { activeSprint, changed, data, isOpen, openBlockers } from './data.ts';
 import { unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, find, first, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
 import { IssueView } from './issue.tsx';
-import { go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
+import { isMine, go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, once, useWindow } from './ui.tsx';
 import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
@@ -61,15 +61,23 @@ export function useLines(w: Where, version: number) {
             }
         }
         const ids = lines.flatMap((l) => ('issue' in l ? [l.issue.id] : []));
-        return { lines, ids, fit: p.picked.size ? ids.filter((id) => { const i = data.issues.get(id)!; return fits(i) && pass(i) && !(group !== 'none' && p.shut.has(headOf(i)) && (w.view === 'all' || group !== 'status')); }) : ids, total: list.length };
+        // Here only because they're selected: they don't fit any more, or their group is closed.
+        const out = new Set(p.picked.size ? list.filter((i) => !(fits(i) && pass(i)) && !(w.view === 'triage' && i.status === 'backlog' && isMine(p, i))).map((i) => i.id) : []);
+        return { lines, ids, odd: out.size, fit: p.picked.size ? ids.filter((id) => { const i = data.issues.get(id)!; return !out.has(id) && !(group !== 'none' && p.shut.has(headOf(i)) && (w.view === 'all' || group !== 'status')); }) : ids, total: list.length };
     }, [version, screen.path, w.view === 'triage' ? 0 : [...p.shut].join(), p.filters, p.picked, group, order]);
 }
 
 export function List({ version }: { version: number }) {
     const w = where(), key = listKey(w), p = place(key), split = w.view === 'triage';
     // Another filter, another selection: what it hides isn't selected.
-    if (p.under !== p.filters) { const pass = passes(p.filters); if (p.picked.size) p.picked = new Set([...p.picked].filter((id) => { const i = data.issues.get(id); return i && pass(i); })); p.under = p.filters; }
-    const { lines, ids, fit, total } = useLines(w, version), fine = new Set(fit), odd = p.picked.size && ids.filter((id) => p.picked.has(id) && !fine.has(id)).length;
+    if (p.under !== p.filters) {
+        const pass = passes(p.filters), left = p.whole?.[1] === p.picked, wider = left && p.filters.length === p.under?.length;
+        // Two values in one filter come one after the other, and the second may let back in what the first hid.
+        const from = wider ? p.whole![0] : p.picked;
+        if (from.size) { p.picked = new Set([...from].filter((id) => { const i = data.issues.get(id); return i && pass(i); })); p.whole = [from, p.picked]; }
+        p.under = p.filters;
+    }
+    const { lines, ids, fit, odd, total } = useLines(w, version);
     const { ref, from, to, onScroll } = useWindow(lines.length, TALL, p.scroll);
     const [byKey, setByKey] = useState(true);
     // An issue that left the list hands its place to the one that took its spot.
@@ -139,7 +147,7 @@ export function List({ version }: { version: number }) {
                 {w.view === 'sprint' && <Tool id="details" icon="side" name="Details" k="mod+i" />}
             </Bar>
             <div className="body">{rows}{split && (focus ? <IssueView issue={focus} /> : <div className="issue" />)}{w.view === 'sprint' && screen.details && <SprintSide />}</div>
-            {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{odd > 0 && <span className="note">{odd} no longer {odd === 1 ? 'fits' : 'fit'} this list</span>}{fit.some((id) => !p.picked.has(id)) ? <button onClick={() => { p.picked = new Set(fit); changed(); }}>Select all {fit.length} <Keys k="mod+a" /></button> : !odd && ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}{split && <><button onClick={once(() => first())}>Accept <Keys k="1" /></button><button onClick={once(() => second())}>Cancel <Keys k="2" /></button></>}<button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
+            {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{odd > 0 && <span className="note">{odd} no longer {odd === 1 ? 'fits' : 'fit'} this list</span>}{fit.some((id) => !p.picked.has(id)) ? <button onClick={() => { p.picked = new Set(fit); changed(); }}>Select all {fit.length} <Keys k="mod+a" /></button> : ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}{split && <><button onClick={once(() => first())}>Accept <Keys k="1" /></button><button onClick={once(() => second())}>Cancel <Keys k="2" /></button></>}<button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
             {screen.peek && focus && <div className="peek float"><IssueView issue={focus} /></div>}
         </main>
     );

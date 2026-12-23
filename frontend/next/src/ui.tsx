@@ -169,7 +169,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
                             </div>
                         );
                     })}
-                    {!items.length && <div className="none">Nothing matches</div>}
+                    {!items.length && <div className="none">{spec.none?.(q) ?? 'Nothing matches'}</div>}
                 </div>
                 {found > 0 && <button className="found" tabIndex={-1} onClick={() => spec.list!.open(q)}>{found === 1 ? 'Open it as a list' : `Open all ${found} as a list, to change them together`}<span className="gap" /><Keys k="shift+enter" /></button>}
             </div>

@@ -39,10 +39,20 @@ hides. Then any key that changes one ticket changes them all, and one undo
 takes it back. What you've selected stays in the list until you let it go, even
 when it no longer fits the filter.
 
+In the command box (Ctrl+K) you can say what a ticket should be, or everything
+you've selected: "bob high", "assign it to me and mark done", "no api",
+"bug in webhooks". `src/say.ts` works out what the words mean, and the first line
+shows it before you press Enter. It's one step, with one undo. It
+takes all of it or none: a word it doesn't know, "no bob" or "high low" is no
+change at all, and it says why when there's nothing else to show. An epic needs
+"in" before it, or its whole name.
+
 Those changes go out as one request for up to 50 (`src/batch.ts`), each with a
 key and an answer of its own, so nothing else in the app knows they went
 together. Looking again before an undo goes the same way, up to 100 tickets in
-one question. Labels still go one by one. What the server refused is named, with the
+one question. Labels by themselves go one by one. With something else they go in
+the same request, which is refused if somebody has changed the labels meanwhile,
+and then asked again with theirs kept. What the server refused is named, with the
 reason, and a button selects just those.
 
 ## Every change goes through one place

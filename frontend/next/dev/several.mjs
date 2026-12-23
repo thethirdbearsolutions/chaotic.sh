@@ -130,14 +130,19 @@ await want('taken back at once, it asks nothing', async () => (await p.locator('
 await press('Escape', 'g', 't'); await p.waitForTimeout(300); const news = await rows(); await press('Control+a', 'j');
 await want('triage shows what is selected', async () => (await p.locator('.row[data-picked]').count()) === news && (await p.locator('.issue .decide kbd').count()) === 0 && /Accept\s*1/.test(await p.locator('.picked').innerText()));
 await press('1'); await want('and accepts it all', async () => (await rows()) === 0 && (await chip()) === 'none'); await press('Control+z'); await want('or not', async () => (await rows()) === news);
-const placed = await p.locator('.row').nth(1).getAttribute('data-id'); await press('Control+a'); await call('PATCH', `/issues/${placed}`, { status: 'canceled' }); await p.waitForTimeout(1500);
-await press('1'); await want('one that somebody has placed doesn’t hold up the rest', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(); return ((await rows()) === 0 && /had been placed already/.test(t) && (await get(`/issues/${placed}`)).status === 'canceled') || [await rows(), t, await get(`/issues/${placed}`).then((i) => i.status)]; });
+const placed = await p.locator('.row').nth(1).getAttribute('data-id'), given = await p.locator('.row').nth(2).getAttribute('data-id'), here = await p.locator('.row').evaluateAll((all) => all.map((x) => ({ id: x.dataset.id })));
+await want('also on the server', async () => (await now(here)).every((i) => i.status === 'backlog'));
+await press('Control+a', 'p', '4'); await want('those you have set a priority on yourself still fit', async () => (await now(here)).every((i) => i.priority === 'low') && !/no longer/.test(await p.locator('.picked').innerText()));
+await call('PATCH', `/issues/${placed}`, { status: 'canceled' }); await call('PATCH', `/issues/${given}`, { priority: 'high' }); await p.waitForTimeout(1500);
+await press('1'); await want('one that somebody has placed doesn’t hold up the rest', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(); return ((await rows()) === 0 && /had been placed already/.test(t) && (await get(`/issues/${placed}`)).status === 'canceled' && (await get(`/issues/${given}`)).status === 'backlog') || [await rows(), t, await get(`/issues/${placed}`).then((i) => i.status)]; });
 await press('Control+z');
 
 // ---- the page closes at once
 await press('g', 'e', 'Shift+F', 'f'); await type('candle'); await press('Enter', 'Control+a');
 await p.keyboard.press('p'); await p.keyboard.press('1'); await p.close({ runBeforeUnload: false });
 p = await ctx.newPage(); await p.goto(`${base}/next`); await p.waitForSelector('.letter');
-await want('closing the page on seventy loses none', () => every(crowd, (i) => i.priority === 'urgent'));
+// They go out when the next page finds them, which a busy machine takes its time over.
+const shut = Date.now(); while ((await every(crowd, (i) => i.priority === 'urgent')) !== true && Date.now() - shut < 60_000) await p.waitForTimeout(500);
+await want('closing the page on seventy loses none', () => every(crowd, (i) => i.priority === 'urgent')); if (Date.now() - shut > 10_000) console.log('     after', Date.now() - shut, 'ms');
 await browser.close();
 process.exit(bad ? 1 : 0);

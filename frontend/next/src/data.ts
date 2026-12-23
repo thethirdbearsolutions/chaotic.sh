@@ -10,6 +10,7 @@ import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
 import { desk, life } from './desk.ts';
 import { patch as send, read, recall } from './batch.ts';
+import { each, later as soon } from './later.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, orNull, stillMe, token } from './server.ts';
@@ -51,10 +52,28 @@ const commentsOf = (ref: string) => `/issues/${ref}/comments?limit=1000000`;
 const newest = <T extends { created_at: string }>(all: T[]) => all.sort((a, b) => b.created_at.localeCompare(a.created_at));
 const history = async (ref: string) => newest(await api<Activity[]>('GET', `/issues/${ref}/activities?limit=200`));
 
+const brief = (s: string) => { let a = 7, b = 11; for (const x of s) { a = Math.imul(a ^ x.charCodeAt(0), 0x01000193); b = Math.imul(b + x.charCodeAt(0), 0x5bd1e995) ^ (b >>> 13); } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
+/**
+ * Labels and other fields at once: all of it, or none. The whole list of labels goes along, but only
+ * if they're still the ones we know of. If somebody has changed them, theirs are kept and it's asked again.
+ */
+async function withLabels(c: Change, fields: Fields, { add, drop }: Moved, key: string) {
+    let had = c.was.label_ids as string[];
+    for (let n = 1; ; n++) {
+        const now = [...new Set([...had, ...(add as string[])])].filter((id) => !drop.includes(id));
+        // The same key always goes with the same words, or the server refuses it.
+        try { return await send(c.ref, { ...fields, label_ids: now, expect: { label_ids: had } }, n === 1 ? key : `${key}-${brief([...had].sort().join())}`); } catch (e) {
+            const issue = e instanceof Refusal && e.code === 'changed_since' && (e.detail as { issue?: Issue } | null)?.issue;
+            if (!issue) throw e;
+            if (n === 5) throw new Refusal('Its labels keep being changed. Try again in a moment.', 409, 'changed_since');
+            had = issue.labels.map((l) => l.id);
+        }
+    }
+}
 const issue: Kind<Issue> = {
     once: true,
-    // Labels go one by one.
-    together: (c) => c.does === 'set' && !('label_ids' in c.to),
+    // Labels by themselves go one by one.
+    together: (c) => c.does === 'set' && (c.only ?? Object.keys(c.to)).some((f) => f !== 'label_ids'),
     words: ['title', 'description'],
     get: (i, f) => (f === 'label_ids' ? i.labels.map((l) => l.id) : (i as any)[f]),
     put(i, { label_ids, ...rest }) {
@@ -77,13 +96,15 @@ const issue: Kind<Issue> = {
             const { project_id, ...fields } = body;
             return api('POST', `/projects/${project_id}/issues`, { ...fields, label_ids }, { key: c.key });
         }
-        let answer: Issue | null = null;
-        // One label at a time: sending the whole list would wipe one that somebody else has just added.
         const { add, drop } = (label_ids ?? { add: [], drop: [] }) as Moved;
-        for (const id of add) answer = await api('POST', `${at}/labels`, { label_id: id });
-        for (const id of drop) answer = await api('DELETE', `${at}/labels/${id}`);
-        if (!Object.keys(body).length) return answer;
-        const patch = (fields: Fields, key: string) => send(c.ref, fields, key);
+        if (!Object.keys(body).length) {
+            // One label at a time: sending the whole list would wipe one that somebody else has just added.
+            let answer: Issue | null = null;
+            for (const id of add) answer = await api('POST', `${at}/labels`, { label_id: id });
+            for (const id of drop) answer = await api('DELETE', `${at}/labels/${id}`);
+            return answer;
+        }
+        const patch = (fields: Fields, key: string) => (add.length + drop.length && fields === body ? withLabels(c, fields, { add, drop }, key) : send(c.ref, fields, key));
         return patch(body, c.key).catch(async (e) => {
             // Taking back your own hand-over, before they have started. The server wants it put down first.
             if (!(c.undoes && e instanceof Refusal && e.code === 'already_claimed')) throw e;
@@ -257,18 +278,9 @@ const load = {
     },
 };
 type Loads = keyof typeof load;
-const soon = new Map<string, number>(), since = new Map<string, number>();
 /** Much is being said at once, so what it makes us ask again waits until it's over. */
 let pouring = false;
-function later(key: string, run: () => Promise<unknown>, ms = pouring ? 1000 : 150) {
-    clearTimeout(soon.get(key));
-    // While it goes on being said, now and then all the same.
-    const first = since.get(key) ?? Date.now();
-    since.set(key, first);
-    if (ms <= 1000) ms = Math.max(0, Math.min(ms, first + 3000 - Date.now()));
-    // Asked again until it's answered: nothing else would say that what's shown is old.
-    soon.set(key, window.setTimeout(() => (since.delete(key), run()).then(learned, (e) => { unheard(e); if (!(e instanceof Refusal && e.status >= 400 && e.status < 500)) later(key, run, Math.min(30000, Math.max(1000, ms * 2))); }), ms));
-}
+const later = (key: string, run: () => Promise<unknown>, ms = pouring ? 1000 : 150) => soon(key, run, ms, learned, (e) => { unheard(e); return !(e instanceof Refusal && e.status >= 400 && e.status < 500); });
 /** Did a question go unanswered because we're signed out? */
 function unheard(e: unknown) { if (e instanceof Refusal && e.status === 401) { data.signedOut = true; changed(); } }
 const refresh = (...parts: Loads[]) => parts.forEach((p) => later(p, load[p]));
@@ -448,7 +460,7 @@ let listened = 0, listening = 0;
 function pushed(m: Word) {
     words.push(m);
     if (listening) return;
-    const listen = () => { listening = 0; listened = Date.now(); pouring = words.length > 5; for (const w of words.splice(0)) try { hear(w); } catch (e) { console.error(e); } pouring = false; };
+    const listen = () => { listening = 0; listened = Date.now(); pouring = words.length > 5; each(words.splice(0), hear); pouring = false; };
     const left = listened + 250 - Date.now();
     if (left <= 0) listen(); else listening = window.setTimeout(listen, Math.min(250, left));
 }
