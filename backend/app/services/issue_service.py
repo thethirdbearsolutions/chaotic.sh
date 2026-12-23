@@ -41,6 +41,8 @@ from app.enums import LimboType
 from app.enums import ApprovalMode, ReadyStatuses, RitualTrigger
 from app.services import claim_review
 from app.services.ritual_service import RitualService
+from app.services.sprint_service import SprintService
+from app.schemas.sprint import SprintResponse
 from app.schemas.issue import (
     IssueCreate,
     IssueUpdate,
@@ -1280,6 +1282,21 @@ class IssueService:
                 extra={"intent_initiator_id": intent.requested_by_id, "reason": CLAIM_REJECTED_REASON},
             )
 
+    @staticmethod
+    async def _start_sprints(project) -> OxydeSprint:
+        """The project's active sprint, made now. Whoever makes it announces
+        it; inside a transaction that waits for the commit."""
+        from app.websocket import broadcast_sprint_event
+
+        sprint, _, created = await SprintService().ensure_sprints_exist_reporting(project.id)
+        if created:
+            await broadcast_sprint_event(
+                project.team_id, "created",
+                SprintResponse.model_validate(sprint, from_attributes=True).model_dump(mode="json"),
+                project_id=project.id,
+            )
+        return sprint
+
     async def _deduct_from_sprint_budget(self, issue, user_id: str | None = None) -> None:
         """Deduct issue estimate from the current sprint's budget."""
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
@@ -1290,10 +1307,13 @@ class IssueService:
             project_id=issue.project_id, status=SprintStatus.ACTIVE,
         ).first()
         if not current_sprint:
+            # Sprints are made when something first asks for them, and a
+            # new project's first close can come before that. It charges
+            # Sprint 1, as a close a moment later would (CHT-2348).
             await _warn_if_no_active_sprint(
-                issue.project_id, f"{issue.identifier} closed without a budget charge",
+                issue.project_id, f"{issue.identifier}'s close is charged to a new one",
             )
-            return
+            current_sprint = await self._start_sprints(project)
 
         if issue.estimate is not None:
             points = issue.estimate

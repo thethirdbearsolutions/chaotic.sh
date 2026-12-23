@@ -60,7 +60,7 @@ route (`backend/app/api/sprints.py`) and from the no-op `POST .../sprints`
 create route, so simply asking "what's the current sprint?" (which
 `chaotic sprint create`, `chaotic sprint current`, and `chaotic sprint
 status` all do under the hood) is enough to lazily provision both
-sprints for a brand-new project. There's no separate provisioning step
+sprints for a brand-new project. So is closing a ticket, which charges it (CHT-2348). There's no separate provisioning step
 and no button/command that means "start the sprint" — a project always
 has exactly one `ACTIVE` and one `PLANNED` sprint once anything has
 touched it.
@@ -148,7 +148,7 @@ effect of closing, not something you call directly.
   sprint goals, etc.) in the data model today.
 - **Auto-started or manually started?** Auto-started. The first
   `ACTIVE` sprint for a project is created lazily, as `ACTIVE`, the
-  first time anything asks for the current sprint. There's no manual
+  first time anything asks for the current sprint or closes a ticket. There's no manual
   "start" action to take.
 - **Intended lifecycle: planned → active → completed?** Yes, per
   sprint instance: created `PLANNED` → promoted to `ACTIVE` by
