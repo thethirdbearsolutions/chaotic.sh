@@ -353,9 +353,9 @@ async def table_world(db, tmp_path, monkeypatch):
     # one goes through the real resolver.
     owner = people["owner"]
     minted = {
-        "cat_read_only": Principal(user=owner, holder_user_id=owner.id, kind=CredentialKind.OAUTH_ACCESS,
+        "cat_read_only": Principal(user=owner, holder_user_id=owner.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
                                    scopes=frozenset({"chaotic:read"})),
-        "cat_app": Principal(user=owner, holder_user_id=owner.id, kind=CredentialKind.OAUTH_ACCESS,
+        "cat_app": Principal(user=owner, holder_user_id=owner.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
                              scopes=frozenset({"chaotic:write"}), holder_via=HolderVia.APP),
     }
     real_resolve = deps.rest_resolver.resolve

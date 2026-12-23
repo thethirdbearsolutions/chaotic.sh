@@ -53,7 +53,8 @@ On a route marked ``@idempotent``, sent with the header:
      did before the refusal, as it does without a key).
    * A 4xx that only says how things stand right now (408, 409, 425,
      429: the sprint is in arrears or limbo, a ritual is pending, the
-     ticket is claimed, someone already decided): not stored. The claim
+     ticket is claimed, someone already decided), or that this
+     credential's policy forbids it: not stored. The claim
      is released in the same transaction, so a resend asks again.
    * A 5xx, or anything else that raises: the write rolls back and the
      claim is released, so a resend is a fresh attempt. A wait for the
@@ -85,6 +86,13 @@ than ``REPLAY_WINDOW`` on its own (``WriteQueue.REPLAY_WINDOW_MILLIS``,
 shorter than this one), since a write that late may already have been
 done; the person is asked instead.
 
+``POST /issues/batch`` (CHT-2551) holds many writes, each with a key of
+its own in the body: ``do_once``. The records and the rules are those
+above, and a key means the same write as on ``PATCH /issues/{id}``. The
+one difference is that the claim, the write and its answer are a single
+transaction: nobody sees the claim unanswered, and whatever undoes the
+write undoes the claim.
+
 How it is wired: ``@idempotent`` marks the endpoint; ``IdempotentRoute``
 (the ``route_class`` of the routers that have such endpoints) gives a
 marked route the ``_idempotency_scope`` dependency, and hands it the
@@ -110,6 +118,7 @@ from fastapi.routing import APIRoute
 from oxyde import IntegrityError
 
 from app.auth.actor import INTERACTIVE_HEADER
+from app.auth.authorize import PolicyDenied
 from app.api.deps import CurrentPrincipal, check_sign_in_again
 from app.db.transactions import atomic, run_to_end
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
@@ -167,8 +176,11 @@ def is_idempotent(fn) -> bool:
     return bool(getattr(fn, _ATTR, False))
 
 
-def _stored(status_code: int) -> bool:
-    return status_code < status.HTTP_500_INTERNAL_SERVER_ERROR and status_code not in _NOT_STORED
+def _stored(refusal: HTTPException) -> bool:
+    """A policy's refusal is about the credential, and a key belongs to
+    the person, who may resend with another (CHT-2466)."""
+    status_code = refusal.status_code
+    return not isinstance(refusal, PolicyDenied) and status_code < status.HTTP_500_INTERNAL_SERVER_ERROR and status_code not in _NOT_STORED
 
 
 def _refusal(status_code: int, error_code: str, message: str, retry: bool = False) -> HTTPException:
@@ -186,11 +198,12 @@ def _in_flight() -> HTTPException:
     )
 
 
+# Says nothing of whether an earlier try was done.
+BUSY_DETAIL = {"error_code": "idempotency_busy", "message": "The server is busy with other writes; retry shortly."}
+
+
 def _busy() -> HTTPException:
-    return _refusal(
-        status.HTTP_503_SERVICE_UNAVAILABLE, "idempotency_busy",
-        "The server is busy with other writes; retry shortly.", retry=True,
-    )
+    return _refusal(status.HTTP_503_SERVICE_UNAVAILABLE, **BUSY_DETAIL, retry=True)
 
 
 class _Replay(Exception):
@@ -239,26 +252,35 @@ def _valid_key(key: str) -> bool:
 
 async def _fingerprint(request: Request) -> str:
     """What a resend must match: method, path, query, the interactive
-    signal and the body. A JSON body is compared by value, so key order
-    and spacing do not matter."""
+    signal and the body."""
     arrived = hasattr(request, "_body")
     body = await request.body()
     if not arrived:  # before the claim, so a refusal is not kept as the key's answer
         await check_sign_in_again(request)
     try:
-        canonical = (
-            json.dumps(json.loads(body), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-            if body
-            else b""
-        )
+        body = json.loads(body) if body else body
     except ValueError:  # not JSON (UnicodeDecodeError included): the bytes as sent
-        canonical = body
+        pass
+    return _digest(request, request.method, request.url.path, request.url.query, body)
+
+
+def _digest(request: Request, method: str, path: str, query: str, body) -> str:
+    """``body`` is the bytes as sent, or parsed JSON, which is compared by
+    value, so key order and spacing do not matter."""
+    if not isinstance(body, bytes):
+        body = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        # A string cut in the middle of an emoji holds half a surrogate pair.
+        body = body.encode("utf-8", "surrogatepass")
     digest = hashlib.sha256()
-    parts = (request.method, request.url.path, request.url.query, request.headers.get(INTERACTIVE_HEADER, ""))
-    for part in parts:
+    for part in (method, path, query, request.headers.get(INTERACTIVE_HEADER, "")):
         digest.update(part.encode("utf-8"))
         digest.update(b"\0")
-    digest.update(canonical)
+    digest.update(body)
+    # Nor is an answer handed to a credential that is held to less than
+    # the one that got it: for another policy, it is another request.
+    policy = request.state.principal.policy_name
+    if policy != "write":
+        digest.update(b"\0" + policy.encode("utf-8"))
     return digest.hexdigest()
 
 
@@ -353,6 +375,20 @@ async def _answer(claim: _Claim, *, status_code: int, refused: bool, body: str |
         raise _ClaimLost(claim.token)
 
 
+async def _settle_refusal(claim: _Claim, exc: HTTPException) -> None:
+    """Store a refusal that says something of the request, or drop the
+    claim for one that says something of the moment. Inside the write's
+    transaction: what it wrote before it was refused commits with this."""
+    if _stored(exc):
+        await _answer(
+            claim, status_code=exc.status_code, refused=True,
+            body=json.dumps(jsonable_encoder(exc.detail)), headers=dict(exc.headers or {}),
+        )
+    elif not await _release(claim):
+        # Taken over: what this request wrote must not commit.
+        raise _ClaimLost(claim.token) from exc
+
+
 async def _release(claim: _Claim) -> bool:
     """Drop this request's claim (a resend is then a fresh attempt).
     False when it was no longer this request's."""
@@ -437,14 +473,7 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
             except HTTPException as exc:
                 if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
                     raise
-                if _stored(exc.status_code):
-                    await _answer(
-                        claim, status_code=exc.status_code, refused=True,
-                        body=json.dumps(jsonable_encoder(exc.detail)), headers=dict(exc.headers or {}),
-                    )
-                elif not await _release(claim):
-                    # Taken over: what this request wrote must not commit.
-                    raise _ClaimLost(claim.token) from exc
+                await _settle_refusal(claim, exc)
                 refusal = exc
             else:
                 response: Response | None = getattr(request.state, _RESPONSE, None)
@@ -469,6 +498,49 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
         raise
     if refusal is not None:
         raise refusal
+
+
+async def do_once(
+    request: Request, user_id: str, key: str | None, *, method: str, path: str, body, do, wait: float,
+) -> tuple[dict, bool]:
+    """One write among several in a request (POST /issues/batch,
+    CHT-2551), done by ``do`` and answered as ``method path`` with
+    ``body`` would be, which sent by itself under the same key is the
+    same write. Returns the answer's JSON and whether it is a replayed
+    one, or raises its refusal (a replayed one has REPLAYED_HEADER).
+    ``wait`` is how long it may stand in line.
+
+    One transaction holds all of it, the claim too, so it stands in line
+    once: nobody sees the claim unanswered, and a failure or a
+    cancellation leaves nothing to release. A resend at the same moment
+    waits its turn and then finds the answer."""
+    if key is not None:
+        await _maybe_sweep()
+    refusal: HTTPException | None = None
+    try:
+        async with atomic(wait=wait):
+            claim = _Claim(user_id, key, str(uuid.uuid4())) if key is not None else None
+            if claim is not None:
+                await _take(claim, method, path, _digest(request, method, path, "", body))
+            try:
+                answer = (await do()).model_dump(mode="json")
+            except HTTPException as exc:
+                if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+                    raise
+                if claim is not None:
+                    await _settle_refusal(claim, exc)
+                refusal = exc
+            else:
+                if claim is not None:
+                    await _answer(
+                        claim, status_code=status.HTTP_200_OK, refused=False,
+                        body=json.dumps(answer), headers={"content-type": "application/json"},
+                    )
+    except _Replay as replay:
+        return json.loads(replay.response().body), True  # or raises the refusal kept
+    if refusal is not None:
+        raise refusal
+    return answer, False
 
 
 class IdempotentRoute(APIRoute):

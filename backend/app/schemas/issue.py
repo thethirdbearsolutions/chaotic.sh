@@ -1,7 +1,8 @@
 """Issue schemas."""
 from datetime import datetime
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.schemas.error import ErrorSummary
 from app.schemas.partial import PartialUpdate
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType, IssueRelationType
 from app.schemas.authorship import name_deleted_author
@@ -225,6 +226,62 @@ class IssueUpdateResponse(IssueResponse):
     attested: list[str] | None = None
     # Those of them a person has still to approve.
     awaiting_approval: list[str] | None = None
+
+
+# How many changes one POST /issues/batch may hold (CHT-2551). Each is a
+# transaction of its own, so this doesn't change how long others wait: it
+# is how long the caller does. Measured on one busy CPU: 50 closes, two
+# rituals attested in each, took 7 to 8 s; 50 edits took 3 s.
+MAX_BATCH_CHANGES = 50
+
+
+class IssueChange(BaseModel):
+    """One ticket, and what PATCH /issues/{id} would be sent for it.
+    An unknown name is refused: an ``expect`` or a key that is misspelt,
+    or beside ``update`` instead of in it, must not be saved unchecked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    issue_id: str
+    update: IssueUpdate
+    # As that PATCH's Idempotency-Key, and the same key: sent again, alone
+    # or in another batch, it is answered as the first time.
+    key: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"^[\x21-\x7E]+$")
+
+
+class IssueBatchRequest(BaseModel):
+    """POST /issues/batch (CHT-2551)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    changes: list[IssueChange] = Field(min_length=1, max_length=MAX_BATCH_CHANGES)
+
+
+class IssueChangeResult(BaseModel):
+    """What became of one change: the ticket if it was saved, or the
+    refusal PATCH would have answered: its status, and both parts of its
+    body.
+
+    ``saved`` is false where this call could not save it. An earlier try
+    with the same ``key`` may have: ``idempotency_busy`` and
+    ``idempotency_in_flight`` ask for another try, and
+    ``idempotency_key_expired`` says in ``detail`` what became of it."""
+
+    issue_id: str
+    saved: bool
+    # The answer given the first time the key was sent, up to a day old.
+    replayed: bool = False
+    # Null when refused, or replayed from before an upgrade changed its shape.
+    issue: IssueUpdateResponse | None = None
+    status: int  # as PATCH answers: 200 when saved
+    detail: Any = None
+    error: ErrorSummary | None = None
+
+
+class IssueBatchResponse(BaseModel):
+    """One result for each change, in the order they were sent."""
+
+    results: list[IssueChangeResult]
 
 
 class IssueCommentCreate(BaseModel):

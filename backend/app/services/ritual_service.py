@@ -498,6 +498,8 @@ class RitualService:
                 weight=ritual_in.weight,
                 percentage=ritual_in.percentage,
             )
+            # In a group that draws one, a new member can change the draw.
+            await sprint_rotation.authorize_moving_on(project_id)
         return ritual
 
     async def get_by_id(self, ritual_id: str, include_inactive: bool = False) -> OxydeRitual | None:
@@ -628,6 +630,7 @@ class RitualService:
                 await self.ask_again(ritual.project_id, ritual=ritual)
             if sprint_moved and not deactivating:
                 await self._resync_sprint_ritual_entries(ritual)
+            await sprint_rotation.authorize_moving_on(ritual.project_id)
 
         await self._announce_let_go(let_go)
         if deactivating:
@@ -744,6 +747,7 @@ class RitualService:
             ritual.is_active = False
             await ritual.save(update_fields={"is_active"})
             let_go = await self._let_claims_go(ritual)
+            await sprint_rotation.authorize_moving_on(ritual.project_id)
 
             await waiting_move.ritual_deleted(ritual, deleted_by_id)
 
@@ -808,16 +812,20 @@ class RitualService:
     async def update_group(self, group: OxydeRitualGroup, group_in: RitualGroupUpdate) -> OxydeRitualGroup:
         """Update a ritual group."""
         update_data = group_in.model_dump(exclude_unset=True)
-        for field, value in update_data.items():
-            setattr(group, field, value)
-        await group.save(update_fields=set(update_data.keys()))
+        async with atomic():
+            for field, value in update_data.items():
+                setattr(group, field, value)
+            await group.save(update_fields=set(update_data.keys()))
+            await sprint_rotation.authorize_moving_on(group.project_id)
         await self._recheck_limbo(group.project_id)
         return await self.get_group_by_id(group.id)
 
     async def delete_group(self, group: OxydeRitualGroup) -> None:
         """Delete a ritual group. Rituals get group_id=NULL via ON DELETE SET NULL."""
         project_id = group.project_id
-        await group.delete()
+        async with atomic():
+            await group.delete()
+            await sprint_rotation.authorize_moving_on(project_id)
         await self._recheck_limbo(project_id)
 
     # =========================================================================
@@ -1253,6 +1261,7 @@ class RitualService:
                     project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
                     if sprint is not None and sprint.limbo and project is not None:
                         await sprint_rotation.ask_admins_about(ritual, sprint, project)
+                await sprint_rotation.authorize_moving_on(ritual.project_id)
         except IntegrityError:
             # Race condition — check if another request created it
             existing = await self.get_attestation(ritual_id, sprint_id)
@@ -1666,7 +1675,9 @@ class RitualService:
             attestation, expected_trigger=RitualTrigger.EVERY_SPRINT,
         )
 
-        await self._approve_atomic(attestation, approver_id, note)
+        async with atomic():
+            await self._approve_atomic(attestation, approver_id, note)
+            await sprint_rotation.authorize_moving_on(ritual.project_id)
 
         await sprint_rotation.settle_ritual_entries(ritual.project_id, ritual.id)
 
@@ -1984,28 +1995,30 @@ class RitualService:
 
         now = datetime.now(timezone.utc)
         try:
-            if existing:
-                # Attested while the ritual was a REVIEW, then switched to
-                # GATE: signing off approves that attestation, so limbo can
-                # move on (PR #549 review). Before, this returned it as it
-                # was, and the sprint waited on it for good.
-                updated = await OxydeRitualAttestation.objects.filter(
-                    id=existing.id, approved_at__isnull=True,
-                ).update(approved_by=user_id, approved_at=now)
-                attestation = await self.get_attestation(ritual_id, sprint_id)
-                if not updated:
-                    return attestation  # someone else signed off meanwhile
-            else:
-                attestation = await OxydeRitualAttestation.objects.create(
-                    ritual_id=ritual_id,
-                    sprint_id=sprint_id,
-                    attested_by=user_id,
-                    attested_at=now,
-                    approved_by=user_id,
-                    approved_at=now,
-                    note=note,
-                    artifact_ref=artifact_ref,
-                )
+            async with atomic():
+                if existing:
+                    # Attested while the ritual was a REVIEW, then switched to
+                    # GATE: signing off approves that attestation, so limbo can
+                    # move on (PR #549 review). Before, this returned it as it
+                    # was, and the sprint waited on it for good.
+                    updated = await OxydeRitualAttestation.objects.filter(
+                        id=existing.id, approved_at__isnull=True,
+                    ).update(approved_by=user_id, approved_at=now)
+                    attestation = await self.get_attestation(ritual_id, sprint_id)
+                    if not updated:
+                        return attestation  # someone else signed off meanwhile
+                else:
+                    attestation = await OxydeRitualAttestation.objects.create(
+                        ritual_id=ritual_id,
+                        sprint_id=sprint_id,
+                        attested_by=user_id,
+                        attested_at=now,
+                        approved_by=user_id,
+                        approved_at=now,
+                        note=note,
+                        artifact_ref=artifact_ref,
+                    )
+                await sprint_rotation.authorize_moving_on(ritual.project_id)
         except IntegrityError:
             existing = await self.get_attestation(ritual_id, sprint_id)
             if existing:

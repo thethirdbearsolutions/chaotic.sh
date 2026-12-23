@@ -4,6 +4,7 @@ instead of through ``app.mcp_server.auth`` (CHT-1562). Kept out of
 resolve (PR #341 review, N4)."""
 import contextlib
 
+from app.auth.actor import current_actor, set_actor
 from app.auth.credentials import CredentialKind, Principal
 from app.mcp_server import context
 
@@ -15,13 +16,25 @@ def api_key_principal(user) -> Principal:
     return Principal(user=user, holder_user_id=user.id, kind=CredentialKind.API_KEY)
 
 
+def bind(principal: Principal):
+    """Record ``principal`` as the MCP caller and as the request's actor,
+    the two things ``app.mcp_server.auth`` does. Undo it with ``unbind``."""
+    return context.current_mcp_principal.set(principal), set_actor(principal)
+
+
+def unbind(tokens) -> None:
+    mcp, actor = tokens
+    current_actor.reset(actor)
+    context.current_mcp_principal.reset(mcp)
+
+
 @contextlib.contextmanager
 def acting_as(who):
     """Bind ``who`` (a ``Principal``, or a user via ``api_key_principal``)
     for the duration of the block."""
     principal = who if isinstance(who, Principal) else api_key_principal(who)
-    token = context.current_mcp_principal.set(principal)
+    tokens = bind(principal)
     try:
         yield principal
     finally:
-        context.current_mcp_principal.reset(token)
+        unbind(tokens)

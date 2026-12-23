@@ -449,6 +449,20 @@ describe('when the line drops', () => {
     });
 });
 
+describe('leaving on purpose', () => {
+    it('counts what is held back, and sends it when hurried', async () => {
+        app.take('verdict', { id: 'v' });
+        app.act('approved', [{ kind: 'verdict', ref: 'v', set: { say: 'yes' } }]);
+        await after(1000);
+        expect(app.status()).toMatchObject({ waiting: 0, held: 1 });
+        app.hurry();
+        expect(app.status()).toMatchObject({ waiting: 1, held: 0 });
+        await after();
+        expect(server.writes).toEqual([{ mood: 'yes' }]);
+        expect(app.status()).toMatchObject({ waiting: 0, held: 0 });
+    });
+});
+
 describe('a page that closes', () => {
     /** The page is gone: nothing it was waiting for comes back to it. */
     const reopen = async () => { const was = JSON.parse(disk); app = page(); app.takeAll('note', [...server.notes.values()].map((n) => structuredClone(n)), app.ask(), whole); app.adopt(was); await after(4000); };

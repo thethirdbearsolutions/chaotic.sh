@@ -3517,6 +3517,117 @@
    "404 Inbox entry not found": "no_team outsider member author admin two_teams team_agent project_agent sibling_agent other_team_agent"
   }
  },
+ "POST /api/issues/batch {\"changes\": [{\"issue_id\": \"{issue}\", \"update\": {\"title\": \"x\"}}]}": {
+  "cross": {
+   "200 sees @author SIB.identifier SIB.issue SIB.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent sibling_agent",
+   "200 sees SIB.issue": "no_team outsider project_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "foreign": {
+   "200 sees @outsider QQQ.identifier QQQ.issue QQQ.project": "outsider two_teams other_team_agent",
+   "200 sees QQQ.issue": "no_team member author admin owner owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "home": {
+   "200 sees @author PROJ.identifier PROJ.issue PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "200 sees PROJ.issue": "no_team outsider sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  }
+ },
+ "POST /api/issues/batch {\"changes\": [{\"issue_id\": \"{own_issue}\", \"update\": {\"assignee_id\": \"{user}\"}}]}": {
+  "foreign": {
+   "200 sees PROJ.issue2": "no_team outsider member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "home": {
+   "200 sees @author PROJ.issue2 PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "200 sees PROJ.issue2": "no_team outsider sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  }
+ },
+ "POST /api/issues/batch {\"changes\": [{\"issue_id\": \"{own_issue}\", \"update\": {\"label_ids\": [\"{label}\"]}}]}": {
+  "foreign": {
+   "200 sees PROJ.issue2": "no_team outsider two_teams sibling_agent other_team_agent",
+   "200 sees PROJ.issue2 TB.label": "member author admin owner owner_at_terminal owner_web owner_app team_agent project_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "home": {
+   "200 sees @author PROJ.issue2 PROJ.project TA.label TA.team": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "200 sees PROJ.issue2": "no_team outsider sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  }
+ },
+ "POST /api/issues/batch {\"changes\": [{\"issue_id\": \"{own_issue}\", \"update\": {\"owner_id\": \"{user}\"}}]}": {
+  "foreign": {
+   "200 sees PROJ.issue2": "no_team outsider member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "home": {
+   "200 sees @author PROJ.issue2 PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "200 sees PROJ.issue2": "no_team outsider sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  }
+ },
+ "POST /api/issues/batch {\"changes\": [{\"issue_id\": \"{own_issue}\", \"update\": {\"parent_id\": \"{issue}\"}}]}": {
+  "cross": {
+   "200 sees PROJ.issue2": "no_team outsider member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "foreign": {
+   "200 sees PROJ.issue2": "no_team outsider member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "home": {
+   "200 sees @author PROJ.identifier PROJ.issue PROJ.issue2 PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "200 sees PROJ.issue2": "no_team outsider sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  }
+ },
+ "POST /api/issues/batch {\"changes\": [{\"issue_id\": \"{own_issue}\", \"update\": {\"sprint_id\": \"{sprint}\"}}]}": {
+  "cross": {
+   "200 sees PROJ.issue2": "no_team outsider member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "foreign": {
+   "200 sees PROJ.issue2": "no_team outsider member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  },
+  "home": {
+   "200 sees @author PROJ.issue2 PROJ.project PROJ.sprint": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "200 sees PROJ.issue2": "no_team outsider sibling_agent other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+  }
+ },
  "POST /api/issues/batch-update {\"add_label_ids\": [\"{label}\"], \"issue_ids\": [\"{own_issue}\"]}": {
   "foreign": {
    "400 Label does not belong to this team": "two_teams",

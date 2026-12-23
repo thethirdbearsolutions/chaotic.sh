@@ -4,6 +4,7 @@ from fastapi import APIRouter, status
 from app.api.deps import CurrentUser, is_eligible_project_member
 from app.api.visibility import not_found, visible_issue, visible_project, visible_user
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize
 from app.schemas.owner import ChangedFiles, OwnersTold, ProjectOwnerResponse, ProjectOwnerUpdate
 from app.services.owner_service import OwnerService
 from app.services.user_service import UserService
@@ -31,6 +32,7 @@ async def set_owner(
     part is made if they have none, which answers 200 too. They must be able to work in the
     project. It refuses nobody else's changes to those files."""
     project = await visible_project(current_user, project_id)
+    await authorize("owner.set", project)
     service = OwnerService()
     # Someone who has a part keeps it when they leave, so it can still be changed.
     if not await service.has_part(project.id, user_id) and not await is_eligible_project_member(
@@ -45,6 +47,7 @@ async def set_owner(
 async def clear_owner(project_id: str, user_id: str, current_user: CurrentUser) -> None:
     """They look after nothing in the project any more."""
     project = await visible_project(current_user, project_id)
+    await authorize("owner.set", project)
     if not await OwnerService().clear(current_user, project, user_id):
         raise not_found("Owner not found")
 
@@ -67,4 +70,5 @@ async def tell_owners(issue_id: str, change: ChangedFiles, current_user: Current
     Files nobody looks after come back in `nobody`, which is never an
     error here; `require_owners` says whether the project calls it one."""
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("comment.create", issue)
     return await OwnerService().tell(current_user, issue, project, change)

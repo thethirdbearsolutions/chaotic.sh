@@ -75,6 +75,8 @@ from typing import Protocol
 
 from oxyde import IntegrityError, execute_raw
 
+from app.auth.authorize import authorize_consequence
+from app.auth.field_actions import IssueState, issue_update_actions
 from app.config import get_settings
 from app.db.transactions import atomic
 from app.enums import ActivityType, ApprovalMode, IssueStatus, LimboType, RitualTrigger
@@ -86,6 +88,7 @@ from app.oxyde_models.issue import (
 )
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
+from app.schemas.issue import IssueUpdate
 from app.services import claim_review, epics, issue_responses
 from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, RejectionAnswered, tell
@@ -129,6 +132,10 @@ class Tickets(Protocol):
 
     async def keeps_from_starting(self, issue: OxydeIssue, intent_id: str | None) -> str | None:
         """Why the ticket may not start whatever was answered, or None."""
+
+    async def authorize_move(self, issue: OxydeIssue, intent: OxydeTicketLimbo, user_id: str) -> None:
+        """Raise unless the caller's policy allows the `move` this settled
+        request brings."""
 
     async def move(self, issue: OxydeIssue, new_status: IssueStatus, user_id: str, intent_id: str | None) -> None:
         """Move it, with its activity and its charge, or raise."""
@@ -1050,6 +1057,14 @@ async def answered(
         intent.move_due = True
         await intent.save(update_fields={"cleared_at", "cleared_by_id", "move_due"})
         cleared.append(intent)
+    if cleared and held_intents.get() is None:
+        # The ticket moves for these, unless the PATCH that holds them moves
+        # it itself, which it has asked about. Asked here, in the answer's
+        # transaction, so a refusal saves nothing (CHT-2465).
+        issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+        if issue is not None and issue.status != IssueStatus.CANCELED:
+            for intent in cleared:
+                await _tickets().authorize_move(issue, intent, cleared_by_id)
     return cleared
 
 
@@ -1297,6 +1312,9 @@ async def undo_claim(issue_id: str, actor_id: str) -> UndoneClaim | None:
     if status in (IssueStatus.DONE, IssueStatus.CANCELED):
         await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
         return None
+    await authorize_consequence(
+        issue_update_actions(IssueUpdate(status=IssueStatus.TODO, assignee_id=None), IssueState.of(issue), None), issue,
+    )
     await none_due(issue_id)
     intents = await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all()
     for intent in intents:

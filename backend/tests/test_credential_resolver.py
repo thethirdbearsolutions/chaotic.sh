@@ -89,7 +89,7 @@ def test_scopes():
     p = Principal(user=None, holder_user_id=None, kind=CredentialKind.API_KEY)
     assert p.scopes == ALL_SCOPES and p.has_scope("chaotic:write")
     narrow = Principal(
-        user=None, holder_user_id=None, kind=CredentialKind.OAUTH_ACCESS,
+        user=None, holder_user_id=None, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
         scopes=frozenset({"chaotic:read"}),
     )
     assert narrow.has_scope("chaotic:read") and not narrow.has_scope("chaotic:write")

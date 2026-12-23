@@ -29,6 +29,7 @@ from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.oauth.errors import FRAME_HEADERS
 from app.version import asset_cache_buster
 
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -45,6 +46,10 @@ class CachedStaticFiles(StaticFiles):
         # (404, 405) keeps whatever Starlette gave it.
         if response.status_code in (200, 304):
             response.headers["Cache-Control"] = self._cache_control(path, scope)
+            # A built page (/next) is here as a file too, and is no more to be
+            # framed by another site here than at its own address (CHT-2541).
+            if response.headers.get("content-type", "").startswith("text/html"):
+                response.headers.update(FRAME_HEADERS)
         return response
 
     def _cache_control(self, path: str, scope: Scope) -> str:

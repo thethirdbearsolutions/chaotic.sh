@@ -45,7 +45,8 @@ from app.api import teams as teams_api
 from app.api import users as users_api
 from app.enums import IssuePriority, IssueRelationType, IssueStatus, IssueType, SprintStatus
 from app.api.deps import check_not_app_session
-from app.auth.access import Access, access_of, authorize
+from app.auth.access import Access, access_of, admit
+from app.auth.authorize import refuse_by_policy
 from app.auth.reach import can_access_document, can_see_project, confined_project_id, teams_in_directory
 from app.config import get_settings
 from app.mcp_server import scope
@@ -93,7 +94,7 @@ def _translated(api_fn):
     """Wrap a backend method that calls the API function ``api_fn``: the
     registrar and scope rules, then error translation.
 
-    The rules are REST's (``app.auth.access.authorize``, CHT-1561 and
+    The rules are REST's (``app.auth.access.admit``, CHT-1561 and
     CHT-1562), judged by the ``@reads``/``@writes``/``@registers`` marker
     of ``api_fn``, the same marker its REST route is judged by. An
     unclassified ``api_fn`` is an error here, at import, rather than a
@@ -110,7 +111,8 @@ def _translated(api_fn):
         @functools.wraps(fn)
         async def wrapper(self, *args, **kwargs):
             try:
-                authorize(get_current_mcp_principal(), access)
+                admit(get_current_mcp_principal(), access)
+                await refuse_by_policy(api_fn)
                 return await fn(self, *args, **kwargs)
             except HTTPException as e:
                 raise translate_http_exception(e) from e

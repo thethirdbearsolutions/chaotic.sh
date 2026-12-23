@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.enums import ActivityType, ApprovalMode, IssueStatus, ReadyStatuses, RitualTrigger
-from app.mcp_server import context, tools
+from app.mcp_server import tools
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueLabel, OxydeTicketLimbo
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
@@ -20,7 +20,7 @@ from app.services import ready_rules
 from app.services.issue_errors import LabelNotReadyError
 from app.services.issue_service import IssueService
 from app.services.ritual_service import RitualService
-from .mcp_principal import api_key_principal
+from .mcp_principal import api_key_principal, bind, unbind
 from .test_ready_and_leases import _make_issue
 
 pytestmark = pytest.mark.asyncio
@@ -320,7 +320,7 @@ class TestStart:
 class TestMcp:
     async def test_issue_ready_and_issue_start(self, test_project, test_user, configure, held, free):
         await configure(["From-Visitors"])
-        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        token = bind(api_key_principal(test_user))
         try:
             listed = await tools.issue_ready(project=test_project.key)
             assert [i["title"] for i in listed["issues"]] == ["free"]
@@ -334,4 +334,4 @@ class TestMcp:
             row = (await tools.project_list())["projects"][0]
             assert row["never_ready_labels"] == ["From-Visitors"]
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)

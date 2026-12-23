@@ -1,21 +1,32 @@
 """Issue API routes."""
+import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status, Query
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from pydantic import ValidationError
 from app.auth.access import reads, writes
 from app.auth.actor import is_human_request as actor_is_human_request
+from app.auth.authorize import authorize
+from app.auth.field_actions import (
+    IssueState, Need, issue_batch_update_actions, issue_create_actions, issue_update_actions,
+)
 from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
-from app.api.idempotency import IdempotentRoute, idempotent
+from app.api.errors import error_body
+from app.api.idempotency import BUSY_DETAIL as IDEMPOTENCY_BUSY, REPLAYED_HEADER, IdempotentRoute, do_once, idempotent
 from app.api.deps import (
     CurrentUser, can_access_document, can_read_team_data,
     confined_project_id, is_eligible_project_member,
 )
+from app.auth.reach import accessible_project_ids
 from app.api.visibility import (
     team_data_refused,
     can_see_label, can_see_project, not_found, project_filter_in_team, shown_emails, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
 )
+from app.db import write_queue
 from app.db.transactions import atomic, take_writer_lock
 from app.utils import ensure_utc
 
@@ -29,6 +40,9 @@ from app.schemas.issue import (
     IssueUpdateResponse,
     ParentPrompt,
     OpenChildrenWarning,
+    IssueBatchRequest,
+    IssueBatchResponse,
+    IssueChangeResult,
     IssueBatchUpdate,
     AddLabelRequest,
     IssueCommentCreate,
@@ -45,6 +59,7 @@ from app.schemas.issue import (
     IssueRelationResponse,
 )
 from app.schemas.document import DocumentResponse
+from app.schemas.error import ErrorSummary
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
 from app.schemas.ritual import RitualAttestationCreate
 from app.services import issue_lookup
@@ -501,7 +516,7 @@ async def _ritual_refusal_detail(
     }
 
 
-@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "label.apply", "sprint.modify")
+@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "sprint.modify")
 async def create_issue(
     project_id: str,
     issue_in: IssueCreate,
@@ -521,6 +536,7 @@ async def create_issue(
     # Team membership for humans, agent scope for agents; a project the
     # caller cannot see answers like a missing one (CHT-1785).
     project = await visible_project(current_user, project_id)
+    await authorize(issue_create_actions(issue_in), project_id=project.id)
 
     # Validate assignee, sprint, labels, and parent (CHT-293, CHT-294, CHT-296, CHT-295)
     await _validate_assignee(issue_in.assignee_id, project.team_id, project.id)
@@ -948,6 +964,79 @@ async def search_issues(
     return await issues_to_responses(issues)
 
 
+# How long one POST /issues/batch goes on, standing in line included, before
+# it answers for the rest that they were not reached: clients give up at
+# 30 s or later, and would lose every answer.
+BATCH_SECONDS = 20.0
+
+
+@router.post("/batch", response_model=IssueBatchResponse)
+@writes("issue.update_fields", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "label.remove", "sprint.modify", "ritual.attest", "ritual.approve")
+async def change_issues(batch: IssueBatchRequest, current_user: CurrentUser, request: Request) -> IssueBatchResponse:
+    """Change many tickets in one call, each with an answer of its own
+    (CHT-2551).
+
+    Each change is what ``PATCH /issues/{id}`` takes. They are done in the
+    order sent, each saved or refused by itself, and other people's writes
+    go in between: the answer is 200 even when every one was refused. So
+    closing many can go over the sprint's budget partway, and the rest are
+    then refused as sprint_in_arrears.
+
+    Give each change a ``key``, as a PATCH's ``Idempotency-Key``: after a
+    lost answer, send it again with the same key, alone or in any batch.
+    That header on this call does nothing.
+
+    A result has a PATCH's status and body, not its headers; ``replayed``
+    is its ``Idempotent-Replayed``. On a busy server the call stops, and
+    the changes it did not get to have status 503: send those again.
+    """
+    sent = json.loads(await request.body())["changes"]
+    results: list[IssueChangeResult] = []
+    stop_at = time.monotonic() + BATCH_SECONDS
+    busy = False
+    for change, raw in zip(batch.changes, sent):
+        result = IssueChangeResult(issue_id=change.issue_id, saved=False, status=status.HTTP_200_OK)
+        results.append(result)
+        left = stop_at - time.monotonic()
+        try:
+            if busy or left <= 0:
+                raise write_queue.WriterBusy("not reached")
+            answer, result.replayed = await do_once(
+                request, current_user.id, change.key, method="PATCH", path=f"/api/issues/{change.issue_id}",
+                body=raw["update"], do=partial(update_issue, change.issue_id, change.update, current_user),
+                wait=min(left, write_queue.MAX_WAIT_SECONDS),
+            )
+            result.saved = True
+        except HTTPException as e:
+            refusal = e
+            result.replayed = REPLAYED_HEADER in (e.headers or {})
+        except Exception as e:
+            busy = write_queue.is_busy(e)
+            if busy:
+                refusal = HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, IDEMPOTENCY_BUSY if change.key else _NOT_REACHED)
+            else:
+                logger.exception("Could not change issue %s in a batch", change.issue_id)
+                refusal = HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal server error")
+        if result.saved:
+            try:
+                result.issue = IssueUpdateResponse.model_validate(answer)
+            except ValidationError:  # kept by an earlier version, with another shape
+                if not result.replayed:
+                    raise
+        else:
+            result.status = refusal.status_code
+            body = error_body(refusal.status_code, refusal.detail)
+            result.detail, result.error = body["detail"], ErrorSummary(**body["error"])
+    return IssueBatchResponse(results=results)
+
+
+_NOT_REACHED = {
+    "error_code": write_queue.BUSY_DETAIL["error_code"],
+    "message": "The server is busy with other writes. This change was not saved; try again shortly.",
+}
+
+
 @router.post("/batch-update", response_model=list[IssueResponse])
 @writes("issue.update_fields", "label.apply", "label.remove")
 async def batch_update_issues(
@@ -980,6 +1069,10 @@ async def batch_update_issues(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Issues not found: {missing}",
         )
+
+    label_ids = await label_service.label_ids_by_issue(list(issues))
+    for issue in issues.values():
+        await authorize(issue_batch_update_actions(batch_in, IssueState.of(issue, label_ids[issue.id])), issue)
 
     # All issues must belong to the same team for label validation
     team_ids = {p.team_id for p in projects.values()}
@@ -1555,6 +1648,8 @@ async def _update_issue(
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
+    label_ids = await ready_rules.label_ids_of(issue.id) if issue_in.label_ids is not None else ()
+    await authorize(issue_update_actions(issue_in, IssueState.of(issue, label_ids), current_user.id), issue)
     old_status = issue.status
     old_work = (issue.owner_id, issue.assignee_id, issue.status)
 
@@ -1673,6 +1768,7 @@ async def delete_issue(issue_id: str, current_user: CurrentUser):
     issue_service = IssueService()
 
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("issue.delete", issue)
 
     # Broadcast before deleting (need the ID)
     # Title and actor let the web toast say what went and who did it (CHT-2034).
@@ -1703,10 +1799,13 @@ async def move_issue_to_project(
     reports the plan and writes nothing."""
     issue, source = await visible_issue(current_user, issue_id)
     target = await visible_project(current_user, body.project_id)
+    # Taken out of one project and put into the other, each issue that goes.
+    needs = [Need("issue.move"), Need("issue.move", moves_to_project=True, project_id=target.id)]
     try:
         plan = await move_issue(
             issue, source, target, current_user.id,
             with_children=body.with_children, dry_run=body.dry_run,
+            ask=lambda moving: authorize(needs, moving),
         )
     except IssueMoveError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -1734,6 +1833,7 @@ async def add_label_to_issue(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Label does not belong to this team",
         )
+    await authorize(Need("label.apply", label_ids=frozenset({label.id})), issue)
 
     issue = await label_service.add_label_to_issue(issue, label)
     response = await issue_response(issue)
@@ -1761,6 +1861,7 @@ async def remove_label_from_issue(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Label does not belong to this team",
         )
+    await authorize(Need("label.remove", label_ids=frozenset({label.id})), issue)
 
     issue = await label_service.remove_label_from_issue(issue, label)
     response = await issue_response(issue)
@@ -2030,6 +2131,7 @@ async def create_comment(
     """Create a comment on an issue. `warnings` names each @handle that
     reached nobody (CHT-1735)."""
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("comment.create", issue)
 
     warnings: list[str] = []
     comment = await issue_comments.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
@@ -2168,6 +2270,7 @@ async def update_comment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Comment not found",
         )
+    await authorize("comment.edit_own", comment, project_id=project.id)
 
     if comment.author_id != current_user.id:
         raise HTTPException(
@@ -2218,6 +2321,7 @@ async def delete_comment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Comment not found",
         )
+    await authorize("comment.delete_own", comment, project_id=project.id)
 
     if comment.author_id != current_user.id:
         raise HTTPException(
@@ -2254,6 +2358,9 @@ async def create_relation(
     related_issue, related_project = await visible_issue(
         current_user, relation_in.related_issue_id, detail="Related issue not found",
     )
+    # It changes both.
+    await authorize("issue.relate", issue)
+    await authorize("issue.relate", related_issue)
 
     # Prevent cross-team relations
     if project.team_id != related_project.team_id:
@@ -2365,6 +2472,11 @@ async def delete_relation(
     other_id = relation.related_issue_id if relation.issue_id == issue_id else relation.issue_id
     other = await issue_lookup.get_by_id(other_id)
     projects = {issue_id: project.id, other_id: other.project_id if other else None}
+    await authorize("issue.relate", issue)
+    # The other end too, unless the caller can't see it: then a refusal
+    # would say which project it is in.
+    if other is not None and await accessible_project_ids(current_user, [other.project_id]):
+        await authorize("issue.relate", other)
     await issue_relations.delete_relation(relation)
     await broadcast_relation_event(
         project.team_id, "deleted", relation_data,

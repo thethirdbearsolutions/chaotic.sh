@@ -4,6 +4,8 @@ import logging
 from chaotic_mcp_tools.owners import name_of
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.auth.authorize import authorize
+from app.auth.field_actions import Need
 from app.api.paging import LimitParam, SkipParam
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import CurrentUser, PersonSignedIn
@@ -149,7 +151,7 @@ async def pending_sprint_ritual_responses(
     return await fill_principals(rows) if fill else rows
 
 
-@writes("ritual.configure")
+@writes("ritual.configure", "sprint.modify")
 async def create_ritual(
     project_id: str,
     ritual_in: RitualCreate,
@@ -165,6 +167,7 @@ async def create_ritual(
     ritual_service = RitualService()
 
     project = await visible_project(current_user, project_id)
+    await authorize("ritual.configure", project)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
         raise HTTPException(
@@ -362,6 +365,7 @@ async def force_clear_limbo(
     sprint_service = SprintService()
 
     project = await visible_project(current_user, project_id)
+    await authorize([Need("ritual.override"), Need("sprint.modify")], project)
 
     is_admin = await team_service.is_team_admin(project.team_id, current_user.id)
     if not is_admin:
@@ -400,6 +404,7 @@ async def force_clear_ticket_limbo(
 
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("ritual.override", issue)
 
     is_admin = await team_service.is_team_admin(project.team_id, current_user.id)
     if not is_admin:
@@ -526,6 +531,7 @@ async def attest_ritual_for_issue(
     # Each answers like a missing row when the caller cannot see it (CHT-1785).
     ritual, _ritual_project = await visible_ritual(current_user, ritual_id)
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("ritual.attest", issue)
 
     if ritual.project_id != issue.project_id:
         raise HTTPException(
@@ -611,6 +617,7 @@ async def complete_gate_ritual_for_issue(
     # cannot see it; then the admin rule, a 403 (CHT-1785).
     ritual, _ritual_project = await visible_ritual(current_user, ritual_id)
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("ritual.approve", issue)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
         raise HTTPException(
@@ -689,6 +696,7 @@ async def _ritual_decider(ritual_id: str, issue_id: str, current_user, verb: str
     # cannot see it; then the admin rule, a 403 (CHT-1785).
     ritual, _ritual_project = await visible_ritual(current_user, ritual_id)
     issue, project = await visible_issue(current_user, issue_id)
+    await authorize("ritual.approve", issue)
 
     is_admin = await team_service.is_team_admin(project.team_id, current_user.id)
     owner_may = (
@@ -847,7 +855,7 @@ def _rejection_response(rejection, ritual) -> RitualRejectionResponse:
 
 
 @router.post("/{ritual_id}/reject-issue/{issue_id}", response_model=RitualRejectionResponse)
-@writes("ritual.approve", "issue.update_status", "issue.assign")
+@writes("ritual.approve", "issue.update_status", "issue.assign", "issue.lease")
 @idempotent
 async def reject_issue_attestation(
     ritual_id: str,
@@ -915,6 +923,7 @@ async def create_ritual_group(
     ritual_service = RitualService()
 
     project = await visible_project(current_user, project_id)
+    await authorize("ritual.configure", project)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
         raise HTTPException(
@@ -975,6 +984,7 @@ async def update_ritual_group(
 
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
     group, project = await visible_ritual_group(current_user, group_id)
+    await authorize("ritual.configure", group)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
         raise HTTPException(
@@ -998,6 +1008,7 @@ async def delete_ritual_group(
 
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
     group, project = await visible_ritual_group(current_user, group_id)
+    await authorize("ritual.configure", group)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
         raise HTTPException(
@@ -1040,6 +1051,7 @@ async def update_ritual(
 
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
     ritual, project = await visible_ritual(current_user, ritual_id, include_inactive=True)
+    await authorize("ritual.configure", ritual)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
         raise HTTPException(
@@ -1076,6 +1088,7 @@ async def delete_ritual(
 
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
     ritual, project = await visible_ritual(current_user, ritual_id)
+    await authorize("ritual.configure", ritual)
 
     if not await team_service.is_team_admin(project.team_id, current_user.id):
         raise HTTPException(
@@ -1120,6 +1133,7 @@ async def attest_ritual(
     # Visible first, each answering like a missing row when the caller
     # cannot see it (CHT-1785).
     ritual, _ritual_project = await visible_ritual(current_user, ritual_id)
+    await authorize("ritual.attest", ritual)
 
     resolved_project_id = project_id if project_id is not None else ritual.project_id
 
@@ -1206,6 +1220,7 @@ async def approve_attestation(
     # Visible first, each answering like a missing row when the caller
     # cannot see it (CHT-1785).
     ritual, _ritual_project = await visible_ritual(current_user, ritual_id)
+    await authorize("ritual.approve", ritual)
 
     resolved_project_id = project_id if project_id is not None else ritual.project_id
 
@@ -1278,6 +1293,7 @@ async def complete_gate_ritual(
     # Visible first, each answering like a missing row when the caller
     # cannot see it (CHT-1785).
     ritual, _ritual_project = await visible_ritual(current_user, ritual_id)
+    await authorize("ritual.approve", ritual)
 
     resolved_project_id = project_id if project_id is not None else ritual.project_id
 

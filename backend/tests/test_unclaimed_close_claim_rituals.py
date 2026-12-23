@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.enums import ApprovalMode, IssueStatus, LimboType, RitualTrigger, SprintStatus
-from app.mcp_server import context, tools
+from app.mcp_server import tools
 from app.oxyde_models.issue import OxydeBudgetTransaction, OxydeIssue, OxydeTicketLimbo
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueCreate, IssueUpdate
@@ -31,7 +31,7 @@ from app.services.issue_service import (
 )
 from app.services.ritual_service import RitualService
 
-from .mcp_principal import api_key_principal
+from .mcp_principal import api_key_principal, bind, unbind
 
 
 async def _issue(issue_id: str) -> OxydeIssue:
@@ -480,9 +480,9 @@ class TestCreateAsDone:
 class TestIssueUpdateAttestSatisfiesClaimRituals:
     @pytest.fixture(autouse=True)
     def _as(self, test_user):
-        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        token = bind(api_key_principal(test_user))
         yield
-        context.current_mcp_principal.reset(token)
+        unbind(token)
 
     async def test_attest_in_the_same_call_closes(self, test_issue, make_ritual):
         await make_ritual(name="claim-gate", trigger=RitualTrigger.TICKET_CLAIM)

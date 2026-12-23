@@ -22,6 +22,7 @@ from app.api.errors import error_response, http_exception_handler, is_api_path, 
 from app.websocket import SocketOwner, manager
 from app.services import credential_events, email_service, push_sender, waiting_move
 from app.services.attachment_service import run_sweeper as run_attachment_sweeper, sqlite_path
+from app.schemas.error import ErrorSummary
 from app.schemas.web_link import web_base_url, web_base_url_is_local
 from app.services.email_verification_service import log_invitation_gate, warn_if_app_base_url_is_local
 from app.services.push_service import PushService
@@ -225,13 +226,6 @@ class SanitizedValidationError(BaseModel):
     msg: str = Field(title="Message")
 
 
-class ErrorSummary(BaseModel):
-    """What every API error says: a sentence, and a name that does not change."""
-
-    message: str = Field(title="Message")
-    error_code: str = Field(title="Error Code")
-
-
 def _openapi_with_sanitized_validation_errors() -> dict:
     """FastAPI's schema, with `ValidationError` replaced by the shape the
     sanitizing 422 handler actually returns."""
@@ -413,6 +407,27 @@ def _render_index(request: Request):
 async def root(request: Request):
     """Serve the main page."""
     return _render_index(request)
+
+
+@app.get("/next", response_class=HTMLResponse, include_in_schema=False)
+@app.get("/next/{rest:path}", response_class=HTMLResponse, include_in_schema=False)
+async def next_app(rest: str = ""):
+    """The next web app (CHT-2477), beside the current one. Its page is
+    built by ``frontend/next`` into ``frontend/static/next``; where nobody
+    has built it, this says how rather than serving the old app."""
+    headers = {
+        "Content-Security-Policy": f"{FRAME_HEADERS['Content-Security-Policy']}; form-action 'self'",
+        "Referrer-Policy": "same-origin",
+        "Cache-Control": REVALIDATE,
+    }
+    page = os.path.join(FRONTEND_DIR, "static", "next", "index.html")
+    if not os.path.exists(page):
+        return HTMLResponse(
+            "<p>/next is not built: run npm ci && npm run build in frontend/next.</p>",
+            status_code=404, headers={**FRAME_HEADERS, **headers},
+        )
+    with open(page, encoding="utf-8") as f:
+        return HTMLResponse(f.read(), headers={**FRAME_HEADERS, **headers})
 
 
 @app.get("/api/version")

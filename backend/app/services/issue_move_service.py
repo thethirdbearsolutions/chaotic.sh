@@ -32,6 +32,7 @@ transaction: a failed move changes nothing.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from oxyde import IntegrityError
@@ -112,10 +113,12 @@ async def move_issue(
     *,
     with_children: bool = False,
     dry_run: bool = False,
+    ask: Callable[[OxydeIssue], Awaitable[None]],
 ) -> MovePlan:
     """Move ``issue`` (and, with ``with_children``, its descendants) from
     ``source`` to ``target``. The caller has already checked that the
-    user can see both projects."""
+    user can see both projects. ``ask`` is called with every issue that
+    will go, before anything is written, and raises when it may not."""
     from chaotic_mcp_tools.estimates import off_scale_warning
 
     if target.id == source.id:
@@ -133,6 +136,8 @@ async def move_issue(
                 "or re-parent them first."
             )
         issues = [issue]
+    for moving in issues:
+        await ask(moving)
 
     ids = {i.id for i in issues}
     default_epic_of = await OxydeProject.objects.filter(default_epic_id__in=list(ids)).first()

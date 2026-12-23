@@ -502,12 +502,12 @@ class TestRegisterOnly:
         assert issue.status_code == 201
 
     async def test_mcp_writes_are_refused_and_reads_allowed(self, client, registrar, test_project):
-        from app.mcp_server import context, tools
-        from .mcp_principal import api_key_principal
+        from app.mcp_server import tools
+        from .mcp_principal import api_key_principal, bind, unbind
 
         registrar_id, _ = registrar
         user = await OxydeUser.objects.get(id=registrar_id)
-        token = context.current_mcp_principal.set(api_key_principal(user))
+        token = bind(api_key_principal(user))
         try:
             refused = await tools.issue_create(title="as the harness", project=test_project.id)
             assert refused["error"]["error_code"] == "registrar_cannot_write", refused
@@ -515,7 +515,7 @@ class TestRegisterOnly:
             listed = await tools.issue_list(project=test_project.id)
             assert "error" not in listed, listed
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)
 
     def test_every_mcp_backend_method_is_classified(self):
         """A backend method that is not a read must refuse registrars. The

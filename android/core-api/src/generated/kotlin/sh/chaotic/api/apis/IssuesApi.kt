@@ -29,6 +29,8 @@ import sh.chaotic.api.models.EpicOverviewResponse
 import sh.chaotic.api.models.HTTPValidationError
 import sh.chaotic.api.models.IssueActivityFeedResponse
 import sh.chaotic.api.models.IssueActivityResponse
+import sh.chaotic.api.models.IssueBatchRequest
+import sh.chaotic.api.models.IssueBatchResponse
 import sh.chaotic.api.models.IssueBatchUpdate
 import sh.chaotic.api.models.IssueCommentCreate
 import sh.chaotic.api.models.IssueCommentCreated
@@ -120,6 +122,39 @@ import io.ktor.http.ParametersBuilder
             val localVariableConfig = RequestConfig<kotlin.Any?>(
             RequestMethod.POST,
             "/api/issues/batch-update",
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return jsonRequest(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * POST /api/issues/batch
+        * Change Issues
+        * Change many tickets in one call, each with an answer of its own (CHT-2551).  Each change is what &#x60;&#x60;PATCH /issues/{id}&#x60;&#x60; takes. They are done in the order sent, each saved or refused by itself, and other people&#39;s writes go in between: the answer is 200 even when every one was refused. So closing many can go over the sprint&#39;s budget partway, and the rest are then refused as sprint_in_arrears.  Give each change a &#x60;&#x60;key&#x60;&#x60;, as a PATCH&#39;s &#x60;&#x60;Idempotency-Key&#x60;&#x60;: after a lost answer, send it again with the same key, alone or in any batch. That header on this call does nothing.  A result has a PATCH&#39;s status and body, not its headers; &#x60;&#x60;replayed&#x60;&#x60; is its &#x60;&#x60;Idempotent-Replayed&#x60;&#x60;. On a busy server the call stops, and the changes it did not get to have status 503: send those again.
+         * @param issueBatchRequest  
+         * @return IssueBatchResponse
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun changeIssuesApiIssuesBatchPost(issueBatchRequest: IssueBatchRequest): HttpResponse<IssueBatchResponse> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = issueBatchRequest
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.POST,
+            "/api/issues/batch",
             query = localVariableQuery,
             headers = localVariableHeaders,
             requiresAuthentication = true,
