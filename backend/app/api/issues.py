@@ -16,12 +16,13 @@ from app.api.visibility import (
     team_data_refused,
     can_see_label, can_see_project, not_found, project_filter_in_team, shown_emails, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
 )
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from app.utils import ensure_utc
 
 logger = logging.getLogger(__name__)
 from app.schemas.issue import (
     IssueCreate,
+    IssueExpect,
     IssueUpdate,
     IssueCreateResponse,
     IssueResponse,
@@ -1393,7 +1394,65 @@ async def update_issue(
     attestations, naming them in its ``attested``: when all that is left
     is for a person to approve or complete, since that request is what
     the person answers.
+
+    ``expect`` (CHT-2549) saves only if the fields it names still hold
+    what the caller last saw. If one does not, nothing is saved, and the
+    409 ``changed_since`` has ``changed``, their names, and ``issue``, the
+    ticket as it is now. A server from before CHT-2549 ignores ``expect``
+    and saves.
     """
+    expect = issue_in.expect
+    issue_in = issue_in.model_copy(update={"expect": None})
+    issue_in.model_fields_set.discard("expect")
+    if expect is None:
+        return await _attest_or_update(issue_id, issue_in, current_user)
+    refusal = None
+    # One transaction, so nobody changes the ticket between the look and
+    # the write.
+    async with atomic():
+        await take_writer_lock()
+        issue, _project = await visible_issue(current_user, issue_id)
+        try:
+            # As a read does, so it is compared as the caller would see it.
+            await _refuse_if_changed(await claim_leases.release_lease_if_expired(issue), expect)
+            response = await _attest_or_update(issue_id, issue_in, current_user)
+        except HTTPException as e:
+            if e.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+                raise
+            # What a refusal leaves behind stays, as without `expect`: the
+            # request for an approval, say, or a lapsed claim let go.
+            refusal = e
+    if refusal is not None:
+        raise refusal
+    return response
+
+
+async def _refuse_if_changed(issue, expect: IssueExpect) -> None:
+    now = issue_to_response(issue)
+    holds, saw = now.model_dump(), expect.model_dump(exclude_unset=True)
+    holds["label_ids"] = {label.id for label in now.labels}
+    if "label_ids" in saw:
+        saw["label_ids"] = set(saw["label_ids"] or [])
+    if "due_date" in saw:
+        saw["due_date"] = ensure_utc(saw["due_date"])
+    changed = sorted(field for field, value in saw.items() if value != holds[field])
+    if not changed:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "error_code": "changed_since",
+            "message": (
+                f"{issue.identifier} has changed since you last saw it "
+                f"({', '.join(changed)}). Nothing was saved."
+            ),
+            "changed": changed,
+            "issue": (await issue_response(issue)).model_dump(mode="json"),
+        },
+    )
+
+
+async def _attest_or_update(issue_id: str, issue_in: IssueUpdate, current_user) -> IssueUpdateResponse:
     if not issue_in.attest:
         return await _update_issue(issue_id, issue_in, current_user)
     try:

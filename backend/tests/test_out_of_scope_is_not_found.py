@@ -756,7 +756,14 @@ _WEBSOCKET_PROBE = "test_websocket_team_answers_like_a_missing_one"
 # parameter or body field named like an id (CHT-1819). Keyed per method,
 # so a new method on one of these paths is a new handler to explain. A
 # websocket route's method is "WEBSOCKET".
+_EXPECTED = (
+    "compared with what the ticket holds, which the answer to a caller who sees it says anyway; no row is "
+    "looked up by it (CHT-2549)"
+)
+
 NOT_ROW_KEYED = {
+    **{("PATCH", "/api/issues/{issue_id}", f"expect.{field}"): _EXPECTED
+       for field in ("assignee_id", "sprint_id", "parent_id", "label_ids")},
     **{(method, "/mcp/{api_key}", "api_key"): _CREDENTIAL for method in ("GET", "HEAD", "POST", "DELETE")},
     ("GET", "/{full_path:path}", "full_path"): "the SPA catch-all serves index.html for any path; it looks nothing up",
     ("GET", "/api/avatars/{sha256}", "sha256"): (
