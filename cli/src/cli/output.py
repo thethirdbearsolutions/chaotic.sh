@@ -77,12 +77,18 @@ class _Tee:
 
     def write(self, text):
         self.tail = (self.tail + text)[-2 * _TAIL:]
-        # No stream at all when the caller closed stderr (`2>&-`).
-        return self._stream.write(text) if self._stream else len(text)
+        # What can't be said on stderr must not cost the answer on stdout:
+        # there is no stream when the caller closed it (`2>&-`), and one
+        # that refuses writes when the disk is full.
+        if self._stream:
+            with contextlib.suppress(OSError):
+                self._stream.write(text)
+        return len(text)
 
     def flush(self):
         if self._stream:
-            self._stream.flush()
+            with contextlib.suppress(OSError):
+                self._stream.flush()
 
     def isatty(self):
         return bool(self._stream) and self._stream.isatty()

@@ -385,6 +385,23 @@ def test_stderr_closed_or_reader_gone(tmp_path):
     assert gone.stderr == ""
 
 
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_stderr_that_refuses_writes(tmp_path):
+    import subprocess
+    import sys
+
+    script = tmp_path / "run.py"
+    script.write_text("import sys, click\nfrom cli.main import error_fields\nfrom cli.output import Fail, json_run\n"
+                      "def ok():\n    click.echo('a note', err=True)\n    return {'a': 1}\n"
+                      "def bad():\n    click.echo('a note', err=True)\n    raise Fail('No.', 'nope')\n"
+                      "sys.exit(json_run(ok if sys.argv[1] == 'ok' else bad, error_fields))\n")
+    for name, field in (("ok", "a"), ("bad", "error_code")):
+        for stderr in ("2>/dev/full", "2>&-"):
+            done = subprocess.run(f"{sys.executable} {script} {name} {stderr}", shell=True, capture_output=True, text=True)
+            assert field in json.loads(done.stdout), (name, stderr)
+            assert (done.returncode == 0) == (name == "ok"), (name, stderr, done.returncode)
+
+
 def test_system_never_prompts_under_json(cli_runner):
     from cli.system import _confirm_action
 
