@@ -147,7 +147,7 @@ closed while this sprint was active (unestimated = 1)"* before suspecting a bug.
 
 An open epic's status is **derived from its children** (CHT-1901):
 `in_progress` once any child is in progress, in review or done; `todo` when
-any child is todo; else `backlog`. `IssueService.rederive_parents` runs
+any child is todo; else `backlog`. `epics.rederive_parents` runs
 after every child create, status or parent change, delete and lease expiry.
 It **never closes an epic**: when a close leaves an open parent with no open
 children, the PATCH response carries `parent_prompt` and the CLI, MCP and
@@ -225,9 +225,13 @@ schema, not at a seventh boundary. Background: CHT-1345.
 
 ## Access Control (read this before adding or changing a route)
 
-The rules live in docstrings (`backend/app/api/visibility.py`, `deps.py`
-`can_read_team_data` onwards, `mcp_server/scope.py`); these are the ones a
-new route gets wrong:
+The rules are functions in `backend/app/auth/reach.py`, one per question.
+Ask one; never compare `agent_team_id`, `agent_project_id` or a membership
+yourself. Routes load rows through `backend/app/api/visibility.py`.
+`tests/test_access_table.py` records what every route and tool answers for
+every kind of caller: a new route or tool needs a case there, and a changed
+line in it is somebody who can now do more or less, so say which and why.
+These are the ones a new route gets wrong:
 
 - **Visibility before permission.** Load the row with a `visible_*` loader
   from `visibility.py` first; check the action (admin, author) second. A 403
