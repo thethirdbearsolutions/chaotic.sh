@@ -3,7 +3,6 @@ project commands would use."""
 import sys
 from pathlib import Path
 
-import click
 import httpx
 
 from .shared import console
