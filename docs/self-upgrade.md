@@ -89,13 +89,15 @@ fails if it changes existing data and says it does not, or says nothing.
   `chaotic system upgrade --yes` puts it right: it finishes the upgrade, or
   puts the old version and its data back if the new one does not work. The
   next nightly run does the same, except that it does not start a version
-  again that was already running when the last run died: it goes back.
+  again that was already running when the last run died, unless it answers
+  by now: it goes back.
 - **Nothing written after such a cut is thrown away.** The server may start by
   itself and be used before anyone repairs it. A server removes
   `chaotic.db.not-served` from beside the database before its first request,
   and without that file the backup does not go back by itself: the new
-  version stays, and the command says what to do if you want the old one all
-  the same. When an upgrade fails its last check, the database it replaces is
+  version stays, even one that starts but does not work, and the command says
+  how to go back by hand. The nightly run then takes a newer version as soon
+  as there is one. When an upgrade fails its last check, the database it replaces is
   kept as a backup and named.
 - **The version that does the repair must know how.** The first upgrade to a
   version with this repair is still run by the older command, and an older

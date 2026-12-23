@@ -1578,21 +1578,23 @@ def _handle_failed_stop(port: int, host: str, restart: bool = True) -> bool:
     return False
 
 
-def _print_service_state(port: int | None, host: str = "127.0.0.1") -> None:
+def _print_service_state(port: int | None, host: str = "127.0.0.1") -> bool:
     """End a failed upgrade with one plain line about the server (CHT-1475).
     An active unit is not a serving app: a server that refuses to start
     (e.g. verify_migrations_current) is relaunched by Restart=on-failure and
-    can read as active between crashes. Say RUNNING only when /health
-    answers too."""
+    can read as active between crashes. Say RUNNING, and return True, only
+    when /health answers too."""
     if not is_service_running():
         console.print("[red]Server is DOWN. Start it with 'chaotic system start'.[/red]")
     elif health_check(port if port is not None else DEFAULT_PORT, timeout=10, host=host):
         console.print("Server is RUNNING and answering /health. Check 'chaotic system status' for its version.")
+        return True
     else:
         console.print(
             "[red]Server is NOT SERVING: the service is up but /health does not answer "
             "(it may be crash-looping). Check 'chaotic system logs -n 50'.[/red]"
         )
+    return False
 
 
 def is_service_running() -> bool:
@@ -2172,9 +2174,9 @@ def cleanup_old_backups(keep: int = MAX_BACKUPS):
     This is best-effort cleanup - individual file deletion failures
     (permissions, file in use, etc.) are silently ignored.
     """
-    unfinished = upgrade_journal.read()
+    needed = upgrade_journal.backups_needed()
     for old_backup in list_backups()[keep:]:
-        if unfinished is not None and old_backup == unfinished.backup:
+        if old_backup in needed:
             continue  # it may be the only way back (CHT-2369)
         for path in (old_backup, attachments_backup_for(old_backup)):
             try:
@@ -2348,16 +2350,18 @@ def checkout_version(version: str, force: bool = False) -> tuple[bool, str]:
     try:
         if force:
             # For upgrades: reset hard to handle dirty state from uv sync etc.
+            # own_group: one that outlives this command keeps the upgrade
+            # lock, so no second one runs beside it.
             reset = ["git", "reset", "--hard", version]
             try:
-                run_command(reset, cwd=SERVER_DIR)
+                run_command(reset, cwd=SERVER_DIR, own_group=True)
             except subprocess.CalledProcessError as e:
                 # A power cut can leave git's index cut short, which git
                 # refuses. The reset writes it anew (CHT-2369).
                 if "index file" not in f"{e.stderr}{e.stdout}":
                     raise
                 (SERVER_DIR / ".git" / "index").unlink(missing_ok=True)
-                run_command(reset, cwd=SERVER_DIR)
+                run_command(reset, cwd=SERVER_DIR, own_group=True)
         else:
             run_command(["git", "checkout", version], cwd=SERVER_DIR)
         return True, ""
@@ -4393,6 +4397,7 @@ def _roll_back(
     if service_update is None or (service_update.status != "updated" and not service_update.socket_change):
         # Rewritten by the run that was killed, if this one finishes it.
         service_update = upgrade_journal.service_file_update(upgrade_journal.read()) or service_update
+    before = upgrade_journal.read()
     upgrade_journal.phase(upgrade_journal.ROLLING_BACK)
     whole = True
     # A stop still in progress reads as "not active" and uvicorn closes its
@@ -4476,10 +4481,13 @@ def _roll_back(
         console.print("[red]CRITICAL: Failed to restart server after rollback. Manual intervention required.[/red]")
     else:
         console.print("[yellow]Rolled back to previous version.[/yellow]")
-    if complete:
-        upgrade_journal.end()
+    # Until the old version answers it is not over. But if all was put back
+    # before and this start did not help either, its trouble is its own, and
+    # a newer version may be the cure.
     auto_upgrade.rolled_back(complete)
-    _print_service_state(port, host)
+    answering = _print_service_state(port, host)
+    if complete and (answering or (before is not None and before.phase == upgrade_journal.ROLLED_BACK)):
+        upgrade_journal.end(undone=True)
 
 
 def _keep_what_is_replaced() -> bool:
@@ -4493,15 +4501,16 @@ def _keep_what_is_replaced() -> bool:
         kept = create_backup(attachments=False)
         if kept is None:
             raise BackupError("no copy was made")
-        # Decided, with the server stopped: a kill from here on is still
-        # followed by the restore, unless a server gets in between.
+        # First its name, then the mark: with the server stopped it is now
+        # decided, and a kill from here on is still followed by the restore,
+        # unless a server gets in between.
+        console.print(f"[yellow]The new version may have been used for a moment. The database as it was then is "
+                      f"kept in {esc(kept)}.[/yellow]")
         upgrade_journal.not_served_yet()
     except (BackupError, OSError) as e:
         console.print(f"[red]NOT restoring the database backup: the database as it is now could not be kept "
                       f"({esc(e)}). Free some space and run 'chaotic system upgrade --yes' again.[/red]")
         return False
-    console.print(f"[yellow]The new version may have been used for a moment. The database as it was then is kept "
-                  f"in {esc(kept)}.[/yellow]")
     return True
 
 
@@ -4709,7 +4718,7 @@ def _finish_rollback(unfinished: "upgrade_journal.Unfinished", yes: bool) -> Non
         console.print(f"[yellow]An earlier upgrade failed, and putting {esc(old)} back was cut short.[/yellow]")
     else:
         console.print(f"[yellow]An earlier upgrade to {esc(describe_commit(unfinished.to_commit))} stopped without a "
-                      f"word while that version was starting. Putting {esc(old)} back.[/yellow]")
+                      f"word, and that version does not answer. Putting {esc(old)} back.[/yellow]")
     if not yes:
         try:
             confirmed = _confirm_action(f"\nFinish going back to {old}?")
@@ -4729,11 +4738,15 @@ def _finish_rollback(unfinished: "upgrade_journal.Unfinished", yes: bool) -> Non
     try:
         with _hangups_ignored():
             # It may have been used up to here, the wait at the prompt included.
+            was_running = is_service_running()
             stop_service(keep_socket=socket_mode_installed())
             wait_for_service_settled()
             way_back = upgrade_journal.way_back(unfinished)
             if isinstance(way_back, str):
-                if _deploy_gate_fd is not None:
+                # As it was found: what follows may still end without a change.
+                if was_running:
+                    start_service()
+                elif _deploy_gate_fd is not None:
                     release_deploy_gate()
                 return
             _roll_back(way_back.commit, way_back.restore, port=port, host=host, was_running=True)
@@ -4876,7 +4889,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     auto_upgrade.phase("checking the server", from_commit=current_commit)
     unfinished = upgrade_journal.find(current_commit)
     auto_upgrade.check_server(current_commit, unfinished=unfinished is not None)
-    upgrade_journal.remove_stale_git_locks()
+    upgrade_journal.remove_stale_git_locks(killed=unfinished is not None)
+    superseded = None
     if unfinished is not None:
         if upgrade_journal.should_undo(unfinished):
             _finish_rollback(unfinished, yes)
@@ -4885,7 +4899,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             if (auto_upgrade.failed_before(unfinished.to_commit) and current_commit == unfinished.to_commit
                     and auto_upgrade.fetch(target_version)
                     and resolve_commit(target_version) not in (None, unfinished.to_commit)):
-                unfinished = None
+                superseded, unfinished = unfinished, None
     if unfinished is not None:
         console.print(f"[yellow]An earlier upgrade to {esc(describe_commit(unfinished.to_commit))} was cut short. "
                       "Finishing it.[/yellow]")
@@ -5185,10 +5199,8 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
             # would check out code nobody synced or built (PR #504 review).
             try:
                 upgrade_journal.begin(rollback_commit, target_commit, rollback_backup, fresh=fresh,
-                                      service=unfinished.service if unfinished else None)
+                                      service=unfinished.service if unfinished else None, earlier=superseded)
             except OSError as e:
-                if unfinished is None:
-                    upgrade_journal.end()
                 console.print(f"[red]Could not write {esc(UPGRADE_JOURNAL)}: {esc(e)}[/red]")
                 console.print("Nothing was changed.")
                 if was_running:
