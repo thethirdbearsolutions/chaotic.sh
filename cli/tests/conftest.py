@@ -6,9 +6,11 @@ Provides composable fixtures that eliminate duplicated setup across test files:
 - mock_client_module: MagicMock with APIError attached
 - patched_client: Patches sys.modules with mock client
 - patched_auth: Patches get_token, get_current_team, get_api_key
-- patched_project: Patches config.get_current_project
+- patched_project: Patches scope.get_current_project
 """
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -22,7 +24,11 @@ from click.testing import CliRunner
 # CHAOTIC_* variables may name a server and a key. Point HOME at an empty
 # directory before any cli module computes a path from it, and drop every
 # one of those variables, so no test reads (or writes) them.
-os.environ["HOME"] = tempfile.mkdtemp(prefix="chaotic-cli-tests-home-")
+_temp = tempfile.mkdtemp(prefix="chaotic-cli-tests-")  # one in each xdist worker
+_pid = os.getpid()  # not a fork's to remove
+atexit.register(lambda: os.getpid() == _pid and shutil.rmtree(_temp, ignore_errors=True))
+os.environ["HOME"] = os.path.join(_temp, "home")
+os.mkdir(os.environ["HOME"])
 for _name in [n for n in os.environ if n.startswith("CHAOTIC_")]:
     del os.environ[_name]
 
@@ -32,7 +38,7 @@ _GUARD_DIR = str(Path(__file__).parent / "network_guard")
 sys.path.insert(0, _GUARD_DIR)
 import network_guard  # noqa: E402
 
-network_guard.install(tempfile.mkstemp(prefix="chaotic-cli-tests-refused-")[1])
+network_guard.install(os.path.join(_temp, "refused"))
 os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [_GUARD_DIR, os.environ.get("PYTHONPATH")]))
 
 
@@ -61,12 +67,25 @@ def _no_forgotten_mock(request):
         pytest.fail(f"this test tried to {tried}: mock the call (CHT-2413)", pytrace=False)
 
 
+_late_in_workers = []
+
+
 def pytest_sessionfinish(session):
-    """What was refused after the last test looked."""
-    late = _refused()
-    if late:
-        print(f"\nafter the last test, something tried to {late}: mock the call (CHT-2413)", file=sys.stderr)
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    """What was refused after the last test looked. xdist ignores the exit
+    status of a worker, so a worker hands it on and the run fails."""
+    late = ", ".join(filter(None, [_refused(), *_late_in_workers]))
+    if not late:
+        return
+    if hasattr(session.config, "workeroutput"):
+        session.config.workeroutput["refused_late"] = late
+        return
+    print(f"\nafter the last test, something tried to {late}: mock the call (CHT-2413)", file=sys.stderr)
+    session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.hookimpl(optionalhook=True)  # xdist's
+def pytest_testnodedown(node):
+    _late_in_workers.append(getattr(node, "workeroutput", {}).get("refused_late"))
 
 
 @pytest.fixture(autouse=True)
@@ -123,21 +142,24 @@ def _no_session_identity(monkeypatch):
 def _no_process_team(monkeypatch):
     """The in-memory default teams (CHT-1687) never carry over from one
     test to the next."""
-    from cli import config
-    monkeypatch.setattr(config, "_process_teams", {})
-    monkeypatch.setattr(config, "_only_teams", {})
+    from cli import config, scope
+    monkeypatch.setattr(scope, "_process_teams", {})
+    monkeypatch.setattr(scope, "_only_teams", {})
     # The CLI's defaults and the environment's choice (CHT-1950) neither.
-    monkeypatch.setattr(config, "_process_projects", {})
-    monkeypatch.setattr(config, "_key_projects", {})
-    monkeypatch.setattr(config, "_known_me", {})
-    monkeypatch.setattr(config, "_env_teams", {})
-    monkeypatch.setattr(config, "_env_projects", {})
-    monkeypatch.setattr(config, "_env_project_teams", {})
-    monkeypatch.setattr(config, "_env_failures", {})
+    monkeypatch.setattr(scope, "_process_projects", {})
+    monkeypatch.setattr(scope, "_key_projects", {})
+    monkeypatch.setattr(scope, "_known_me", {})
+    monkeypatch.setattr(scope, "_env_teams", {})
+    monkeypatch.setattr(scope, "_env_projects", {})
+    monkeypatch.setattr(scope, "_env_project_teams", {})
+    monkeypatch.setattr(scope, "_env_failures", {})
+    monkeypatch.setattr(scope, "_saved_projects", {})
+    monkeypatch.setattr(scope, "_key_projects_gone", {})
+    monkeypatch.setattr(config, "_profile_source", None)
     # A --help run's deferred profile check (CHT-2185) never outlives it.
     monkeypatch.setattr(config, "_ambiguity_deferred", False)
-    monkeypatch.delenv(config.TEAM_ENV, raising=False)
-    monkeypatch.delenv(config.PROJECT_ENV, raising=False)
+    monkeypatch.delenv(scope.TEAM_ENV, raising=False)
+    monkeypatch.delenv(scope.PROJECT_ENV, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -293,6 +315,7 @@ def patched_auth(monkeypatch):
 
 @pytest.fixture
 def patched_project(monkeypatch):
-    """Patch config.get_current_project."""
+    """Patch the current project, asked for with and without its check."""
     monkeypatch.setattr('cli.main.get_current_project', MagicMock(return_value='test-project-123'))
+    monkeypatch.setattr('cli.main.chosen_project', MagicMock(return_value='test-project-123'))
     yield

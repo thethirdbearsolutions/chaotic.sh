@@ -36,9 +36,9 @@ config set-session-identity off
 config set-registrar-key-via local
 config set-url {url}
 profile list
+profile current
 profile create other
 profile show other
-profile current
 profile delete other --yes
 profile update --bio Builder
 profile avatar {png}
@@ -85,6 +85,7 @@ epic create --title 'Epic one' => epic=identifier
 epic list
 epic show {epic}
 issue create 'One' --parent {epic} => one=identifier
+owner tell APP-1 src/inbox/send.py
 issue create 'Two' => two=identifier
 issue create 'Three' => three=identifier
 issue create 'Four' => four=identifier

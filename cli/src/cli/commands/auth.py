@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import click
 from rich.markup import escape
 from rich.panel import Panel
+from ..config import require_profile_choice
 from ..output import at_a_terminal, Fail, yes_option
 from ..markup import Table
 
@@ -90,6 +91,7 @@ def _signup_password(ctx, param, value):
         return value
     if not _interactive():
         raise click.MissingParameter(ctx=ctx, param=param)
+    require_profile_choice()
     return click.prompt("Password", hide_input=True, confirmation_prompt=True)
 
 
@@ -652,13 +654,7 @@ def _unambiguous(callback):
     these shortcuts write to a server identity, so which one must be
     clear first."""
     def run(**kwargs):
-        m = _main()
-        try:
-            m.check_profile_ambiguity()
-        except m.ProfileAmbiguityError as e:
-            # The same error as the group check (CHT-2153): one JSON object
-            # under --json, the text on stderr.
-            raise m.ProfileAmbiguousError(str(e)) from e
+        _main().check_profile_ambiguity()
         return callback(**kwargs)
     return run
 

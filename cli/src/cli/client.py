@@ -635,7 +635,7 @@ class Client:
         cause, so name the current team and how to change it (CHT-1283).
         """
         import os
-        from cli.config import TEAM_ENV, get_current_team
+        from cli.scope import TEAM_ENV, get_current_team
 
         # Building an error must never raise its own (PR #585 review).
         try:
@@ -652,16 +652,21 @@ class Client:
 
     @staticmethod
     def _switch_hint(detail: dict) -> str | None:
-        """The `team use` / `project use` steps that make a refused project
-        current, "" when it already is, or None when the current team or
-        project could not be read.
+        """The steps that make a refused project current, "" when it
+        already is, or None when the current team or project could not be
+        read: `team use` and `project use`, or, where a variable overrides
+        what those save, setting it (CHT-2215).
 
         Project keys are unique only within a team, and identifier lookups
         span every team the caller belongs to, so a refusal can name a
         project the current team does not hold, or holds a different
         project under the same key (CHT-1270 review).
         """
-        from cli.config import get_current_project, get_current_team
+        from cli.scope import ScopeError, get_current_project, get_current_team, variable
+
+        def step(kind, key):
+            name, set_to = variable(kind)
+            return f"`export {name}={key}`" if set_to else f"`chaotic {kind} use {key}`"
 
         # Building an error must never raise its own (CHT-2144). With
         # CHAOTIC_PROJECT set, the first read of the current project asks
@@ -674,6 +679,8 @@ class Client:
         for what, read in (("team", get_current_team), ("project", get_current_project)):
             try:
                 current.append(read())
+            except ScopeError:
+                current.append(None)  # what is chosen can't be used
             except Exception as exc:
                 logger.debug("No switch hint: reading the current %s failed: %r", what, exc)
                 return None
@@ -681,9 +688,9 @@ class Client:
         steps = []
         team_id = detail.get("team_id")
         if team_id and team_id != current_team:
-            steps.append(f"`chaotic team use {team_id}`")
+            steps.append(step("team", team_id))
         if detail.get("project_id") != current_project:
-            steps.append(f"`chaotic project use {detail['project_key']}`")
+            steps.append(step("project", detail["project_key"]))
         return " then ".join(steps)
 
     @classmethod
@@ -719,7 +726,7 @@ class Client:
                 f"If it enters limbo instead, complete project {key}'s rituals with "
                 f"`chaotic ritual pending`, with {key} as your current project."
             )
-        if "team use" in switch:
+        if "team use" in switch or "CHAOTIC_TEAM=" in switch:
             # Another team: --project KEY would resolve in the current team.
             close = f"{switch}, then `chaotic sprint close{sprint_ref}`"
         return (
@@ -923,8 +930,12 @@ class Client:
         return self._request("GET", f"/projects/{project_id}/owners")
 
     def set_owner(self, project_id: str, user_id: str, **change) -> dict:
-        """`change`: rule, builds, reviews; only what is passed changes."""
+        """`change`: rule, builds, reviews, always_review; only what is passed changes."""
         return self._request("PATCH", f"/projects/{project_id}/owners/{user_id}", change)
+
+    def tell_owners(self, issue_id: str, files: list[str], review: bool = False) -> dict:
+        """Tell the owners whose files a change for this ticket touches."""
+        return self._request("POST", f"/issues/{issue_id}/tell-owners", {"files": files, "review": review})
 
     def clear_owner(self, project_id: str, user_id: str) -> None:
         self._request("DELETE", f"/projects/{project_id}/owners/{user_id}")
@@ -1065,8 +1076,9 @@ class Client:
         return self._request("POST", f"/teams/{team_id}/projects", data)
 
     def get_projects(
-        self, team_id: str, limit: int | None = None, skip: int | None = None, *, as_configured: bool = False,
+        self, team_id: str, limit: int | None = 1000, skip: int | None = None, *, as_configured: bool = False,
     ) -> list:
+        """All of them: the server sends 100 unless asked for more (CHT-2292)."""
         path = self._with_query(f"/teams/{team_id}/projects", skip=skip, limit=limit)
         return self._request("GET", path, **({"as_configured": True} if as_configured else {}))
 

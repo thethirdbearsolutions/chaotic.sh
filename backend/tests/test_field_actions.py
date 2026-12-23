@@ -30,6 +30,7 @@ from app.auth.field_actions import (
 from app.enums import IssueStatus, IssueType
 from app.schemas.agent import AgentUpdate
 from app.schemas.document import DocumentUpdate
+from app.services import waiting_move
 from app.schemas.issue import IssueBatchUpdate, IssueCreate, IssueUpdate
 
 ME, OTHER = "me-id", "other-id"
@@ -588,7 +589,7 @@ async def test_needs_match_what_the_service_changes(
     ("AGENT", "ME2", True),       # someone else's lapsed claim: taken over
     ("ME2", None, False),         # a requester who cannot hold work here
 ])
-async def test_claim_transition_needs_match_apply_intent_transition(
+async def test_claim_transition_needs_match_waiting_move(
     db, test_issue, test_user, test_user2, agent_user, requester, assignee, claimed,
 ):
     from datetime import datetime, timezone
@@ -612,7 +613,7 @@ async def test_claim_transition_needs_match_apply_intent_transition(
     needs = acts(claim_transition_actions(
         before, requester_id=ids[requester], requester_can_hold=can_hold, clearer_id=test_user.id))
 
-    await service.apply_intent_transition(test_issue.id, LimboType.CLAIM, test_user.id, intent_id=intent.id)
+    await waiting_move.apply(test_issue.id, LimboType.CLAIM, test_user.id, intent_id=intent.id)
     after = await OxydeIssue.objects.get(id=test_issue.id)
 
     assert after.status == IssueStatus.IN_PROGRESS and "issue.update_status" in needs

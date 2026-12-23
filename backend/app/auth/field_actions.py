@@ -341,7 +341,7 @@ def claim_transition_actions(
     state: IssueState, *, requester_id: str | None, requester_can_hold: bool, clearer_id: str | None,
 ) -> tuple[Need, ...]:
     """What a cleared claim intent does when the last ritual on it is
-    attested or approved (``IssueService.apply_intent_transition``):
+    attested or approved (``waiting_move.apply``):
     the ticket moves to in_progress, and on a ticket nobody else holds
     (unassigned, the requester's, or a lapsed claim) whose requester can
     still be assigned work there (``_can_hold``, which the caller asks),

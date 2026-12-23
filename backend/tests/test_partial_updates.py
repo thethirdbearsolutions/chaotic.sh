@@ -13,12 +13,12 @@ from app.main import app
 from app.schemas.partial import PartialUpdate
 
 # What a field reads as once cleared, where that isn't null.
-CLEARED = {"never_ready_labels": [], "builds": [], "reviews": []}
+CLEARED = {"never_ready_labels": [], "builds": [], "reviews": [], "always_review": []}
 # Something to clear, where text won't do.
 SOMETHING = {
     "estimate": 5, "due_date": "2030-01-01T00:00:00Z", "default_sprint_budget": 20, "budget": 20,
     "artifact": "url", "conditions": {"estimate__gte": 3}, "percentage": 40,
-    "builds": ["src"], "reviews": ["docs"],
+    "builds": ["src"], "reviews": ["docs"], "always_review": ["db"],
 }
 # Commands rather than stored fields: null is "not asked".
 COMMANDS = {"attest", "expect", "label_ids", "lease_seconds", "status_follows_children", "budget_follows_default"}
