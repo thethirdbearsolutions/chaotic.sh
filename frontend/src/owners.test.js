@@ -40,6 +40,14 @@ describe('the page', () => {
         expect([...part.querySelectorAll('code')].map(c => c.textContent)).toEqual(['src/inbox', 'src/<x>', '**/*.sql']);
     });
 
+    it('says when no team admin has set the paths (CHT-2456)', async () => {
+        for (const [set, says] of [[false, true], [true, false], [undefined, false]]) {
+            api.getOwners.mockResolvedValue([{ ...PART, set_by_admin: set }]);
+            await loadOwners();
+            expect(document.querySelector('.owner-part').textContent.includes('A team admin has not set these paths')).toBe(says);
+        }
+    });
+
     it('says when an owner has left', async () => {
         api.getOwners.mockResolvedValue([{ ...PART, here: false, user: null, rule: null, builds: [], reviews: [] }]);
         await loadOwners();

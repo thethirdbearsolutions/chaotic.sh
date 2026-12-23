@@ -342,6 +342,10 @@ class FakeBackend:
         self._rec("complete_gate_ritual_for_issue", ritual_id, issue_id, note, **artifact)
         return {"id": "att-4"}
 
+    async def approve_ritual_for_issue(self, ritual_id, issue_id, note):
+        self._rec("approve_ritual_for_issue", ritual_id, issue_id, note)
+        return {"id": "att-3", "approved_at": "now"}
+
     async def reject_ritual_for_issue(self, ritual_id, issue_id, note):
         self._rec("reject_ritual_for_issue", ritual_id, issue_id, note)
         return {"id": "rej-1", "note": note}
@@ -1548,6 +1552,20 @@ class TestRitualBody:
         assert "close/claim" in sprint["error"]["message"]
         assert len(fake.calls_to("reject_ritual_for_issue")) == 1
 
+    async def test_complete_approves_a_review(self, fake):
+        """An owner asked for one answers it with the same tool (CHT-2456)."""
+        fake.rituals[1] = dict(fake.rituals[1], approval_mode="review")
+        result = await _tools(fake)["ritual_complete"](ritual="close-gate", identifier="CHT-1", note="read it")
+        assert result["attestation"]["approved_at"]
+        assert fake.calls_to("approve_ritual_for_issue") == [(("r-ticket", "i1", "read it"), {})]
+        assert not fake.calls_to("complete_gate_ritual_for_issue")
+
+    def test_what_comes_next_names_whom_it_waits_for(self):
+        from chaotic_mcp_tools.constants import awaiting_next
+        assert "Post or Bea looks after this part" in awaiting_next({"asked": ["Post", "Bea"]})
+        assert awaiting_next({"no_owner_because": "the ticket has no owner"}).endswith("answer it: the ticket has no owner.")
+        assert "A human approves" in awaiting_next({}), "an older server says neither"
+
     async def test_complete_ticket_ritual(self, fake):
         result = await _tools(fake)["ritual_complete"](ritual="close-gate", identifier="CHT-1", note="ok")
         assert result == {"scope": "ticket", "ritual": "close-gate", "identifier": "CHT-1", "attestation": {"id": "att-4"}}
@@ -1582,6 +1600,18 @@ class TestRitualBody:
         assert fake.calls_to("complete_gate_ritual_for_issue") == [
             (("r-ticket", "i1", "ok"), {"document_id": None, "url": "https://github.com/x/pull/1#issuecomment-9"}),
         ]
+
+    async def test_completing_a_review_approves_it(self, fake):
+        next(r for r in fake.rituals if r["id"] == "r-ticket").update(approval_mode="review", artifact="url")
+        fake.approve_ritual_for_issue = AsyncMock(return_value={"id": "a1", "warnings": ["it did not close"]})
+        about = {"ritual": "close-gate", "identifier": "CHT-1", "note": "ok"}
+        result = await _tools(fake)["ritual_complete"](**about)
+        assert result["warnings"] == ["it did not close"] and "warnings" not in result["attestation"]
+        fake.approve_ritual_for_issue.assert_awaited_once_with("r-ticket", "i1", "ok")
+        for extra in ({"url": "https://example.com/1"}, {"document": "Notes"}):
+            refused = await _tools(fake)["ritual_complete"](**about, **extra)
+            assert refused["error"]["error_code"] == "tool_input" and "whoever attests" in refused["error"]["message"]
+        assert fake.approve_ritual_for_issue.await_count == 1
 
     async def test_unknown_ritual_lists_the_known_ones(self, fake):
         result = await _tools(fake)["ritual_attest"](ritual="nope", note="x")

@@ -24,6 +24,7 @@
 package sh.chaotic.api.models
 
 import sh.chaotic.api.models.ApprovalMode
+import sh.chaotic.api.models.OwnerReview
 import sh.chaotic.api.models.RitualArtifact
 import sh.chaotic.api.models.RitualTrigger
 
@@ -46,6 +47,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param noteRequired 
  * @param artifact 
  * @param claimBeforeApproval 
+ * @param ownerReview 
  * @param conditions 
  * @param groupId 
  * @param weight 
@@ -75,6 +77,9 @@ data class RitualCreate (
 
     @SerialName(value = "claim_before_approval")
     val claimBeforeApproval: kotlin.Boolean? = false,
+
+    @Contextual @SerialName(value = "owner_review")
+    val ownerReview: OwnerReview? = null,
 
     @Contextual @SerialName(value = "conditions")
     val conditions: kotlin.collections.Map<kotlin.String, kotlinx.serialization.json.JsonElement>? = null,

@@ -283,6 +283,9 @@ describe('issue-detail-view', () => {
     describe('formatActivityText', () => {
         it('names approvals, limbo, lease expiry and failed emails (PR #527 review I3)', () => {
             expect(formatActivityText({ activity_type: 'ritual_approved', new_value: 'tests-pass' })).toBe('Approved <strong>tests-pass</strong>');
+            const unseen = { activity_type: 'ritual_approved', user_id: null, new_value: 'seen', field_name: 'Nobody else looked at this: the ticket has no owner.' };
+            expect(formatActivityText(unseen)).toBe('Let through <strong>seen</strong>');
+            expect(formatActivityActor(unseen)).toBe('nobody else looked');
             expect(formatActivityText({ activity_type: 'intent_opened', new_value: 'close' })).toBe('Tried to close it; waiting on rituals');
             expect(formatActivityText({ activity_type: 'intent_cleared', new_value: 'CLAIM' })).toBe('No longer waiting on rituals to start');
             expect(formatActivityText({ activity_type: 'intent_cleared', new_value: 'claim', field_name: 'started, not closed' }))
