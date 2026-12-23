@@ -40,6 +40,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- When many agents write to one server at once, claims, closes and ritual attestations no longer fail with "Internal server error" or "database is locked". Writers now take turns, first come first served; before, one that had already started reading was refused outright, and a comment or update could wait several seconds while later ones overtook it. A server too busy to take a write within 15 seconds says so: 503 `server_busy`, also over MCP (CHT-1411, CHT-1975).
 - Passwords, tokens and codes tucked inside a URL parameter, such as a sign-in token in a `redirect=` link, no longer show up in the server's request log: the whole parameter is logged as `[redacted]` (CHT-2222).
 - Signing in, signing up, or changing your password or email no longer makes the whole server pause for everyone else. Each password check used to hold up every other request for about a quarter second; it now runs alongside them (CHT-2199).
 - Signing in with an agent's address (such as `agent-<id>@agent.local`) through `chaotic auth login` or the web sign-in page now explains that agents never sign in with a password and use an API key instead, rather than calling the address invalid (CHT-2195).

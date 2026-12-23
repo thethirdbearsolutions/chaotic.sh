@@ -35,8 +35,9 @@ router = APIRouter(route_class=IdempotentRoute)
 # come again on the next sync, and the client upserts by id.
 #
 # 30 s, well clear of how long a write can sit between its stamp and its
-# commit: SQLite's busy_timeout is 5000 ms, so a writer can wait that long
-# for the lock alone after stamping (PR #355 re-review, R2). The cost of a
+# commit: a writer can wait 15 s for its turn after stamping
+# (app.db.write_queue.MAX_WAIT_SECONDS) and 5 s more for another process
+# (SQLite's busy_timeout) (PR #355 re-review, R2; CHT-1411). The cost of a
 # longer lag is only that recent rows are sent twice.
 SYNC_SAFETY_LAG = timedelta(seconds=30)
 
