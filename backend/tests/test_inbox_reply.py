@@ -143,6 +143,7 @@ class TestReply:
         assert sent.status_code == 200, sent.text
         again = await client.post(url, json={"note": "Pacific"}, headers=auth_headers)
         assert again.status_code == 409, again.text
+        assert again.json()["detail"]["error_code"] == "inbox_entry_archived"
         assert (await _comments(test_issue))[1:] == ["@wren Eastern"]
         # The first one's own retry still gets its answer.
         assert (await client.post(url, json={"note": "Eastern"}, headers=first)).json() == sent.json()
