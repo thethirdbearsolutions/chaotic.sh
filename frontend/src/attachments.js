@@ -281,7 +281,8 @@ export function formatFileSize(bytes) {
     const n = Number(bytes) || 0;
     if (n < 1024) return `${n} B`;
     if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
-    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n < 1024 ** 3) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(n / 1024 ** 3).toFixed(1)} GB`;
 }
 
 function canDelete(attachment, { userId, isAdmin }) {

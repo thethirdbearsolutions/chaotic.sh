@@ -494,7 +494,8 @@ class AttachmentService:
                 # A canceled ticket has no completed_at: count from its
                 # last change, which is never earlier than the closing.
                 "SELECT a.id, a.issue_id, a.size, a.sha256 FROM attachments a JOIN issues i ON i.id = a.issue_id "
-                f"WHERE i.project_id = ? AND {_CLOSED} AND COALESCE(i.completed_at, i.updated_at) < ?",
+                f"WHERE i.project_id = ? AND {_CLOSED} "
+                "AND CASE WHEN i.status = 'DONE' THEN COALESCE(i.completed_at, i.updated_at) ELSE i.updated_at END < ?",
                 [project.id, closed_before.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")],
             )
             linked = await self._linked_from_live(project.team_id) if rows else set()

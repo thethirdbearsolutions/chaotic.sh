@@ -42,14 +42,13 @@ def _space_text(usage: dict) -> str:
 
 
 def _attachment_usage(project_id: str) -> dict | None:
-    """The project's attachment space without the files; None when the
-    server is older than the route (CHT-2409)."""
+    """The project's attachment space without the files (CHT-2409). None
+    when it cannot be read, as from a server older than the route:
+    `project show` has the rest to say."""
     try:
         usage = _client().get_project_attachments(project_id, limit=1)
-    except _main().APIError as e:
-        if e.status_code == 404:
-            return None
-        raise
+    except _main().APIError:
+        return None
     return {k: v for k, v in usage.items() if k != "attachments"}
 
 

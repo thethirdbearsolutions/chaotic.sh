@@ -474,6 +474,20 @@ describe('the strip keeps focus and its live region', () => {
     });
 });
 
+describe('a nearly full project (CHT-2409)', () => {
+    it('is said once, after the last file', async () => {
+        document.body.innerHTML = renderAttachmentsSection('i1', [], {});
+        api.uploadAttachment.mockResolvedValue({ id: ID, filename: 'a.txt', warnings: ['91% full'] });
+        await uploadAttachments('i1', [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')]);
+        const warned = showToast.mock.calls.filter(c => c[1] === 'warning');
+        expect(warned).toEqual([[expect.stringContaining('nearly full'), 'warning']]);
+    });
+
+    it('sizes from a gigabyte up read in GB', () => {
+        expect(formatFileSize(1024 ** 3)).toBe('1.0 GB');
+    });
+});
+
 describe('checks before an upload', () => {
     const big = () => {
         const f = new File(['x'], 'big.pdf', { type: 'application/pdf' });

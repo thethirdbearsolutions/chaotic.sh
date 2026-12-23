@@ -1006,6 +1006,18 @@ class TestVapidSetting:
         problem = ss.normalize("SIGNUP_MAILS_MAX_PER_HOUR", value)[1]
         assert problem and "whole number (1-100000)" in problem
 
+    @pytest.mark.parametrize(("value", "stored"), [
+        ("5GiB", str(5 << 30)), ("5 gb", str(5 << 30)), ("500M", str(500 << 20)), (" 2147483648 ", "2147483648"),
+        ("1", "1"), ("12B", "12"),
+    ])
+    def test_a_size_is_stored_in_bytes(self, value, stored):
+        """CHT-2409."""
+        assert ss.normalize("CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES", value) == (stored, None)
+
+    @pytest.mark.parametrize("value", ["", "0", "-1", "1.5GiB", "5XB", "lots", "9999TiB", "\u0667"])
+    def test_a_size_refuses_the_rest(self, value):
+        assert "size in bytes" in ss.normalize("CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES", value)[1]
+
     def test_count_bound_matches_the_server(self):
         """PR #726 review, M5: a value the CLI accepts must not stop the
         server from starting, so MAX_COUNT is the server's own bound."""
