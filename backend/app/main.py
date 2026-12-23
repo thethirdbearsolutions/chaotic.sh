@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi import Request
@@ -17,6 +18,7 @@ from app.config import Settings, get_settings
 from app.db import write_queue
 from app.oxyde_db import init_oxyde, close_oxyde, bootstrap_if_empty, verify_migrations_current
 from app.api import api_router
+from app.api.errors import error_response, http_exception_handler, is_api_path, no_such_route
 from app.websocket import SocketOwner, manager
 from app.services import credential_events, email_service, push_sender
 from app.services.attachment_service import run_sweeper as run_attachment_sweeper, sqlite_path
@@ -217,6 +219,13 @@ class SanitizedValidationError(BaseModel):
     msg: str = Field(title="Message")
 
 
+class ErrorSummary(BaseModel):
+    """What every API error says: a sentence, and a name that does not change."""
+
+    message: str = Field(title="Message")
+    error_code: str = Field(title="Error Code")
+
+
 def _openapi_with_sanitized_validation_errors() -> dict:
     """FastAPI's schema, with `ValidationError` replaced by the shape the
     sanitizing 422 handler actually returns."""
@@ -225,6 +234,9 @@ def _openapi_with_sanitized_validation_errors() -> dict:
         schemas = schema.get("components", {}).get("schemas", {})
         if "ValidationError" in schemas:
             schemas["ValidationError"] = SanitizedValidationError.model_json_schema()
+            # Optional: servers before CHT-2475 don't send it.
+            schemas["HTTPValidationError"]["properties"]["error"] = {"$ref": "#/components/schemas/ErrorSummary"}
+            schemas["ErrorSummary"] = ErrorSummary.model_json_schema()
     return app.openapi_schema
 
 
@@ -242,30 +254,13 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     shell history, and any agent harness logging raw output. Strip every
     error down to just `loc`+`msg`; nothing else is safe to echo back.
 
-    NOTE ON ERROR SHAPES (CHT-1223): this API's `detail` body is not one
-    consistent shape across status codes -- rather than force a wire
-    change to unify them, the three (four, counting this docstring)
-    existing forms are documented here so clients know what to expect:
-
-    1. Plain string `detail` -- most 4xx (e.g. 404 "Issue not found").
-    2. Structured dict `detail` with a stable `"error_code"` string (e.g.
-       "sprint_in_limbo", "ticket_rituals_pending") plus error-specific
-       keys -- ritual/limbo/arrears 409s from issues.py's create/update.
-       `error_code` was added so clients can switch on it instead of
-       duck-typing which keys happen to be present.
-    3. List-of-objects `detail` -- FastAPI/pydantic's built-in 422 shape
-       (this handler's own `sanitized` list, above).
-    4. Plain string `detail` again, but from the global handler below --
-       any unhandled exception, so every non-2xx response is at least
-       valid JSON with a `detail` key (previously Starlette's default
-       text/plain "Internal Server Error", which the CLI already had to
-       special-case as a non-JSON body).
+    What every error says beside `detail`: app/api/errors.py.
     """
     sanitized = [
         SanitizedValidationError(loc=list(err.get("loc", ())), msg=err.get("msg", "")).model_dump()
         for err in exc.errors()
     ]
-    return JSONResponse(status_code=422, content={"detail": sanitized})
+    return error_response(request, 422, sanitized)
 
 
 @app.exception_handler(Exception)
@@ -284,7 +279,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         "Unhandled exception on %s %s",
         request.method, log_redaction.redact_request_target(request.url.path),
     )
-    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+    return error_response(request, 500, "Internal server error")
 
 
 @app.exception_handler(write_queue.WriterBusy)
@@ -295,9 +290,8 @@ async def busy_exception_handler(request: Request, exc: write_queue.WriterBusy):
     logger.warning(
         "Busy: %s %s: %s", request.method, log_redaction.redact_request_target(request.url.path), exc,
     )
-    return JSONResponse(
-        status_code=503, content={"detail": write_queue.BUSY_DETAIL},
-        headers={"Retry-After": str(write_queue.RETRY_AFTER_SECONDS)},
+    return error_response(
+        request, 503, write_queue.BUSY_DETAIL, {"Retry-After": str(write_queue.RETRY_AFTER_SECONDS)},
     )
 
 
@@ -315,6 +309,15 @@ app.include_router(oauth_discovery_router)
 # The authorization server's own endpoints (CHT-1518..), same gating.
 app.include_router(oauth_router)
 app.add_exception_handler(OAuthHTTPError, oauth_error_handler)
+
+
+@app.exception_handler(HTTPException)
+async def api_exception_handler(request: Request, exc: HTTPException):
+    # A write to an unknown path reaches the web app's GET-only catch-all.
+    if exc.status_code == 405 and request.scope.get("endpoint") is spa_fallback and is_api_path(request.url.path):
+        exc = no_such_route()
+    return await http_exception_handler(request, exc)
+
 
 # /api responses are never cached (CHT-1874); an endpoint that sets its
 # own Cache-Control keeps it.
@@ -591,7 +594,6 @@ async def cli_auth(request: Request, callback: str = Query(...), state: str = Qu
     # Validate callback URL is localhost only (security: prevent open redirect)
     parsed = urlparse(callback)
     if parsed.hostname not in ("localhost", "127.0.0.1"):
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Callback URL must be localhost")
 
     response = templates.TemplateResponse(request, "cli-auth.html", {
@@ -613,10 +615,13 @@ async def spa_fallback(request: Request, full_path: str):
     Except ``/.well-known/*`` (CHT-1550): clients probing for discovery
     documents (OAuth, OIDC, security.txt, ...) expect JSON or a 404, and
     would try to parse the SPA's HTML. The documents this server does
-    serve are routed ahead of this catch-all.
+    serve are routed ahead of this catch-all. ``/api/*`` likewise
+    (CHT-2475): a client would read the page as an empty answer.
     """
     if full_path == ".well-known" or full_path.startswith(".well-known/"):
         return JSONResponse({"detail": "Not Found"}, status_code=404)
+    if is_api_path(request.url.path):
+        raise no_such_route()
     response = _render_index(request)
     if full_path == "invite" or full_path.startswith("invite/"):
         # The invitation landing page (CHT-1265): its path carries the

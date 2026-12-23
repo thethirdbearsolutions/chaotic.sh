@@ -10,6 +10,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from cli.server_ops import ServerOps
+from cli import upgrade
 from click.testing import CliRunner
 
 from cli import auto_upgrade, system
@@ -38,7 +40,7 @@ def _nightly(*args, holds=(), hand_over=lambda commit: None, **overrides):
     with patch.object(auto_upgrade, "pending_data_changes", return_value=list(holds)), \
             patch.object(auto_upgrade, "hand_over", side_effect=hand_over), \
             patch.object(CliRunner, "invoke",
-                         lambda self, cmd, _args: real_invoke(self, cmd, ["upgrade", "--unattended", *args])):
+                         lambda self, cmd, _args, **more: real_invoke(self, cmd, ["upgrade", "--unattended", *args], **more)):
         return _attended(**overrides)
 
 
@@ -376,7 +378,7 @@ class TestByHandToo:
         with patch.multiple(system, service_state=lambda: "inactive", _socket_active=lambda: False,
                             socket_mode_installed=lambda: True), \
                 patch.object(auto_upgrade, "_systemctl", return_value=MagicMock(stdout=socket)):
-            assert auto_upgrade._stopped_by_hand(False) is stopped
+            assert auto_upgrade._stopped_by_hand(ServerOps.real(), False) is stopped
 
     def test_any_start_forgets_the_stop(self):
         system.STOPPED_BY_HAND.touch()
@@ -387,7 +389,7 @@ class TestByHandToo:
     def test_an_output_closed_from_the_start_stays_none(self, monkeypatch):
         """Rich prints nothing to None, and fails on a wrapper around it."""
         monkeypatch.setattr(system.sys, "stdout", None)
-        with system._hangups_ignored():
+        with upgrade._hangups_ignored():
             assert system.sys.stdout is None
             system.console.print("Rolling back...")
 
@@ -496,31 +498,31 @@ class TestDeclarations:
 
     def test_only_what_would_run_counts(self, repo):
         self._database("0001_first", "0003_drops", "0004_silent")
-        assert auto_upgrade.pending_data_changes("HEAD") == []
+        assert auto_upgrade.pending_data_changes(ServerOps.real(), "HEAD") == []
 
     def test_a_reason_or_silence_holds(self, repo):
         self._database("0001_first")
-        assert auto_upgrade.pending_data_changes("HEAD") == [
+        assert auto_upgrade.pending_data_changes(ServerOps.real(), "HEAD") == [
             "Migration 0003_drops changes existing data: removes old drafts.",
             "Migration 0004_silent does not say whether it changes existing data."]
 
     def test_what_cannot_be_read_holds(self, repo):
         with pytest.raises(auto_upgrade.CannotTell):  # no database
-            auto_upgrade.pending_data_changes("HEAD")
+            auto_upgrade.pending_data_changes(ServerOps.real(), "HEAD")
         system.DATABASE_PATH.write_text("not a database, not at all")
         with pytest.raises(auto_upgrade.CannotTell):
-            auto_upgrade.pending_data_changes("HEAD")
+            auto_upgrade.pending_data_changes(ServerOps.real(), "HEAD")
         system.DATABASE_PATH.unlink()
         self._database("0001_first")
         with pytest.raises(auto_upgrade.CannotTell, match="new version's migrations"):
-            auto_upgrade.pending_data_changes("no-such-commit")
+            auto_upgrade.pending_data_changes(ServerOps.real(), "no-such-commit")
 
     def test_not_being_able_to_tell_holds(self):
-        def cannot(commit):
+        def cannot(ops, commit):
             raise auto_upgrade.CannotTell("Could not read x.")
         with patch.object(auto_upgrade, "pending_data_changes", cannot), \
                 patch.object(auto_upgrade, "_run", auto_upgrade.UnattendedRun()) as run, pytest.raises(SystemExit):
-            auto_upgrade.check_holds(NEW)
+            auto_upgrade.check_holds(ServerOps.real(), NEW)
         assert run.outcome == "held"
         assert "not known" in run.reason and "chaotic system upgrade" not in run.reason
 

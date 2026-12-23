@@ -314,16 +314,19 @@ async def list_project_sprints(
     sprint_status: SprintStatus | None = None,
     skip: SkipParam = 0,
     limit: LimitParam = 100,
+    statuses: Annotated[list[SprintStatus] | None, Query(alias="status")] = None,
 ):
     """List a project's sprints (CHT-1223). Replaces ``GET /sprints?project_id=...``.
 
-    ``sprint_status`` filters by status (e.g. ``active``); dropping it silently
+    ``status`` filters by status (e.g. ``active``) and may be repeated, as
+    on every list; ``sprint_status`` is its older name here, for one value,
+    and counts only without ``status`` (CHT-2483). Dropping it silently
     made callers like ``chaotic sprint transactions`` (no-arg) resolve the wrong
     sprint (CHT-1295).
     """
     return await _sprints.list_sprints(
         project_id=project_id, current_user=current_user,
-        sprint_status=sprint_status, skip=skip, limit=limit,
+        sprint_status=statuses or sprint_status, skip=skip, limit=limit,
     )
 
 

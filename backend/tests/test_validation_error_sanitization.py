@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 
 from app.main import validation_exception_handler
@@ -73,7 +74,7 @@ class TestValidationExceptionHandlerDirectly:
             }
         ])
 
-        response = await validation_exception_handler(None, exc)
+        response = await validation_exception_handler(REQUEST, exc)
 
         assert response.status_code == 422
         body = json_body(response)
@@ -83,7 +84,11 @@ class TestValidationExceptionHandlerDirectly:
                     "loc": ["body", "password"],
                     "msg": "String should have at least 8 characters",
                 }
-            ]
+            ],
+            "error": {
+                "message": "password: String should have at least 8 characters",
+                "error_code": "validation_error",
+            },
         }
         assert "supersecretpassword" not in response.body.decode()
 
@@ -100,7 +105,7 @@ class TestValidationExceptionHandlerDirectly:
             },
         ])
 
-        response = await validation_exception_handler(None, exc)
+        response = await validation_exception_handler(REQUEST, exc)
 
         body = json_body(response)
         assert len(body["detail"]) == 2
@@ -112,9 +117,9 @@ class TestValidationExceptionHandlerDirectly:
     async def test_empty_errors_list(self):
         """Degenerate case: no errors -- handler shouldn't blow up."""
         exc = RequestValidationError(errors=[])
-        response = await validation_exception_handler(None, exc)
+        response = await validation_exception_handler(REQUEST, exc)
         assert response.status_code == 422
-        assert json_body(response) == {"detail": []}
+        assert json_body(response)["detail"] == []
 
 
 def json_body(response) -> dict:
@@ -127,6 +132,7 @@ def json_body(response) -> dict:
 # file, so it decodes the body this server really sends. The test below
 # regenerates the comparison from a live request; if the 422 shape changes,
 # update the fixture and the Android client together.
+REQUEST = Request({"type": "http", "path": "/api/auth/signup"})
 ANDROID_422_FIXTURE = (
     Path(__file__).resolve().parents[2]
     / "android/core-api/src/test/resources/validation-error-422.json"

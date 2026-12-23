@@ -24,6 +24,7 @@ from app.schemas.issue import IssueUpdate
 from app.services.issue_service import IssueService
 from app.services.ritual_service import RitualService
 from app.services.sprint_service import SprintService
+from app.services import sprint_rotation
 
 
 class ActivationFailed(RuntimeError):
@@ -43,16 +44,16 @@ async def _limbo_and_next(project, budget=10):
 
 
 def _fail_after_activating(monkeypatch):
-    """Make _activate_next_sprint fail after its first write, the worst
+    """Make sprint_rotation._activate fail after its first write, the worst
     place: the next sprint is already marked ACTIVE in this transaction."""
-    real = SprintService._activate_next_sprint
+    real = sprint_rotation._activate
 
-    async def failing(self, next_sprint):
+    async def failing(next_sprint):
         next_sprint.status = SprintStatus.ACTIVE
         await next_sprint.save(update_fields={"status"})
         raise ActivationFailed("injected")
 
-    monkeypatch.setattr(SprintService, "_activate_next_sprint", failing)
+    monkeypatch.setattr(sprint_rotation, "_activate", failing)
     return real
 
 
@@ -99,7 +100,7 @@ async def test_swallowing_caller_leaves_an_active_sprint_and_the_retry_rotates(
     assert [s.id for s in await _active(test_project)] == [limbo.id]
 
     # The fault clears; the next limbo check retries and rotates.
-    monkeypatch.setattr(SprintService, "_activate_next_sprint", real)
+    monkeypatch.setattr(sprint_rotation, "_activate", real)
     in_limbo, _, _ = await RitualService().check_limbo(test_project.id)
     assert in_limbo is False
 
@@ -201,10 +202,10 @@ async def test_a_concurrent_reader_never_sees_the_project_without_an_active_spri
     from contextlib import closing
 
     limbo, planned = await _limbo_and_next(test_project)
-    real = SprintService._activate_next_sprint
+    real = sprint_rotation._activate
     seen: list[list[str]] = []
 
-    async def observed(self, next_sprint):
+    async def observed(next_sprint):
         # The writer's own view already holds the flip (CHT-1724): without
         # this, activating *before* completing the limbo sprint, outside
         # one transaction, would also show the reader one ACTIVE sprint.
@@ -217,9 +218,9 @@ async def test_a_concurrent_reader_never_sees_the_project_without_an_active_spri
                 (test_project.id, SprintStatus.ACTIVE.name),
             ).fetchall()
         seen.append([r[0] for r in rows])
-        await real(self, next_sprint)
+        await real(next_sprint)
 
-    monkeypatch.setattr(SprintService, "_activate_next_sprint", observed)
+    monkeypatch.setattr(sprint_rotation, "_activate", observed)
     await SprintService().complete_limbo(limbo)
 
     assert seen == [[limbo.id]]
@@ -233,7 +234,7 @@ async def test_repeated_self_heal_failures_log_one_traceback(db, test_project, m
     limbo, _ = await _limbo_and_next(test_project)
     _fail_after_activating(monkeypatch)
 
-    with caplog.at_level(logging.WARNING, logger="app.services.ritual_service"):
+    with caplog.at_level(logging.WARNING, logger="app.services.sprint_rotation"):
         for _ in range(3):
             in_limbo, _, _ = await RitualService().check_limbo(test_project.id)
             assert in_limbo is True
@@ -252,20 +253,18 @@ async def test_self_heal_failure_entry_is_dropped_however_limbo_clears(
     successful self-heal, so a limbo cleared another way (attest,
     approve, force-clear) left it behind for the life of the process,
     and a later failure of the same project was logged at DEBUG only."""
-    from app.services import ritual_service
-
     limbo, planned = await _limbo_and_next(test_project)
     real = _fail_after_activating(monkeypatch)
     await RitualService().check_limbo(test_project.id)
-    assert ritual_service._self_heal_failure_logged_at[test_project.id][0] == limbo.id
+    assert sprint_rotation._self_heal_failure_logged_at[test_project.id][0] == limbo.id
 
     # Cleared by another path than check_limbo's self-heal.
-    monkeypatch.setattr(SprintService, "_activate_next_sprint", real)
+    monkeypatch.setattr(sprint_rotation, "_activate", real)
     await SprintService().complete_limbo(await OxydeSprint.objects.get(id=limbo.id))
     in_limbo, _, _ = await RitualService().check_limbo(test_project.id)
     assert in_limbo is False
-    assert test_project.id not in ritual_service._self_heal_failure_logged_at
-    assert limbo.id not in ritual_service._self_heal_failure_logged_at
+    assert test_project.id not in sprint_rotation._self_heal_failure_logged_at
+    assert limbo.id not in sprint_rotation._self_heal_failure_logged_at
 
     # A later stuck limbo of the same project gets its traceback at once,
     # not after the earlier sprint's interval.
@@ -273,12 +272,12 @@ async def test_self_heal_failure_entry_is_dropped_however_limbo_clears(
     await planned.save(update_fields={"limbo"})
     _fail_after_activating(monkeypatch)
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="app.services.ritual_service"):
+    with caplog.at_level(logging.WARNING, logger="app.services.sprint_rotation"):
         in_limbo, _, _ = await RitualService().check_limbo(test_project.id)
     assert in_limbo is True
     failures = [r for r in caplog.records if "Self-heal failed" in r.getMessage()]
     assert len(failures) == 1 and failures[0].exc_info is not None
-    assert ritual_service._self_heal_failure_logged_at[test_project.id][0] == planned.id
+    assert sprint_rotation._self_heal_failure_logged_at[test_project.id][0] == planned.id
 
 
 @pytest.mark.asyncio
@@ -305,7 +304,7 @@ async def test_close_sprint_carries_the_rows_budget_not_a_stale_copy(db, test_pr
 @pytest.mark.asyncio
 async def test_unlimited_default_then_deleted_planned_sprint_carries_the_budget(db, test_project):
     """CHT-1724 (PR #404 review L-a), kept on purpose and documented in
-    _get_or_create_next_sprint: clearing the default to unlimited clears
+    _planned_or_new: clearing the default to unlimited clears
     the planned sprint but not the active one, and a planned sprint
     deleted before the close is recreated with the active one's budget,
     erring toward arrears staying on."""

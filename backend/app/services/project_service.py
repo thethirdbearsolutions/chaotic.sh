@@ -141,15 +141,6 @@ class ProjectService:
         """The write of ``update``, inside its transaction. ``current`` is
         the row as read there; ``project`` the caller's earlier read."""
         update_data = project_in.model_dump(exclude_unset=True)
-        # These columns are NOT NULL: an explicit null means "leave it"
-        # rather than a failed write (PR #462 review 7).
-        for field in (
-            "human_rituals_required", "require_estimate_on_claim",
-            "require_assignee_on_claim", "require_epic_on_close",
-            "ready_statuses",
-        ):
-            if field in update_data and update_data[field] is None:
-                del update_data[field]
         if "never_ready_labels" in update_data:
             update_data["never_ready_labels"] = await self._never_ready_labels(
                 current.team_id, update_data["never_ready_labels"] or [],

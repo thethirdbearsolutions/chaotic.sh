@@ -92,7 +92,7 @@ class TestUnhandledExceptionHandler:
         response = await unhandled_exception_handler(request, RuntimeError("boom"))
 
         assert response.status_code == 500
-        assert json.loads(response.body) == {"detail": "Internal server error"}
+        assert json.loads(response.body)["detail"] == "Internal server error"
 
 
 class TestCliAuth:

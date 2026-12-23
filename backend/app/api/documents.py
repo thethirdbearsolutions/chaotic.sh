@@ -248,8 +248,8 @@ async def update_document(
                 )
 
     # Validate sprint belongs to document's project
-    target_sprint_id = document_in.sprint_id if document_in.sprint_id is not None else document.sprint_id
-    target_project_id = document_in.project_id if document_in.project_id is not None else document.project_id
+    target_sprint_id = document_in.sprint_id if "sprint_id" in document_in.model_fields_set else document.sprint_id
+    target_project_id = document_in.project_id if "project_id" in document_in.model_fields_set else document.project_id
     if target_sprint_id:
         sprint = await _visible_sprint_or_400(current_user, target_sprint_id)
         if target_project_id and sprint.project_id != target_project_id:

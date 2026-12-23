@@ -383,9 +383,7 @@ class AgentService:
     async def update(self, agent: OxydeUser, agent_in: AgentUpdate) -> OxydeUser:
         """Update an agent."""
         update_data = agent_in.model_dump(exclude_unset=True)
-        if update_data.get("can_register") is None:
-            update_data.pop("can_register", None)
-        else:
+        if "can_register" in update_data:
             # A registrar is kind service; turning it off makes it an
             # ordinary hand-made agent again (CHT-1498). The route refuses
             # this for a registered identity.
