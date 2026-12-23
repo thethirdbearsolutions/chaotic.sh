@@ -44,9 +44,9 @@ from app.api import sprints as sprints_api
 from app.api import teams as teams_api
 from app.api import users as users_api
 from app.enums import IssuePriority, IssueRelationType, IssueStatus, IssueType, SprintStatus
-from app.api.deps import can_access_document, check_not_app_session
-from app.api.visibility import can_see_project
+from app.api.deps import check_not_app_session
 from app.auth.access import Access, access_of, authorize
+from app.auth.reach import can_access_document, can_see_project, confined_project_id, teams_in_directory
 from app.config import get_settings
 from app.mcp_server import scope
 from app.mcp_server.context import get_current_mcp_principal, get_current_mcp_user
@@ -152,7 +152,6 @@ async def _resolve_document_id(user, document_id: str) -> str:
     in-process counterpart of the CLI's ``resolve_document_id``.
     """
     from app.services.document_service import DocumentService
-    from app.services.team_service import TeamService
 
     doc_service = DocumentService()
     # An exact id the caller cannot see falls through to the fuzzy search
@@ -162,20 +161,13 @@ async def _resolve_document_id(user, document_id: str) -> str:
     if exact and await can_access_document(user, exact):
         return exact.id
 
-    if user.is_agent:
-        # Every agent carries its team, a project-scoped one its
-        # project's (CHT-1837).
-        team_ids = [user.agent_team_id] if user.agent_team_id else []
-    else:
-        team_ids = [t.id for t in await TeamService().get_user_teams(user.id)]
-
     # A project-scoped agent matches only its own project's documents: a
     # match elsewhere would only be refused by the read, and meanwhile says
     # that a title exists in a project it cannot see (CHT-1780).
-    confined_to = user.agent_project_id if user.is_agent else None
+    confined_to = confined_project_id(user)
 
     visible = [
-        doc for team_id in team_ids for doc in await doc_service.list_by_team(team_id, limit=1000)
+        doc for team in await teams_in_directory(user) for doc in await doc_service.list_by_team(team.id, limit=1000)
         if not confined_to or doc.project_id == confined_to
     ]
     try:

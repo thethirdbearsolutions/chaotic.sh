@@ -1206,3 +1206,119 @@ class TestTheOneWayBack:
                         reconcile_service_file=dict(return_value=rewritten), load_server_json=dict(return_value={"port": 24267, "secret_key": "x"}),
                         restore_service_file=dict(return_value=True), **_STOPPED)
         m["restore_service_file"].assert_called_once_with(rewritten)
+
+    @pytest.mark.parametrize("was_running", [True, False])
+    @pytest.mark.parametrize("step", ["stop_service", "wait_for_service_settled", "checkout_version",
+                                      "restore_backup", "start_service"])
+    def test_an_interrupted_repair_can_still_be_finished(self, database, backup, step, was_running):
+        """The new version is not started: that would say it may have been
+        used, and then the old one could not come back any more."""
+        database("0001", "0002")
+        _killed(ROLLING_BACK, backup, failed=[NEW])
+        code, up, interrupted, gate = [NEW], [was_running], [], []
+
+        def called(name, answer, change=lambda *a: None):
+            def call(*args, **kwargs):
+                if name == step and not interrupted:
+                    interrupted.append(name)
+                    raise KeyboardInterrupt
+                change(*args)
+                return answer
+            return dict(side_effect=call)
+
+        def all_back():
+            return (code[0], auto_upgrade._applied_migrations()) == (OLD, {"0001"})
+
+        def restore(*args):
+            assert code == [OLD] and not up[0]
+            database("0001")
+
+        def start(*args):
+            up[0] = True
+            if auto_upgrade._applied_migrations() == MIGRATIONS[code[0]]:
+                upgrade_journal.not_served_file().unlink(missing_ok=True)  # as the server does
+
+        server = {
+            "is_service_running": dict(side_effect=lambda: up[0]),
+            "health_check": dict(side_effect=lambda *a, **k: up[0] and all_back()),  # the new one is broken
+            "get_current_commit": dict(side_effect=lambda: code[0]),
+            "stop_service": called("stop_service", True, lambda *a: up.__setitem__(0, False)),
+            "wait_for_service_settled": called("wait_for_service_settled", "inactive"),
+            "checkout_version": called("checkout_version", (True, None), lambda to: code.__setitem__(0, to)),
+            "restore_backup": called("restore_backup", True, restore),
+            "socket_mode_installed": dict(return_value=True),
+            "hold_deploy_gate": dict(side_effect=lambda: gate.append(1) or True),
+            "deploy_gate_held": dict(side_effect=lambda: bool(gate)),
+            "release_deploy_gate": dict(side_effect=lambda *a: gate.clear()),
+            "start_service": called("start_service", True, start)}
+        result, _ = _again(**server)
+        out = _flat(result.output)
+        assert interrupted and result.exit_code == 130, out
+        assert upgrade_journal.read().failed == [NEW], "the nightly run must not try it again"
+        if step == "start_service":
+            assert "The old version and its data were back already." in out and "upgrade --yes" not in out
+            assert all_back() and up[0] and not gate
+            return
+        assert "'chaotic system upgrade --yes'" in out
+        assert ("the server may still be running" if up[0] else "the server is stopped") in out
+        assert gate, "a request must not start it either"
+        assert upgrade_journal.read().phase == ROLLING_BACK
+
+        result, _ = _again(**server)
+        assert "The earlier upgrade is undone." in _flat(result.output), result.output
+        assert all_back() and up[0] and upgrade_journal.read() is None
+
+    @pytest.mark.parametrize("broken", ["checkout_version", "resync_checkout"])
+    @pytest.mark.parametrize("step", ["start_service", "health_check"])
+    def test_a_repair_that_got_as_far_as_the_start_is_not_said_to_be_stopped(self, database, backup, broken, step):
+        """It starts what is there even if not everything could go back."""
+        database("0001", "0002")
+        _killed(ROLLING_BACK, backup)
+        calls = iter([KeyboardInterrupt])
+
+        def once(*args, **kwargs):
+            if step == "health_check" and not m_started:
+                return False
+            for error in calls:
+                raise error
+            m_started.append(1)
+            return True
+        m_started, release = [], []
+        start = once if step == "start_service" else lambda *a: m_started.append(1) or True
+        result, m = _again(socket_mode_installed=dict(return_value=True), hold_deploy_gate=dict(return_value=True),
+                           deploy_gate_held=dict(side_effect=lambda: not release),
+                           release_deploy_gate=dict(side_effect=lambda *a: release.append(1)),
+                           start_service=dict(side_effect=start),
+                           health_check=dict(side_effect=once if step == "health_check" else lambda *a, **k: bool(m_started)),
+                           **{broken: dict(return_value=(False, "disk full"))})
+        out = _flat(result.output)
+        assert result.exit_code == 130, out
+        assert m["start_service"].call_count == 2 and release
+        assert "is stopped" not in out and "Starting the server on whatever is checked out" in out
+
+    @pytest.mark.parametrize("was_running", [True, False])
+    def test_interrupted_where_going_back_would_lose_data_it_is_started_again(self, database, backup, was_running):
+        database("0001", "0002")
+        _killed(ROLLING_BACK, backup)
+
+        def used_until_now(*args, **kwargs):
+            upgrade_journal.not_served_file().unlink()
+            return True
+        starts = iter([KeyboardInterrupt, True, True])
+        opened = iter([KeyboardInterrupt, True, True])
+        result, m = _again(is_service_running=dict(return_value=was_running), health_check=dict(return_value=False),
+                           socket_mode_installed=dict(return_value=True), hold_deploy_gate=dict(return_value=True),
+                           deploy_gate_held=dict(return_value=True), start_service=dict(side_effect=starts),
+                           release_deploy_gate=dict(side_effect=opened if not was_running else None),
+                           stop_service=dict(side_effect=used_until_now))
+        assert result.exit_code == 130 and "is stopped" not in _flat(result.output), result.output
+        assert m["start_service"].call_count == (2 if was_running else 1)
+        m["restore_backup"].assert_not_called()
+
+    def test_a_hangup_does_not_cut_a_repair_short(self, database, backup):
+        database("0001", "0002")
+        _killed(ROLLING_BACK, backup)
+        result, m = _again(checkout_version=dict(
+            side_effect=lambda *a, **k: signal.raise_signal(signal.SIGTERM) or (True, None)))
+        assert "The earlier upgrade is undone." in _flat(result.output), result.output
+        m["restore_backup"].assert_called_once()

@@ -10,7 +10,7 @@ import httpx
 from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
-from ..output import yes_option
+from ..output import Fail, yes_option
 from ..markup import Markup, Table, esc, markup
 
 from chaotic_mcp_tools import ToolInputError
@@ -45,6 +45,11 @@ from .shared import (
     team_wide_or_agent_project,
     size_text,
 )
+
+
+# What a list says when no project is chosen.
+NO_PROJECT = ("No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, "
+              "or pass --all-projects.")
 
 
 def _main():
@@ -281,10 +286,7 @@ def _issue_query(m, *, where, status, priority, sprint, no_sprint, epic, label,
 
     from chaotic_mcp_tools.query import simple_filter_rows
 
-    if not all_projects and not m.get_current_project():
-        raise m.no_project_error(
-            "No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, or pass --all-projects."
-        )
+    project_id = None if all_projects else m.need_project(NO_PROJECT)
     if sprint and no_sprint:
         raise click.UsageError("Cannot use both --sprint and --no-sprint")
     if sprint and all_projects:
@@ -300,7 +302,6 @@ def _issue_query(m, *, where, status, priority, sprint, no_sprint, epic, label,
     else:
         order_text = ("-" if order.lower() == "desc" else "") + sort_by.lower()
 
-    project_id = None if all_projects else m.get_current_project()
     team_id = m.get_current_team() if all_projects else None
     excluded = None
     if exclude_assignee:
@@ -355,7 +356,7 @@ def _owner_id(m, project_id: str, owner: str, team_id: Callable[[], str]) -> str
         try:
             return owner_named(owners, m.resolve_assignee_id(owner, team_id()), me)["user_id"]
         except (click.ClickException, m.APIError, ValueError):
-            raise click.ClickException(str(e)) from e
+            raise Fail(str(e), "owner_not_found") from e
 
 
 def _warn_lost_owner(iss: dict, owner_id: str | None) -> None:
@@ -461,7 +462,7 @@ def _nothing_ready(scope: dict, mine: bool, include_assigned: bool) -> str | Non
         if project_id:
             projects = [_client().get_project(project_id)]
         else:
-            projects = _client().get_projects(scope["team_id"], limit=1000)
+            projects = _client().get_projects(scope["team_id"])
         everywhere = projects
         projects = [p for p in projects if todo_only(p)]
         if not projects:
@@ -562,10 +563,7 @@ def register(cli):
                 assignee=assignee, search=search, limit=limit, skip=skip, sort_by=sort_by,
                 order=order, all_projects=all_projects,
             )
-        if not all_projects and not m.get_current_project():
-            raise m.no_project_error(
-                "No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, or pass --all-projects."
-            )
+        project_id = None if all_projects else m.need_project(NO_PROJECT)
         # Validate status values if provided (CHT-502)
         valid_statuses = ["backlog", "todo", "in_progress", "in_review", "done", "canceled"]
         if status:
@@ -608,7 +606,6 @@ def register(cli):
                     resolved.append(m.resolve_assignee_id(token))
             exclude_assignee_id = ",".join(resolved) if resolved else None
 
-        project_id = None if all_projects else m.get_current_project()
         team_id = m.get_current_team() if all_projects else None
         parent_id = None
         if epic:
@@ -758,12 +755,7 @@ def register(cli):
         m = _main()
         if mine + include_assigned + lapsed > 1:
             raise click.UsageError("Cannot use more than one of --mine, --include-assigned and --lapsed")
-        if not all_projects and not m.get_current_project():
-            raise m.no_project_error(
-                "No project selected. Run 'chaotic project use <key>', set CHAOTIC_PROJECT=<key>, or pass --all-projects."
-            )
-
-        scope = {"project_id": m.get_current_project()}
+        scope = {"project_id": None if all_projects else m.need_project(NO_PROJECT)}
         if all_projects:
             # Team-wide; a project-scoped agent gets its own project (CHT-1955).
             def ready(confined_to):
@@ -935,11 +927,9 @@ def register(cli):
         elif parent_project:
             project_id = parent_project
         else:
-            project_id = m.get_current_project()
-            if not project_id:
-                raise m.no_project_error(
-                    "No project selected. Use --project or run 'chaotic project use <project_id>' first."
-                )
+            project_id = m.need_project(
+                "No project selected. Use --project or run 'chaotic project use <key>' first."
+            )
 
         data = {"description": description or None, "status": status, "priority": priority, "issue_type": issue_type}
         if estimate is not None:  # 0 is a real (zero-point) estimate, not "unset" (CHT-1397)
@@ -1321,7 +1311,7 @@ def register(cli):
         def issue_team_id():
             # An issue in the current project is in the current team, so
             # the common case skips the project lookup.
-            if iss["project_id"] == m.get_current_project():
+            if iss["project_id"] == m.usable_project():
                 return m.get_current_team()
             return _client().get_project(iss["project_id"])["team_id"]
 
