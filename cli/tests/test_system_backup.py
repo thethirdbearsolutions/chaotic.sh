@@ -318,7 +318,8 @@ class TestAttachmentsBackup:
         assert not old.exists() and not system.attachments_backup_for(old).exists()
         assert new.exists() and system.attachments_backup_for(new).exists()
 
-    def test_the_restore_command_restores_both(self, live_db, store, installed):
+    @pytest.mark.parametrize("prefix", ["", "chaotic.db.backup-"])
+    def test_the_restore_command_restores_both(self, live_db, store, installed, prefix):
         from click.testing import CliRunner
 
         db, writer = live_db
@@ -328,12 +329,56 @@ class TestAttachmentsBackup:
         writer.close()
 
         stamp = backup.name.removeprefix("chaotic.db.backup-")
-        result = CliRunner().invoke(system.system, ["backup", "--restore", stamp])
+        result = CliRunner().invoke(system.system, ["backup", "--restore", prefix + stamp])
 
         assert result.exit_code == 0, result.output
         assert "Database restored" in result.output
         assert "Attachments restored: 1 file(s)" in result.output
         assert path.read_bytes() == b"evidence"
+
+    @pytest.mark.parametrize("message", [
+        "checkout failed", "in use", "did not stop", "restore failed", "not put back", "rollback interrupted"])
+    def test_the_command_a_failed_upgrade_prints_works_as_printed(
+            self, live_db, store, installed, monkeypatch, capsys, message):
+        """Every message that names one, run exactly as it is (CHT-2445)."""
+        import re
+        import shlex
+
+        from click.testing import CliRunner
+
+        db, writer = live_db
+        # Not of this second: the rollback keeps a copy of its own.
+        backup = system.create_backup().rename(db.with_name("chaotic.db.backup-20260101-000000"))
+        writer.execute("DELETE FROM issues")
+        writer.commit()
+        writer.close()
+        with monkeypatch.context() as m:
+            m.setattr(system, "stop_service", lambda: message != "did not stop")
+            m.setattr(system, "start_service", lambda: True)
+            m.setattr(system, "wait_for_service_settled", lambda: "inactive")
+            m.setattr(system, "get_current_commit", lambda: "b" * 40)
+            m.setattr(system, "checkout_version", lambda *a, **k: (message != "checkout failed", ""))
+            m.setattr(system, "database_in_use", lambda *a: message == "in use")
+            if message == "restore failed":
+                m.setattr(system, "_database_lock_holder", lambda path: "another connection is still reading it")
+            m.setattr(system, "_resync_for_rollback", lambda *a: True)
+            m.setattr(system, "_print_service_state", lambda *a: True)
+            if message == "not put back":
+                unfinished = system.upgrade_journal.Unfinished("a" * 40, "b" * 40, backup, "changing", 0)
+                system._leave_new_version(unfinished, "it was used", None, "127.0.0.1")
+            elif message == "rollback interrupted":
+                system._start_after_interrupted_rollback(None, "127.0.0.1", backup)
+            else:
+                system._roll_back("a" * 40, backup)
+        [command] = re.findall(r"chaotic (system backup --restore [^'\n]*)", capsys.readouterr().out)
+        assert _count(db) == 0
+        # An older CLI takes only the timestamp, and may be the one that runs it.
+        assert command.split()[-1] == backup.name.removeprefix("chaotic.db.backup-")
+
+        result = CliRunner().invoke(system.system, shlex.split(command)[1:])
+
+        assert result.exit_code == 0, result.output
+        assert _count(db) == 50
 
     def test_an_unreadable_archive_fails_the_restore_after_the_database(self, live_db, store, installed):
         from click.testing import CliRunner
