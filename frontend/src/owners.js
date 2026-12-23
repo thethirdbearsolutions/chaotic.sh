@@ -28,7 +28,8 @@ function paths(label, list) {
 function renderPart(part) {
     const gone = part.here ? '' : '<p class="owner-gone">No longer here, so nobody looks after this.</p>';
     const rule = part.rule ? `<p class="owner-rule">${escapeHtml(part.rule)}</p>` : '';
-    const lists = paths('Builds', part.builds) + paths('Reviews', part.reviews);
+    const lists = paths('Builds', part.builds) + paths('Reviews', part.reviews)
+        + paths('Always reviews', part.always_review || []);
     return `${rule}${gone}${lists ? `<dl class="owner-paths">${lists}</dl>` : ''}`;
 }
 

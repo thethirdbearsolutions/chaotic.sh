@@ -27,7 +27,7 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     """The owner's life, as `client` (already awake as it) sees it:
 
     - `me`: its name, tagline and bio;
-    - `inbox`: its unread entries, newest first;
+    - `inbox`: its unread entries, what needs its review first, then newest first;
     - `epics` and `tickets`: what it has open, assigned to it;
     - `filed`: tickets filed under those epics since `asleep_since`,
       by anyone else (empty when that is not known);
@@ -101,7 +101,9 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     return {
         "me": {k: me.get(k) for k in ("id", "name", "pronouns", "tagline", "bio", "agent_team_id")},
         "asleep_since": asleep_since,
-        "inbox": part("inbox", lambda: client.get_inbox(team_id, unread=True)),
+        # What needs their review comes first (CHT-2455); the rest stay newest first.
+        "inbox": sorted(
+            part("inbox", lambda: client.get_inbox(team_id, unread=True)), key=lambda e: e.get("kind") != "part_review"),
         "epics": epics,
         "tickets": [i for i in mine if i.get("issue_type") != "epic"],
         "filed": part("filed", filed),

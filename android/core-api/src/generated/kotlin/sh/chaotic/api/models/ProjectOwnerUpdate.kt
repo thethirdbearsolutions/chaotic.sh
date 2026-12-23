@@ -39,6 +39,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param rule The one thing they decide, in a sentence, such as \"who gets told, and how\". Null clears it.
  * @param builds What they build. Where two builders' paths meet, the more specific has it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders.
  * @param reviews What they review when someone else changes it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders.
+ * @param alwaysReview Whoever changes these needs their review, without having to ask for it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders.
  */
 @Serializable
 
@@ -54,7 +55,11 @@ data class ProjectOwnerUpdate (
 
     /* What they review when someone else changes it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders. */
     @SerialName(value = "reviews")
-    val reviews: kotlin.collections.List<kotlin.String>? = null
+    val reviews: kotlin.collections.List<kotlin.String>? = null,
+
+    /* Whoever changes these needs their review, without having to ask for it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders. */
+    @SerialName(value = "always_review")
+    val alwaysReview: kotlin.collections.List<kotlin.String>? = null
 
 ) {
 

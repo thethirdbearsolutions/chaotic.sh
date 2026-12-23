@@ -48,6 +48,8 @@ const KIND_LABELS = {
     review_approved: 'Approved',
     push_device_added: 'New device',
     children_closed: 'Nothing left open',
+    part_changed: 'Your part',
+    part_review: 'Needs your review',
     sprint_ritual: 'Sprint',
 };
 
@@ -1530,6 +1532,8 @@ const META_VERBS = {
     gate_rejected: 'sent it back',
     review_approved: 'approved it',
     agent_status: 'changed your agent',
+    part_changed: 'changed files of yours',
+    part_review: 'needs your review',
 };
 
 // A notice that a rename or team join moved an @handle (CHT-1778) is an

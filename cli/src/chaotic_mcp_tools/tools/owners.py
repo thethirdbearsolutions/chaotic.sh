@@ -9,13 +9,14 @@ from pydantic import Field
 from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
 from ..errors import BackendError, ToolInputError
-from ..owners import find_owner, for_paths, named_file, overlaps, shortened
+from ..owners import MAX_FILES, FileName, file_names, find_owner, for_paths, overlaps, shortened
 
 PROJECT = "Project id, key, or name. Defaults to the configured current project."
 PATHS = (
     "Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any "
     "folders. Replaces the whole list; [] empties it."
 )
+FILES = "Files from the top of the repository, such as the output of `git diff --name-only --no-renames main...HEAD`."
 
 
 async def owner_list(
@@ -41,9 +42,7 @@ async def owner_list(
 async def owner_for(
     backend: Backend,
     paths: Annotated[
-        list[Annotated[str, Field(max_length=1000)]],
-        Field(description="Files from the top of the repository, such as the output of "
-                          "`git diff --name-only --no-renames main...HEAD`.", min_length=1, max_length=5000),
+        list[FileName], Field(description=FILES, min_length=1, max_length=MAX_FILES),
     ],
     project: Annotated[str | None, Field(description=PROJECT)] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
@@ -51,11 +50,12 @@ async def owner_for(
     """Say who looks after these files: whose part you are in, before or
     after you change it.
 
-    `builds` and `reviews` have a row for each owner with their files.
+    `builds` and `reviews` have a row for each owner with their files, and
+    `always_review` for files whose changes always need that owner's review.
     `nobody` lists files no one builds, and `shared` files that two
     builders claim equally. `files` counts each list: one longer than 50
     is shortened, with `docs/` for every file you gave there. Tells nobody
-    and changes nothing.
+    and changes nothing: owner_tell does.
     """
     project_id, _ = await backend.resolve_project(project, team)
     owners = await backend.list_owners(project_id)
@@ -64,8 +64,28 @@ async def owner_for(
 
 
 def _who_has(owners: list[dict], paths: list[str]) -> dict:
-    files = [f for f in dict.fromkeys(map(named_file, paths)) if f]
+    files = file_names(paths)
     return shortened(for_paths(owners, files), files)
+
+
+async def owner_tell(
+    backend: Backend,
+    identifier: Annotated[str, Field(description="The ticket the change is for, e.g. CHT-123.")],
+    paths: Annotated[list[FileName], Field(description=FILES, min_length=1, max_length=MAX_FILES)],
+    review: Annotated[bool, Field(description="Ask everyone it tells for a review.")] = False,
+) -> dict:
+    """Tell the owners whose files your change touches. Each gets one line
+    in their inbox about this ticket, which waits for them quietly; telling
+    them again rewrites it. Pass every file of the change.
+
+    Set `review` when you need their review: the line says so, and is the
+    first thing they see. An owner can also always want one for some paths.
+    `owners` says who was told (`told` false: it is their own change) and
+    who has to review; `nobody` lists files no one looks after. With
+    `require_owners` the project wants an owner for each of those.
+    """
+    issue = await backend.get_issue(identifier)
+    return await backend.tell_owners(issue["id"], paths, review)
 
 
 async def owner_set(
@@ -80,6 +100,9 @@ async def owner_set(
     reviews: Annotated[
         list[str] | None, Field(description=f"What they review when someone else changes it. {PATHS}")
     ] = None,
+    always_review: Annotated[
+        list[str] | None, Field(description=f"Changes here need their review without being asked. {PATHS}")
+    ] = None,
     clear: Annotated[bool, Field(description="They look after nothing here any more.")] = False,
     project: Annotated[str | None, Field(description=PROJECT)] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
@@ -93,9 +116,10 @@ async def owner_set(
     Yours to say for yourself; for someone else, ask them first. It locks
     nobody out of those files.
     """
-    change = {k: v for k, v in (("rule", rule), ("builds", builds), ("reviews", reviews)) if v is not None}
+    change = {k: v for k, v in (
+        ("rule", rule), ("builds", builds), ("reviews", reviews), ("always_review", always_review)) if v is not None}
     if clear == bool(change):
-        raise ToolInputError("Pass at least one of `rule`, `builds`, `reviews`, or `clear=true` alone.")
+        raise ToolInputError("Pass at least one of `rule`, `builds`, `reviews`, `always_review`, or `clear=true` alone.")
     project_id, team_id = await backend.resolve_project(project, team)
     if clear:
         # Among the owners first: someone who left the team can still be cleared.

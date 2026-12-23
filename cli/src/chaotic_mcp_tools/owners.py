@@ -21,6 +21,9 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
+from typing import Annotated
+
+from pydantic import Field
 
 from . import names
 
@@ -28,6 +31,9 @@ MAX_PATH = 300
 MAX_PATHS = 100
 #: Stars in one path. With the two limits above, what keeps matching quick.
 MAX_STARS = 10
+#: What one question may ask about.
+MAX_FILES = 5000
+FileName = Annotated[str, Field(max_length=1000)]
 
 
 def clean_path(path: str) -> str:
@@ -76,6 +82,11 @@ def named_file(path: str) -> str:
             quoted[1].encode("utf-8", "surrogateescape"),
         ).decode("utf-8", "replace")
     return "/".join(p for p in path.split("/") if p not in ("", "."))
+
+
+def file_names(given: Iterable[str]) -> list[str]:
+    """Each file ``given`` names, once."""
+    return [f for f in dict.fromkeys(map(named_file, given)) if f]
 
 
 def _name_matches(pattern: str, name: str) -> bool:
@@ -146,7 +157,7 @@ class _Claims:
     def __init__(self, owners: list[dict], what: str):
         self._under: dict[tuple[str, ...], list] = {}
         for owner in owners:
-            for path in owner[what] if owner["here"] else ():
+            for path in owner.get(what) or () if owner["here"] else ():
                 parts = path.split("/")
                 plain = next((i for i, p in enumerate(parts) if "*" in p), len(parts))
                 claim = (tuple(parts[plain:]), specificity(path), path, owner)
@@ -178,19 +189,23 @@ def for_paths(owners: list[dict], paths: Iterable[str]) -> dict:
 
     - `builds`, `reviews`: one row for each owner, ``{user_id, name,
       asleep, rule, paths}``, whoever has the most files first;
+    - `always_review`: the same, for files whose changes always need that
+      owner's review, whoever builds them;
     - `shared`: files two builders claim equally, ``{path, names}``;
     - `nobody`: files with no builder. A reviewer may still see them.
     """
-    builds, reviews = _Claims(owners, "builds"), _Claims(owners, "reviews")
+    builds, reviews, always = (_Claims(owners, what) for what in ("builds", "reviews", "always_review"))
     building: dict[str, dict] = {}
     reviewing: dict[str, dict] = {}
+    insisting: dict[str, dict] = {}
     shared, nobody = [], []
     for path in dict.fromkeys(paths):
         claims = list(builds.on(path))
         top = max((how for how, _, _ in claims), default=None)
         builders = _in_order(owners, {o["user_id"] for how, _, o in claims if how == top})
         reviewers = _in_order(owners, {o["user_id"] for _, _, o in reviews.on(path)} - {o["user_id"] for o in builders})
-        for rows, found in ((building, builders), (reviewing, reviewers)):
+        insisters = _in_order(owners, {o["user_id"] for _, _, o in always.on(path)})
+        for rows, found in ((building, builders), (reviewing, reviewers), (insisting, insisters)):
             for owner in found:
                 row = rows.setdefault(owner["user_id"], {**_who(owner), "rule": owner["rule"], "paths": []})
                 row["paths"].append(path)
@@ -202,7 +217,10 @@ def for_paths(owners: list[dict], paths: Iterable[str]) -> dict:
     def most_first(rows):
         return sorted(rows.values(), key=lambda r: (-len(r["paths"]), r["name"]))
 
-    return {"builds": most_first(building), "reviews": most_first(reviewing), "shared": shared, "nobody": nobody}
+    return {
+        "builds": most_first(building), "reviews": most_first(reviewing), "always_review": most_first(insisting),
+        "shared": shared, "nobody": nobody,
+    }
 
 
 def overlaps(owners: list[dict]) -> list[dict]:
@@ -262,7 +280,7 @@ def shortened(found: dict, every: list[str], at_most: int = 50) -> dict:
         return [{**row, "files": len(row["paths"]), "paths": short(row["paths"])} for row in found[kind]]
 
     return {
-        "builds": rows("builds"), "reviews": rows("reviews"),
+        **{kind: rows(kind) for kind in ("owners", "builds", "reviews", "always_review") if kind in found},
         "shared": found["shared"][:at_most], "shared_files": len(found["shared"]),
         "nobody": short(found["nobody"]), "nobody_files": len(found["nobody"]),
     }

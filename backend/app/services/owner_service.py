@@ -8,12 +8,14 @@ project may say who looks after what, for themselves or for someone else,
 as they may assign a ticket, and the row says who last did.
 
 The server has no checkout, so it only keeps the paths, as text. Who looks
-after a given file is worked out where the file names are, by the one rule
-in ``chaotic_mcp_tools.owners``.
+after a given file is worked out from file names someone sends or has, by
+the one rule in ``chaotic_mcp_tools.owners``.
 """
+import asyncio
 import json
 from datetime import datetime, timezone
 
+from chaotic_mcp_tools.owners import file_names, for_paths, shortened
 from fastapi import HTTPException
 
 from app.db.transactions import atomic
@@ -21,8 +23,9 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
-from app.schemas.owner import ProjectOwnerResponse, ProjectOwnerUpdate
+from app.schemas.owner import ChangedFiles, OwnersTold, ProjectOwnerResponse, ProjectOwnerUpdate
 from app.services.agent_service import AgentService, is_asleep, is_idle
+from app.services.notices import PartsChanged, TouchedFiles, tell
 from app.services.principals import fill_principals
 from app.services.team_service import eligible_on_project_work
 
@@ -39,7 +42,7 @@ class OwnerService:
         """``user_id``: already checked to be someone who may work in the
         project, or to have a part of it."""
         sent = change.model_dump(exclude_unset=True)
-        for paths in ("builds", "reviews"):
+        for paths in ("builds", "reviews", "always_review"):
             if paths in sent:
                 sent[paths] = json.dumps(sent[paths] or [], ensure_ascii=False)
         async with atomic():
@@ -47,7 +50,7 @@ class OwnerService:
             row = kept or OxydeProjectOwner(project_id=project.id, user_id=user_id)
             for field, value in sent.items():
                 setattr(row, field, value)
-            if row.rule is None and row.builds == row.reviews == "[]":
+            if row.rule is None and row.builds == row.reviews == row.always_review == "[]":
                 raise HTTPException(422, (
                     "Say what they look after: a rule, a path they build, or a path they review. "
                     "If that is nothing any more, clear them instead."))
@@ -63,6 +66,30 @@ class OwnerService:
     async def clear(self, project, user_id: str) -> bool:
         """Whether they had a part."""
         return bool(await OxydeProjectOwner.objects.filter(project_id=project.id, user_id=user_id).delete())
+
+    async def tell(self, actor, issue, project, change: ChangedFiles) -> OwnersTold:
+        """Tell the owners whose files a change touches (CHT-2455): one
+        line for each in their inbox, about the ticket it is for.
+
+        Nobody is told of their own change: not ``actor``, nor whoever has
+        the ticket, for whom a merge check may be asking."""
+        owners = [o.model_dump(mode="json") for o in await self.in_project(project)]
+        # In a thread: 5,000 files take a while, and other requests wait.
+        files, found = await asyncio.to_thread(_whose, owners, change.files)
+        rows: dict[str, dict] = {}
+        for kind in ("builds", "reviews", "always_review"):
+            for row in found[kind]:
+                mine = rows.setdefault(row["user_id"], {**row, "paths": [], "review": change.review})
+                mine["paths"] = list(dict.fromkeys(mine["paths"] + row["paths"]))
+                mine["review"] = mine["review"] or kind == "always_review"
+        own = {actor.id, issue.assignee_id}
+        for row in rows.values():
+            row["told"] = row["user_id"] not in own
+        await tell(PartsChanged(issue=issue, team_id=project.team_id, by=actor, touched=[
+            TouchedFiles(owner_id=r["user_id"], files=r["paths"], review=r["review"]) for r in rows.values() if r["told"]
+        ]))
+        short = shortened({**found, "owners": sorted(rows.values(), key=lambda r: (-len(r["paths"]), r["name"]))}, files)
+        return OwnersTold(**short, require_owners=project.require_owners)
 
     async def has_part(self, project_id: str, user_id: str) -> bool:
         return await self._row(project_id, user_id) is not None
@@ -101,6 +128,7 @@ class OwnerService:
             found.append(ProjectOwnerResponse(
                 project_id=project.id, project_key=project.key,
                 user_id=row.user_id, rule=row.rule, builds=json.loads(row.builds), reviews=json.loads(row.reviews),
+                always_review=json.loads(row.always_review),
                 here=eligible_on_project_work(
                     users.get(row.user_id), project.team_id, project.id,
                     is_member=(project.team_id, row.user_id) in members) and not is_idle(uses.get(row.user_id)),
@@ -108,3 +136,8 @@ class OwnerService:
             ))
         await fill_principals(found)
         return sorted(found, key=lambda o: ((o.user.name if o.user else "").casefold(), o.user_id))
+
+
+def _whose(owners: list[dict], paths: list[str]) -> tuple[list[str], dict]:
+    files = file_names(paths)
+    return files, for_paths(owners, files)

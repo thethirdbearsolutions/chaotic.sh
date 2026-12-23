@@ -127,6 +127,12 @@ class TestWho:
     def test_a_file_as_git_names_it(self, given, name):
         assert rule.named_file(given) == name
 
+    def test_some_paths_always_want_a_review(self):
+        owners = [_owner("Ada", ["src"]), {**_owner("Bob"), "always_review": ["**/*.sql"]}]
+        found = rule.for_paths(owners, ["src/a.sql", "b.sql"])
+        assert [(r["name"], r["paths"]) for r in found["always_review"]] == [("Bob", ["src/a.sql", "b.sql"])]
+        assert found["nobody"] == ["b.sql"]
+
     def test_a_long_answer_is_shortened_and_counted(self):
         files = [f"docs/{i}" for i in range(60)] + ["src/a"] + [f"web{i}/x" for i in range(70)]
         found = rule.shortened(rule.for_paths([_owner("Ada", ["docs", "src"])], files), files)
@@ -206,6 +212,32 @@ class TestCommands:
         assert "Gone: no rule said  No longer here, so nobody looks after this." in out
         assert "cli/system.py: Ada has it, inside Cable's cli" in out
         assert json.loads(_run(cli_runner, "list", "--json"))["overlaps"][0]["name"] == "Ada"
+
+    def _tell(self, client, **answer):
+        told = {"owners": [], "shared": [], "shared_files": 0, "nobody": [], "nobody_files": 0, "require_owners": False, **answer}
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i1"})
+        client.tell_owners = MagicMock(return_value=told)
+
+    def test_tell(self, cli_runner, client, repo):
+        row = {"user_id": "u", "name": "Ada", "asleep": True, "files": 1, "paths": ["cli/main.py"], "review": True, "told": True}
+        self._tell(client, owners=[row, {**row, "name": "Me", "told": False}], nobody=["docs/main.py"], nobody_files=1)
+        out = _run(cli_runner, "tell", "ENG-4", "--range", "HEAD~1..HEAD", "--review")
+        client.tell_owners.assert_called_once_with("i1", ["cli/main.py", "docs/main.py"], review=True)
+        assert "Told Ada (asleep), 1 file, needs their review\n  cli/main.py\n" in out
+        assert "Not told: Me, whose change this is" in out and "Nobody looks after 1 file:\n  docs/main.py" in out
+
+    def test_a_file_nobody_looks_after_fails_only_where_the_project_wants_it(self, cli_runner, client, repo):
+        self._tell(client, nobody=["x"], nobody_files=1)
+        assert "Nobody to tell." in _run(cli_runner, "tell", "ENG-4", "x")
+        self._tell(client, nobody=["x"], nobody_files=1, require_owners=True)
+        assert "wants an owner for every file" in _run(cli_runner, "tell", "ENG-4", "x", code=1)
+        assert json.loads(_run(cli_runner, "tell", "ENG-4", "x", "--json", code=1))["nobody"] == ["x"]
+
+    def test_tell_needs_a_change(self, cli_runner, client, repo):
+        self._tell(client)
+        assert "Say which files" in _run(cli_runner, "tell", "ENG-4", code=2)
+        assert "No files." in _run(cli_runner, "tell", "ENG-4", "--range", "HEAD..HEAD")
+        client.tell_owners.assert_not_called()
 
     def test_list_says_how_to_begin(self, cli_runner, client):
         client.get_owners.return_value = []

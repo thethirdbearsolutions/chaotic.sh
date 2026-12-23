@@ -1496,7 +1496,7 @@
       }
     },
     "owner_for": {
-      "description": "Say who looks after these files: whose part you are in, before or\nafter you change it.\n\n`builds` and `reviews` have a row for each owner with their files.\n`nobody` lists files no one builds, and `shared` files that two\nbuilders claim equally. `files` counts each list: one longer than 50\nis shortened, with `docs/` for every file you gave there. Tells nobody\nand changes nothing.",
+      "description": "Say who looks after these files: whose part you are in, before or\nafter you change it.\n\n`builds` and `reviews` have a row for each owner with their files, and\n`always_review` for files whose changes always need that owner's review.\n`nobody` lists files no one builds, and `shared` files that two\nbuilders claim equally. `files` counts each list: one longer than 50\nis shortened, with `docs/` for every file you gave there. Tells nobody\nand changes nothing: owner_tell does.",
       "inputSchema": {
         "properties": {
           "paths": {
@@ -1557,6 +1557,22 @@
       "description": "Say what a person or an agent looks after in a project, or change\nit. Only the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`. `overlaps`, when present, says where the\n`builds` you gave meet another builder's (see owner_list): agree with\nthem who has it.\n\nYours to say for yourself; for someone else, ask them first. It locks\nnobody out of those files.",
       "inputSchema": {
         "properties": {
+          "always_review": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Changes here need their review without being asked. Paths from the top of the repository: a file, a folder, or a pattern where * is part of one name and ** any folders. Replaces the whole list; [] empties it.",
+            "title": "Always Review"
+          },
           "builds": {
             "anyOf": [
               {
@@ -1632,6 +1648,41 @@
           "who"
         ],
         "title": "owner_setArguments",
+        "type": "object"
+      }
+    },
+    "owner_tell": {
+      "description": "Tell the owners whose files your change touches. Each gets one line\nin their inbox about this ticket, which waits for them quietly; telling\nthem again rewrites it. Pass every file of the change.\n\nSet `review` when you need their review: the line says so, and is the\nfirst thing they see. An owner can also always want one for some paths.\n`owners` says who was told (`told` false: it is their own change) and\nwho has to review; `nobody` lists files no one looks after. With\n`require_owners` the project wants an owner for each of those.",
+      "inputSchema": {
+        "properties": {
+          "identifier": {
+            "description": "The ticket the change is for, e.g. CHT-123.",
+            "title": "Identifier",
+            "type": "string"
+          },
+          "paths": {
+            "description": "Files from the top of the repository, such as the output of `git diff --name-only --no-renames main...HEAD`.",
+            "items": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Paths",
+            "type": "array"
+          },
+          "review": {
+            "default": false,
+            "description": "Ask everyone it tells for a review.",
+            "title": "Review",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identifier",
+          "paths"
+        ],
+        "title": "owner_tellArguments",
         "type": "object"
       }
     },

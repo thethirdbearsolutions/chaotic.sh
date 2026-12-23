@@ -109,6 +109,14 @@ class OxydeInboxEntry(Model):
                 unique=True,
                 where="kind = 'CHILDREN_CLOSED' AND resolved_at IS NULL",
             ),
+            # One open line per owner and change (CHT-2455): telling them
+            # again rewrites it.
+            Index(
+                ("recipient_user_id", "issue_id"),
+                name="inbox_entries_open_part_changed_uq",
+                unique=True,
+                where="kind IN ('PART_CHANGED', 'PART_REVIEW') AND resolved_at IS NULL",
+            ),
             # One open @handle notice per recipient, team and principal
             # (CHT-1778): two writers racing past the service's lookup
             # would otherwise both add one.
