@@ -67,7 +67,10 @@ vi.mock('./state.js', () => ({
     setCurrentDetailIssue: vi.fn(),
 }));
 vi.mock('./inline-dropdown.js', () => ({ updateDetailViewField: vi.fn() }));
-vi.mock('./rich-composer.js', () => ({ clearComposer: vi.fn(id => { document.getElementById(id).value = ''; }) }));
+vi.mock('./rich-composer.js', () => ({
+    clearComposer: vi.fn(id => { document.getElementById(id).value = ''; }),
+    setComposer: vi.fn((id, text) => { document.getElementById(id).value = text; }),
+}));
 
 import { api } from './api.js';
 import { showApiError, isModalOpen, showModal, closeModal, showMentionWarnings, showToast } from './ui.js';
@@ -915,8 +918,6 @@ describe('reassigning back from the issue page (CHT-2145)', () => {
         const taken = () => api.getIssue.mockResolvedValue({ id: 'issue-9', assignee_id: 'u-bob', status: 'in_progress' });
 
         it('in the comment box on the page and its saved draft, and says so', async () => {
-            const heard = vi.fn();
-            box().addEventListener('input', heard);
             open();
             taken();
             await send('Go with option B');
@@ -924,8 +925,6 @@ describe('reassigning back from the issue page (CHT-2145)', () => {
             expect(showToast).toHaveBeenCalledWith('ENG-9 is no longer waiting on you, so nothing was sent. What you wrote is in its comment box.', 'warning');
             expect(getCommentDraft('issue-9')).toBe('Go with option B');
             expect(box().value).toBe('Go with option B');
-            // How the rich editor over the box learns of it.
-            expect(heard).toHaveBeenCalledTimes(1);
         });
 
         it('when it was closed, too', async () => {
@@ -962,6 +961,31 @@ describe('reassigning back from the issue page (CHT-2145)', () => {
             await send('Go with option B');
             expect(box().value).toBe('About issue 3');
             expect(getCommentDraft('issue-9')).toBe('Go with option B');
+        });
+
+        it('once, when sent again from a dialog opened anew', async () => {
+            taken();
+            open();
+            await send('Go with option B');
+            open();
+            await send('Go with option B');
+            expect(box().value).toBe('Go with option B');
+        });
+
+        it('in the dialog, which stays open, when the browser will not store it', async () => {
+            box().value = 'typed earlier';
+            open();
+            taken();
+            const refuses = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+            try {
+                await send('Go with option B');
+            } finally {
+                refuses.mockRestore();
+            }
+            expect(showToast).toHaveBeenCalledWith('ENG-9 is no longer waiting on you, so nothing was sent. This browser would not store what you wrote: copy it from here before you close this.', 'warning');
+            expect(closeModal).not.toHaveBeenCalled();
+            expect(viewIssue).not.toHaveBeenCalled();
+            expect(box().value).toBe('typed earlier');
         });
 
         it('but not a comment an earlier try already posted', async () => {

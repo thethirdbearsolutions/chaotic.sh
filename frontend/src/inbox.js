@@ -24,7 +24,7 @@ import {
 import { getProjects } from './projects.js';
 import { viewIssue } from './issue-detail-view.js';
 import { updateDetailViewField } from './inline-dropdown.js';
-import { clearComposer } from './rich-composer.js';
+import { clearComposer, setComposer } from './rich-composer.js';
 import { viewDocument } from './documents.js';
 import { formatRelativeTime, renderMarkdown } from './gate-approvals.js';
 import { renderArtifact, earlierRejection, isAwaitingApproval } from './ticket-gate.js';
@@ -978,6 +978,7 @@ export async function reassignInboxEntry(entryId, comment, { onGone } = {}) {
     if (!text) return false;
     const back = entry.source_user_name || 'sender';
     const ref = entry.issue_identifier || 'issue';
+    let kept = true;
     reassignInFlight.add(entryId);
     setReassignBusy(entryId, true);
     // Reassign before archive (PR #260 review): archive PERSISTS
@@ -988,11 +989,10 @@ export async function reassignInboxEntry(entryId, comment, { onGone } = {}) {
         check: async (posted) => {
             const go = await stillWaitingOnMe(
                 { issueId: entry.issue_id, ref, userId: entry.source_user_id, me: getCurrentUser()?.id },
-                posted, ' What you wrote is in its comment box.',
+                posted, () => { kept = addToCommentDraft(entry.issue_id, text); return whereItIs(kept); },
             );
             if (!go) {
-                if (!posted) addToCommentDraft(entry.issue_id, text);
-                onGone?.();
+                if (kept) onGone?.();
                 return false;
             }
             // Otherwise the comment is posted, and only then refused.
@@ -1026,6 +1026,7 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
     // A comment begun in the page's box is usually the answer: carry it over.
     const draft = getCommentDraft(issueId) || '';
     let gone = false;
+    let kept = true;
     let updated = null;
     openReassignBackDialog({
         issueId, userId, since, ref, back, draft,
@@ -1036,15 +1037,14 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
                 // It can change hands while you write.
                 check: async (posted) => {
                     const go = await stillWaitingOnMe(
-                        { issueId, ref, userId, me: getCurrentUser()?.id }, posted, ' What you wrote is in its comment box.',
+                        { issueId, ref, userId, me: getCurrentUser()?.id }, posted, () => {
+                            // It grew from the box's text: in its place, then.
+                            kept = addToCommentDraft(issueId, text, draft);
+                            if (kept && onScreen()) setComposer('new-comment', getCommentDraft(issueId));
+                            return whereItIs(kept);
+                        },
                     );
                     gone = !go;
-                    if (gone && !posted) {
-                        // It grew from the box's text: in its place, then.
-                        if (draft && getCommentDraft(issueId) === draft) setCommentDraft(issueId, null);
-                        addToCommentDraft(issueId, text);
-                        if (onScreen()) showCommentDraft(issueId);
-                    }
                     return go;
                 },
                 // The draft is on the ticket now: left in the box, it would
@@ -1060,9 +1060,9 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
             archiveAssignments(issueId);
             return true;
         },
-        moot: () => gone,
+        moot: () => gone && kept,
         settled: async () => {
-            if (!(updated || gone) || !onScreen()) return;
+            if (!(updated || (gone && kept)) || !onScreen()) return;
             if (updated) {
                 // Now, not only by the refresh: that waits while something
                 // on the page is open.
@@ -1884,19 +1884,24 @@ function keepAsComment(entryId) {
     return true;
 }
 
-/** Put text in the comment box of a ticket or document, after anything there. */
-function addToCommentDraft(where, text) {
-    setCommentDraft(where, [getCommentDraft(where), text].filter(Boolean).join('\n\n'));
+/**
+ * Put text in the comment box of a ticket or document, after anything there
+ * (once: it may have been put there by an earlier try), or in place of
+ * `replaces` if that is all there is.
+ * @returns {boolean} false if this browser would not store it
+ */
+function addToCommentDraft(where, text, replaces = '') {
+    let there = getCommentDraft(where) || '';
+    if (there === replaces) there = '';
+    const all = there === text || there.endsWith(`\n\n${text}`) ? there : [there, text].filter(Boolean).join('\n\n');
+    setCommentDraft(where, all);
+    return getCommentDraft(where) === all;
 }
 
-/** Show the saved draft in the comment box of the ticket on screen. */
-function showCommentDraft(issueId) {
-    const box = document.getElementById('new-comment');
-    if (!box) return;
-    box.value = getCommentDraft(issueId) || '';
-    // The rich editor over the box takes a write from outside this way.
-    box.dispatchEvent(new Event('input', { bubbles: true }));
-}
+/** Where an answer that was not sent is now, for the toast that says so. */
+const whereItIs = (kept) => (kept
+    ? ' What you wrote is in its comment box.'
+    : ' This browser would not store what you wrote: copy it from here before you close this.');
 
 /** Run the refresh that waited while a reply was typed, once nobody types. */
 function runHeldRefresh() {

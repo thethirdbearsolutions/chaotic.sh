@@ -401,6 +401,29 @@ export function focusComposer(textareaId) {
     return true;
 }
 
+/**
+ * Put text in the comment box, rich or plain, for someone who may be busy
+ * elsewhere on the page: no focus, no scrolling, and no `input` event, which
+ * would open the @mention list under a box nobody is in (CHT-2410).
+ */
+export function setComposer(textareaId, text) {
+    const textarea = document.getElementById(textareaId);
+    if (!textarea) return;
+    textarea.value = text;
+    const state = composers.get(textareaId);
+    if (!state) return;
+    if (text) state.form?.classList.add('composer-active');
+    if (state.mode !== 'rich' || !state.editor) return;
+    if (state.api.roundTripsCleanly(state.editor, text, renderCommentContent)) {
+        state.editor.commands.setContent(text, { contentType: 'markdown', emitUpdate: false });
+        // The caret may now stand after an @name: close its list, as leaving
+        // the editor does.
+        if (!state.editor.isFocused) state.editor.emit('blur', { editor: state.editor, event: new FocusEvent('blur') });
+    } else {
+        showMarkdown(state, { refused: true });
+    }
+}
+
 /** Empty the comment box, rich or plain, without moving focus. */
 export function clearComposer(textareaId) {
     const textarea = document.getElementById(textareaId);
