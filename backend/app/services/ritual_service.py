@@ -16,6 +16,7 @@ from app.enums import (
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
+from app.services import issue_lookup
 from app.services import claim_review, sprint_rotation
 from app.services.notices import (
     GateCompleted, RejectionAnswered, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
@@ -697,7 +698,7 @@ class RitualService:
         for issue_id in issue_ids:
             try:
                 # With its labels: a list replaces its row with this.
-                issue = await IssueService().get_by_id(issue_id)
+                issue = await issue_lookup.get_by_id(issue_id)
                 if issue is not None:
                     await IssueService()._broadcast_issue_updated(issue)
             except Exception:

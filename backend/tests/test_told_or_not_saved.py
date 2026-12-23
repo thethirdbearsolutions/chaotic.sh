@@ -14,6 +14,7 @@ from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.issue import OxydeTicketLimbo
 from app.schemas.document import DocumentCommentCreate
 from app.schemas.issue import IssueCommentCreate, IssueCreate, IssueUpdate
+from app.services import issue_lookup
 from app.services import issue_comments
 from app.services.document_service import DocumentService
 from app.services.inbox_service import _member_handle
@@ -100,11 +101,11 @@ async def test_a_new_issue(test_project, test_user, zara, inbox_down, how):
 async def test_an_edited_issue(test_issue, test_user, zara, inbox_down, how):
     user, handle = zara
     edit = IssueUpdate(**({"assignee_id": user.id} if how == "assigned" else {"description": f"@{handle}"}))
-    before = await IssueService().get_by_id(test_issue.id)
+    before = await issue_lookup.get_by_id(test_issue.id)
     revisions = await OxydeIssueDescriptionRevision.objects.filter(issue_id=test_issue.id).count()
     with inbox_down, pytest.raises(InboxDown):
-        await IssueService().update(await IssueService().get_by_id(test_issue.id), edit, test_user.id)
-    after = await IssueService().get_by_id(test_issue.id)
+        await IssueService().update(await issue_lookup.get_by_id(test_issue.id), edit, test_user.id)
+    after = await issue_lookup.get_by_id(test_issue.id)
     assert (after.assignee_id, after.description) == (before.assignee_id, before.description)
     assert await OxydeIssueDescriptionRevision.objects.filter(issue_id=test_issue.id).count() == revisions
 
@@ -115,7 +116,7 @@ async def test_an_edited_issue(test_issue, test_user, zara, inbox_down, how):
 
 async def _close(issue, user_id):
     await IssueService().update(
-        await IssueService().get_by_id(issue.id), IssueUpdate(status="done"), user_id, is_human_request=False,
+        await issue_lookup.get_by_id(issue.id), IssueUpdate(status="done"), user_id, is_human_request=False,
     )
 
 
@@ -218,7 +219,7 @@ async def test_a_rejection_that_undoes_a_claim(test_project, test_issue, agent, 
     rituals = RitualService()
     await rituals.attest_for_issue(ritual=ritual, issue_id=test_issue.id, user_id=agent.id, note="one column")
     await IssueService().update(
-        await IssueService().get_by_id(test_issue.id), IssueUpdate(status="in_progress", assignee_id=agent.id),
+        await issue_lookup.get_by_id(test_issue.id), IssueUpdate(status="in_progress", assignee_id=agent.id),
         agent.id, is_human_request=False,
     )
     with inbox_down, pytest.raises(InboxDown):
@@ -325,11 +326,11 @@ async def test_an_edit_that_landed_meanwhile_is_not_told_twice(test_issue, test_
         if not raced:
             raced.append(True)
             await IssueService().update(
-                await IssueService().get_by_id(test_issue.id), IssueUpdate(description=f"First @{handle}"), test_user.id,
+                await issue_lookup.get_by_id(test_issue.id), IssueUpdate(description=f"First @{handle}"), test_user.id,
             )
         return read
 
-    issue = await IssueService().get_by_id(test_issue.id)
+    issue = await issue_lookup.get_by_id(test_issue.id)
     monkeypatch.setattr(IssueService, "_description_mentions", and_another_edit)
     await IssueService().update(issue, IssueUpdate(description=f"Second @{handle}"), test_user.id)
     assert raced and await _told(user.id, InboxEntryKind.MENTION) == 1

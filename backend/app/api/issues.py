@@ -47,6 +47,7 @@ from app.schemas.issue import (
 from app.schemas.document import DocumentResponse
 from app.schemas.issue import IssueMoveRequest, IssueMoveResponse
 from app.schemas.ritual import RitualAttestationCreate
+from app.services import issue_lookup
 from app.services import claim_review
 from app.services import epics
 from app.services import label_service
@@ -208,8 +209,7 @@ async def _validate_parent(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="An issue cannot be its own parent",
         )
-    issue_service = IssueService()
-    parent = await issue_service.get_by_id(parent_id)
+    parent = await issue_lookup.get_by_id(parent_id)
     parent_project = await ProjectService().get_by_id(parent.project_id) if parent else None
     if not await can_see_project(current_user, parent_project):
         raise not_found("Parent issue not found", status.HTTP_400_BAD_REQUEST)
@@ -236,7 +236,7 @@ async def _validate_parent(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Parent chain too deep (possible pre-existing cycle)",
                 )
-            ancestor = await issue_service.get_by_id(ancestor_id)
+            ancestor = await issue_lookup.get_by_id(ancestor_id)
             ancestor_id = ancestor.parent_id if ancestor else None
             depth += 1
 
@@ -2334,8 +2334,6 @@ async def delete_relation(
     current_user: CurrentUser,
 ) -> None:
     """Delete a relation."""
-    issue_service = IssueService()
-
     issue, project = await visible_issue(current_user, issue_id)
 
     relation = await issue_relations.get_relation_by_id(relation_id)
@@ -2357,7 +2355,7 @@ async def delete_relation(
     # (CHT-1840); one whose issue is gone is unknown (None), which no
     # confined socket matches.
     other_id = relation.related_issue_id if relation.issue_id == issue_id else relation.issue_id
-    other = await issue_service.get_by_id(other_id)
+    other = await issue_lookup.get_by_id(other_id)
     projects = {issue_id: project.id, other_id: other.project_id if other else None}
     await issue_relations.delete_relation(relation)
     await broadcast_relation_event(

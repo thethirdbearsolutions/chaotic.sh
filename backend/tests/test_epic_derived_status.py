@@ -7,6 +7,7 @@ backlog. It never closes itself. Setting its status by hand pins it;
 """
 import pytest
 
+from app.services import issue_lookup
 from app.services import claim_leases
 
 
@@ -178,13 +179,13 @@ async def test_lease_expiry_rederives(test_project, test_user, db):
         IssueCreate(title="c", parent_id=epic.id, status=IssueStatus.IN_PROGRESS, assignee_id=test_user.id),
         project, test_user.id,
     )
-    assert (await svc.get_by_id(epic.id)).status == IssueStatus.IN_PROGRESS
+    assert (await issue_lookup.get_by_id(epic.id)).status == IssueStatus.IN_PROGRESS
     await OxydeIssue.objects.filter(id=child.id).update(
         lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
     )
-    released = await claim_leases.release_lease_if_expired(await svc.get_by_id(child.id))
+    released = await claim_leases.release_lease_if_expired(await issue_lookup.get_by_id(child.id))
     assert released.status == IssueStatus.TODO
-    assert (await svc.get_by_id(epic.id)).status == IssueStatus.TODO
+    assert (await issue_lookup.get_by_id(epic.id)).status == IssueStatus.TODO
 
 
 # --- the last-child prompt and the open-children warning --------------------

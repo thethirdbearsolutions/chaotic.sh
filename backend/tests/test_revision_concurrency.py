@@ -22,6 +22,7 @@ from app.oxyde_models.document import OxydeDocumentActivity, OxydeDocumentRevisi
 from app.oxyde_models.issue import OxydeIssueActivity, OxydeIssueDescriptionRevision
 from app.schemas.document import DocumentCreate, DocumentUpdate
 from app.schemas.issue import IssueCreate, IssueUpdate
+from app.services import issue_lookup
 from app.services import issue_history
 from app.services.document_service import DocumentService
 from app.services.issue_service import IssueService
@@ -149,7 +150,7 @@ class TestConcurrentSavesSerialize:
 
         async def _save(n):
             # Fresh instance per writer, like separate requests would load.
-            mine = await IssueService().get_by_id(issue.id)
+            mine = await issue_lookup.get_by_id(issue.id)
             return await IssueService().update(
                 mine, IssueUpdate(description=f"edit {n}"), user_id=test_user.id,
             )

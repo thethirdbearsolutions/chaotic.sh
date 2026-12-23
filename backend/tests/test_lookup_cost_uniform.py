@@ -51,8 +51,9 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.schemas.agent import AgentCreate
+from app.services import issue_lookup
 from app.services.agent_service import AgentService
-from app.services.issue_service import IssueService, identifier_lookup_sql
+from app.services.issue_lookup import identifier_lookup_sql
 
 pytestmark = pytest.mark.asyncio
 
@@ -256,7 +257,7 @@ async def test_a_current_identifier_wins_over_an_old_one(world):
         issue_id=world["_eng_1"].id, identifier="ENG-8", project_id=world["_eng"].id, number=8,
     )
     assert (await visible_issue_by_identifier(alice, "ENG-8"))[0].id == current.id
-    assert await IssueService().find_id_by_identifier_in_scope("ENG-8", *project_access_sql(alice)) == current.id
+    assert await issue_lookup.find_id_by_identifier_in_scope("ENG-8", *project_access_sql(alice)) == current.id
 
 
 async def test_project_access_sql_agrees_with_check_user_project_access(world, test_project):

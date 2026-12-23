@@ -12,6 +12,7 @@ from app.db.transactions import atomic
 from app.enums import CLOSED_STATUSES, ActivityType, IssueStatus, IssueType
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.project import OxydeProject
+from app.services import issue_lookup
 from app.services.issue_history import activity_value
 from app.services.notices import SubIssuesAnswered, SubIssuesDone, tell
 
@@ -95,8 +96,6 @@ async def derive_epic_status(epic_id: str | None, actor_id: str | None = None) -
     apply: nobody is claiming or closing the epic, its children
     already passed theirs.
     """
-    from app.services.issue_service import IssueService  # it imports this module
-
     if not epic_id:
         return None
     epic = await OxydeIssue.objects.get_or_none(id=epic_id)
@@ -123,7 +122,7 @@ async def derive_epic_status(epic_id: str | None, actor_id: str | None = None) -
             old_value=activity_value(epic.status),
             new_value=activity_value(IssueStatus[rows[0]["status"]]),
         )
-    return await IssueService().get_by_id(epic.id)
+    return await issue_lookup.get_by_id(epic.id)
 
 
 async def rederive_parents(parent_ids, actor_id: str | None = None) -> None:
