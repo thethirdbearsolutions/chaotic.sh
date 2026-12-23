@@ -16,6 +16,8 @@ from .client import APIError
 from .session_identity import _parse_time
 
 CLOSED = "done,canceled"
+#: Not its own tickets again: those are listed as such.
+QUEUE = "owner=me assignee!=me status!=done,canceled"
 #: More than this of anything is counted, not listed.
 SHOWN = 20
 #: Tickets whose blockers are read, one request each.
@@ -29,6 +31,8 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     - `me`: its name, tagline and bio;
     - `inbox`: its unread entries, what needs its review first, then newest first;
     - `epics` and `tickets`: what it has open, assigned to it;
+    - `queue`: open tickets in its part of the project that somebody else, or
+      nobody, has (CHT-2457);
     - `filed`: tickets filed under those epics since `asleep_since`,
       by anyone else (empty when that is not known);
     - `blockers`: its open tickets that something blocks or blocked, as
@@ -42,7 +46,7 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
     try:
         me = client.get_me()
     except APIError as exc:
-        nothing = {part: [] for part in ("inbox", "epics", "tickets", "filed", "blockers", "documents")}
+        nothing = {part: [] for part in ("inbox", "epics", "tickets", "queue", "filed", "blockers", "documents")}
         return {"me": {"name": name}, "asleep_since": asleep_since, **nothing, "unread_parts": {"profile": str(exc)}}
     scope = (
         {"project_id": me["agent_project_id"]} if me.get("agent_project_id") else {"team_id": me.get("agent_team_id")}
@@ -96,6 +100,14 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
             failed["blockers"] = f"{why}. The whole list: `chaotic issue list --where '{where}'`"
         return answers
 
+    def queue():
+        try:
+            return client.query_issues(**scope, where=QUEUE, order="-priority", limit=200)["issues"]
+        except APIError as exc:
+            if exc.status_code == 400:  # An older server does not know the field, and has no queue.
+                return []
+            raise
+
     # Asked for apart, so that a long inbox cannot hide one. An older
     # server does not know the kind, and has none.
     try:
@@ -117,6 +129,7 @@ def read(client, asleep_since: str | None, name: str | None = None) -> dict:
             key=lambda e: e.get("kind") != "part_review"),
         "epics": epics,
         "tickets": [i for i in mine if i.get("issue_type") != "epic"],
+        "queue": part("queue", queue),
         "filed": part("filed", filed),
         "blockers": part("blockers", blockers),
         "documents": sorted(
@@ -159,7 +172,7 @@ def summary(life: dict) -> dict:
             {k: e.get(k) for k in ("id", "kind", "title", "body", "issue_identifier", "source_user_name", "created_at")}
             for e in life["inbox"]
         ],
-        **{part: [ticket(i) for i in life[part]] for part in ("epics", "tickets", "filed")},
+        **{part: [ticket(i) for i in life[part]] for part in ("epics", "tickets", "queue", "filed")},
         "documents": [{k: d.get(k) for k in ("id", "title", "updated_at")} for d in life["documents"]],
     }
 
@@ -190,6 +203,11 @@ def lines(life: dict) -> list[str]:
         lambda i: f"{i['identifier']}  {i['title']}  (under {i['parent_identifier']})", "chaotic issue list --parent <epic>",
     )
     section("Your open tickets", life["tickets"], ticket, "chaotic issue mine")
+    section(
+        "In your part of the project, not assigned to you", life["queue"],
+        lambda i: ticket(i) + (f"  {i['assignee_name']} has it" if i.get("assignee_name") else ""),
+        f"chaotic issue list --all-projects --where '{QUEUE}'",
+    )
     section(
         "Nothing is in the way of these any more", [b for b in life["blockers"] if b["unblocked"]],
         lambda b: f"{b['issue_identifier']}  " + "; ".join(

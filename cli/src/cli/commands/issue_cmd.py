@@ -12,6 +12,7 @@ from ..markup import Markup, Table, esc, markup
 from ..principals import principal_markup
 from . import issue_comments, issue_lists, issue_moves
 from .issue_comments import _print_attachments
+from .issue_owners import _owner_id, _suggest_owner, _warn_lost_owner
 from .ritual_cmd import print_approval_note
 from .shared import (
     _warn_off_scale_estimate,
@@ -158,10 +159,11 @@ def register(cli):
     @click.option("--blocked-by", "blocked_by", multiple=True, help="Issue identifier(s) that block this issue (can be used multiple times)")
     @click.option("--relates-to", "relates_to", multiple=True, help="Related issue identifier(s) (can be used multiple times)")
     @click.option("--assignee", help="Assign the new issue: 'me', a user/agent ID, or a name/email ('unassigned' for none, the default)")
+    @click.option("--owner", help="Whose part of the project it is: 'me' or a name from `chaotic owner list`")
     @click.option("--project", "project_key", help="Project (ID, key, or name) - overrides current project")
     @_main().require_team
     @_main().handle_error
-    def issue_create(title, title_opt, description, status, priority, issue_type, estimate, sprint, parent, epic, labels, blocked_by, relates_to, assignee, project_key):
+    def issue_create(title, title_opt, description, status, priority, issue_type, estimate, sprint, parent, epic, labels, blocked_by, relates_to, assignee, owner, project_key):
         """Create a new issue (or sub-issue with --parent/--epic)."""
         m = _main()
         # Resolve title from positional arg or --title option
@@ -203,16 +205,19 @@ def register(cli):
         # a project in another team than the current one.
         if assignee and assignee.strip().lower() == "unassigned":
             assignee = None  # issue_update's word for no assignee; here, the default
-        team_id = None
-        if assignee or labels:
-            team_id = (
+        def its_team():
+            return (
                 _client().get_project(project_id)["team_id"] if parent_project or project_key
                 else m.get_current_team()
             )
+
+        team_id = its_team() if assignee or labels else None
         if assignee:
             # Before the create, so a name that matches nobody refuses the
             # command instead of leaving an unassigned issue (CHT-1951).
             data["assignee_id"] = m.resolve_assignee_id(assignee, team_id, project_id)
+        if owner is not None and (owner_id := _owner_id(m, project_id, owner, its_team)):
+            data["owner_id"] = owner_id
         if labels:
             data["label_ids"] = resolve_label_ids(labels, team_id)
         if sprint is not None:
@@ -232,6 +237,9 @@ def register(cli):
             console.print(f"[green]Issue created: {esc(result['identifier'])} - {esc(result['title'])}[/green]")
         if result.get("url"):
             console.print(f"[dim]{esc(result['url'])}[/dim]", soft_wrap=True)
+        _warn_lost_owner(result, data.get("owner_id"))
+        if owner is None:
+            _suggest_owner(project_id, result, title, description)
 
         # Create relations if specified. Must run unconditionally, before
         # any --json return, or --json silently drops --blocked-by/--relates-to
@@ -318,6 +326,8 @@ def register(cli):
                 f"[dim]Assignee:[/dim] {_assignee_markup(iss)}",
                 f"[dim]Creator:[/dim] {principal_markup(iss.get('creator'), iss.get('creator_name')) or 'Unknown'}",
             ]
+            if iss.get("owner_id"):
+                panel_lines_markup.insert(-1, f"[dim]Owner:[/dim] {principal_markup(iss.get('owner'), iss.get('owner_name'))}")
             if iss.get("claim_pending_review"):
                 panel_lines_markup.insert(2, "[yellow]Claimed before its review: it cannot close until a human approves.[/yellow]")
 
@@ -489,6 +499,7 @@ def register(cli):
     @click.option("--assignee", help="Assign: 'me', a user/agent ID, or a name/email; 'unassigned' clears it")
     @click.option("--sprint", help="Set sprint (name, 'current', 'next', 'none', or ID)")
     @click.option("--no-sprint", "clear_sprint", is_flag=True, help="Remove from sprint")
+    @click.option("--owner", help="Whose part of the project it is: 'me', a name from `chaotic owner list`, or 'nobody'")
     @click.option("--parent", help="Set parent issue (e.g., CHT-123) to make this a sub-issue")
     @click.option("--no-parent", "clear_parent", is_flag=True, help="Detach from parent issue")
     @click.option("--follow-children", is_flag=True,
@@ -508,7 +519,7 @@ def register(cli):
                        "and deliberate (CHT-1326).")
     @_main().require_auth
     @_main().handle_error
-    def issue_update(identifier, title, description, status, priority, issue_type, estimate, assignee, sprint, clear_sprint, parent, clear_parent, follow_children, add_labels, remove_labels, blocked_by, relates_to, unceremonious, note, attest_specs):
+    def issue_update(identifier, title, description, status, priority, issue_type, estimate, assignee, sprint, clear_sprint, owner, parent, clear_parent, follow_children, add_labels, remove_labels, blocked_by, relates_to, unceremonious, note, attest_specs):
         """Update an issue.
 
         An epic's status follows its sub-issues until set by hand with
@@ -582,6 +593,8 @@ def register(cli):
             data["issue_type"] = issue_type
         if estimate is not None:
             data["estimate"] = estimate
+        if owner is not None:
+            data["owner_id"] = _owner_id(m, iss["project_id"], owner, issue_team_id)
         if parent:
             parent_issue = resolve("--parent", parent)[1]
             if parent_issue["id"] == iss["id"]:
@@ -673,6 +686,7 @@ def register(cli):
                 updated = _client().update_issue(iss["id"], **data)
                 report_attested(updated)
                 _report_close_followups(updated)
+                _warn_lost_owner(updated, data.get("owner_id"))
                 print_warnings(updated)
             except m.APIError as e:
                 # Say what already happened, and that no relation was sent.

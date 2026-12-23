@@ -134,6 +134,7 @@ FIELDS: dict[str, FieldSpec] = {
     "type": FieldSpec("enum", frozenset({"is", "is_not"}), IssueType),
     "assignee": FieldSpec("user", _NULLABLE_REF),
     "creator": FieldSpec("user", _NULLABLE_REF),
+    "owner": FieldSpec("user", _NULLABLE_REF),
     "project": FieldSpec("project", frozenset({"is", "is_not"})),
     "sprint": FieldSpec("sprint", _NULLABLE_REF),
     "label": FieldSpec("label", frozenset({"is", "is_not", "all", "empty", "not_empty"})),
@@ -167,6 +168,7 @@ class QueryField(StrEnum):
     TYPE = "type"
     ASSIGNEE = "assignee"
     CREATOR = "creator"
+    OWNER = "owner"
     PROJECT = "project"
     SPRINT = "sprint"
     LABEL = "label"

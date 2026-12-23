@@ -335,3 +335,69 @@ def find_owner(owners: list[dict], who: str) -> dict | None:
     hits = names.find(
         (names.Teammate(id=o["user_id"], name=name_of(o), active=o["here"]) for o in owners), who)
     return next(o for o in owners if o["user_id"] == hits[0].id) if len(hits) == 1 else None
+
+
+#: What may be a file or a folder in a ticket's text.
+_WORD = re.compile(r"[^\s`'\"()<>\[\]{},;|]+")
+_HOST = re.compile(r"[^/.]+(\.[^/.]+)*\.(com|org|net|io|dev|sh|app|ai)/")
+#: How much of a ticket's text is looked at for them.
+_TEXT_READ = 100_000
+
+
+def named_in(text: str | None) -> list[str]:
+    """The files and folders a ticket's text names: words with a slash that
+    end in a slash or an extension, such as ``src/inbox/`` or
+    ``src/a.py:12``. "and/or" is not one, nor a web address."""
+    found = []
+    for word in _WORD.findall((text or "")[:_TEXT_READ]):
+        if "://" in word:
+            continue
+        # A line number or an anchor goes: what a file is called ends there.
+        word = word.partition(":")[0].partition("#")[0].rstrip(".!?*_").lstrip("*_")
+        if "/" not in word or len(word) > MAX_PATH or word.startswith(("/", "~", "@")) or _HOST.match(word):
+            continue
+        if word.endswith("/") or re.search(r"[^/]\.[A-Za-z][A-Za-z0-9]{0,9}$", word):
+            try:
+                found.append(clean_path(word))
+            except ValueError:
+                continue
+    return list(dict.fromkeys(found))[:MAX_PATHS]
+
+
+def suggest(owners: list[dict], *texts: str | None) -> dict | None:
+    """Whose part a ticket looks like, by the paths it names (CHT-2457):
+    ``{owners: [{user_id, name, paths}], nobody}``, whoever has the most
+    of them first. None when it names no path, or nobody has a part."""
+    paths = named_in("\n".join(t for t in texts if t))
+    if not paths or not owners:
+        return None
+    try:
+        found = for_paths(owners, paths, MAX_STEPS // 10)
+    except TooMuch:  # A suggestion is not worth a wait.
+        return None
+    # A folder that nobody has whole, but somebody has part of, is not nobody's.
+    parts = [p for o in owners if o["here"] for p in o["builds"]]
+    nobody = [path for path in found["nobody"] if not any(p.startswith(f"{path}/") for p in parts)]
+    if not found["builds"] and not nobody:
+        return None
+    return {"owners": [{k: r[k] for k in ("user_id", "name", "paths")} for r in found["builds"]], "nobody": nobody}
+
+
+def means_nobody(who: str) -> bool:
+    """`nobody`, or the word that `assignee` takes for it."""
+    return who.strip().casefold() in ("nobody", "unassigned")
+
+
+def owner_named(owners: list[dict], who: str, my_id: str | None = None) -> dict:
+    """The owner to give a ticket to. ValueError says why there is none."""
+    owners = [o for o in owners if o["here"]]
+    if who.strip().casefold() == "me":
+        found = next((o for o in owners if o["user_id"] == my_id), None)
+    else:
+        found = find_owner(owners, who)
+    if found is None:
+        listed = ", ".join(sorted(name_of(o) for o in owners)) or "nobody yet"
+        raise ValueError(
+            f"No single owner here is called '{who}'. Owners in this project: {listed}. "
+            "Someone becomes one by saying what they look after: `chaotic owner set`, or the tool `owner_set`.")
+    return found

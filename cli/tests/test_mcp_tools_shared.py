@@ -19,6 +19,7 @@ import json
 import os
 import pathlib
 import re
+from unittest.mock import AsyncMock
 from contextlib import asynccontextmanager
 
 import pytest
@@ -2532,6 +2533,37 @@ class TestOwnerTools:
         assert found["nobody"] == ["web/x.js"], "whoever built it has left"
         assert (found["builds"][0]["files"], found["nobody_files"]) == (1, 1)
         assert not fake.calls_to("set_owner")
+
+    def test_a_ticket_is_filed_for_an_owner(self):
+        fake = FakeBackend()
+        self._call("issue_create", fake, title="T", owner="ada")
+        self._call("issue_update", fake, identifier="CHT-1", owner="nobody")
+        assert fake.calls_to("create_issue")[0][1]["owner_id"] and fake.calls_to("update_issue")[0][1] == {"owner_id": None}
+        self._call("issue_update", fake, identifier="CHT-1", owner="unassigned")
+        assert fake.calls_to("update_issue")[1][1] == {"owner_id": None}
+        refused = self._call("issue_create", fake, title="T", owner="Zed")
+        assert "Owners in this project: Ada." in str(refused)
+        assert len(fake.calls_to("create_issue")) == 1
+
+    def test_no_name_is_refused_and_an_older_server_is_warned_about(self):
+        for tool, about in (("issue_create", {"title": "T"}), ("issue_update", {"identifier": "CHT-1"})):
+            fake = FakeBackend()
+            assert self._call(tool, fake, **about, owner="")["error"]["error_code"] == "tool_input"
+            saved = {"id": "i1", "identifier": "CHT-1", "title": "T", "warnings": ["w"]}
+            fake.create_issue = fake.update_issue = AsyncMock(return_value=saved)
+            first, warning = self._call(tool, fake, **about, owner="ada")["warnings"]
+            assert first == "w" and "too old" in warning
+
+    def test_a_ticket_says_whose_part_it_looks_like(self):
+        assert self._call("issue_create", FakeBackend(), title="Fix billing/a.py")["suggested_owner"]["owners"]
+        assert "suggested_owner" not in self._call("issue_create", FakeBackend(), title="Fix it")
+        assert "suggested_owner" not in self._call("issue_create", FakeBackend(), title="Fix billing/a.py", owner="nobody")
+
+    def test_a_filed_ticket_is_filed_whatever_happens_to_the_suggestion(self):
+        """An error would have an agent file it twice."""
+        for error in (TransportError("timeout", "timeout"), RuntimeError("no")):
+            fake = FakeBackend(fail_on={"list_owners": error})
+            assert self._call("issue_create", fake, title="Fix billing/a.py")["identifier"]
 
     def test_telling_is_about_a_ticket_and_quiet_unless_asked(self):
         fake = FakeBackend()
