@@ -718,7 +718,7 @@ async def list_ready_issues(
 
     issues = await ready_rules.list_ready_issues(
         project_id=project_id, team_id=team_id,
-        assignee_id=assignee_filter, limit=limit, lapsed=lapsed,
+        assignee_id=assignee_filter, limit=limit, lapsed=lapsed, viewer_id=current_user.id,
     )
     return await issues_to_responses(issues)
 

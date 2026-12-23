@@ -37,7 +37,7 @@ async def test_unclaimed_work_is_offered_exactly_when_the_rules_let_it_start(
             pass
 
     for scope in ({"project_id": test_project.id}, {"team_id": test_team.id}):
-        offered = {i.title for i in await ready_rules.list_ready_issues(**scope)}
+        offered = {i.title for i in await ready_rules.list_ready_issues(**scope, viewer_id=test_user.id)}
         assert offered == can_start
     assert "todo False" in offered
 
@@ -61,7 +61,8 @@ async def test_a_holder_is_offered_a_held_back_ticket_only_to_resume_it(
         activity_type=ActivityType.LEASE_EXPIRED if lapsed else ActivityType.ASSIGNED,
     )
 
-    mine = await ready_rules.list_ready_issues(project_id=test_project.id, assignee_id=test_user.id)
+    mine = await ready_rules.list_ready_issues(
+        project_id=test_project.id, assignee_id=test_user.id, viewer_id=test_user.id)
     assert bool(mine) is lapsed
     if lapsed:
         await ready_rules.refuse_not_ready(issue, test_project, test_user.id, [label.id])

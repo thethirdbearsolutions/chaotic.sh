@@ -103,7 +103,8 @@ A ticket with such a label is in no ready list, `--mine` and
 progress, is refused for everyone, people too. Taking the label off makes
 it an ordinary ticket. That is the decision, so leave it to whoever makes
 it. Closing or canceling one still works. Work already under way goes on:
-the ticket's holder can take it up again after a lapsed claim, and it can
+the ticket's holder can take it up again after a lapsed claim, so the
+ready lists that show assigned tickets still show it to them, and it can
 come back from review. A claim waiting on a ritual ends instead of
 starting the ticket. The label holds only the ticket it is on: an epic's
 tickets stay ready unless they have it too. Renaming the label keeps the setting,

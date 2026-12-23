@@ -72,6 +72,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- When your claim on a ticket runs out, and one of the project's never-ready labels is on it, `chaotic issue ready --include-assigned` and `--lapsed` now list it for you, as `--mine` did: you may start it again. Nobody else sees it there, since only you can. Needs an up-to-date server (CHT-2547).
 - Answering the last ritual a ticket or sprint waits on now says so when the ticket or sprint did not move: `chaotic ritual attest`, `approve` and `complete`, the MCP tools and the web app show why, such as a sprint over its budget, and what to do. Your answer is kept. It used to say only that it had worked. The ticket's activity records it too, so `chaotic await` stops waiting for a close that is not coming. (CHT-2425, CHT-2426)
 - `--json` as the value of another option, as in `chaotic issue create --title --json`, is no longer taken for the flag (CHT-2313).
 - `chaotic project clear-attachments` honors `chaotic --yes`, and under `--json` its refusal to go ahead without it has the `error_code` `confirmation_required`, like every other command that asks first. Also, closing a sprint that is waiting on its rituals names the commands to run (CHT-2470).
