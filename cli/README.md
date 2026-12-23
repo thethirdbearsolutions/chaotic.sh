@@ -124,9 +124,11 @@ Under `--json`:
   hanging on (or leaking) a prompt.
 - An error object is `{"error": "<message>", "error_code": "<code>"}`,
   and sometimes a `"hint"`: what to run next. The code is the server's
-  (e.g. `sprint_in_arrears`); for a refusal it gave none, one for its HTTP
-  status (`bad_request`, `unauthorized`, `forbidden`, `not_found`,
-  `conflict`, `validation_error`, `rate_limited`, `server_error`); or the
+  (e.g. `sprint_in_arrears`); for a refusal it gave none, the one its API gives:
+  `label_not_found` and so on for a missing row, else one for the HTTP
+  status (`bad_request`, `not_authenticated`, `forbidden`, `not_found`,
+  `conflict`, `validation_error`, `too_many_requests`, `unavailable`,
+  `unexpected`); or the
   CLI's own, such as `connect_error`, `timeout`, `network_error`, `usage_error`,
   `command_error`, `confirmation_required`, `aborted`, `internal_error`,
   `not_authenticated`, `no_team`, `several_teams` (say which), `no_project`,

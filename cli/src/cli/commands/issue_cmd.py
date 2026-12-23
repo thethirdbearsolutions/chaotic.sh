@@ -1439,6 +1439,8 @@ def register(cli):
                 assignee_id = assignee_on(iss, assign_to)
             except click.ClickException as e:
                 raise click.ClickException(f"{e.format_message()} (nothing was assigned or posted).") from e
+            except m.APIError as e:
+                raise _noted(m, e, "", "nothing was assigned or posted") from e
         if files:
             return _comment_with_attachments(m, identifier, iss, body, files, assign_to, assignee_id)
         _assign_before_posting(m, identifier, iss, assign_to, assignee_id, uploaded=[])
