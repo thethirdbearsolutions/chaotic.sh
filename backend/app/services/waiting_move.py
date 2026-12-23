@@ -782,6 +782,13 @@ async def apply(
     else:
         return None
 
+    if issue.status == IssueStatus.DONE and await _instead(intent_id):
+        # A close was asked for, and someone whom rituals do not hold has
+        # closed it: starting it now would open it again.
+        await _no_longer_due(intent_id)
+        await _tell(issue, user_id, limbo_type, ActivityType.INTENT_CLEARED)
+        return None
+
     if issue.status == new_status:
         # Moved already, by someone else perhaps: whoever asked still
         # hears that the wait is over.
@@ -894,11 +901,13 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
     (`chaotic await`, the ticket's activity) rather than wait on."""
     close = intent.limbo_type == LimboType.CLOSE
     target = IssueStatus.DONE if close else IssueStatus.IN_PROGRESS
+    held = False
     try:
         reason = await apply(
             issue_id, intent.limbo_type, user_id, intent_id=intent.id,
         )
         detail = as_sentence(reason) if reason else None
+        held = bool(reason)
     except Exception as exc:
         reason, detail = _tickets().why_not_moved(exc)
         if reason is None:
@@ -938,14 +947,16 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
     said = f"Your answer is saved, but {issue.identifier} was not {'closed' if close else 'started'}. {detail}"
     if reason == TICKET_CANCELED_REASON:
         return said
-    # A close of a never-claimed ticket waits on its claim rituals first,
-    # and these reasons need not hold a close (CHT-1672).
+    if held and intent.for_close:
+        # A label or the backlog keeps a ticket from being started, not from
+        # being closed (CHT-1672).
+        return f"{said} That does not keep it from being closed: ask for the close again."
     return f"{said} Once that is settled, {'ask for the close' if close or intent.for_close else 'start it'} again."
 
 
 def _started_for_a_close(issue: OxydeIssue, intent: OxydeTicketLimbo) -> str | None:
     """For whoever answered: the ticket moved, but not where it was asked to."""
-    if not intent.for_close:
+    if not intent.for_close or issue.status == IssueStatus.DONE:
         return None
     return (
         f"Your answer is saved, and {issue.identifier} is started, not closed: a close was asked for, and it had to "
