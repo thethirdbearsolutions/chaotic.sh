@@ -606,6 +606,22 @@ async def cli_auth(request: Request, callback: str = Query(...), state: str = Qu
     return response
 
 
+@app.get("/next", response_class=HTMLResponse)
+@app.get("/next/{path:path}", response_class=HTMLResponse)
+async def next_app(path: str = ""):
+    """A try at a new web app, beside the current one (CHT-2493). Built from
+    frontend/next/ into frontend/static/next/."""
+    with open(os.path.join(FRONTEND_DIR, "static", "next", "index.html"), encoding="utf-8") as page:
+        response = HTMLResponse(page.read())
+    response.headers.update(FRAME_HEADERS)
+    response.headers["Content-Security-Policy"] = (
+        f"{FRAME_HEADERS['Content-Security-Policy']}; form-action 'self'"
+    )
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Cache-Control"] = REVALIDATE
+    return response
+
+
 @app.get("/{full_path:path}", response_class=HTMLResponse)
 async def spa_fallback(request: Request, full_path: str):
     """Serve the SPA for all non-API routes.
