@@ -21,6 +21,7 @@ from app.services.notices import (
     AnswerersChanged, GateCompleted, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
     RitualRejected, SprintRitualApproved, SprintRitualsDecided, tell, tickets_asked_about, try_to_tell,
 )
+from app.services.issue_history import activity_value
 from app.services.ritual_selection import Selection, is_pending, pointer_after_removal, select
 from app.oxyde_models.sprint import OxydeSprint
 from urllib.parse import urlsplit
@@ -860,8 +861,10 @@ class RitualService:
         chosen = base.chosen + [r for r in rituals if r.id in pinned_ids]
         advances = dict(base.round_robin_advances)
         for group_id, ritual_id in pins.items():
-            group = groups[group_id]
-            if group.selection_mode == SelectionMode.ROUND_ROBIN and group.last_selected_ritual_id != ritual_id:
+            # Its turn may have been passed on since. Moving the pointer back
+            # to it would ask the ones after it twice (CHT-2518).
+            turn = select([r for r in rituals if r.group_id == group_id], groups, issue_id)
+            if turn.round_robin_advances.get(group_id) == ritual_id:
                 advances[group_id] = ritual_id
         return Selection(chosen=chosen, round_robin_advances=advances)
 
@@ -871,9 +874,11 @@ class RitualService:
     ) -> dict[str, str]:
         """group id -> the member a blocker on one of this ticket's open
         intents (plus `intent_id`) names, for the groups whose selection
-        is one member. A blocker whose ritual is no longer in `rituals`
-        (deleted, deactivated, conditions no longer matching) pins
-        nothing, and the group is selected afresh."""
+        is one member. Failing that, the member that was answered for this
+        ticket and not used yet: a close refused for something else keeps
+        its turn, however its intent ended (CHT-2518). A ritual
+        no longer in `rituals` (deleted, deactivated, conditions no longer
+        matching) pins nothing, and the group is selected afresh."""
         if trigger == RitualTrigger.TICKET_CLAIM:
             limbo_type = LimboType.CLAIM
         elif trigger == RitualTrigger.TICKET_CLOSE:
@@ -901,16 +906,46 @@ class RitualService:
             for held in await claim_review.rituals_waiting_on(issue_id):
                 if held.id in candidates:
                     pins.setdefault(candidates[held.id].group_id, held.id)
-        if not intent_ids:
-            return pins
         blockers = await OxydeTicketLimboBlocker.objects.filter(
             limbo_id__in=sorted(intent_ids),
-        ).order_by("id").all()
+        ).order_by("id").all() if intent_ids else []
         for blocker in blockers:
             ritual = candidates.get(blocker.ritual_id)
             if ritual is not None:
                 pins.setdefault(ritual.group_id, ritual.id)
+        for ritual in await self._answered_and_not_used(issue_id, list(candidates.values()), trigger):
+            pins.setdefault(ritual.group_id, ritual.id)
         return pins
+
+    @staticmethod
+    async def _answered_and_not_used(
+        issue_id: str, rituals: list[OxydeRitual], trigger: RitualTrigger,
+    ) -> list[OxydeRitual]:
+        """Those of `rituals` that wait for nothing more on this ticket,
+        latest answer first. A claim uses the claim rituals' answers up for
+        as long as it stands, and a close all of them: none given before the
+        ticket was last reopened counts, even if it is approved after."""
+        attestations = {a.ritual_id: a for a in await OxydeRitualAttestation.objects.filter(
+            issue_id=issue_id, ritual_id__in=[r.id for r in rituals]).all()}
+        answered = {
+            r.id: attestations[r.id].attested_at for r in rituals
+            if r.id in attestations and (
+                # Written is enough to start on there (CHT-1379).
+                (trigger == RitualTrigger.TICKET_CLAIM and r.claim_before_approval)
+                or not is_pending(r, attestations[r.id])
+            )
+        }
+        if not answered:
+            return []
+        if trigger == RitualTrigger.TICKET_CLAIM and await OxydeIssue.objects.filter(
+            id=issue_id, claimed_at__isnull=False).exists():
+            return []
+        reopened = await OxydeIssueActivity.objects.filter(
+            issue_id=issue_id, activity_type=ActivityType.STATUS_CHANGED, old_value=activity_value(IssueStatus.DONE),
+        ).order_by("-created_at").first()
+        return sorted(
+            (r for r in rituals if r.id in answered and (reopened is None or answered[r.id] > reopened.created_at)),
+            key=lambda r: answered[r.id], reverse=True)
 
     async def prepare_ticket_rotation(
         self, project_id: str, issue_id: str, trigger: RitualTrigger, *, intent_id: str | None = None,
