@@ -296,6 +296,7 @@ def patched_auth(monkeypatch):
 
 @pytest.fixture
 def patched_project(monkeypatch):
-    """Patch scope.get_current_project."""
+    """Patch the current project, asked for with and without its check."""
     monkeypatch.setattr('cli.main.get_current_project', MagicMock(return_value='test-project-123'))
+    monkeypatch.setattr('cli.main.chosen_project', MagicMock(return_value='test-project-123'))
     yield

@@ -80,7 +80,7 @@ from app.oxyde_models.issue import (
 )
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
-from app.services import claim_review
+from app.services import claim_review, epics
 from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, RejectionAnswered, tell
 from app.services.user_service import UserService
@@ -126,9 +126,6 @@ class Tickets(Protocol):
 
     def why_not_moved(self, exc: Exception) -> tuple[str | None, str | None]:
         """A refused `move` as a short reason and a sentence."""
-
-    async def rederive_parents(self, issue_ids: list, user_id: str | None = None) -> None:
-        """Work out these tickets' status from their children again."""
 
     async def show(self, issue_id: str, instead: OxydeIssue | None = None) -> None:
         """Tell open pages how the ticket reads now; `instead` if it is gone."""
@@ -1240,7 +1237,7 @@ async def after_claim_undone(undone: UndoneClaim, actor_id: str) -> None:
     """What follows a committed ``undo_claim``, best effort."""
     issue = undone.issue
     try:
-        await _tickets().rederive_parents([issue.id, issue.parent_id], actor_id)
+        await epics.rederive_parents([issue.id, issue.parent_id], actor_id)
     except Exception:
         logger.exception("Failed to re-derive parents after undoing the claim of issue=%s", issue.id)
     await _tickets().show(issue.id, issue)
