@@ -8,6 +8,9 @@ import unicodedata
 import click
 
 from chaotic_mcp_tools import owners as rule
+from chaotic_mcp_tools.names import is_ambiguous
+
+from ..output import Fail
 
 #: More files than this for one owner are counted, not listed.
 SHOWN = 20
@@ -96,9 +99,9 @@ def _part(owner: dict) -> None:
     asleep = " (asleep)" if owner["asleep"] else ""
     gone = "" if owner["here"] else "  No longer here, so nobody looks after this."
     _say(f"{rule.name_of(owner)}{asleep}: {owner['rule'] or 'no rule said'}{gone}")
-    for verb in ("builds", "reviews"):
-        if owner[verb]:
-            _say(f"  {verb}  {', '.join(owner[verb])}")
+    for what, verb in (("builds", "builds"), ("reviews", "reviews"), ("always_review", "always wants to review")):
+        if owner.get(what):
+            _say(f"  {verb}  {', '.join(owner[what])}")
 
 
 def _overlap(o: dict) -> str:
@@ -213,8 +216,8 @@ def register(cli):
             return
         if not files:
             _say("No files.")
-        for verb in ("builds", "reviews"):
-            for row in found[verb]:
+        for what, verb in (("builds", "builds"), ("reviews", "reviews"), ("always_review", "always wants to review")):
+            for row in found[what]:
                 asleep = " (asleep)" if row["asleep"] else ""
                 said = f": {row['rule']}" if row["rule"] else ""
                 _say(f"{row['name']}{asleep} {verb} {_files(row['paths'])}{said}")
@@ -225,7 +228,7 @@ def register(cli):
             _listed([f"{s['path']}  ({' and '.join(s['names'])})" for s in found["shared"]])
         if found["nobody"]:
             _say(f"Nobody builds {_files(found['nobody'])}:")
-            _listed(rule.folders(found["nobody"], files) if every else found["nobody"], at_most=None if every else SHOWN)
+            _listed(rule.folders(found["nobody"], rule.folder_counts(files)) if every else found["nobody"], at_most=None if every else SHOWN)
 
     def _listed(lines, at_most=SHOWN):
         for line in lines[:at_most]:
@@ -233,16 +236,84 @@ def register(cli):
         if at_most and len(lines) > at_most:
             _say(f"  and {len(lines) - at_most} more")
 
+    @owner.command("tell")
+    @click.argument("ticket")
+    @click.argument("paths", nargs=-1)
+    @click.option("--range", "commits", metavar="BASE..HEAD", help="The files these commits change, as git diff reads it.")
+    @click.option("--review", is_flag=True, help="You need their review. Without this it waits quietly in their inbox.")
+    @m.require_auth
+    @m.handle_error
+    def owner_tell(ticket, paths, commits, review):
+        """Tell the owners whose files your change for TICKET touches.
+
+        Each gets one line in their inbox, which waits until they look.
+        Run it again after more changes, or from a merge check: the line
+        is rewritten, not repeated, and shows as unread again when it names
+        a file they have not been told of. --review asks again each time,
+        so leave it off in a check. Whoever runs this is not told, nor is
+        whoever has the ticket.
+
+        A file nobody looks after is said, and fails nothing, unless the
+        project asks for it (`chaotic project update --require-owners`):
+        then this exits 1 (`error_code` files_without_owner with --json).
+
+        \b
+        Examples: chaotic owner tell ENG-40 --range main...HEAD
+                  chaotic owner tell ENG-40 --range main...HEAD --review
+        """
+        if bool(paths) == bool(commits):
+            raise click.UsageError("Say which files: PATHs, or --range BASE..HEAD.")
+        files = [rule.plain(f) for f in (changed_files(commits) if commits else named_files(paths))]
+        if len(files) > rule.MAX_FILES:
+            raise click.ClickException(
+                f"That is {len(files)} files, and one change can have {rule.MAX_FILES}. Name folders' owners yourself.")
+        if not files:
+            told = {"owners": [], "shared": [], "shared_files": 0, "nobody": [], "nobody_files": 0, "require_owners": False}
+        else:
+            told = m.client.tell_owners(m.client.get_issue_by_identifier(ticket)["id"], files, review=review)
+        failed = told["require_owners"] and told["nobody_files"] > 0
+        if not m.is_json_output():
+            _told(told, files)
+        elif not failed:
+            m.output_json(told)
+        if failed:
+            count = "1 file" if told["nobody_files"] == 1 else f"{told['nobody_files']} files"
+            raise Fail(f"This project wants an owner for every file, and nobody looks after {count}.",
+                       "files_without_owner", **told)
+
+    def _told(told, files):
+        if not files:
+            _say("No files.")
+        elif not any(o["told"] for o in told["owners"]):
+            _say("Nobody to tell.")
+        for row in told["owners"]:
+            count = "1 file" if row["files"] == 1 else f"{row['files']} files"
+            asleep = " (asleep)" if row["asleep"] else ""
+            if not row["told"]:
+                _say(f"Not told: {row['name']}, who runs this or has the ticket ({count})")
+                continue
+            _say(f"Told {row['name']}{asleep}, {count}{', needs their review' if row['review'] else ''}")
+            _listed(row["paths"])
+        if told["shared"]:
+            _say("Two builders claim these equally, and both were told:")
+            _listed([f"{s['path']}  ({' and '.join(s['names'])})" for s in told["shared"]])
+        if told["nobody_files"]:
+            count = "1 file" if told["nobody_files"] == 1 else f"{told['nobody_files']} files"
+            _say(f"Nobody looks after {count}:")
+            _listed(told["nobody"])
+
     @owner.command("set")
     @click.argument("who")
     @click.option("--rule", "said", help='The one thing they decide, such as "who gets told, and how". Empty clears it.')
     @click.option("--builds", multiple=True, metavar="PATH", help="A path they build. Repeat it for more; replaces the list.")
     @click.option("--reviews", multiple=True, metavar="PATH",
                   help="A path they review when someone else changes it. Repeat it for more; replaces the list.")
+    @click.option("--always-review", "always", multiple=True, metavar="PATH",
+                  help="A path whose changes need their review without being asked. Repeat it for more; replaces the list.")
     @project_option
     @m.require_auth
     @m.handle_error
-    def owner_set(who, said, builds, reviews, project):
+    def owner_set(who, said, builds, reviews, always, project):
         """Say what WHO (a name, @handle, email, ID, or `me`) looks after.
 
         Only the options you pass change. A PATH starts at the top of the
@@ -255,16 +326,18 @@ def register(cli):
                   chaotic owner set Ada --reviews 'src/**/*.sql' --reviews migrations
         """
         change = {} if said is None else {"rule": said}
-        for name, given in (("builds", builds), ("reviews", reviews)):
+        for name, given in (("builds", builds), ("reviews", reviews), ("always_review", always)):
             if given:
                 change[name] = [_clean(p) for p in given if p.strip()]
         if not change:
-            raise click.UsageError("Say what they look after: --rule, --builds or --reviews.")
+            raise click.UsageError("Say what they look after: --rule, --builds, --reviews or --always-review.")
         project_id = in_project(project)
         try:
             user_id = m.require_team(m.resolve_assignee_id)(who)
-        except click.ClickException:
+        except click.ClickException as e:
             # Nobody here has that name; someone who left may still have a part.
+            if is_ambiguous(e.message):
+                raise
             found = rule.find_owner(m.client.get_owners(project_id), who)
             if found is None:
                 raise

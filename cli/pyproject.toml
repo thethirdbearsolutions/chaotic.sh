@@ -60,6 +60,7 @@ dev = [
     "pytest-mock>=3.12.0",
     "pytest-cov>=4.1.0",
     "pytest-asyncio>=0.23.3",
+    "pytest-xdist>=3.8,<4",
     "ruff>=0.16.6,<0.17",  # pinned range; see backend/pyproject.toml
 ]
 
@@ -73,6 +74,9 @@ include = ["src/cli", "src/chaotic_mcp_tools"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
+# One worker per core, as in backend/pytest.ini; a file's tests stay together,
+# in order. `-n 0` runs them serially, for print debugging or ordering questions.
+addopts = "-n auto --dist loadfile"
 markers = [
     "server_down: the code under test calls a server that is not there (tests/network_guard)",
 ]

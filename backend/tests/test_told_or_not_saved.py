@@ -13,6 +13,7 @@ from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRi
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.issue import OxydeTicketLimbo
 from app.schemas.document import DocumentCommentCreate
+from app.schemas.ritual import RitualUpdate
 from app.schemas.issue import IssueCommentCreate, IssueCreate, IssueUpdate
 from app.services import issue_comments
 from app.services.document_service import DocumentService
@@ -261,6 +262,46 @@ async def test_a_sprint_approval_stands_when_its_note_is_not_delivered(
     with inbox_down:
         await RitualService().approve(attestation, owner.id, note="good")
     assert (await OxydeRitualAttestation.objects.get(id=attestation.id)).approved_at is not None
+
+
+async def _sprint_ritual(project, mode) -> OxydeRitual:
+    return await OxydeRitual.objects.create(
+        project_id=project.id, name="demo", prompt="?", trigger=RitualTrigger.EVERY_SPRINT, approval_mode=mode,
+    )
+
+
+@pytest.mark.parametrize("mode", [ApprovalMode.GATE, ApprovalMode.REVIEW])
+async def test_a_close_that_waits_on_an_admin(test_project, agent, owner, inbox_down, mode):  # noqa: F811
+    """A review attested before the close is asked about by the close
+    alone (CHT-2497)."""
+    ritual = await _sprint_ritual(test_project, mode)
+    sprint = await OxydeSprint.objects.create(project_id=test_project.id, name="Sprint 1", status=SprintStatus.ACTIVE)
+    if mode is ApprovalMode.REVIEW:
+        await RitualService().attest(ritual, sprint.id, agent.id, note="recorded")
+    with inbox_down, pytest.raises(InboxDown):
+        await SprintService().close_sprint(await OxydeSprint.objects.get(id=sprint.id))
+    assert (await OxydeSprint.objects.get(id=sprint.id)).limbo is False
+    assert await OxydeSprint.objects.filter(project_id=test_project.id).count() == 1
+
+    await SprintService().close_sprint(await OxydeSprint.objects.get(id=sprint.id))
+    assert (await OxydeSprint.objects.get(id=sprint.id)).limbo is True
+    assert await _told(owner.id, InboxEntryKind.SPRINT_RITUAL) == 1
+
+
+async def test_a_sprint_ritual_that_changes_mode(test_project, agent, owner, inbox_down):  # noqa: F811
+    ritual, sprint = await _sprint_in_limbo(test_project)
+    await RitualService().attest(ritual, sprint.id, agent.id, note="recorded")
+    with inbox_down, pytest.raises(InboxDown):
+        await RitualService().update(ritual, RitualUpdate(approval_mode=ApprovalMode.GATE))
+    ritual = await OxydeRitual.objects.get(id=ritual.id)
+    assert ritual.approval_mode == ApprovalMode.REVIEW
+    # Still asked as before, not left with nothing.
+    open_ = await OxydeInboxEntry.objects.filter(recipient_user_id=owner.id, resolved_at=None).all()
+    assert [e.kind for e in open_] == [InboxEntryKind.SPRINT_RITUAL]
+
+    await RitualService().update(ritual, RitualUpdate(approval_mode=ApprovalMode.GATE))
+    [entry] = await OxydeInboxEntry.objects.filter(recipient_user_id=owner.id, resolved_at=None).all()
+    assert entry.title.startswith("Sign-off needed")
 
 
 async def test_a_keyed_comment_can_be_sent_again(client, auth_headers, test_issue, zara, inbox_down):
