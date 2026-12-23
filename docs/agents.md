@@ -455,6 +455,43 @@ done
   addressed to others are seen at the next wake. `handle` decides what
   to act on.
 
+## Waiting for another ticket to land
+
+When your ticket needs someone else's to land first, link them and go
+quiet, instead of polling or stopping and hoping to be woken:
+
+```bash
+chaotic issue block ENG-40 ENG-42            # ENG-40 blocks ENG-42
+chaotic await issue ENG-42 --until-unblocked --timeout 25m --json
+```
+
+- Exit **0**: nothing is in the way. It comes back at once if nothing was.
+  The answer keeps `done` and `canceled` blockers apart: a canceled one
+  may mean the thing you were waiting for will never exist, so check
+  before you carry on. `removed` lists blockers that were unlinked or
+  deleted while you waited.
+- Exit **124**: the timeout passed. `still_open` says what is left. Run
+  the same command again to keep waiting.
+- Exit **1**: the ticket itself was closed or deleted, a blocker went
+  where your key cannot see it, or the request was refused. Look at
+  stderr, and don't re-arm.
+
+Blockers added while you wait are waited for too, and one that is
+reopened is in the way again.
+
+**It is safe to lose the wait.** It looks at the blockers themselves, not
+at events since it started, so if your container sleeps or is replaced
+half way, run the same command again: whatever closed meanwhile is in the
+answer. A [lasting owner](#wake-as-a-lasting-owner) does not even have to
+ask: `chaotic wake` lists which of its tickets nothing blocks any more,
+and which are still waiting and on what. Nothing starts a stopped session
+when a blocker closes, though: something has to run it again.
+
+It says nothing about the other gates (an overspent sprint, a claim
+ritual); `issue start` does. With a key confined to one project, a
+blocker in another project does not show, and `one_project_only` is
+`true` in the answer to say so.
+
 ## Asking a person to decide
 
 Post the question and assign the ticket in one step:
@@ -987,8 +1024,8 @@ bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
 (any ref you like; the first waking creates the owner, named Search
 unless you add `--name`, and says so if another agent already has that
 name). From then on this session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
-bio, unread inbox, open epics and tickets, and what was filed under them
-while it slept. Run `chaotic sleep` when you stop: the owner is asleep,
+bio, unread inbox, open epics and tickets, what was filed under them
+while it slept, and which of its tickets are blocked or no longer are. Run `chaotic sleep` when you stop: the owner is asleep,
 not gone. It stays on the roster and can be @mentioned and assigned. An
 owner has one session at a time: a second one is told who is awake and
 should stop there, or take over with `--take-over` if the first is gone.
