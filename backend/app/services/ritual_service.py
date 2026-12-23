@@ -491,8 +491,6 @@ class RitualService:
         update a ritual may turn ``claim_before_approval`` off."""
         update_data = ritual_in.model_dump(exclude_unset=True)
 
-        if update_data.get("claim_before_approval") is None:
-            update_data.pop("claim_before_approval", None)
         trigger = update_data.get("trigger") or ritual.trigger
         mode = update_data.get("approval_mode") or ritual.approval_mode
         if update_data.get("claim_before_approval") and not ritual.claim_before_approval:
@@ -548,8 +546,6 @@ class RitualService:
             # to life among active siblings. A member of a group that
             # already mixes triggers stays editable (prompt, weight, name);
             # `chaotic ritual group list` flags such groups (CHT-1403).
-            if "trigger" in update_data and update_data["trigger"] is None:
-                raise ValueError("trigger cannot be null")
             new_trigger = update_data.get("trigger", ritual.trigger)
             joining = new_group_id != ritual.group_id
             retriggering = new_trigger != ritual.trigger

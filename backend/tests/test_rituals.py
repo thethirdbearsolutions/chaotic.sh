@@ -208,8 +208,8 @@ class TestRitualGroupServiceValidation:
         ), test_project.id)
         with pytest.raises(ValueError, match="must share a trigger"):
             await service.update(second, RitualUpdate(trigger=RitualTrigger.TICKET_CLAIM))
-        with pytest.raises(ValueError, match="trigger cannot be null"):
-            await service.update(second, RitualUpdate(trigger=None))
+        kept = await service.update(second, RitualUpdate(trigger=None))
+        assert kept.trigger == RitualTrigger.EVERY_SPRINT
 
         # Compatible moves are fine: a ticket group takes the loose ticket
         # ritual, and the only member of a group may change trigger.
