@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import signal
-import sys
 import time
 from pathlib import Path
 
@@ -39,12 +38,12 @@ def _report_service_file_update(update: _system.ServiceFileUpdate) -> None:
                           "(systemctl --user edit chaotic) so future upgrades can update the unit.[/dim]")
 
 
-def _by_hand(commit: str | None, backup_path: Path) -> str:
+def _by_hand(commit: str | None, backup_path: Path, flag: str = "") -> str:
     """Every step of going back to `commit` and the database it had, in
     order. The dependencies before the start: the old code does not run on
     the new version's (CHT-2448). `commit` None: it is checked out already."""
     code = (f"'git reset --hard {commit}' in {_system.SERVER_DIR}, 'just sync' there, " if commit else "")
-    return (f"'chaotic system stop', {code}'chaotic system backup --restore {_system._backup_stamp(backup_path)}', "
+    return (f"'chaotic system stop', {code}'chaotic system backup --restore {_system._backup_stamp(backup_path)}{flag}', "
             "then 'chaotic system start'")
 
 
@@ -55,16 +54,16 @@ def _say_how_to_finish(commit: str | None, backup_path: Path) -> None:
     if damage:
         # Trying again would only say so again.
         console.print(f"[red]The backup from before this upgrade, {esc(backup_path)}, is damaged ({esc(damage)}) and "
-                      f"cannot be put back.[/red] The database as it is now was not touched: {esc(_system.DATABASE_PATH)}. "
+                      f"was not put back.[/red] The database as it is now was not touched: {esc(_system.DATABASE_PATH)}. "
                       "Keep both files.")
-        older = [b for b in _system.list_backups() if not _system._is_replaced(b)
-                 and b != backup_path and _system._backup_stamp(b) < _system._backup_stamp(backup_path)]
+        older = [b for b in _system.list_backups() if b != backup_path and _system._backup_stamp(b) < _system._backup_stamp(backup_path)]
         if older:
             console.print("[bold]Next[/bold], to go back to the backup before that one, losing what was written "
                           f"since: {esc(_by_hand(commit, older[0]))}.")
         else:
             console.print("[bold]Next, run 'chaotic system status'[/bold]: it says whether the server works with the "
-                          "database as it is. There is no older backup.")
+                          "database as it is. If not, there is no older backup, but the damaged one can be tried: "
+                          f"{esc(_by_hand(commit, backup_path, ' --even-if-damaged'))}.")
         return
     console.print(f"Your data is safe: the database from before this upgrade is in {esc(backup_path)}.")
     if upgrade_journal.read() is not None:
@@ -273,9 +272,7 @@ def _hangups_ignored():
     Ignored, not handled: the commands a rollback runs inherit that, and a
     closing terminal signals them too. So nothing says when the output has
     nowhere to go, and the streams find out for themselves, from here on."""
-    for name in ("stdout", "stderr"):
-        if not isinstance(getattr(sys, name), (_system._MayGoSilent, type(None))):  # None: started with it closed
-            setattr(sys, name, _system._MayGoSilent(getattr(sys, name)))
+    _system._let_output_close()
     previous = {}
     for signum in _STOP_SIGNALS:
         if signum == signal.SIGINT:

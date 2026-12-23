@@ -89,7 +89,8 @@ next night.
 If the command says it cannot undo the changes, or you want the data as it was
 too, use the backup from before the upgrade. Everything written since is then
 gone from the server, but not lost: the restore keeps the database it replaces
-and prints its name. It needs room for that copy, and changes nothing without:
+and prints its name. It needs room for that copy; without, it stops before it
+touches the database:
 
 ```bash
 chaotic system stop
@@ -108,7 +109,7 @@ chaotic system start
   `auto-upgrade`, so the first upgrade to a version with it is by hand.
 - **Backups rotate.** Every upgrade makes one and only the newest 5 are kept,
   those you made by hand included. The databases that a restore replaced
-  (`...-replaced` in the list) are counted apart: the newest 5 of them too.
+  (listed apart, as `replaced-...`) are counted apart: the newest 5 of them too.
   Copy one elsewhere to keep it.
 - **It runs at low priority**, and if memory runs out it is what dies, not the
   server. Building takes about 350 MB beside the server.

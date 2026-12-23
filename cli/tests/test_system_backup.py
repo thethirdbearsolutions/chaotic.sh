@@ -793,7 +793,7 @@ class TestWhatARestoreReplacesIsKept:
 
     @staticmethod
     def _kept():
-        return [b for b in system.list_backups() if system._is_replaced(b)]
+        return system.list_replaced()
 
     def test_it_is_kept_and_named_and_can_go_back(self, restore):
         import re
@@ -818,7 +818,7 @@ class TestWhatARestoreReplacesIsKept:
     def test_latest_is_never_what_a_restore_replaced(self, restore):
         restore()
         restore.backup.unlink()
-        assert "only databases that a restore replaced" in restore(exit_code=1)
+        assert "No backups found" in restore(exit_code=1)
 
     def test_it_pushes_no_backup_out(self, restore):
         for _ in range(4):
@@ -829,18 +829,29 @@ class TestWhatARestoreReplacesIsKept:
         system.cleanup_old_backups()
 
         assert restore.backup.exists()
-        assert len(self._kept()) == 5 and len(system.list_backups()) == 10
+        assert len(self._kept()) == 5 and len(system.list_backups()) == 5
 
-    def test_the_list_says_which_they_are(self, restore, monkeypatch):
+    def test_an_older_cli_does_not_take_one_for_a_backup(self, restore):
+        """It would restore it as the latest, and delete a backup for it."""
+        restore()
+        assert list(restore.db.parent.glob("chaotic.db.backup-*")) == [restore.backup]
+
+    def test_the_list_says_which_they_are(self, restore):
         from click.testing import CliRunner
 
         restore()
         lines = CliRunner().invoke(system.system, ["backup", "--list"]).output.splitlines()
-        assert [("latest" in line, "a restore replaced" in line) for line in lines[1:]] == [(False, True), (True, False)]
+        assert lines[0] == "Available backups:" and "(latest)" in lines[1]
+        assert lines[2] == "Databases that a restore replaced:"
+        assert self._kept()[0].name.removeprefix("chaotic.db.") in lines[3]
 
     @pytest.fixture
     def full_disk(self, monkeypatch):
+        real = system.shutil.copy
+
         def copy(src, dst):
+            if "unfinished" not in str(dst):
+                return real(src, dst)
             Path(dst).write_bytes(b"half")
             raise OSError(28, "No space left on device")
         monkeypatch.setattr(system.shutil, "copy", copy)
@@ -901,16 +912,80 @@ class TestWhatARestoreReplacesIsKept:
         assert restore.db.read_bytes() == damaged == restore.backup.read_bytes()
         assert len(self._kept()) == 1
 
+    def test_a_wal_that_could_not_be_folded_in_goes_back_too(self, restore, monkeypatch):
+        restore()
+        [kept] = self._kept()
+        # Rows that are only in the WAL of the copy.
+        writer = sqlite3.connect(kept)
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("INSERT INTO issues (title) VALUES ('only in the WAL')")
+        writer.commit()
+        restore(kept.name)
+        writer.close()
+        assert _count(restore.db) == 2
+
+    def test_if_the_replacing_fails_no_copy_is_left(self, restore, monkeypatch):
+        real = os.replace
+
+        def replace(src, dst):
+            if Path(dst) == restore.db:
+                raise OSError("read-only")
+            real(src, dst)
+        monkeypatch.setattr(system.os, "replace", replace)
+        restore(exit_code=1)
+        assert _count(restore.db) == 1 and not self._kept()
+
+    def test_files_only_it_names_are_not_swept_away(self, restore):
+        """The server deletes unnamed ones that are 30 days old, as it starts."""
+        store = restore.db.parent / "attachments"
+        _, blob = _blob(store, b"attached since the backup")
+        os.utime(blob, (1, 1))
+        restore()
+        assert blob.stat().st_mtime > 1_600_000_000
+
+    def test_a_refused_restore_starts_the_server_again(self, restore, full_disk, monkeypatch):
+        running, said = [True], []
+        monkeypatch.setattr(system, "is_service_running", lambda: running[0])
+        monkeypatch.setattr(system, "stop_service", lambda: not running.__setitem__(0, False))
+        monkeypatch.setattr(system, "start_service", lambda: running.__setitem__(0, True) or True)
+        monkeypatch.setattr(system, "_print_service_state", lambda *a: said.append(running[0]))
+        restore(exit_code=1)
+        assert said == [True]
+
+    def test_output_that_nobody_reads_does_not_stop_it(self, restore, monkeypatch):
+        """`chaotic system backup --restore latest | head -1`."""
+        running = [True]
+        monkeypatch.setattr(system, "is_service_running", lambda: running[0])
+        monkeypatch.setattr(system, "start_service", lambda: running.__setitem__(0, True) or True)
+        monkeypatch.setattr(system, "health_check", lambda *a, **k: True)
+        monkeypatch.setattr(system, "_print_to_nowhere", lambda: None)
+
+        def stop():
+            running[0] = False
+            stream = system.sys.stdout._stream
+            monkeypatch.setattr(stream, "write", lambda text: (_ for _ in ()).throw(BrokenPipeError()))
+            return True
+        monkeypatch.setattr(system, "stop_service", stop)
+        restore()
+        assert running == [True] and _count(restore.db) == 50
+
     def test_not_one_that_was_cut_off(self, restore):
         restore.backup.write_bytes(b"")
-        assert "--even-if-damaged" not in restore(
-            system._backup_stamp(restore.backup), "--even-if-damaged", exit_code=1)
+        output = restore(system._backup_stamp(restore.backup), "--even-if-damaged", exit_code=1)
+        assert "Refusing to restore" in output and "--even-if-damaged" not in output
         assert _count(restore.db) == 1
 
     @pytest.mark.parametrize("flag", ["--no-copy", "--even-if-damaged"])
     def test_the_flags_are_for_a_restore(self, flag):
         from click.testing import CliRunner
         assert CliRunner().invoke(system.system, ["backup", flag]).exit_code == 2
+
+    def test_interrupted_twice_it_says_what_to_run(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "is_service_running", lambda: True)
+        monkeypatch.setattr(system, "stop_service", lambda: signal.raise_signal(signal.SIGINT))
+        monkeypatch.setattr(system, "start_service", lambda: signal.raise_signal(signal.SIGINT))
+        assert "Run 'chaotic system start'" in restore(exit_code=130)
 
     @pytest.mark.parametrize("moment, count", [("stop", 1), ("copy", 50), ("attachments", 50)])
     def test_interrupted_it_starts_the_server_again(self, restore, monkeypatch, moment, count):
@@ -930,7 +1005,7 @@ class TestWhatARestoreReplacesIsKept:
         if moment == "copy":
             monkeypatch.setattr(system, "_keep_database", lambda: signal.raise_signal(signal.SIGINT) or real())
         if moment == "attachments":
-            monkeypatch.setattr(system, "attachments_dir", lambda: signal.raise_signal(signal.SIGINT))
+            monkeypatch.setattr(system, "attachments_backup_for", lambda path: signal.raise_signal(signal.SIGINT))
 
         output = restore(exit_code=130)
 
@@ -950,7 +1025,7 @@ class TestWhatARestoreReplacesIsKept:
             ran = subprocess.run([sys.executable, "-c", _KILLED_RESTORING, str(home), restore.backup.name, str(step)],
                                  env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
             now = _count(home / "chaotic.db")
-            kept = [_count(p) for p in home.glob("chaotic.db.backup-*-replaced")]
+            kept = [_count(p) for p in home.glob("chaotic.db.replaced-*")]
             assert now == 1 or (now == 50 and kept == [1]), f"killed at step {step}"
             assert _count(home / restore.backup.name) == 50
             if ran.returncode == 0:
