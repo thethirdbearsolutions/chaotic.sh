@@ -601,7 +601,7 @@ class RitualService:
         await self._announce_let_go(let_go)
         if deactivating:
             await try_to_tell(RitualGone(ritual_id=ritual.id))
-        elif was_sprint and not is_sprint:
+        if was_sprint:
             await self._recheck_limbo(ritual.project_id)
 
         # Reload to get fresh data
@@ -780,11 +780,14 @@ class RitualService:
         for field, value in update_data.items():
             setattr(group, field, value)
         await group.save(update_fields=set(update_data.keys()))
+        await self._recheck_limbo(group.project_id)
         return await self.get_group_by_id(group.id)
 
     async def delete_group(self, group: OxydeRitualGroup) -> None:
         """Delete a ritual group. Rituals get group_id=NULL via ON DELETE SET NULL."""
+        project_id = group.project_id
         await group.delete()
+        await self._recheck_limbo(project_id)
 
     # =========================================================================
     # Group Selection (the computation is pure, in ritual_selection.py)
@@ -935,8 +938,9 @@ class RitualService:
                 await sprint_rotation.ask_admins_about(ritual, sprint, project)
 
     async def _recheck_limbo(self, project_id: str) -> None:
-        """A ritual stopped being a sprint ritual: the project's limbo may
-        have been waiting on nothing else. Best-effort, after commit."""
+        """The project's sprint rituals, or the groups that choose among
+        them, changed: its limbo may have nothing left to wait on
+        (CHT-2503). Best-effort, after commit."""
         try:
             await sprint_rotation.finish_project_limbo_if_done(project_id)
         except Exception:
