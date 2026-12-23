@@ -326,7 +326,7 @@ class RegistrationService:
             # before any other check can tell the two apart. For an agent
             # registrar that also confines it: a project-scoped one sees
             # only its project, a team-scoped one only its team's.
-            from app.api.deps import check_user_project_access
+            from app.auth.reach import check_user_project_access
 
             project = await OxydeProject.objects.get_or_none(id=req.project_id)
             if project is None or not await check_user_project_access(caller, project):

@@ -93,7 +93,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 from starlette.responses import Response
 
-from app.api.deps import can_read_team_data
+from app.auth.reach import can_read_team_data
 from app.api.visibility import TEAM_HIDDEN_DETAIL
 from app.auth.access import authorize, reads
 from app.auth.credentials import (
