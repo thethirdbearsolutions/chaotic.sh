@@ -633,7 +633,7 @@ class TestAStuckVersion:
     def test_unless_someone_interrupted_it(self, database, backup):
         _killed(STARTING, backup, failed=[OLD, NEW])
         with patch.object(system, "_print_service_state"):
-            upgrade._on_window_interrupt(ServerOps.real(), {}, OLD, None, was_running=False)
+            upgrade._on_window_interrupt(upgrade._Window(ServerOps.real(), None, "127.0.0.1", False, OLD))
         assert upgrade_journal.read().failed == [OLD]
 
 
