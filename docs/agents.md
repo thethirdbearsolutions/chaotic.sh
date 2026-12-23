@@ -1917,7 +1917,7 @@ ticket as usual, and it shows `claim_pending_review: true`
 The approvers see such tickets first in their inbox, with the latest
 comment, so comment as you go: it is how they judge what a "no" would cost.
 A ritual does this only if a person signed in to the web app turned it on
-(Project settings, the ritual's "Let work start before approval"). You
+(Project settings, the ritual's "Let work start before a person approves"). You
 cannot, and neither can an API key or the CLI. A ritual that did not opt
 in holds the claim until it is approved, as before.
 

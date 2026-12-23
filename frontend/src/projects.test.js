@@ -21,6 +21,7 @@ import {
   saveProjectSettingsGeneral,
   clearProjectSettingsState,
   showCreateProjectRitualModal,
+  toggleRitualConditions,
   handleCreateProjectRitual,
   showEditProjectRitualModal,
   handleUpdateProjectRitual,
@@ -1267,6 +1268,40 @@ describe('showEditProjectRitualModal', () => {
     await showEditProjectRitualModal('r-1');
     document.getElementById('ritual-claim-before').checked = false;
     expect(await save()).toBe(false);
+  });
+
+  it('shows that option only on a claim ritual a person reviews (CHT-2437)', async () => {
+    api.getProjects.mockResolvedValue([{ id: 'proj-1', name: 'Test', key: 'TEST' }]);
+    api.getRituals.mockResolvedValue([
+      { id: 'r-1', name: 'design', prompt: 'Written?', trigger: 'ticket_claim', approval_mode: 'review' },
+      { id: 'r-2', name: 'tests', prompt: 'Run?', trigger: 'ticket_close', approval_mode: 'review' },
+    ]);
+    api.getRitualGroups = vi.fn().mockResolvedValue([]);
+    await viewProjectSettings('proj-1');
+    await loadProjectSettingsRituals();
+    const shown = () => !document.getElementById('ritual-claim-before-group').classList.contains('hidden');
+    const choose = (id, value) => {
+      const select = document.getElementById(id);
+      select.value = value;
+      expect(select.dataset.action).toBe('toggle-ritual-conditions');
+      toggleRitualConditions();
+    };
+
+    await showEditProjectRitualModal('r-2');
+    expect(shown()).toBe(false);
+    await showEditProjectRitualModal('r-1');
+    expect(shown()).toBe(true);
+    choose('ritual-mode', 'auto');
+    expect(shown()).toBe(false);
+    choose('ritual-mode', 'review');
+    expect(shown()).toBe(true);
+    choose('ritual-trigger', 'ticket_close');
+    expect(shown()).toBe(false);
+
+    await showCreateProjectRitualModal('ticket_claim');
+    expect(shown()).toBe(false);
+    choose('ritual-mode', 'review');
+    expect(shown()).toBe(true);
   });
 });
 

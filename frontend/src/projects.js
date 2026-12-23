@@ -1322,6 +1322,17 @@ export function renderRitualList(containerId, rituals, type) {
   }).join('');
 }
 
+/** The checkbox that lets a ticket start before its review (CHT-1379). */
+function claimBeforeField(onClaim, mode, checked) {
+  return `<div class="form-group${onClaim && mode === 'review' ? '' : ' hidden'}" id="ritual-claim-before-group">
+        <label class="checkbox-label">
+          <input type="checkbox" id="ritual-claim-before"${checked ? ' checked' : ''}>
+          Let work start before a person approves
+        </label>
+        <p class="form-help">Unchecked, an agent waits for the approval before it starts. Checked, it can start once it has answered the prompt above, but the ticket can't be marked done until a person approves the answer. If they reject it, the ticket goes back to todo with nobody assigned.</p>
+      </div>`;
+}
+
 /**
  * Show modal to create a ritual with preset trigger
  * @param {string} triggerType - Trigger type to preset
@@ -1359,7 +1370,7 @@ export async function showCreateProjectRitualModal(triggerType) {
       </div>
       <div class="form-group">
         <label for="ritual-mode">Approval Mode</label>
-        <select id="ritual-mode">
+        <select id="ritual-mode" data-action="toggle-ritual-conditions">
           <option value="auto">Auto - Agent clears immediately</option>
           <option value="review">Review - Requires human approval</option>
           <option value="gate">Gate - Human only (agent cannot attest)</option>
@@ -1373,13 +1384,7 @@ export async function showCreateProjectRitualModal(triggerType) {
         </label>
         <p class="form-help">When checked, agents must provide a note when attesting.</p>
       </div>
-      <div class="form-group" id="ritual-claim-before-group">
-        <label class="checkbox-label">
-          <input type="checkbox" id="ritual-claim-before">
-          Let work start before approval
-        </label>
-        <p class="form-help">For a Ticket Claim ritual in Review mode. Once the note is written the ticket can be claimed. It cannot close until a person approves, and a rejection undoes the claim.</p>
-      </div>
+      ${claimBeforeField(triggerType === 'ticket_claim', 'auto', false)}
       <div class="form-group">
         <label for="ritual-artifact">Artifact</label>
         <select id="ritual-artifact">
@@ -1438,8 +1443,9 @@ export async function showCreateProjectRitualModal(triggerType) {
  * Shows/hides the inline create form and weight/percentage fields.
  */
 /**
- * Show/hide the condition builder based on trigger type (CHT-764).
- * Conditions only apply to ticket-level rituals, not sprint rituals.
+ * Show each part of the form only where it applies: conditions on
+ * ticket-level rituals (CHT-764), and starting before approval on a
+ * claim ritual that a person reviews (CHT-2437).
  */
 export function toggleRitualConditions() {
   const trigger = document.getElementById('ritual-trigger')?.value;
@@ -1447,6 +1453,9 @@ export function toggleRitualConditions() {
   if (section) {
     section.style.display = (trigger === 'every_sprint') ? 'none' : '';
   }
+  const mode = document.getElementById('ritual-mode')?.value;
+  document.getElementById('ritual-claim-before-group')
+    ?.classList.toggle('hidden', !(trigger === 'ticket_claim' && mode === 'review'));
 }
 
 export function onRitualGroupChange() {
@@ -1586,7 +1595,7 @@ export async function showEditProjectRitualModal(ritualId) {
       </div>
       <div class="form-group">
         <label for="ritual-mode">Approval Mode</label>
-        <select id="ritual-mode">
+        <select id="ritual-mode" data-action="toggle-ritual-conditions">
           <option value="auto" ${ritual.approval_mode === 'auto' ? 'selected' : ''}>Auto - Agent clears immediately</option>
           <option value="review" ${ritual.approval_mode === 'review' ? 'selected' : ''}>Review - Requires human approval</option>
           <option value="gate" ${ritual.approval_mode === 'gate' ? 'selected' : ''}>Gate - Human only</option>
@@ -1599,13 +1608,7 @@ export async function showEditProjectRitualModal(ritualId) {
         </label>
         <p class="form-help">When checked, agents must provide a note when attesting.</p>
       </div>
-      <div class="form-group" id="ritual-claim-before-group">
-        <label class="checkbox-label">
-          <input type="checkbox" id="ritual-claim-before"${ritual.claim_before_approval ? ' checked' : ''}>
-          Let work start before approval
-        </label>
-        <p class="form-help">For a Ticket Claim ritual in Review mode. Once the note is written the ticket can be claimed. It cannot close until a person approves, and a rejection undoes the claim.</p>
-      </div>
+      ${claimBeforeField(ritual.trigger === 'ticket_claim', ritual.approval_mode, ritual.claim_before_approval)}
       <div class="form-group">
         <label for="ritual-artifact">Artifact</label>
         <select id="ritual-artifact">
