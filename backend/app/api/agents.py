@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from app.auth.access import reads, registers, writes
 from app.api.deps import (
-    CurrentPrincipal, CurrentUser, NotAppSession, agent_refusal, can_manage_agent, check_not_app_session,
+    CurrentPrincipal, CurrentUser, NotAppSession, agent_refusal, body_of, can_manage_agent, check_not_app_session,
     get_api_key_record,
 )
 from app.api.visibility import team_hidden, visible_agent, visible_project, visible_team
@@ -524,8 +524,13 @@ async def upload_agent_avatar(agent_id: str, request: Request, current_user: Cur
     team's admins."""
     from app.api.avatars import store_avatar
 
+    async def picture():
+        async for chunk in body_of(request):
+            yield chunk
+        await _picture_target(current_user, agent_id)  # as before the body (CHT-2579)
+
     agent = await _picture_target(current_user, agent_id)
-    await store_avatar(agent, request.stream())
+    await store_avatar(agent, picture())
     return await _picture_response(current_user, agent)
 
 

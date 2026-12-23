@@ -1,4 +1,5 @@
 """API dependencies."""
+from collections.abc import AsyncIterator
 from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -141,6 +142,20 @@ async def get_current_user(
     # the end of the request by ActorScopeMiddleware.
     set_actor(principal, interactive=interactive_header(request.headers.get(INTERACTIVE_HEADER)))
     return principal.user
+
+
+async def body_of(request: Request) -> AsyncIterator[bytes]:
+    """The request's body as it arrives, for a route that reads it after
+    its checks (an upload). When it has all arrived, the credential is
+    resolved again, and refused as a new request's would be. The route
+    repeats its own check of the row before it saves (CHT-2579)."""
+    async for chunk in request.stream():
+        yield chunk
+    credential, _source = presented(request, await security(request))
+    try:
+        await rest_resolver.resolve(credential)
+    except CredentialError as exc:
+        raise _http_error(exc) from None
 
 
 def _http_error(exc: CredentialError) -> HTTPException:

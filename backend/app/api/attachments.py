@@ -13,7 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, Response
 
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, body_of
 from app.api.idempotency import HEADER as IDEMPOTENCY_HEADER
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.paging import SkipParam
@@ -130,7 +130,7 @@ async def upload_attachment(
     comment of the caller's on this issue the file belongs to; without it the file is
     attached to the issue alone. Honours ``Idempotency-Key``: a resend
     stores the file once. When the project's attachment space is nearly full, ``warnings`` says so."""
-    return await attach_file(issue_id, current_user, request.stream(), filename=filename, comment_id=comment_id)
+    return await attach_file(issue_id, current_user, body_of(request), filename=filename, comment_id=comment_id)
 
 
 @writes("attachment.create")
@@ -145,20 +145,24 @@ async def attach_file(
     has the bytes some other way: the in-process MCP server, whose
     ``issue_attach`` takes them as base64 (CHT-1996). The same checks,
     in the same order."""
-    issue, project = await visible_issue(current_user, issue_id)
-    if comment_id is not None:
-        comment = await IssueService().get_comment_by_id(comment_id)
-        if comment is None or comment.issue_id != issue.id:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-        # A file under someone else's comment would read as their evidence.
-        if comment.author_id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Can only attach files to your own comments",
-            )
+    async def allowed():
+        issue, project = await visible_issue(current_user, issue_id)
+        if comment_id is not None:
+            comment = await IssueService().get_comment_by_id(comment_id)
+            if comment is None or comment.issue_id != issue.id:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+            # A file under someone else's comment would read as their evidence.
+            if comment.author_id != current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail="Can only attach files to your own comments",
+                )
+        return issue, project
+
+    issue, project = await allowed()
     service = AttachmentService()
     try:
         attachment = await service.upload(
-            issue=issue, project_id=project.id, uploader_id=current_user.id,
+            issue=issue, project_id=project.id, uploader_id=current_user.id, allowed=allowed,
             chunks=chunks, filename=filename, comment_id=comment_id,
         )
     except AttachmentRefused as refused:
