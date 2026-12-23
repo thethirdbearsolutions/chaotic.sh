@@ -4,7 +4,7 @@ import { activeSprint, changed, data, isOpen, openBlockers } from './data.ts';
 import { unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, pickAssignee, pickPriority, pickStatus } from './commands.tsx';
 import { IssueView } from './issue.tsx';
-import { go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
+import { go, inFront, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, useWindow } from './ui.tsx';
 import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
@@ -94,6 +94,9 @@ export function List({ version }: { version: number }) {
         q.focus = id; setByKey(false); changed();
         if (what === 'status' || what === 'priority' || what === 'assignee') show({ ...({ status: pickStatus, priority: pickPriority, assignee: pickAssignee }[what])(), at: el.getBoundingClientRect() });
     }, [key]);
+    // With a ticket open beside or over the list, that's what's in front of you.
+    const row = split || screen.peek ? null : `row ${p.focus}`;
+    useLayoutEffect(() => { if (row) inFront(row); }, [row]);
     const focus = p.focus ? data.issues.get(p.focus) : null;
     let stuck: Line | undefined;
     for (let n = Math.floor((ref.current?.scrollTop ?? p.scroll) / TALL); n >= 0 && !stuck; n--) if (lines[n] && 'head' in lines[n]) stuck = lines[n];
@@ -126,7 +129,7 @@ export function List({ version }: { version: number }) {
                 {w.view === 'sprint' && <Tool id="details" icon="side" name="Details" k="mod+i" />}
             </Bar>
             <div className="body">{rows}{split && (focus ? <IssueView issue={focus} /> : <div className="issue" />)}{w.view === 'sprint' && screen.details && <SprintSide />}</div>
-            {p.picked.size > 0 && <div className="picked float"><b>{p.picked.size} selected</b><button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
+            {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b><button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
             {screen.peek && focus && <div className="peek float"><IssueView issue={focus} /></div>}
         </main>
     );

@@ -7,7 +7,7 @@ import { current, putAway } from './commands.tsx';
 import { Choice, IssueView, Row as Kid } from './issue.tsx';
 import { Bar } from './list.tsx';
 import { openIssue, place } from './screen.ts';
-import { Face, Icon, Keys, StatusIcon, once, useLetGo } from './ui.tsx';
+import { Face, Icon, Keys, StatusIcon, once, useInFront } from './ui.tsx';
 import { ago, count, when } from './words.ts';
 
 const ICON: Partial<Record<Line['kind'], Parameters<typeof Icon>[0]['is']>> = { stopped: 'blocked', limbo: 'sprint', told: 'reply', nobody: 'person', drift: 'sprint', project: 'sprint', new: 'triage', skip: 'inbox', notice: 'bell' };
@@ -22,8 +22,6 @@ function useLine() {
     let now = all.find((l) => l.id === p.focus), gone: Line | undefined;
     if (p.focus && !now && p.last?.id === p.focus && (p.hold === p.focus || (!mine && data.caught > 0))) gone = p.last;
     else if (!now || (mine && p.hold !== p.focus && p.last?.id === p.focus && p.last.part === 'needs' && now.part !== 'needs')) {
-        // What was kept from last time gives way to what the server says.
-        if (p.focus && !mine && p.last) p.swapped = Date.now();
         p.focus = next(); now = all.find((l) => l.id === p.focus);
     }
     if (now) { p.at = ids.indexOf(now.id); p.last = now; }
@@ -75,9 +73,9 @@ function Several({ line: l }: { line: Line }) {
     const scroller = useRef<HTMLDivElement>(null);
     useEffect(() => { scroller.current!.scrollTop = 0; }, [l.id]);
     const whole = useRef<HTMLElement>(null);
-    useLetGo(whole, l.id);
+    useInFront(whole, l.id);
     return (
-        <article className="issue" ref={whole} aria-label={l.title}><div className="scroll" ref={scroller}><div className="page">
+        <article className="issue" ref={whole} data-what={l.id} aria-label={l.title}><div className="scroll" ref={scroller}><div className="page">
             <h2 className="name">{r ? (r.drifting ? `Most of what got finished in ${l.title.replace(' has drifted', '')} was not asked for` : r.unasked.length ? `${count(n, 'ticket')} finished in ${l.title}` : `${l.title} is working on what you asked for`) : l.title}</h2>
             {l.kind === 'stopped' && <Choice yes="Close this sprint"><p>{l.line}</p></Choice>}
             {l.kind === 'notice' && <><p className="lede">{l.entries[0].body || l.line}</p><p className="note">Open it in the current app: this one has no page for it yet.</p></>}

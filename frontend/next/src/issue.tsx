@@ -6,7 +6,7 @@ import { byName, type Line } from './desk.ts';
 import { Prose, Writing, type Hand } from './editor.tsx';
 import { listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
-import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon, once, useLetGo } from './ui.tsx';
+import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon, once, useInFront } from './ui.tsx';
 import { ago, day, kindName, points, priorityName, priorityRank, statusName, statusRank } from './words.ts';
 
 const run = (id: string) => { const next = COMMANDS.find((c) => c.id === id)!.run(); if (next) show(next); };
@@ -30,9 +30,10 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
     const over = kids.filter((k) => !isOpen(k)).length;
     useEffect(() => { scroller.current!.scrollTop = 0; }, [same]);
     const whole = useRef<HTMLElement>(null);
-    useLetGo(whole, `${same}/${wants?.ritual_id ?? ''}`);
+    const what = `${same}/${wants?.ritual_id ?? ''}`;
+    useInFront(whole, what);
     return (
-        <article className="issue" ref={whole} aria-label={i.identifier} onFocus={(e) => { if (where().view !== 'issue' && (e.target.isContentEditable || e.target.tagName === 'TEXTAREA')) place(listKey(where())).hold = i.id; }}>
+        <article className="issue" ref={whole} data-what={what} aria-label={i.identifier} onFocus={(e) => { if (where().view !== 'issue' && (e.target.isContentEditable || e.target.tagName === 'TEXTAREA')) place(listKey(where())).hold = i.id; }}>
             <div className="scroll" ref={scroller}>
                 <div className="page">
                     {!desk && i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}

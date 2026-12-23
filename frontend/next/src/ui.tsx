@@ -1,7 +1,7 @@
 /** The few parts everything is made of. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { changed, data, dismiss, toasts, undo } from './data.ts';
-import { screen, show, type Item, type MenuSpec } from './screen.ts';
+import { inFront, screen, show, type Item, type MenuSpec } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { day, priorityName, statusName } from './words.ts';
 
@@ -92,13 +92,13 @@ function rank(items: Item[], q: string) {
     }).filter((x) => x.s).sort((a, b) => b.s - a.s || a.n - b.n).map((x) => x.item);
 }
 /**
- * A button you clicked keeps the browser's focus, and Enter or Space would press
- * it again. Once something else is in front of you (`what`), it lets go: nothing
- * is done to a ticket you haven't seen.
+ * This is about `what` now. A button in it that you pressed by keyboard lets go
+ * when that changes, or the next Enter would press it for something you haven't seen.
  */
-export function useLetGo(ref: React.RefObject<HTMLElement | null>, what: string) {
+export function useInFront(ref: React.RefObject<HTMLElement | null>, what: string) {
     const was = useRef(what);
     useLayoutEffect(() => {
+        inFront(what);
         const el = document.activeElement as HTMLElement | null;
         if (was.current !== what && el && ref.current?.contains(el) && !el.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) el.blur();
         was.current = what;
@@ -119,7 +119,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
     const items = useMemo(() => { const all = spec.items(q); return spec.ranked ? all : rank(all, q); }, [spec, q, version]);
     // Focus goes back to where it was, so the next key lands where you expect.
     useLayoutEffect(() => {
-        const was = document.activeElement as HTMLElement | null, on = () => was?.closest('.issue')?.getAttribute('aria-label'), then = on();
+        const was = document.activeElement as HTMLElement | null, on = () => was?.closest<HTMLElement>('.issue')?.dataset.what, then = on();
         return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body && on() === then) was.focus(); });
     }, []);
     useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(Math.max(0, on)); }, [spec.hint, spec.about]);
@@ -147,7 +147,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
     const style: React.CSSProperties = r && !spec.wide ? { left: Math.max(8, Math.min(r.left, innerWidth - w - 8)), width: w, ...(r.bottom > innerHeight * 0.6 ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }) } : { left: `calc(50% - ${(spec.wide ? 640 : 480) / 2}px)`, width: spec.wide ? 640 : 480, top: '16vh' };
     let section: string | undefined;
     return (
-        <div className="veil" data-clear={!!r || undefined} onMouseDown={() => show(null)}>
+        <div className="veil" data-clear={!!r || undefined} onMouseDown={once(() => show(null))}>
             <div className="menu float" ref={box} style={style} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={spec.hint}>
                 {spec.about && <div className="about"><span>{spec.about}</span></div>}
                 <input ref={input} value={q} placeholder={spec.hint} spellCheck={false} role="combobox" aria-expanded="true" aria-controls="menu-items" aria-activedescendant={items[at] && `item-${at}`} onKeyDown={key}

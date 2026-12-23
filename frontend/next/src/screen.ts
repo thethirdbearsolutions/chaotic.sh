@@ -7,7 +7,7 @@ export type Grouping = 'status' | 'priority' | 'assignee' | 'epic' | 'none';
 export type Ordering = 'priority' | 'created' | 'updated';
 export interface Filter { field: string; label: string; not: boolean; values: { id: string; label: string }[] }
 /** Everything a list needs to be exactly as you left it. */
-export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; ids: string[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, what you'd done by then, and when it was last changed for you. */ last?: Line | null; acts?: number; swapped?: number }
+export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; ids: string[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
 
 export interface Item {
     id: string; label: string; icon?: React.ReactNode; note?: string; keys?: string; section?: string; checked?: boolean | 'some'; words?: string;
@@ -87,6 +87,17 @@ export function step(d: number) {
     if (next) go(pathOf(next), true);
 }
 export const show = (m: MenuSpec | null) => { screen.menu = m; changed(); };
+
+/**
+ * What a decision would be about: the ticket and approval in front of you. When
+ * it changes and it wasn't you (somebody else settled the one before), a key you
+ * were already pressing was meant for the other one.
+ */
+let front = '', acting = false, since = 0;
+/** A key or a click is being dealt with; what changes until that's done is your doing. */
+export const acted = () => { acting = true; setTimeout(() => { acting = false; }); };
+export function inFront(what: string) { if (what === front) return; front = what; since = acting ? 0 : Date.now(); }
+export const swapped = () => Date.now() - since < 800;
 
 /** Is somebody typing somewhere right now? */
 export const writing = () => { const el = document.activeElement as HTMLElement | null; return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName)); };

@@ -3,15 +3,15 @@ import './style.css';
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Refusal, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, toast, token, useData, write } from './data.ts';
-import { COMMANDS, current, draft, keepDraft, onKey, onPointer, targets } from './commands.tsx';
+import { COMMANDS, current, draft, keepDraft, onKey, onPointer, onRelease, targets } from './commands.tsx';
 import { Writing } from './editor.tsx';
 import { Desk } from './desk.tsx';
 import { IssueView, Properties } from './issue.tsx';
 import { SignIn, Unsaved } from './kept.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
-import { arrive, go, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
+import { acted, arrive, go, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
 import type { Issue } from './types.ts';
-import { Icon, Keys, Menu, Toasts, within } from './ui.tsx';
+import { Icon, Keys, Menu, Toasts, within, once } from './ui.tsx';
 
 function App() {
     const version = useData();
@@ -128,7 +128,7 @@ function Ask({ prompt: p }: { prompt: Prompt }) {
     const leave = () => { shut(); p.left?.(text.current); };
     const send = () => { if (p.need && !text.current.trim()) return; const over = p.over?.(); if (over) { shut(); toast(over, { detail: 'What you wrote was not sent. It’s kept.' }); return; } drafts.set(p.slot, null); shut(); p.done(text.current.trim()); };
     return (
-        <div className="veil" onMouseDown={leave}>
+        <div className="veil" onMouseDown={once(leave)}>
             <section className="draft ask float" role="dialog" aria-modal="true" aria-label={p.title} onMouseDown={(e) => e.stopPropagation()} onKeyDown={within}>
                 <header><b>{p.title}</b></header>
                 <Writing value={words} focus label={p.title} hint={p.hint} onChange={(md) => { text.current = md; setWords(md); write(p.slot, p.issue, md); }} onSend={send} onEscape={leave} />
@@ -152,7 +152,12 @@ function Help() {
 }
 
 const root = createRoot(document.getElementById('root')!);
+// First of all: whatever follows from these is your doing.
+for (const is of ['keydown', 'mousedown', 'click', 'popstate']) addEventListener(is, acted, true);
+// A list that moves under a mouse at rest isn't.
+addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) acted(); }, true);
 addEventListener('popstate', arrive);
+addEventListener('mouseup', onRelease, true);
 addEventListener('keydown', pressed, true);
 addEventListener('keydown', onKey);
 addEventListener('pointerdown', onPointer, true);
