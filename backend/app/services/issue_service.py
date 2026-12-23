@@ -3888,7 +3888,8 @@ class IssueService:
         and then sees its edge.
         """
         if get_active_transaction() is not None:
-            # An outer one may have read the graph before this checks it.
+            # The callers all come without one, and an outer one would keep
+            # every other writer waiting for longer than the walk takes.
             raise RuntimeError("create_relation must open its own transaction (CHT-1311)")
         async with atomic():
             await take_writer_lock()

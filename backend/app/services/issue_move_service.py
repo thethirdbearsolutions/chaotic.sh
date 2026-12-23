@@ -275,7 +275,7 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
     service = IssueService()
     new_identifiers = [f"{target.key}-{start + n}" for n in range(len(issues))]
     async with atomic():
-        # SQLite's writer lock as the transaction's first statement, so the
+        # Under SQLite's writer lock, so the
         # re-read below sees every write committed before it, and a racing
         # move or child create waits instead of both passing their checks on
         # one snapshot (the second then failed with SQLITE_BUSY: a 500).

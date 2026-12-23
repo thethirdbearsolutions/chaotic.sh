@@ -352,7 +352,24 @@ async def test_the_writer_lock_can_only_be_claimed_inside_a_transaction(db):
 
     with pytest.raises(RuntimeError, match="only inside"):
         await take_writer_lock()
+    async with oxyde.atomic():
+        with pytest.raises(RuntimeError, match="only inside"):
+            await take_writer_lock()
     async with atomic():
         await take_writer_lock()
         async with atomic():
+            await take_writer_lock()
+        with pytest.raises(RuntimeError, match="only inside"):
+            await asyncio.create_task(take_writer_lock())  # not that task's transaction
+
+
+async def test_nor_on_a_database_that_has_no_such_lock(db, monkeypatch):
+    from app.db.transactions import take_writer_lock
+
+    async def no():
+        return False
+
+    monkeypatch.setattr("app.db.write_queue.is_sqlite", no)
+    async with atomic():
+        with pytest.raises(RuntimeError, match="only inside"):
             await take_writer_lock()
