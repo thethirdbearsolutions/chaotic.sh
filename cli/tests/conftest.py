@@ -32,8 +32,18 @@ _GUARD_DIR = str(Path(__file__).parent / "network_guard")
 sys.path.insert(0, _GUARD_DIR)
 import network_guard  # noqa: E402
 
-network_guard.install()
+network_guard.install(tempfile.mkstemp(prefix="chaotic-cli-tests-refused-")[1])
 os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [_GUARD_DIR, os.environ.get("PYTHONPATH")]))
+
+
+def _refused() -> str:
+    """What the guard refused since this was last asked, or ''."""
+    return ", ".join(dict.fromkeys(
+        r["what"]
+        + (" in another process" if r["pid"] != os.getpid() else "")
+        + (f" in thread {r['thread']}, which an earlier test may have left" if r["thread"] else "")
+        for r in network_guard.take()
+    ))
 
 
 @pytest.fixture(autouse=True)
@@ -41,20 +51,34 @@ def _no_forgotten_mock(request):
     """A call the guard refused fails the test that made it, however well
     the code under test copes with a server that is down. A test of just
     that says so with ``@pytest.mark.server_down``: still refused."""
-    del network_guard.attempts[:]
+    before = _refused()
+    if before:
+        pytest.fail(f"before this test, in a wider fixture, an import or a thread left running, "
+                    f"something tried to {before}: mock the call (CHT-2413)", pytrace=False)
     yield
-    tried = list(dict.fromkeys(network_guard.attempts))
-    del network_guard.attempts[:]
+    tried = _refused()
     if tried and not request.node.get_closest_marker("server_down"):
-        pytest.fail(f"this test tried to {', '.join(tried)}: mock the call (CHT-2413)", pytrace=False)
+        pytest.fail(f"this test tried to {tried}: mock the call (CHT-2413)", pytrace=False)
+
+
+def pytest_sessionfinish(session):
+    """What was refused after the last test looked."""
+    late = _refused()
+    if late:
+        print(f"\nafter the last test, something tried to {late}: mock the call (CHT-2413)", file=sys.stderr)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(autouse=True)
-def _empty_working_directory(monkeypatch, tmp_path_factory):
+def _empty_working_directory(tmp_path_factory):
     """The CLI reads and writes the ``.chaotic`` of the checkout it runs
     in, a developer's own: with a server and a key in it perhaps, and the
-    suite used to overwrite its team and project (CHT-2413)."""
-    monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
+    suite used to overwrite its team and project (CHT-2413). Not through
+    monkeypatch, whose undo() would lead back there."""
+    before = os.getcwd()
+    os.chdir(tmp_path_factory.mktemp("cwd"))
+    yield
+    os.chdir(before)
 
 
 @pytest.fixture(autouse=True)
@@ -64,12 +88,13 @@ def _client_as_it_was():
     then passed in the suite and called the server when run alone
     (CHT-1391, CHT-2413)."""
     main = sys.modules.get("cli.main")
-    client = main.client if main else None
-    before = dict(vars(client)) if client else {}
+    before = dict(vars(main.client)) if main else {}
     yield
-    if client:
-        vars(client).clear()
-        vars(client).update(before)
+    # Looked up again: this test may have been the first to import it.
+    main = main or sys.modules.get("cli.main")
+    if main:
+        vars(main.client).clear()
+        vars(main.client).update(before)
 
 
 class _FakeAPIError(Exception):
@@ -192,6 +217,8 @@ def mock_client_module():
     """Create a mock client module with APIError attached."""
     mock_mod = MagicMock()
     mock_mod.APIError = _FakeAPIError
+    # A person's key, which has no project of its own.
+    mock_mod.client.get_me.return_value = {"id": "u-1", "is_agent": False}
     # No quota reading (CHT-2371): `issue ready` and `issue start` add no line.
     mock_mod.client.get_quota.return_value = {"line": None, "stale": False}
     mock_mod.client.get_pace.return_value = {"paces": [], "note": None}

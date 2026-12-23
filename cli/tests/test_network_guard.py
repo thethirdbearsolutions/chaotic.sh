@@ -112,22 +112,107 @@ def test_the_machines_own_settings_are_not_read():
     assert config.get_api_key() is None and config.get_token() is None
 
 
-def test_a_forgotten_mock_fails_its_test_even_when_the_code_shrugs(tmp_path):
-    """The suite's own conftest, on a file whose test swallows the error."""
+@pytest.mark.parametrize("flags, env", [
+    (["-I"], None), (["-E"], None), (["-S"], None), (["-uI"], None), ([], {"PATH": os.environ["PATH"]}),
+])
+def test_a_python_the_guard_cannot_reach_is_not_started(flags, env):
+    with pytest.raises(PermissionError, match="network_guard"):
+        subprocess.run([sys.executable, *flags, "-c", "pass"], env=env)
+
+
+def test_nor_by_the_lower_level_calls():
+    with pytest.raises(PermissionError, match="network_guard"):
+        os.posix_spawn(sys.executable, [sys.executable, "-I", "-c", "pass"], os.environ)
+    with pytest.raises(PermissionError, match="network_guard"):
+        os.execve(sys.executable, [sys.executable, "-c", "pass"], {})
+
+
+def test_other_programs_and_flags_that_mean_something_else_start():
+    # -I here is the script's own, and a program that is not Python.
+    subprocess.run([sys.executable, "-c", "pass", "-I"], check=True)
+    subprocess.run(["true", "-I"], env={"PATH": os.environ["PATH"]}, check=True)
+
+
+def test_the_same_port_number_elsewhere_is_not_the_tests_own(real_server):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as mine:
+        mine.bind(("127.0.0.1", real_server.port))
+        with pytest.raises(httpx.ConnectError):
+            httpx.post(f"http://127.0.0.1:{real_server.port}/api", trust_env=False)
+    assert real_server.heard() == ""
+
+
+SHRUG = """
+import httpx, pytest, subprocess, sys, threading, time
+def shrug():
+    try: httpx.get('http://127.0.0.1:24267/api', trust_env=False)
+    except httpx.HTTPError: pass
+"""
+TRIED = "tried to connect to 127.0.0.1:24267"
+
+
+def _run_suite(tmp_path, body):
+    """The suite's own conftest, over a file of tests that swallow the
+    error themselves."""
     tests = Path(__file__).parent
     (tmp_path / "conftest.py").write_text((tests / "conftest.py").read_text().replace(
         "Path(__file__).parent", f"Path({str(tests)!r})"))
     (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = server_down\n")
-    (tmp_path / "test_it.py").write_text(
-        "import httpx, pytest\n"
-        "def shrug():\n"
-        "    try: httpx.get('http://127.0.0.1:24267/api')\n"
-        "    except httpx.HTTPError: pass\n"
-        "def test_forgot(): shrug()\n"
-        "@pytest.mark.server_down\n"
-        "def test_meant_it(): shrug()\n"
-    )
-    out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
-                         cwd=tmp_path, capture_output=True, text=True, timeout=120).stdout
-    assert "this test tried to connect to 127.0.0.1:24267: mock the call" in out, out
-    assert "2 passed, 1 error" in out, out
+    (tmp_path / "test_it.py").write_text(SHRUG + body)
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
+                         cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    return run.returncode, run.stdout + run.stderr
+
+
+def test_a_forgotten_mock_fails_its_test_even_when_the_code_shrugs(tmp_path):
+    code, out = _run_suite(tmp_path, """
+def test_forgot(): shrug()
+@pytest.mark.server_down
+def test_meant_it(): shrug()
+""")
+    assert f"this test {TRIED}: mock the call" in out, out
+    assert "2 passed, 1 error" in out and code, out
+
+
+def test_so_does_one_in_a_child_that_shrugs(tmp_path):
+    code, out = _run_suite(tmp_path, """
+def test_forgot(): subprocess.run([sys.executable, '-c', 'import test_it; test_it.shrug()'], cwd=__file__[:-10], check=True)
+""")
+    assert f"this test {TRIED} in another process: mock the call" in out, out
+    assert "1 passed, 1 error" in out and code, out
+
+
+@pytest.mark.parametrize("body", [
+    "shrug()\ndef test_innocent(): pass\n",
+    "@pytest.fixture(scope='module')\ndef wide(): shrug()\ndef test_innocent(wide): pass\n",
+], ids=["import", "wider-fixture"])
+def test_so_does_one_made_before_any_test(tmp_path, body):
+    code, out = _run_suite(tmp_path, body)
+    assert f"before this test, in a wider fixture, an import or a thread left running, something {TRIED}" in out, out
+    assert code, out
+
+
+def test_so_does_one_from_a_thread_after_the_last_test(tmp_path):
+    code, out = _run_suite(tmp_path, """
+def test_leaves_a_thread(): threading.Thread(target=lambda: (time.sleep(0.3), shrug())).start()
+def pytest_unused(): pass
+@pytest.fixture(scope='session', autouse=True)
+def outlast():
+    yield
+    time.sleep(1)
+""")
+    assert f"after the last test, something {TRIED} in thread" in out, out
+    assert "1 passed" in out and code, out
+
+
+def test_a_mock_left_on_the_shared_client_does_not_answer_for_the_next_test(tmp_path):
+    """The first test is also the first to import cli.main."""
+    code, out = _run_suite(tmp_path, """
+def test_mocks(quiet_client):
+    from cli.main import client
+    assert client.get_me()['id'] == 'u-1'
+def test_forgot():
+    from cli.main import client
+    try: client.get_me()
+    except Exception: pass
+""")
+    assert "2 passed, 1 error" in out and "this test tried to connect" in out and code, out
