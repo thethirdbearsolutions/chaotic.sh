@@ -1,9 +1,18 @@
 import { it, expect } from 'vitest';
-import { LOGBOOK_PAGE } from './page-sizes.js';
+import * as sizes from './page-sizes.js';
 
-// The tests of these views mock the sizes down, so the real one is held
-// to the server's limit here: past it the feed answers 422 to every load
-// (`limit` of list_team_activities, backend/app/api/issues.py).
-it('a logbook page is no longer than the team feed allows', () => {
-    expect(LOGBOOK_PAGE).toBeLessThanOrEqual(200);
+// The tests of these views mock the sizes down, so nothing else notices
+// when a real one changes. If you mean to change one, change it here too.
+it('the real page sizes', () => {
+    expect({ ...sizes }).toEqual({
+        CHAT_PAGE: 1000,
+        // The team feed refuses more than 200 (`limit` of
+        // list_team_activities, backend/app/api/issues.py).
+        LOGBOOK_PAGE: 100,
+        COMMENT_PAGE: 100,
+        EARLIER_PAGE: 400,
+        COMMENT_SLACK: 50,
+        FIRST_PAINT_ROWS: 60,
+        CHUNK_ROWS: 150,
+    });
 });

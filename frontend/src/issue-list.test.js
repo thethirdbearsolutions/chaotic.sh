@@ -229,9 +229,9 @@ describe('issue-list', () => {
         // so the document keeps its height and the scroll position holds.
         it('renders through the viewport at once when scrolled down', () => {
             setTestIssues(many(100));
-            setWindow(300, 90);
+            setWindow(430, 90);
             renderIssues();
-            expect(rowCount()).toBe(Math.ceil((300 + 180) / 24));
+            expect(rowCount()).toBe(Math.ceil((430 + 180) / 24));
             expect(hasPendingRows()).toBe(true);
         });
 
