@@ -199,7 +199,7 @@ export const COMMANDS: Command[] = [
     { id: 'pageup', title: 'Read back', keys: ['shift+space', 'pageup'], section: 'Moving', hide: true, when: () => !inList() || where().view === 'triage', run: () => scroll(-0.8) },
     { id: 'end', title: 'To the end', keys: ['end'], section: 'Moving', hide: true, run: () => scroll(1e6) },
     { id: 'home', title: 'To the top', keys: ['home'], section: 'Moving', hide: true, run: () => scroll(-1e6) },
-    { id: 'open', title: 'Open', keys: ['enter', 'o'], section: 'Moving', hide: true, when: () => !onIssue() && !!at().focus, run: () => openIssue(at().focus!, { ids: current.ids, title: current.title }) },
+    { id: 'open', title: 'Open', keys: ['enter', 'o'], section: 'Moving', hide: true, when: () => !onIssue() && !!at().focus, run: () => { if (data.issues.has(at().focus!)) openIssue(at().focus!, { ids: current.ids, title: current.title }); else toast('Nothing to open', { detail: 'This line isn’t about a ticket. All there is to it is on the right.' }); } },
     { id: 'peek', title: 'Peek', keys: ['space'], section: 'Moving', hide: true, when: () => inList() && where().view !== 'triage' && !!at().focus, run: () => { screen.peek = !screen.peek; changed(); } },
     { id: 'pick', title: 'Select', keys: ['x'], section: 'Moving', hide: true, when: inList, run: () => { if (!at().focus) current.move(1); const p = at(); if (!p.focus) return; if (!p.picked.delete(p.focus!)) p.picked.add(p.focus!); p.picked = new Set(p.picked); changed(); } },
     { id: 'grow', title: 'Select the next one too', keys: ['shift+down', 'shift+j'], section: 'Moving', hide: true, when: inList, run: () => current.move(1, true) },
