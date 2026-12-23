@@ -398,8 +398,7 @@ class TestPreferences:
         assert response.status_code == 200
         kinds = response.json()["kinds"]
         assert set(kinds) == {k.value for k in InboxEntryKind}
-        assert kinds["agent_status"] is False
-        assert all(v for k, v in kinds.items() if k != "agent_status")
+        assert {k for k, on in kinds.items() if not on} == {"agent_status", "part_changed", "part_review"}
 
     async def test_patch_changes_only_what_it_names(self, client, test_user, test_user2, auth_headers, auth_headers2):
         response = await client.patch(

@@ -131,6 +131,8 @@ class TestNewRoutes:
         assert _call(sent) == ("PATCH", "/projects/p1/owners/u1", {"builds": ["a"]})
         c.clear_owner("p1", "u1")
         assert _call(sent)[:2] == ("DELETE", "/projects/p1/owners/u1")
+        c.tell_owners("i1", ["a"], review=True)
+        assert _call(sent) == ("POST", "/issues/i1/tell-owners", {"files": ["a"], "review": True})
         c.report_quota(36, 1798412400)
         assert _call(sent) == ("POST", "/users/me/quota", {"used_percent": 36, "resets_at": 1798412400})
         c.report_quota(36, None, "2027-03-12")

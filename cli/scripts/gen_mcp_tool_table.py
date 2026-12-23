@@ -77,6 +77,7 @@ CLI_EQUIVALENTS: dict[str, str] = {
     "profile_update": "`auth profile` (with options)",
     "owner_list": "`owner list`, `owner show`",
     "owner_for": "`owner for`",
+    "owner_tell": "`owner tell`",
     "owner_set": "`owner set`, `owner clear`",
     "label_list": "`label list`",
     "activity_recent": "`activity`",
