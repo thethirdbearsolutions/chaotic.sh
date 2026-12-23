@@ -1,5 +1,7 @@
 """A description's @mention entry says what the description says now
 (CHT-2502)."""
+from datetime import timedelta
+
 import pytest
 
 from app.enums import InboxEntryKind
@@ -49,6 +51,8 @@ async def test_every_edit(write, zara):
     assert await _bodies(user) == ["nobody in particular"]
     await write(None, issue)
     assert await _bodies(user) == [DESCRIPTION_GONE]
+    await write(f"@{handle} back", issue)
+    assert await _bodies(user) == [f"@{handle} back"]
 
 
 async def test_added_later_it_still_starts_at_the_mention(write, zara):
@@ -66,6 +70,26 @@ async def test_a_long_one(write, zara):
     after = f"@{handle} " + "other words " * 1000
     await write(after, issue)
     assert await _bodies(user) == [mention_body(after)]
+
+
+async def test_text_put_in_front_does_not_push_the_mention_out(write, zara):
+    user, handle = zara
+    issue = await write(f"@{handle} look")
+    front = "Background. " * 400
+    await write(f"{front}\n\n@{handle} look", issue)
+    assert await _bodies(user) == [f"@{handle} look"]
+
+
+async def test_an_old_comment_with_the_same_words(write, zara, test_user):
+    user, handle = zara
+    issue = await write(f"@{handle} ping")
+    await IssueService().create_comment(issue.id, IssueCommentCreate(content=f"@{handle} ping"), test_user.id)
+    await OxydeInboxEntry.objects.filter(recipient_user_id=user.id).update(comment_id=None)
+    # Written at different times, as they would be.
+    first = await OxydeInboxEntry.objects.filter(recipient_user_id=user.id).order_by("created_at").first()
+    await OxydeInboxEntry.objects.filter(id=first.id).update(created_at=first.created_at - timedelta(minutes=1))
+    await write(None, issue)
+    assert await _bodies(user) == [DESCRIPTION_GONE, f"@{handle} ping"]
 
 
 async def test_a_comment_is_left_alone(write, zara, test_user):

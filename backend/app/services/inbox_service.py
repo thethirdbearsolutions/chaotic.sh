@@ -29,7 +29,7 @@ from app.db.transactions import atomic, on_commit, on_commit_collect
 from app.enums import InboxEntryKind, TeamRole
 from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.oxyde_models.issue import OxydeIssue
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueComment
 from app.services.claim_review import INBOX_RANK
 from app.services.mention_handles import MentionDirectory, legacy_first_word_handle, normalize_token
 from app.services import notices
@@ -38,7 +38,7 @@ from app.utils.markdown import strip_code_spans
 
 if TYPE_CHECKING:
     from app.oxyde_models.document import OxydeDocument
-    from app.oxyde_models.issue import OxydeIssue
+    from app.oxyde_models.issue import OxydeIssue, OxydeIssueComment
 
 logger = logging.getLogger(__name__)
 
@@ -147,12 +147,14 @@ def _ahead_of(body: str | None, description: str | None) -> str | None:
     """The part of ``description`` ahead of the text that ``body`` carries
     (``from_first_added_mention``), or None when that text is not in it."""
     text = description or ""
+    if body in (mention_body(text), text[:280]):  # 280: before CHT-2300
+        return ""
     for said in (body, (body or "").removesuffix("…")):
         at = text.rfind(said) if said else -1
         rest = text[at:].strip("\n")
         if at < 0 or text[:at].rstrip(" \t")[-1:] not in ("", "\n"):
             continue  # not there, or not from the start of a line
-        if body in (mention_body(text[at:]), mention_body(rest), rest[:280]):  # 280: before CHT-2300
+        if body in (mention_body(text[at:]), mention_body(rest), rest[:280]):
             return text[:at]
     return None
 
@@ -402,23 +404,48 @@ class InboxService:
 
     async def reword_description(self, issue: OxydeIssue, before: str | None) -> None:
         """``issue``'s description was ``before`` and has changed: the same
-        for the entries of the people it mentions (CHT-2502). An entry
-        starts where they were first mentioned, and still does. Call it in
+        for the entries of the people it mentions (CHT-2502). Call it in
         the transaction that saves the edit, ahead of telling whoever it
         mentions now.
 
-        An entry names no description, so it is one without a comment and
-        with a text that stands in ``before``. A comment's from before 0074
-        with the very words the description ends in is taken for one."""
+        An entry names no description, so it is found by its text: every
+        edit keeps the two in step. One that an edit before CHT-2502 left
+        behind is not found (CHT-2498)."""
+        now_says: dict[str, str | None] = {}  # the many of one edit say the same
         said = []
         for entry in await OxydeInboxEntry.objects.filter(
             kind=InboxEntryKind.MENTION, issue_id=issue.id, comment_id=None,
         ).all():
-            ahead = _ahead_of(entry.body, before)
-            if ahead is not None:
-                text = issue.description or None
-                said.append((entry, from_first_added_mention(text, ahead) if text and ahead.strip() else text))
+            if not entry.body:
+                continue
+            if entry.body not in now_says:
+                now_says[entry.body] = self._description_for(entry.body, before, issue.description)
+            text = now_says[entry.body]
+            if text is not None and not await self._is_an_old_comments(entry):
+                said.append((entry, text or None))
         await self._reword(said, issue.project_id, gone=DESCRIPTION_GONE)
+
+    @staticmethod
+    def _description_for(body: str, before: str | None, now: str | None) -> str | None:
+        """What an entry that said ``body`` says of the description ``now``
+        ("" once it is empty), or None when ``body`` is not from ``before``."""
+        ahead = "" if body == DESCRIPTION_GONE else _ahead_of(body, before)
+        if ahead is None:
+            return None
+        now = now or ""
+        # Whole if it was and still fits, so that it holds the mention. Else
+        # from the first mention that the part ahead of it did not have.
+        if not ahead.strip() and len(now) <= MENTION_BODY_LIMIT:
+            return now
+        return from_first_added_mention(now, ahead)
+
+    async def _is_an_old_comments(self, entry: OxydeInboxEntry) -> bool:
+        """Whether ``entry`` is a comment's, from before 0074 linked them."""
+        comments = await OxydeIssueComment.objects.filter(
+            issue_id=entry.issue_id, author_id=entry.source_user_id,
+            created_at__gt=entry.created_at - timedelta(seconds=2), created_at__lte=entry.created_at,
+        ).all()
+        return any(entry.body in (mention_body(c.content), (c.content or "")[:280]) for c in comments)
 
     async def _reword(
         self, said: list[tuple[OxydeInboxEntry, str | None]], project_id: str | None, *, gone: str,
