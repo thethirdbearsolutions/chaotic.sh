@@ -13,7 +13,7 @@ from app.oxyde_models.ritual import OxydeRitual
 from app.oxyde_models.user import OxydeUser
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.project import OxydeProject
-from app.enums import IssueStatus, RitualTrigger, ApprovalMode, TeamRole
+from app.enums import RitualTrigger, ApprovalMode, TeamRole
 
 
 # === Helpers ===
@@ -200,24 +200,9 @@ class TestCreateIssueErrorBranches:
         self, client, auth_headers, test_project, test_user
     ):
         """Cross-reference exception is silenced on create (lines 249-250)."""
-        with patch("app.api.issues.IssueService") as MockService:
-            mock_svc = AsyncMock()
-            # create() needs to return a realistic issue for issue_to_response
-            from app.enums import IssuePriority, IssueType
-            from datetime import datetime, timezone
-            now = datetime.now(timezone.utc)
-            mock_issue = await OxydeIssue.objects.create(
-                id="00000000-0000-0000-0000-ffffffffffff", project_id=test_project.id, identifier="PROJ-99",
-                number=99, title="Test", status=IssueStatus.BACKLOG,
-                priority=IssuePriority.NO_PRIORITY, issue_type=IssueType.TASK,
-                creator_id=test_user.id, created_at=now, updated_at=now,
-            )
-            mock_issue.labels = []
-            mock_issue.creator = None
-            mock_svc.create.return_value = mock_issue
-            mock_svc.create_cross_references.side_effect = Exception("DB error")
-            MockService.return_value = mock_svc
-
+        with patch(
+            "app.services.issue_relations.create_cross_references", side_effect=Exception("DB error"),
+        ) as cross_reference:
             response = await client.post(
                 f"/api/projects/{test_project.id}/issues",
                 headers=auth_headers,
@@ -228,7 +213,7 @@ class TestCreateIssueErrorBranches:
             )
             # Should succeed (201) despite cross-reference failure
             assert response.status_code == 201
-            mock_svc.create_cross_references.assert_called_once()
+            cross_reference.assert_called_once()
 
 
 # === api/issues.py: Update issue error branches ===

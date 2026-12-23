@@ -1,7 +1,7 @@
 """Tests for issue_service.py coverage gaps (CHT-919).
 
 Targets uncovered lines: label filtering (L796-802), issue_type filter (L858, L892),
-shuffle sort (L864, L898), list_by_team deprecated (L916), incoming relations with
+shuffle sort (L864, L898), incoming relations with
 blocked_by (L1252-1256), batch_update label validation (L1342, L1346-1357, L1383),
 uncomplete issue (L648), and cross-reference edge cases (L1139, L1143, L1178).
 """
@@ -14,6 +14,8 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.enums import IssueStatus, IssueType, IssueRelationType, SprintStatus
+from app.services import issue_relations
+from app.services import issue_lists
 from app.services.issue_service import IssueService
 
 
@@ -73,10 +75,10 @@ async def active_sprint(db, test_project):
 
 @pytest.mark.asyncio
 async def test_list_issues_filter_by_label(
-    db, issue_service, test_project, test_team, labeled_issue, test_label, test_issue
+    db, test_project, test_team, labeled_issue, test_label, test_issue
 ):
     """list_issues with label_names filters to only labeled issues (covers L796-802)."""
-    results = await issue_service.list_issues(
+    results = await issue_lists.list_issues(
         team_id=test_team.id,
         label_names=[test_label.name],
     )
@@ -111,11 +113,11 @@ async def dual_labeled_issue(db, test_project, test_user, test_label, test_label
 
 @pytest.mark.asyncio
 async def test_list_issues_multi_label_default_is_all(
-    db, issue_service, test_team, labeled_issue, dual_labeled_issue,
+    db, test_team, labeled_issue, dual_labeled_issue,
     test_label, test_label2, test_issue,
 ):
     """Default (no label_match): only issues carrying ALL named labels match."""
-    results = await issue_service.list_issues(
+    results = await issue_lists.list_issues(
         team_id=test_team.id,
         label_names=[test_label.name, test_label2.name],
     )
@@ -128,11 +130,11 @@ async def test_list_issues_multi_label_default_is_all(
 
 @pytest.mark.asyncio
 async def test_list_issues_multi_label_match_all_explicit(
-    db, issue_service, test_team, labeled_issue, dual_labeled_issue,
+    db, test_team, labeled_issue, dual_labeled_issue,
     test_label, test_label2,
 ):
     """label_match='all' behaves identically to the default."""
-    results = await issue_service.list_issues(
+    results = await issue_lists.list_issues(
         team_id=test_team.id,
         label_names=[test_label.name, test_label2.name],
         label_match="all",
@@ -144,11 +146,11 @@ async def test_list_issues_multi_label_match_all_explicit(
 
 @pytest.mark.asyncio
 async def test_list_issues_multi_label_match_any(
-    db, issue_service, test_team, labeled_issue, dual_labeled_issue,
+    db, test_team, labeled_issue, dual_labeled_issue,
     test_label, test_label2, test_issue,
 ):
     """label_match='any': issues carrying AT LEAST ONE named label match."""
-    results = await issue_service.list_issues(
+    results = await issue_lists.list_issues(
         team_id=test_team.id,
         label_names=[test_label.name, test_label2.name],
         label_match="any",
@@ -163,11 +165,11 @@ async def test_list_issues_multi_label_match_any(
 
 @pytest.mark.asyncio
 async def test_list_issues_single_label_same_under_both_modes(
-    db, issue_service, test_team, labeled_issue, test_label, test_issue,
+    db, test_team, labeled_issue, test_label, test_issue,
 ):
     """A single label name yields identical results under all/any."""
     for mode in ("all", "any"):
-        results = await issue_service.list_issues(
+        results = await issue_lists.list_issues(
             team_id=test_team.id,
             label_names=[test_label.name],
             label_match=mode,
@@ -179,10 +181,10 @@ async def test_list_issues_single_label_same_under_both_modes(
 
 @pytest.mark.asyncio
 async def test_list_issues_label_match_any_case_insensitive(
-    db, issue_service, test_team, labeled_issue, test_label,
+    db, test_team, labeled_issue, test_label,
 ):
     """label_match='any' matches label names case-insensitively, like 'all'."""
-    results = await issue_service.list_issues(
+    results = await issue_lists.list_issues(
         team_id=test_team.id,
         label_names=[test_label.name.upper()],
         label_match="any",
@@ -194,7 +196,7 @@ async def test_list_issues_label_match_any_case_insensitive(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope", ["team", "project"])
 async def test_list_issues_non_ascii_label_names_match_without_case(
-    db, issue_service, test_team, test_project, test_user, test_issue, scope,
+    db, test_team, test_project, test_user, test_issue, scope,
 ):
     """SQLite's LOWER() folds only ASCII, so `ÜBER` never matched `Über`
     there; names are resolved to ids in Python instead (CHT-1920)."""
@@ -208,9 +210,9 @@ async def test_list_issues_non_ascii_label_names_match_without_case(
     where = {"team_id": test_team.id} if scope == "team" else {"project_id": test_project.id}
 
     for mode in ("all", "any"):
-        found = await issue_service.list_issues(**where, label_names=["ÜBER"], label_match=mode)
+        found = await issue_lists.list_issues(**where, label_names=["ÜBER"], label_match=mode)
         assert {r.id for r in found} == {issue.id}, mode
-    excluded = await issue_service.list_issues(**where, exclude_label_names=["üBER"])
+    excluded = await issue_lists.list_issues(**where, exclude_label_names=["üBER"])
     ids = {r.id for r in excluded}
     assert issue.id not in ids
     assert test_issue.id in ids
@@ -218,7 +220,7 @@ async def test_list_issues_non_ascii_label_names_match_without_case(
 
 @pytest.mark.asyncio
 async def test_list_issues_label_names_differing_in_non_ascii_case_mean_both(
-    db, issue_service, test_team, test_project, test_user,
+    db, test_team, test_project, test_user,
 ):
     """A team can hold `Über` and `über` both; naming either finds issues
     carrying either, under both modes and in exclusions (CHT-1920)."""
@@ -234,15 +236,15 @@ async def test_list_issues_label_names_differing_in_non_ascii_case_mean_both(
         await OxydeIssueLabel.objects.create(issue_id=issue.id, label_id=label.id)
         carriers.append(issue.id)
     for mode in ("all", "any"):
-        found = await issue_service.list_issues(team_id=test_team.id, label_names=["ÜBER"], label_match=mode)
+        found = await issue_lists.list_issues(team_id=test_team.id, label_names=["ÜBER"], label_match=mode)
         assert {r.id for r in found} == set(carriers), mode
-    kept = await issue_service.list_issues(team_id=test_team.id, exclude_label_names=["über"])
+    kept = await issue_lists.list_issues(team_id=test_team.id, exclude_label_names=["über"])
     assert not set(carriers) & {r.id for r in kept}
 
 
 @pytest.mark.asyncio
 async def test_list_issues_label_match_all_needs_every_non_ascii_name(
-    db, issue_service, test_team, test_project, test_user,
+    db, test_team, test_project, test_user,
 ):
     """'all' still ANDs per name after names became ids (CHT-1920)."""
     a = await OxydeLabel.objects.create(team_id=test_team.id, name="Ärger", color="#111111")
@@ -257,60 +259,60 @@ async def test_list_issues_label_match_all_needs_every_non_ascii_name(
         for label in labels:
             await OxydeIssueLabel.objects.create(issue_id=issue.id, label_id=label.id)
         made[key] = issue.id
-    found = await issue_service.list_issues(project_id=test_project.id, label_names=["ÄRGER", "ÖL"], label_match="all")
+    found = await issue_lists.list_issues(project_id=test_project.id, label_names=["ÄRGER", "ÖL"], label_match="all")
     assert {r.id for r in found} == {made["both"]}
-    either = await issue_service.list_issues(project_id=test_project.id, label_names=["ÄRGER", "ÖL"], label_match="any")
+    either = await issue_lists.list_issues(project_id=test_project.id, label_names=["ÄRGER", "ÖL"], label_match="any")
     assert {r.id for r in either} == {made["both"], made["one"]}
 
 
 @pytest.mark.asyncio
 async def test_label_ids_come_from_the_projects_team_even_if_team_id_differs(
-    db, issue_service, test_project, labeled_issue, test_label,
+    db, test_project, labeled_issue, test_label,
 ):
     """A list scoped to a project matches that project's labels, whatever
     team_id is passed beside it; a missing project matches nothing."""
-    by_name = await issue_service._label_ids_by_name(project_id=test_project.id, team_id="other-team")
+    by_name = await issue_lists._label_ids_by_name(project_id=test_project.id, team_id="other-team")
     assert test_label.id in by_name[test_label.name.lower()]
-    assert await issue_service._label_ids_by_name(project_id="no-such-project", team_id=None) == {}
-    found = await issue_service.list_issues(project_id="no-such-project", label_names=[test_label.name])
+    assert await issue_lists._label_ids_by_name(project_id="no-such-project", team_id=None) == {}
+    found = await issue_lists.list_issues(project_id="no-such-project", label_names=[test_label.name])
     assert found == []
 
 
 @pytest.mark.asyncio
 async def test_list_issues_unknown_label_name_matches_nothing_and_excludes_nothing(
-    db, issue_service, test_team, labeled_issue, test_label, test_issue,
+    db, test_team, labeled_issue, test_label, test_issue,
 ):
     """A name no label has: a filter by it finds nothing, under either
     mode or beside a real name under 'all'; excluding it removes nothing."""
     for mode in ("all", "any"):
-        found = await issue_service.list_issues(
+        found = await issue_lists.list_issues(
             team_id=test_team.id, label_names=["no-such-label"], label_match=mode,
         )
         assert found == [], mode
-    both = await issue_service.list_issues(
+    both = await issue_lists.list_issues(
         team_id=test_team.id, label_names=[test_label.name, "no-such-label"], label_match="all",
     )
     assert both == []
-    either = await issue_service.list_issues(
+    either = await issue_lists.list_issues(
         team_id=test_team.id, label_names=[test_label.name, "no-such-label"], label_match="any",
     )
     assert {r.id for r in either} == {labeled_issue.id}
-    kept = await issue_service.list_issues(team_id=test_team.id, exclude_label_names=["no-such-label"])
+    kept = await issue_lists.list_issues(team_id=test_team.id, exclude_label_names=["no-such-label"])
     assert {labeled_issue.id, test_issue.id} <= {r.id for r in kept}
 
 
 @pytest.mark.asyncio
 async def test_list_issues_multi_label_modes_project_scope(
-    db, issue_service, test_project, labeled_issue, dual_labeled_issue,
+    db, test_project, labeled_issue, dual_labeled_issue,
     test_label, test_label2,
 ):
     """Both match modes work identically under project_id scope."""
-    all_results = await issue_service.list_issues(
+    all_results = await issue_lists.list_issues(
         project_id=test_project.id,
         label_names=[test_label.name, test_label2.name],
         label_match="all",
     )
-    any_results = await issue_service.list_issues(
+    any_results = await issue_lists.list_issues(
         project_id=test_project.id,
         label_names=[test_label.name, test_label2.name],
         label_match="any",
@@ -323,7 +325,7 @@ async def test_list_issues_multi_label_modes_project_scope(
 
 @pytest.mark.asyncio
 async def test_list_by_sprint_with_issue_type(
-    db, issue_service, test_project, test_user, active_sprint
+    db, test_project, test_user, active_sprint
 ):
     """list_by_sprint filters by issue_type (covers L858)."""
     # Create a task and a bug in the sprint
@@ -340,14 +342,14 @@ async def test_list_by_sprint_with_issue_type(
         sprint_id=active_sprint.id, issue_type=IssueType.BUG,
     )
 
-    results = await issue_service.list_by_sprint(active_sprint.id, issue_type=IssueType.BUG)
+    results = await issue_lists.list_by_sprint(active_sprint.id, issue_type=IssueType.BUG)
     assert all(r.issue_type == IssueType.BUG for r in results)
     assert any(r.id == bug.id for r in results)
 
 
 @pytest.mark.asyncio
 async def test_list_by_sprint_shuffle_sort(
-    db, issue_service, test_project, test_user, active_sprint
+    db, test_project, test_user, active_sprint
 ):
     """list_by_sprint with sort_by=random invokes shuffle (covers L864)."""
     from unittest.mock import patch
@@ -358,8 +360,8 @@ async def test_list_by_sprint_shuffle_sort(
         sprint_id=active_sprint.id,
     )
 
-    with patch("app.services.issue_service.random.shuffle") as mock_shuffle:
-        results = await issue_service.list_by_sprint(active_sprint.id, sort_by="random")
+    with patch("app.services.issue_lists.random.shuffle") as mock_shuffle:
+        results = await issue_lists.list_by_sprint(active_sprint.id, sort_by="random")
         assert len(results) >= 1
         mock_shuffle.assert_called_once()
 
@@ -368,7 +370,7 @@ async def test_list_by_sprint_shuffle_sort(
 
 @pytest.mark.asyncio
 async def test_list_by_assignee_with_type_and_shuffle(
-    db, issue_service, test_project, test_user
+    db, test_project, test_user
 ):
     """list_by_assignee filters by issue_type and supports shuffle (covers L892, L898)."""
     from unittest.mock import patch
@@ -379,8 +381,8 @@ async def test_list_by_assignee_with_type_and_shuffle(
         assignee_id=test_user.id, issue_type=IssueType.TASK,
     )
 
-    with patch("app.services.issue_service.random.shuffle") as mock_shuffle:
-        results = await issue_service.list_by_assignee(
+    with patch("app.services.issue_lists.random.shuffle") as mock_shuffle:
+        results = await issue_lists.list_by_assignee(
             test_user.id, issue_type=IssueType.TASK, sort_by="random"
         )
         assert len(results) >= 1
@@ -388,14 +390,14 @@ async def test_list_by_assignee_with_type_and_shuffle(
         mock_shuffle.assert_called_once()
 
 
-# --- Deprecated list_by_team (L916) ---
+# --- A team's issues ---
 
 @pytest.mark.asyncio
-async def test_list_by_team_deprecated(
-    db, issue_service, test_team, test_issue
+async def test_list_issues_of_a_team(
+    db, test_team, test_issue
 ):
-    """list_by_team delegates to list_issues (covers L916)."""
-    results = await issue_service.list_by_team(test_team.id)
+    """A team's issues, across its projects."""
+    results = await issue_lists.list_issues(team_id=test_team.id)
     assert len(results) >= 1
 
 
@@ -403,7 +405,7 @@ async def test_list_by_team_deprecated(
 
 @pytest.mark.asyncio
 async def test_list_relations_incoming_blocks(
-    db, issue_service, test_project, test_user
+    db, test_project, test_user
 ):
     """list_relations shows incoming BLOCKS as blocked_by (covers L1252-1256)."""
     num1 = await _next_issue_number(test_project)
@@ -424,7 +426,7 @@ async def test_list_relations_incoming_blocks(
     )
 
     # View from the blocked issue's perspective - should show as "blocked_by"
-    relations = await issue_service.list_relations(blocked.id)
+    relations = await issue_relations.list_relations(blocked.id)
     assert len(relations) == 1
     assert relations[0]["direction"] == "incoming"
     assert relations[0]["relation_type"] == "blocked_by"
@@ -512,9 +514,9 @@ async def test_batch_update_add_label_wrong_team(
 # --- Cross-reference: source issue not found (L1139) ---
 
 @pytest.mark.asyncio
-async def test_cross_references_source_not_found(db, issue_service):
+async def test_cross_references_source_not_found(db):
     """create_cross_references returns empty for nonexistent source (covers L1139)."""
-    result = await issue_service.create_cross_references(
+    result = await issue_relations.create_cross_references(
         "00000000-0000-0000-0000-000000000000", "see PROJ-999"
     )
     assert result == []
@@ -524,10 +526,10 @@ async def test_cross_references_source_not_found(db, issue_service):
 
 @pytest.mark.asyncio
 async def test_cross_references_self_reference_filtered(
-    db, issue_service, test_issue
+    db, test_issue
 ):
     """create_cross_references filters out self-references (covers L1143)."""
-    result = await issue_service.create_cross_references(
+    result = await issue_relations.create_cross_references(
         test_issue.id, f"see {test_issue.identifier}"
     )
     assert result == []
@@ -537,10 +539,10 @@ async def test_cross_references_self_reference_filtered(
 
 @pytest.mark.asyncio
 async def test_cross_references_target_not_found(
-    db, issue_service, test_issue
+    db, test_issue
 ):
     """create_cross_references skips identifiers that don't exist (covers L1178)."""
-    result = await issue_service.create_cross_references(
+    result = await issue_relations.create_cross_references(
         test_issue.id, "see NONEXISTENT-999"
     )
     assert result == []
@@ -550,7 +552,7 @@ async def test_cross_references_target_not_found(
 
 @pytest.mark.asyncio
 async def test_list_issues_filter_by_type(
-    db, issue_service, test_team, test_project, test_user
+    db, test_team, test_project, test_user
 ):
     """list_issues filters by issue_type (covers L773)."""
     num = await _next_issue_number(test_project)
@@ -560,7 +562,7 @@ async def test_list_issues_filter_by_type(
         issue_type=IssueType.BUG,
     )
 
-    results = await issue_service.list_issues(
+    results = await issue_lists.list_issues(
         team_id=test_team.id, issue_type=IssueType.BUG,
     )
     assert all(r.issue_type == IssueType.BUG for r in results)
@@ -570,10 +572,10 @@ async def test_list_issues_filter_by_type(
 
 @pytest.mark.asyncio
 async def test_list_issues_no_sprint_filter(
-    db, issue_service, test_team, test_issue
+    db, test_team, test_issue
 ):
     """list_issues with sprint_id='no_sprint' returns unsprinted issues (covers L776)."""
-    results = await issue_service.list_issues(
+    results = await issue_lists.list_issues(
         team_id=test_team.id, sprint_id="no_sprint",
     )
     # test_issue has no sprint, should be included
@@ -584,10 +586,10 @@ async def test_list_issues_no_sprint_filter(
 
 @pytest.mark.asyncio
 async def test_list_issues_unassigned_filter(
-    db, issue_service, test_team, test_issue
+    db, test_team, test_issue
 ):
     """list_issues with assignee_id='unassigned' returns unassigned issues (covers L783)."""
-    results = await issue_service.list_issues(
+    results = await issue_lists.list_issues(
         team_id=test_team.id, assignee_id="unassigned",
     )
     assert any(r.id == test_issue.id for r in results)
