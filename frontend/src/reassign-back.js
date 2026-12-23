@@ -111,12 +111,25 @@ export const COMMENTS_SINCE_MAX = 1000;
 /**
  * The `check` for commentAndReassign: a ticket can change hands, or be
  * closed, while you write.
- * @returns {Promise<boolean>} still yours, and open; false says so itself
+ * @param {Object} target
+ * @param {string} target.issueId
+ * @param {string} target.ref - the ticket's identifier
+ * @param {string} target.userId - who gets it back
+ * @param {string} target.me - the viewer's user id
+ * @param {boolean} posted - an earlier try put the comment on the ticket
+ * @param {string} [kept] - where the text went, when nothing is sent
+ * @returns {Promise<boolean|'done'>} still yours, and open; false says so
+ *   itself; 'done' when an earlier try reassigned it and its answer was lost
  */
-export async function stillWaitingOnMe(issueId, ref, me) {
+export async function stillWaitingOnMe({ issueId, ref, userId, me }, posted, kept = '') {
     const now = await api.getIssue(issueId);
+    if (posted && now.assignee_id === userId) return 'done';
     const mine = now.assignee_id === me && now.status !== 'done' && now.status !== 'canceled';
-    if (!mine) showToast(`${ref} is no longer waiting on you, so nothing was sent.`, 'warning');
+    if (!mine) {
+        showToast(posted
+            ? `${ref} is no longer waiting on you, so it was not reassigned. Your comment is on it.`
+            : `${ref} is no longer waiting on you, so nothing was sent.${kept}`, 'warning');
+    }
     return mine;
 }
 
@@ -209,8 +222,9 @@ registerActions({
  * @param {string} target.back - their name
  * @param {string} target.text - the comment
  * @param {string} [target.since] - when they gave it to you
- * @param {() => Promise<boolean>} [target.check] - asked before anything is
- *   sent; false stops it, and says why itself
+ * @param {(posted: boolean) => Promise<boolean|'done'>} [target.check] -
+ *   asked before anything is sent; false stops it, and says why itself;
+ *   'done' when there is nothing left to send
  * @param {() => void} [target.onPosted] - the comment is on the ticket
  */
 export async function commentAndReassign({ issueId, ref, userId, back, text, since, check, onPosted }) {
@@ -222,8 +236,15 @@ export async function commentAndReassign({ issueId, ref, userId, back, text, sin
     const reassigning = `reassign ${ref} back to ${back}`;
     let doing = reassigning;
     try {
-        if (check && !await check()) return null;
-        if (postedComment(issueId, userId, since) !== text) {
+        const posted = postedComment(issueId, userId, since) === text;
+        const go = check ? await check(posted) : true;
+        if (!go) return null;
+        if (go === 'done') {
+            onPosted?.();
+            forgetPostedComment(issueId, userId);
+            return {};
+        }
+        if (!posted) {
             doing = `comment on ${ref}`;
             const created = await api.createComment(issueId, text);
             doing = reassigning;

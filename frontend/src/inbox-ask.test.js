@@ -2,7 +2,7 @@
  * The question that came with an assignment, in its opened Inbox entry
  * (CHT-2398). Real delegation, and the ticket page's own rule for finding it.
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 
 vi.mock('./api.js', () => ({
     api: {
@@ -32,7 +32,8 @@ vi.mock('./projects.js', () => ({ getProjects: () => [] }));
 import { api } from './api.js';
 import { showToast } from './ui.js';
 import { setInboxEntries, setCurrentTeam, setCurrentUser, setCurrentView } from './state.js';
-import { buildAssignees } from './assignees.js';
+import { getCommentDraft } from './storage.js';
+import { buildAssignees, setUnknownAssigneeHandler } from './assignees.js';
 import { initEventDelegation } from './event-delegation.js';
 import { renderInbox, resetInboxLocalState, collapseInboxExpand, refreshOpenAsk, loadInbox } from './inbox.js';
 
@@ -47,6 +48,7 @@ const ASSIGNED = { activity_type: 'assigned', user_id: 'wren', user_name: 'Wren'
 const QUESTION = { id: 'c-1', author_id: 'wren', content: 'Which timezone? I suggest UTC.', created_at: '2026-07-06T12:00:01Z' };
 
 const settle = () => new Promise(r => setTimeout(r, 0));
+const later = () => new Promise(r => setTimeout(r, 350));
 const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 const panel = () => document.querySelector('.inbox-row-expanded-panel');
 const button = () => document.querySelector('[data-action="reassign-inbox-entry"]');
@@ -59,6 +61,7 @@ beforeAll(() => {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     resetInboxLocalState();
     collapseInboxExpand();
     document.body.innerHTML = '<div id="inbox-list"></div><h2 id="modal-title"></h2><div id="modal-content"></div>';
@@ -148,7 +151,8 @@ describe('an assignment that came with a question', () => {
         await send('agree');
         expect(api.createComment).not.toHaveBeenCalled();
         expect(api.updateIssue).not.toHaveBeenCalled();
-        expect(showToast).toHaveBeenCalledWith('ENG-4 is no longer waiting on you, so nothing was sent.', 'warning');
+        expect(showToast).toHaveBeenCalledWith('ENG-4 is no longer waiting on you, so nothing was sent. What you wrote is in its comment box.', 'warning');
+        expect(getCommentDraft('i-4')).toBe('agree');
         plain();
     });
 
@@ -169,10 +173,10 @@ describe('an assignment that came with a question', () => {
         await toggle();
         api.getCommentsPage.mockResolvedValue([QUESTION]);
         refreshOpenAsk('another-ticket');
-        await settle();
+        await later();
         plain();
         refreshOpenAsk('i-4');
-        await settle();
+        await later();
         expect(panel().querySelector('.inbox-ask')).not.toBeNull();
     });
 
@@ -181,7 +185,7 @@ describe('an assignment that came with a question', () => {
         api.getCommentsPage.mockResolvedValue(answered);
         api.getInbox.mockResolvedValue([{ ...ENTRY }]);
         await loadInbox({ background: true });
-        await settle();
+        await later();
         plain();
     });
 
@@ -192,12 +196,75 @@ describe('an assignment that came with a question', () => {
         plain();
     });
 
-    it('offers nothing back to someone who has left', async () => {
-        buildAssignees(() => [{ user_id: 'ada', id: 'ada', name: 'Ada' }], () => []);
+    describe('from someone the loaded list lacks', () => {
+        const people = (...ids) => buildAssignees(() => ids.map(id => ({ user_id: id, id, name: id })), () => []);
+        beforeEach(() => people('ada'));
+        afterEach(() => { people(); setUnknownAssigneeHandler(null); });
+
+        it('is answered when they are only newer than it', async () => {
+            setUnknownAssigneeHandler(async () => { people('ada', 'wren'); return true; });
+            await toggle();
+            expect(panel().querySelector('.inbox-ask')).not.toBeNull();
+            click(button());
+            await send('agree');
+            expect(api.updateIssue).toHaveBeenCalledWith('i-4', { assignee_id: 'wren' });
+        });
+
+        it('posts nothing when they have left, and keeps the dialog', async () => {
+            setUnknownAssigneeHandler(async () => true);
+            await toggle();
+            click(button());
+            await send('agree');
+            expect(api.createComment).not.toHaveBeenCalled();
+            expect(showToast).toHaveBeenCalledWith('Wren is no longer on the team, so nothing was sent. Open ENG-4 to assign someone else.', 'warning');
+            expect(document.getElementById('inbox-reassign-comment').value).toBe('agree');
+        });
+    });
+
+    it('is done when an earlier try did reassign it and its answer was lost', async () => {
         await toggle();
-        expect(button()).toBeNull();
-        expect(api.getIssue).not.toHaveBeenCalled();
-        buildAssignees(() => [], () => []);
+        click(button());
+        api.updateIssue.mockRejectedValueOnce(new Error('timeout'));
+        await send('agree');
+        api.getIssue.mockResolvedValue({ ...ISSUE, assignee_id: 'wren' });
+        await send('agree');
+        expect(api.createComment).toHaveBeenCalledTimes(1);
+        expect(api.updateIssue).toHaveBeenCalledTimes(1);
+        expect(showToast).not.toHaveBeenCalled();
+        expect(document.querySelector('.inbox-row')).toBeNull();
+    });
+
+    it('says the comment is there when someone took the ticket after it was posted', async () => {
+        await toggle();
+        click(button());
+        api.updateIssue.mockRejectedValueOnce(new Error('timeout'));
+        await send('agree');
+        api.getIssue.mockResolvedValue({ ...ISSUE, assignee_id: 'bob' });
+        await send('agree');
+        expect(showToast).toHaveBeenCalledWith('ENG-4 is no longer waiting on you, so it was not reassigned. Your comment is on it.', 'warning');
+        expect(getCommentDraft('i-4')).toBeFalsy();
+    });
+
+    it('keeps the reader\'s place and focus when the row is redrawn', async () => {
+        await toggle();
+        const box = panel().querySelector('.inbox-ask');
+        box.focus();
+        box.scrollTop = 120;
+        api.getInbox.mockResolvedValue([{ ...ENTRY }]);
+        await loadInbox({ background: true });
+        const now = panel().querySelector('.inbox-ask');
+        expect(now).not.toBe(box);
+        expect(now.scrollTop).toBe(120);
+        expect(document.activeElement).toBe(now);
+    });
+
+    it('is looked up once for a burst of comments', async () => {
+        await toggle();
+        api.getIssue.mockClear();
+        for (let i = 0; i < 10; i++) refreshOpenAsk('i-4');
+        refreshOpenAsk('another-ticket');
+        await later();
+        expect(api.getIssue).toHaveBeenCalledTimes(1);
     });
 
     it('says so when it cannot be looked up, and tries again', async () => {
@@ -205,6 +272,10 @@ describe('an assignment that came with a question', () => {
         await toggle();
         plain();
         expect(panel().textContent).toContain("Couldn't load what Wren asked, if anything.");
+        click(document.querySelector('[data-action="retry-inbox-ask"]'));
+        await settle();
+        expect(showToast).toHaveBeenCalledWith("Still couldn't load it. Open the ticket to see it there.", 'error');
+        expect(document.querySelector('[data-action="retry-inbox-ask"]').textContent).toBe('Try again');
         api.getIssue.mockResolvedValue(ISSUE);
         click(document.querySelector('[data-action="retry-inbox-ask"]'));
         await settle();

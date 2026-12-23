@@ -34,7 +34,7 @@ import { loadLimboStatus } from './sprints.js';
 import { stripMarkdown } from './plain-text.js';
 import { getCommentDraft, setCommentDraft } from './storage.js';
 import { uuid4 } from './attachments.js';
-import { canBeAssigned } from './assignees.js';
+import { canBeAssignedNow } from './assignees.js';
 import { renderCommentContent } from './rich-text.js';
 import { openReassignBackDialog, commentAndReassign, findAsk, stillWaitingOnMe, wasEdited, forgetPostedComment, resetReassignBack } from './reassign-back.js';
 
@@ -263,6 +263,7 @@ export function resetInboxLocalState() {
     decisionDetails.clear();
     asks.clear();
     askLookups.clear();
+    clearTimeout(askTimer);
     decisionInFlight.clear();
     asksOpen.clear();
     replyInFlight.clear();
@@ -580,6 +581,7 @@ function describeListFocus() {
         action: active.dataset?.action || null,
         reply: active.classList.contains('inbox-reply-text')
             ? [active.selectionStart, active.selectionEnd] : null,
+        ask: active.classList.contains('inbox-ask'),
     };
 }
 
@@ -592,6 +594,7 @@ function restoreListFocus(saved, fallbackRow) {
             .find(el => !!el.closest('.inbox-row-expanded-panel') === saved.inPanel) || null;
     }
     if (saved.reply) target = row?.querySelector('.inbox-reply-text') || null;
+    if (saved.ask) target = row?.querySelector('.inbox-ask') || null;
     if (!target) target = rowToggle(row || fallbackRow);
     else if (saved.reply) target.setSelectionRange(...saved.reply);
     target?.focus({ preventScroll: true });
@@ -614,6 +617,8 @@ function applyBackgroundRefresh(fresh, archivedIds) {
     const focus = describeListFocus();
     const scrollY = window.scrollY;
     const scrollTop = container.scrollTop;
+    const askTop = container.querySelector('.inbox-ask')?.scrollTop;
+    const askOf = expandedEntryId;
 
     let next = fresh;
     let refreshKept = null;
@@ -668,6 +673,7 @@ function applyBackgroundRefresh(fresh, archivedIds) {
 
     const fallback = selectedIdx >= 0 ? container.querySelectorAll('.inbox-row')[selectedIdx] : null;
     restoreListFocus(focus, fallback);
+    if (askTop && askOf === expandedEntryId) scrollAskTo(container, askTop);
     if (container.scrollTop !== scrollTop) container.scrollTop = scrollTop;
     if (window.scrollY !== scrollY) window.scrollTo(0, scrollY);
 }
@@ -684,6 +690,12 @@ export function isInboxEventAlreadyApplied(type, data) {
     if (type === 'read') return !entry || !!entry.read_at;
     if (type === 'archived') return !entry;
     return false;
+}
+
+/** Keep the reader's place in a long question when its row is redrawn. */
+function scrollAskTo(el, top) {
+    const box = el.querySelector('.inbox-ask');
+    if (box) box.scrollTop = top;
 }
 
 /**
@@ -704,7 +716,9 @@ function rerenderInboxRows(ids) {
         tpl.innerHTML = renderInboxRow(entry).trim();
         const newRow = tpl.content.firstElementChild;
         if (oldRow.classList.contains('keyboard-selected')) newRow.classList.add('keyboard-selected');
+        const askTop = oldRow.querySelector('.inbox-ask')?.scrollTop;
         oldRow.replaceWith(newRow);
+        if (askTop) scrollAskTo(newRow, askTop);
         restoreListFocus(focus, newRow);
     }
 }
@@ -971,10 +985,22 @@ export async function reassignInboxEntry(entryId, comment, { onGone } = {}) {
     // the reassign failed. On failure the entry stays, to be retried.
     const ok = await commentAndReassign({
         issueId: entry.issue_id, ref, userId: entry.source_user_id, back, text, since: entry.created_at,
-        check: async () => {
-            const mine = await stillWaitingOnMe(entry.issue_id, ref, getCurrentUser()?.id);
-            if (!mine) onGone?.();
-            return mine;
+        check: async (posted) => {
+            const go = await stillWaitingOnMe(
+                { issueId: entry.issue_id, ref, userId: entry.source_user_id, me: getCurrentUser()?.id },
+                posted, ' What you wrote is in its comment box.',
+            );
+            if (!go) {
+                if (!posted) addToCommentDraft(entry.issue_id, text);
+                onGone?.();
+                return false;
+            }
+            // Otherwise the comment is posted, and only then refused.
+            if (go === true && !await canBeAssignedNow(entry.source_user_id)) {
+                showToast(`${back} is no longer on the team, so nothing was ${posted ? 'reassigned' : 'sent'}. Open ${ref} to assign someone else.`, 'warning');
+                return false;
+            }
+            return go;
         },
     });
     reassignInFlight.delete(entryId);
@@ -1008,9 +1034,10 @@ export function openReassignIssueDialog({ issueId, ref, userId, back, since }) {
             updated = await commentAndReassign({
                 issueId, ref, userId, back, text, since,
                 // It can change hands while you write.
-                check: async () => {
-                    gone = !await stillWaitingOnMe(issueId, ref, getCurrentUser()?.id);
-                    return !gone;
+                check: async (posted) => {
+                    const go = await stillWaitingOnMe({ issueId, ref, userId, me: getCurrentUser()?.id }, posted);
+                    gone = !go;
+                    return go;
                 },
                 // The draft is on the ticket now: left in the box, it would
                 // be posted twice.
@@ -1188,7 +1215,7 @@ function redrawGrownRow(entryId) {
 
 /** Whether the entry says that someone else gave the reader a ticket they can hand back. */
 const canHandBack = (entry) => entry.kind === 'assignment' && !!entry.source_user_id && !!entry.issue_id
-    && !isInboxEntrySettled(entry) && canBeAssigned(entry.source_user_id);
+    && !isInboxEntrySettled(entry);
 
 // An entry is written with the assignment it tells of; the clock is read twice.
 const SAME_ASSIGNMENT_MS = 60 * 1000;
@@ -1223,10 +1250,17 @@ async function loadAsk(entry) {
     if (!same) redrawGrownRow(entry.id);
 }
 
-/** Look again for the question of the open row, if it is about this issue (any, when not given). */
+// Agents post in bursts: one lookup for all of them.
+const ASK_REFRESH_MS = 300;
+let askTimer = null;
+
+/** Look again, shortly, for the question of the open row, if it is about this issue (any, when not given). */
 export function refreshOpenAsk(issueId) {
-    const entry = expandedEntryId && getInboxEntries().find(e => e.id === expandedEntryId);
-    if (entry && (!issueId || entry.issue_id === issueId)) loadAsk(entry);
+    const open = () => expandedEntryId && getInboxEntries().find(e => e.id === expandedEntryId);
+    const entry = open();
+    if (!entry || (issueId && entry.issue_id !== issueId)) return;
+    clearTimeout(askTimer);
+    askTimer = setTimeout(() => { if (open()?.id === entry.id) loadAsk(open()); }, ASK_REFRESH_MS);
 }
 
 /** True when no part of [row] is above or below the window. */
@@ -1838,8 +1872,13 @@ function keepAsComment(entryId) {
     const entry = getInboxEntries().find(e => e.id === entryId);
     const where = entry?.issue_id || entry?.document_id;
     if (!text || !where) return false;
-    setCommentDraft(where, [getCommentDraft(where), text].filter(Boolean).join('\n\n'));
+    addToCommentDraft(where, text);
     return true;
+}
+
+/** Put text in the comment box of a ticket or document, after anything there. */
+function addToCommentDraft(where, text) {
+    setCommentDraft(where, [getCommentDraft(where), text].filter(Boolean).join('\n\n'));
 }
 
 /** Run the refresh that waited while a reply was typed, once nobody types. */
@@ -2097,7 +2136,7 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
     const body = decision
         ? decision.body
         : (ask ? renderAskText(ask, from) : renderEntryText(entry))
-            + (askFailed ? `<div class="inbox-decision-status">Couldn't load what ${escapeHtml(from || 'the sender')} asked, if anything.
+            + (askFailed ? `<div class="inbox-decision-status" role="status">Couldn't load what ${escapeHtml(from || 'the sender')} asked, if anything.
                 <button type="button" class="ticket-gate-text-btn accent" data-action="retry-inbox-ask"
                     data-entry-id="${escapeAttr(entry.id)}">Try again</button></div>` : '')
             + (settled
@@ -2469,7 +2508,18 @@ registerActions({
         event.preventDefault();
         if (data.entryId) showInboxCommentModal(data.entryId);
     },
-    'retry-inbox-ask': () => refreshOpenAsk(),
+    'retry-inbox-ask': async (event, _data, target) => {
+        if (target.getAttribute('aria-busy')) return;
+        target.setAttribute('aria-busy', 'true');
+        target.textContent = 'Trying…';
+        const entry = getInboxEntries().find(e => e.id === target.dataset.entryId);
+        if (entry) await loadAsk(entry);
+        if (!target.isConnected) return;
+        // Still there: it failed again.
+        target.removeAttribute('aria-busy');
+        target.textContent = 'Try again';
+        if (asks.get(target.dataset.entryId)?.failed) showToast("Still couldn't load it. Open the ticket to see it there.", 'error');
+    },
     'retry-inbox-decision': (event, data) => {
         event.preventDefault();
         const entry = getInboxEntries().find(e => e.id === data.entryId);

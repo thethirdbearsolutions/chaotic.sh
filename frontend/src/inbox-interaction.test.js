@@ -295,6 +295,19 @@ describe('keys on an expanded row (CHT-1320)', () => {
         expect(event.defaultPrevented).toBe(false);
     });
 
+    it('arrows and Enter on a focused question leave the row open and its scrolling alone (CHT-2398)', () => {
+        key(toggleOf(row()), 'Enter');
+        const box = document.createElement('div');
+        box.className = 'inbox-ask';
+        box.tabIndex = 0;
+        row().querySelector('.inbox-row-expanded-panel').append(box);
+        box.focus();
+        for (const k of ['ArrowDown', 'ArrowUp', 'Enter']) {
+            expect(key(box, k).defaultPrevented).toBe(false);
+            expect(isExpanded()).toBe(true);
+        }
+    });
+
     it('Enter in an input inside the row does not collapse it', () => {
         key(row(), 'Enter');
         const input = document.createElement('input');
