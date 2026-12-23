@@ -8,7 +8,7 @@ from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.ritual import OxydeRitual
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueUpdate
-from app.services import epics, sprint_rotation
+from app.services import epics, sprint_rotation, waiting_move
 from app.services.issue_service import (
     AssigneeChangedError, ClaimUndoneError, ClaimUnreviewedError, IssueAlreadyClaimedError, IssueService, TicketRitualsError,
 )
@@ -126,7 +126,120 @@ async def test_a_start_that_a_label_holds(
     assert response.status_code == 200, response.text
     [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
     assert "was not started. A label keeps it from being started." in said
-    assert said.endswith("If it was being closed, ask for the close again.")
+    assert said.endswith("Once that is settled, start it again.")
+
+
+async def _ask_to_close_unclaimed(issue, user):
+    from app.services.waiting_move import UnclaimedCloseRitualsError
+
+    with pytest.raises(UnclaimedCloseRitualsError):
+        await IssueService().update(
+            issue, IssueUpdate(status=IssueStatus.DONE), user_id=user.id, is_human_request=False,
+        )
+
+
+@pytest.mark.parametrize("mode", list(ApprovalMode))
+async def test_a_close_that_only_starts_the_ticket_says_so(
+    client, auth_headers, test_project, test_issue, test_user, mode,
+):
+    """CHT-2517: nobody had claimed it, so its claim ritual came first."""
+    await _sprint(test_project)
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, mode)
+    await _ask_to_close_unclaimed(test_issue, test_user)
+
+    [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
+    assert f"{test_issue.identifier} is started, not closed" in said and "can be asked for now" in said
+    issue = await OxydeIssue.objects.get(id=test_issue.id)
+    assert issue.status == IssueStatus.IN_PROGRESS
+    # Whoever asked for the close hears it too.
+    assert await _intent_rows(test_issue) == [(ActivityType.INTENT_CLEARED, waiting_move.STARTED_NOT_CLOSED)]
+
+    # And it is true: the close goes through.
+    await IssueService().update(
+        issue, IssueUpdate(status=IssueStatus.DONE), user_id=test_user.id, is_human_request=False)
+    assert (await OxydeIssue.objects.get(id=issue.id)).status == IssueStatus.DONE
+
+
+async def test_a_close_someone_has_made_meanwhile_stands(client, auth_headers, test_project, test_issue, test_user):
+    """By a person whom rituals do not hold: the answer does not open it again."""
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    await _ask_to_close_unclaimed(test_issue, test_user)
+    test_project.human_rituals_required = False
+    await test_project.save()
+    await IssueService().update(
+        await OxydeIssue.objects.get(id=test_issue.id), IssueUpdate(status=IssueStatus.DONE), user_id=test_user.id)
+    assert (await _answer(client, auth_headers, ritual, test_issue))["warnings"] == []
+    assert (await OxydeIssue.objects.get(id=test_issue.id)).status == IssueStatus.DONE
+    assert await _intent_rows(test_issue) == [(ActivityType.INTENT_CLEARED, None)]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_ticket_someone_else_started_is_not_closed_either(
+    client, auth_headers, test_project, test_issue, test_user, monkeypatch, fails,
+):
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    await _ask_to_close_unclaimed(test_issue, test_user)
+
+    async def starts(*_a, **_k):
+        await OxydeIssue.objects.filter(id=test_issue.id).update(status=IssueStatus.IN_PROGRESS)
+        raise RuntimeError("after the move")
+
+    if fails:
+        monkeypatch.setattr(IssueService, "move", starts)
+    else:
+        await OxydeIssue.objects.filter(id=test_issue.id).update(status=IssueStatus.IN_PROGRESS)
+    told = []
+
+    async def broadcast(_team, _event, payload, **_k):
+        told.append(payload.get("reason"))
+
+    monkeypatch.setattr("app.websocket.broadcast_activity_event", broadcast)
+    [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
+    assert "is started, not closed" in said
+    assert await _intent_rows(test_issue) == [(ActivityType.INTENT_CLEARED, waiting_move.STARTED_NOT_CLOSED)]
+    assert waiting_move.STARTED_NOT_CLOSED in told
+
+
+async def test_a_label_that_holds_the_start_does_not_hold_the_close(
+    client, auth_headers, test_project, test_issue, test_user, test_label,
+):
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    await _ask_to_close_unclaimed(test_issue, test_user)
+    await client.post(f"/api/issues/{test_issue.id}/labels", json={"label_id": test_label.id}, headers=auth_headers)
+    await client.patch(
+        f"/api/projects/{test_project.id}", json={"never_ready_labels": [test_label.name]}, headers=auth_headers)
+    [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
+    assert "A label keeps it from being started." in said
+    assert said.endswith("That does not keep it from being closed: ask for the close again.")
+    await IssueService().update(
+        await OxydeIssue.objects.get(id=test_issue.id), IssueUpdate(status=IssueStatus.DONE),
+        user_id=test_user.id, is_human_request=False)
+
+
+async def test_what_was_asked_for_last_is_what_counts(client, auth_headers, test_project, test_issue, test_user):
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    await _ask_to_close_unclaimed(test_issue, test_user)
+    await _ask_to_start(await OxydeIssue.objects.get(id=test_issue.id), test_user)
+    assert (await _answer(client, auth_headers, ritual, test_issue))["warnings"] == []
+    assert await _intent_rows(test_issue) == [(ActivityType.INTENT_CLEARED, None)]
+
+
+async def test_a_start_asked_for_first_and_then_a_close(client, auth_headers, test_project, test_issue, test_user):
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    await _ask_to_start(test_issue, test_user)
+    await _ask_to_close_unclaimed(await OxydeIssue.objects.get(id=test_issue.id), test_user)
+    [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
+    assert "is started, not closed" in said
+
+
+async def test_a_close_that_could_not_even_start_the_ticket(client, auth_headers, test_project, test_issue, test_user):
+    sprint = await _sprint(test_project, budget=1)
+    ritual = await _ritual(test_project, RitualTrigger.TICKET_CLAIM, ApprovalMode.AUTO)
+    await _ask_to_close_unclaimed(test_issue, test_user)
+    await OxydeSprint.objects.filter(id=sprint.id).update(points_spent=5)
+    [said] = (await _answer(client, auth_headers, ritual, test_issue))["warnings"]
+    assert "was not started. Sprint is in arrears" in said
+    assert said.endswith("Once that is settled, ask for the close again.")
 
 
 async def test_a_start_that_a_waiting_sprint_holds(client, auth_headers, test_project, test_issue, test_user):

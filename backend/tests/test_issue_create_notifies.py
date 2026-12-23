@@ -9,6 +9,7 @@ from app.enums import InboxEntryKind
 from app.mcp_server import context, tools
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.schemas.issue import IssueCreate, IssueUpdate
+from app.services import issue_lookup
 from app.services.inbox_service import _member_handle
 from app.services.issue_service import IssueService
 from app.services.mention_handles import MentionDirectory
@@ -221,7 +222,7 @@ class TestDescriptionEdit:
     async def test_edits_at_once_tell_the_person_once(self, db, zara, test_issue, test_user):
         user, handle = zara
         service = IssueService()
-        rows = [await service.get_by_id(test_issue.id) for _ in range(4)]
+        rows = [await issue_lookup.get_by_id(test_issue.id) for _ in range(4)]
         await asyncio.gather(*(
             service.update(row, IssueUpdate(description=f"{n} @{handle}"), test_user.id) for n, row in enumerate(rows)
         ))

@@ -100,10 +100,12 @@ chaotic project update --no-never-ready-labels             # none, the default
 
 A ticket with such a label is in no ready list, `--mine` and
 `--include-assigned` included, and `issue start`, or any other move to in
-progress, is refused for everyone, people too. Taking the label off makes
+progress, is refused for everyone, people too, except whoever held it until
+their claim ran out. Taking the label off makes
 it an ordinary ticket. That is the decision, so leave it to whoever makes
 it. Closing or canceling one still works. Work already under way goes on:
-the ticket's holder can take it up again after a lapsed claim, and it can
+the ticket's holder can take it up again after a lapsed claim, so the
+ready lists that show assigned tickets still show it to them, and it can
 come back from review. A claim waiting on a ritual ends instead of
 starting the ticket. The label holds only the ticket it is on: an epic's
 tickets stay ready unless they have it too. Renaming the label keeps the setting,
@@ -686,10 +688,12 @@ ritual's prompt (CHT-1359).
 Every tool returns a JSON object. Failures come back as
 `{"error": {"message": "...", "error_code": "...", ...}}` rather than an
 MCP protocol-level error (ADR-0006): `message` is always a sentence you
-can show or reason over, `error_code` is present whenever the failure has
-a stable name (`sprint_in_arrears`, `claim_rituals_pending`,
+can show or reason over, `error_code` is what to switch on (`sprint_in_arrears`, `claim_rituals_pending`,
 `already_claimed`, `assignee_changed`, `tool_input`, `unknown_argument`,
-`scope_mismatch`, `validation_error`, `unexpected`, ...). A key scoped to
+`scope_mismatch`, `validation_error`, `unexpected`, ...). A refusal the
+server gave no code of its own has the one its REST error would
+(`not_authenticated`, `label_not_found`, `forbidden`, `conflict`, ...; an
+older hosted server, or `chaotic mcp` from an older CLI, may send none). A key scoped to
 a project that has been deleted gets `scoped_project_gone` from the tools
 that need a project (both MCP transports, CHT-1986) rather than
 `tool_input`; team-wide tools still run. The CLI and the stdio MCP server

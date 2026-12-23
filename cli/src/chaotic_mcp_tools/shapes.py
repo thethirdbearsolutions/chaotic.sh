@@ -75,7 +75,7 @@ RESPONSE_SHAPES = {
     "issue_view_fetch_limit": ISSUE_VIEW_FETCH_LIMIT,
     "offset_probe_sort_keys": list(OFFSET_PROBE_SORT_KEYS),
     # Every failure is {"error": {...}} with at least these keys (CHT-1350).
-    "error_envelope": {"always": ["message"], "when_known": ["error_code", "http_status"]},
+    "error_envelope": {"always": ["message", "error_code"], "when_known": ["http_status"]},
 }
 
 

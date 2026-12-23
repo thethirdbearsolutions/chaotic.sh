@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- `chaotic system install` and `chaotic system upgrade` also build the new web app, at `/next`. The server isn't down any longer for it. If it can't be built, they say so and give the command to try again; today's web app works as before. The upgrade that brings this change may leave `/next` missing, because the older CLI that does it can't build it yet. Then run the same `chaotic system upgrade` command once more: the server isn't stopped for it (CHT-2559).
 - Every `chaotic` command now takes `--json`, before or after its name, and always prints exactly one JSON value, whether it worked or not. About 50 commands that change things, such as `label create`, `project use` and `ritual attest`, refused `--json` after the name and printed nothing with it before. An error always has an `error_code` to check, and often a `hint` with the command to run next (CHT-2470, CHT-2315).
 - `chaotic issue update` takes `--assignee`, as `issue create` does: `me`, a name, an email or an id, or `unassigned` to clear it (CHT-2228).
 - Every command that asks "are you sure?" takes `--yes` after its name: `chaotic issue delete ENG-12 --yes`. Before, most needed `chaotic --yes issue delete ENG-12` (CHT-2281).
@@ -74,6 +75,12 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Where a project wants an estimate before a ticket is closed, closing one without it is refused at once. It used to ask people to approve the close first, and refuse it after they had. Needs an up-to-date server (CHT-2545).
+- When your claim on a ticket runs out, and one of the project's never-ready labels is on it, `chaotic issue ready --include-assigned` and `--lapsed` now list it for you, as `--mine` did: you may start it again. Nobody else sees it there, since only you can. Needs an up-to-date server (CHT-2547).
+- `chaotic ritual force-clear --ticket` works again. It crashed on an import before asking anything (CHT-2578).
+- Every error from the MCP tools has an `error_code` now, as the command line's do. Both use the names the server's own API uses, such as `not_authenticated` and `label_not_found` (CHT-2536).
+- A label name that fits two labels, such as `Bug` and `bug`, is refused by every command, with both ids to choose from. Before, `issue create` took the first and `issue update` the last (CHT-2231).
+- Assigning by name (`issue create`, `issue update`, `issue assign`, `issue comment --assign-to`) picks the agent who can have the work when another of the same name is confined to a different project, and looks in the issue's own team, not the current one (CHT-2495).
 - A project saved for one team is no longer read from or written to while another team is chosen, as could happen after `team use`, or with a hand-written `.chaotic`. The command stops, names the project, the file and both teams, and says what to type (error code `stale_current_project`). A script that had been working in the wrong team this way without anyone noticing will now fail until it is put right. The command stops too when the server can't say whose the project is. A saved project that has been deleted is told the same way (CHT-2278, CHT-2343, CHT-2287).
 - When no team or project can be chosen, `--json` and `chaotic mcp` give a code for why: `several_teams`, `team_env_unmatched`, `project_env_unmatched`, `project_not_found` and so on, instead of `command_error` (CHT-2277).
 - `--project` with a project of another of your teams says which team it is in (CHT-2218). A `CHAOTIC_PROJECT` your key can't use says so, and no longer stops commands that need no project (CHT-2285). Advice to switch team or project names the variable when one is set, since `team use` changes nothing then (CHT-2215). Teams with more than 100 projects show them all (CHT-2292).

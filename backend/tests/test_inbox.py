@@ -9,6 +9,8 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.document import DocumentCommentCreate
 from app.schemas.issue import IssueCommentCreate, IssueUpdate
+from app.services import issue_lookup
+from app.services import issue_comments
 from app.services.document_service import DocumentService
 from app.services.inbox_service import InboxService, _member_handle, _strip_code_spans, _MENTION_RE
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
@@ -700,7 +702,7 @@ class TestIntegrationHooks:
         await IssueService().update(
             test_issue, IssueUpdate(assignee_id=test_user2.id), user_id=test_user.id,
         )
-        issue = await IssueService().get_by_id(test_issue.id)
+        issue = await issue_lookup.get_by_id(test_issue.id)
         await IssueService().update(
             issue, IssueUpdate(assignee_id=None), user_id=test_user.id,
         )
@@ -760,7 +762,7 @@ class TestIntegrationHooks:
             IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=test_user2.id),
             user_id=test_user2.id,
         )
-        issue = await IssueService().get_by_id(test_issue.id)
+        issue = await issue_lookup.get_by_id(test_issue.id)
 
         with pytest.raises(IssueAlreadyClaimedError):
             await IssueService().update(
@@ -777,7 +779,7 @@ class TestIntegrationHooks:
     ):
         mentioned = await _add_distinct_member(test_team.id, "Zara")
         handle = _member_handle(mentioned.name, mentioned.email)
-        await IssueService().create_comment(
+        await issue_comments.create_comment(
             test_issue.id, IssueCommentCreate(content=f"cc @{handle}"), author_id=test_user.id,
         )
         entries = await OxydeInboxEntry.objects.filter(

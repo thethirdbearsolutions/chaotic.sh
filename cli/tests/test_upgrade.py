@@ -2,36 +2,37 @@
 import subprocess
 from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
-from cli.main import cli, _detect_installer, _build_upgrade_cmd
+from cli.main import cli
+from cli.commands.upgrade_cmd import _build_upgrade_cmd, _detect_installer
 
 
 class TestDetectInstaller:
     """Tests for _detect_installer()."""
 
     def test_detects_uv(self):
-        with patch("cli.main.shutil.which", return_value="/usr/bin/uv"), \
-             patch("cli.main.subprocess.run") as mock_run:
+        with patch("cli.commands.upgrade_cmd.shutil.which", return_value="/usr/bin/uv"), \
+             patch("cli.commands.upgrade_cmd.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(stdout="chaotic-cli v0.1.0a9\n", returncode=0)
             assert _detect_installer() == "uv"
 
     def test_detects_pipx(self):
         def which_side_effect(cmd):
             return "/usr/bin/pipx" if cmd == "pipx" else None
-        with patch("cli.main.shutil.which", side_effect=which_side_effect), \
-             patch("cli.main.subprocess.run") as mock_run:
+        with patch("cli.commands.upgrade_cmd.shutil.which", side_effect=which_side_effect), \
+             patch("cli.commands.upgrade_cmd.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(stdout="chaotic-cli 0.1.0a9\n", returncode=0)
             assert _detect_installer() == "pipx"
 
     def test_detects_pip(self):
         def which_side_effect(cmd):
             return "/usr/bin/pip" if cmd == "pip" else None
-        with patch("cli.main.shutil.which", side_effect=which_side_effect), \
-             patch("cli.main.subprocess.run", side_effect=Exception("no uv")):
+        with patch("cli.commands.upgrade_cmd.shutil.which", side_effect=which_side_effect), \
+             patch("cli.commands.upgrade_cmd.subprocess.run", side_effect=Exception("no uv")):
             assert _detect_installer() == "pip"
 
     def test_returns_none_when_nothing_found(self):
-        with patch("cli.main.shutil.which", return_value=None), \
-             patch("cli.main.subprocess.run", side_effect=Exception("not found")):
+        with patch("cli.commands.upgrade_cmd.shutil.which", return_value=None), \
+             patch("cli.commands.upgrade_cmd.subprocess.run", side_effect=Exception("not found")):
             assert _detect_installer() is None
 
 
@@ -55,12 +56,12 @@ class TestBuildUpgradeCmd:
         assert cmd == ["pipx", "install", "--force", "chaotic-cli==0.1.0a9"]
 
     def test_pip_latest(self):
-        with patch("cli.main.shutil.which", return_value="/usr/bin/pip3"):
+        with patch("cli.commands.upgrade_cmd.shutil.which", return_value="/usr/bin/pip3"):
             cmd = _build_upgrade_cmd("pip", "chaotic-cli", None)
         assert cmd == ["pip3", "install", "--upgrade", "--pre", "chaotic-cli"]
 
     def test_pip_specific_version(self):
-        with patch("cli.main.shutil.which", return_value="/usr/bin/pip3"):
+        with patch("cli.commands.upgrade_cmd.shutil.which", return_value="/usr/bin/pip3"):
             cmd = _build_upgrade_cmd("pip", "chaotic-cli", "0.1.0a9")
         assert cmd == ["pip3", "install", "--upgrade", "--pre", "chaotic-cli==0.1.0a9"]
 
@@ -76,7 +77,7 @@ class TestBuildUpgradeCmd:
 
     def test_pip_git(self):
         git_url = "git+https://github.com/thethirdbearsolutions/chaotic.sh.git#subdirectory=cli"
-        with patch("cli.main.shutil.which", return_value="/usr/bin/pip3"):
+        with patch("cli.commands.upgrade_cmd.shutil.which", return_value="/usr/bin/pip3"):
             cmd = _build_upgrade_cmd("pip", "chaotic-cli", None, git_url=git_url)
         assert cmd == ["pip3", "install", "--upgrade", "--pre", git_url]
 
@@ -86,7 +87,7 @@ class TestUpgradeCommand:
 
     def test_dry_run_shows_command(self):
         runner = CliRunner()
-        with patch("cli.main._detect_installer", return_value="uv"), \
+        with patch("cli.commands.upgrade_cmd._detect_installer", return_value="uv"), \
              patch("cli.main.check_profile_ambiguity"):
             result = runner.invoke(cli, ["upgrade", "--dry-run"])
         assert result.exit_code == 0
@@ -95,7 +96,7 @@ class TestUpgradeCommand:
 
     def test_no_installer_shows_error(self):
         runner = CliRunner()
-        with patch("cli.main._detect_installer", return_value=None), \
+        with patch("cli.commands.upgrade_cmd._detect_installer", return_value=None), \
              patch("cli.main.check_profile_ambiguity"):
             result = runner.invoke(cli, ["upgrade"])
         assert result.exit_code == 1
@@ -106,7 +107,7 @@ class TestUpgradeCommand:
         from cli.config import ProfileAmbiguityError
         runner = CliRunner()
         with patch("cli.main.check_profile_ambiguity", side_effect=ProfileAmbiguityError("ambiguous")), \
-             patch("cli.main._detect_installer", return_value="uv"):
+             patch("cli.commands.upgrade_cmd._detect_installer", return_value="uv"):
             result = runner.invoke(cli, ["upgrade", "--dry-run"])
         assert result.exit_code == 0
         assert "uv tool install" in result.output
@@ -114,10 +115,10 @@ class TestUpgradeCommand:
     def test_successful_upgrade_shows_version_change(self):
         """Non-dry-run upgrade shows version change."""
         runner = CliRunner()
-        with patch("cli.main._detect_installer", return_value="uv"), \
+        with patch("cli.commands.upgrade_cmd._detect_installer", return_value="uv"), \
              patch("cli.main.check_profile_ambiguity"), \
-             patch("cli.main.subprocess.run") as mock_run, \
-             patch("cli.main._get_installed_version", return_value="0.2.0"):
+             patch("cli.commands.upgrade_cmd.subprocess.run") as mock_run, \
+             patch("cli.commands.upgrade_cmd._get_installed_version", return_value="0.2.0"):
             mock_run.return_value = MagicMock(returncode=0, stdout="Installed chaotic-cli\n", stderr="")
             result = runner.invoke(cli, ["upgrade"])
         assert result.exit_code == 0
@@ -126,9 +127,9 @@ class TestUpgradeCommand:
     def test_upgrade_failure_shows_error(self):
         """Failed upgrade shows error message and stderr."""
         runner = CliRunner()
-        with patch("cli.main._detect_installer", return_value="uv"), \
+        with patch("cli.commands.upgrade_cmd._detect_installer", return_value="uv"), \
              patch("cli.main.check_profile_ambiguity"), \
-             patch("cli.main.subprocess.run") as mock_run:
+             patch("cli.commands.upgrade_cmd.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="resolution failed\n")
             result = runner.invoke(cli, ["upgrade"])
         assert result.exit_code == 1
@@ -138,9 +139,9 @@ class TestUpgradeCommand:
     def test_upgrade_timeout_shows_error(self):
         """Subprocess timeout shows appropriate error."""
         runner = CliRunner()
-        with patch("cli.main._detect_installer", return_value="uv"), \
+        with patch("cli.commands.upgrade_cmd._detect_installer", return_value="uv"), \
              patch("cli.main.check_profile_ambiguity"), \
-             patch("cli.main.subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="uv", timeout=120)):
+             patch("cli.commands.upgrade_cmd.subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="uv", timeout=120)):
             result = runner.invoke(cli, ["upgrade"])
         assert result.exit_code == 1
         assert "timed out" in result.output.lower()
@@ -156,7 +157,7 @@ class TestUpgradeCommand:
     def test_valid_version_string_accepted(self):
         """Normal version strings are accepted."""
         runner = CliRunner()
-        with patch("cli.main._detect_installer", return_value="uv"), \
+        with patch("cli.commands.upgrade_cmd._detect_installer", return_value="uv"), \
              patch("cli.main.check_profile_ambiguity"):
             result = runner.invoke(cli, ["upgrade", "--version", "0.1.0a9", "--dry-run"])
         assert result.exit_code == 0
@@ -165,7 +166,7 @@ class TestUpgradeCommand:
     def test_git_flag_dry_run(self):
         """--git flag shows git URL in dry run output."""
         runner = CliRunner()
-        with patch("cli.main._detect_installer", return_value="uv"), \
+        with patch("cli.commands.upgrade_cmd._detect_installer", return_value="uv"), \
              patch("cli.main.check_profile_ambiguity"):
             result = runner.invoke(cli, ["upgrade", "--git", "--dry-run"])
         assert result.exit_code == 0

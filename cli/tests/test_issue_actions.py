@@ -19,6 +19,7 @@ def mock_issue():
     """Standard issue data."""
     return {
         "id": "issue-uuid-123",
+        "project_id": "proj-1",
         "identifier": "CHT-100",
         "title": "Test issue",
         "status": "in_progress",

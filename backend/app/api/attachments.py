@@ -36,7 +36,7 @@ from app.services.attachment_service import (
     attachment_url,
     too_large,
 )
-from app.services.issue_service import IssueService
+from app.services import issue_comments
 from app.services.principals import fill_principals
 from app.services.team_service import TeamService
 
@@ -147,7 +147,7 @@ async def attach_file(
     in the same order."""
     issue, project = await visible_issue(current_user, issue_id)
     if comment_id is not None:
-        comment = await IssueService().get_comment_by_id(comment_id)
+        comment = await issue_comments.get_comment_by_id(comment_id)
         if comment is None or comment.issue_id != issue.id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
         # A file under someone else's comment would read as their evidence.
