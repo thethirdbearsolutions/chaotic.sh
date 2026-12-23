@@ -78,7 +78,7 @@ from oxyde import IntegrityError, execute_raw
 from app.auth.authorize import authorize_consequence
 from app.auth.field_actions import IssueState, issue_update_actions
 from app.config import get_settings
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from app.db.write_guard import system_work
 from app.enums import ActivityType, ApprovalMode, IssueStatus, LimboType, RitualTrigger
 from app.oxyde_models.issue import (
@@ -92,7 +92,7 @@ from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRi
 from app.schemas.issue import IssueUpdate
 from app.services import claim_review, epics, issue_responses
 from app.services.issue_history import activity_value
-from app.services.notices import GateRequested, RejectionAnswered, tell
+from app.services.notices import GateRequested, NothingToDecide, RejectionAnswered, tell, try_to_tell
 from app.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
@@ -1402,28 +1402,41 @@ async def ritual_deleted(ritual: OxydeRitual, deleted_by_id: str | None) -> None
         )
 
 
-async def force_clear(intent: OxydeTicketLimbo, admin_id: str) -> None:
-    """An admin calls the request off. Unlike `call_off`, the admin is named
-    as who resolved each blocker. In the caller's transaction."""
+async def force_clear(issue, admin_id: str) -> int:
+    """An admin calls off every request open on the ticket, all or none, so
+    they can try again. Returns how many there were. Unlike `call_off`, the
+    admin is named as who resolved each blocker, and an activity row that
+    can't be written undoes it."""
     now = datetime.now(timezone.utc)
-    blockers = await OxydeTicketLimboBlocker.objects.filter(
-        limbo_id=intent.id, resolved_at=None,
-    ).all()
-    for blocker in blockers:
-        blocker.resolved_at = now
-        blocker.resolved_by_id = admin_id
-        await blocker.save(update_fields={"resolved_at", "resolved_by_id"})
-    intent.cleared_at = now
-    intent.cleared_by_id = admin_id
-    await intent.save(update_fields={"cleared_at", "cleared_by_id"})
-
-    # Force-clear is "scrub" semantics: emit INTENT_CANCELED
-    # rather than firing the auto-transition. The user must
-    # re-attempt the claim/close, but the await primitive can
-    # wake on the cancel.
-    await OxydeIssueActivity.objects.create(
-        issue_id=intent.issue_id,
-        user_id=admin_id,
-        activity_type=ActivityType.INTENT_CANCELED,
-        new_value=intent.limbo_type.value,
-    )
+    async with atomic():
+        # Read under the lock: an answer may be ending one right now.
+        await take_writer_lock()
+        intents = await OxydeTicketLimbo.objects.filter(issue_id=issue.id, cleared_at=None).all()
+        for intent in intents:
+            await OxydeTicketLimboBlocker.objects.filter(
+                limbo_id=intent.id, resolved_at=None,
+            ).update(resolved_at=now, resolved_by_id=admin_id)
+            intent.cleared_at = now
+            intent.cleared_by_id = admin_id
+            await intent.save(update_fields={"cleared_at", "cleared_by_id"})
+            # Force-clear is "scrub" semantics: emit INTENT_CANCELED
+            # rather than firing the auto-transition. The user must
+            # re-attempt the claim/close, but the await primitive can
+            # wake on the cancel.
+            await OxydeIssueActivity.objects.create(
+                issue_id=issue.id,
+                user_id=admin_id,
+                activity_type=ActivityType.INTENT_CANCELED,
+                new_value=intent.limbo_type.value,
+            )
+    if not intents:
+        return 0
+    for intent in intents:
+        await announce(
+            issue, admin_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
+            extra={"intent_initiator_id": intent.requested_by_id},
+        )
+    # Nothing on the ticket waits on a decision now: settle the gate and
+    # review inbox entries, so a syncing client drops them (CHT-1607).
+    await try_to_tell(NothingToDecide(issue_id=issue.id))
+    return len(intents)
