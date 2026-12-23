@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 
 from app.enums import (
-    ActivityType, ApprovalMode, InboxEntryKind, IssueStatus, RitualTrigger, SelectionMode, TeamRole,
+    ActivityType, ApprovalMode, InboxEntryKind, IssueStatus, IssueType, RitualTrigger, SelectionMode, TeamRole,
 )
 from app.mcp_server import context, tools
 from app.oxyde_models.inbox import OxydeInboxEntry
@@ -443,6 +443,27 @@ class TestDecision:
             late, IssueUpdate(status=IssueStatus.TODO), user_id=test_user.id, is_human_request=True)
         await _decide(client, web, design, test_issue, "reject", note="No.")
         assert (await _row(test_issue)).assignee_id == other_agent.id
+
+    async def test_rejecting_unassigns_after_a_late_write_took_the_work_up_again(
+        self, client, claimed, agent, other_agent, design, web, test_issue,
+    ):
+        """The write read the ticket before the lapse, so its row does not
+        say the work started again."""
+        late = await _row(test_issue)
+        await _lapse(client, agent, test_issue)
+        await IssueService().update(
+            late, IssueUpdate(status=IssueStatus.IN_REVIEW), user_id=agent.id, is_human_request=False)
+        await _patch(client, web, test_issue, assignee_id=other_agent.id)
+        await _patch(client, web, test_issue, status="todo")
+        await _decide(client, web, design, test_issue, "reject", note="No.")
+        assert (await _row(test_issue)).assignee_id is None
+
+    async def test_rejecting_unpins_an_epic_nobody_has(self, client, claimed, design, web, test_issue):
+        await OxydeIssue.objects.filter(id=test_issue.id).update(issue_type=IssueType.EPIC)
+        await _patch(client, web, test_issue, status="todo", assignee_id=None)
+        assert (await _row(test_issue)).status_pinned is True
+        await _decide(client, web, design, test_issue, "reject", note="No.")
+        assert (await _row(test_issue)).status_pinned is False
 
     async def test_rejecting_a_canceled_one_leaves_it_canceled(self, client, claimed, agent, design, web, test_issue):
         await _patch(client, _headers(agent), test_issue, status="canceled")

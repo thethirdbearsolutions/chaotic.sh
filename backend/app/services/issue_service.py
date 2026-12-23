@@ -1205,9 +1205,9 @@ class IssueService:
                 stopped_with = row["user_id"]
             elif row["activity_type"] != "STATUS_CHANGED":
                 held_by = row["old_value"]
-            elif row["old_value"] not in under_way and row["new_value"] in under_way:
+            elif row["new_value"] in under_way:
                 break
-            elif row["old_value"] in under_way and row["new_value"] not in under_way:
+            elif row["old_value"] in under_way:
                 stopped_with = held_by
         return stopped_with
 
@@ -1236,13 +1236,12 @@ class IssueService:
         for intent in intents:
             await self._cancel_intent(intent, actor_id, reason=CLAIM_REJECTED_REASON)
         under_way = status in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
-        if not under_way:
-            held_by = await self._held_when_work_stopped(issue)
-            if held_by != holder_id:
-                await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
-                return UndoneClaim(
-                    issue=await OxydeIssue.objects.get(id=issue_id), holder_id=held_by, intents=tuple(intents),
-                )
+        held_by = holder_id if under_way else await self._held_when_work_stopped(issue)
+        if holder_id and held_by != holder_id:
+            await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
+            return UndoneClaim(
+                issue=await OxydeIssue.objects.get(id=issue_id), holder_id=held_by, intents=tuple(intents),
+            )
         await OxydeIssue.objects.filter(id=issue_id).update(
             status=IssueStatus.TODO if under_way else status, assignee_id=None, lease_expires_at=None, status_pinned=False,
             claimed_at=None, updated_at=now,
@@ -1258,7 +1257,7 @@ class IssueService:
                 field_name="assignee_id", old_value=holder_id,
             )
         return UndoneClaim(
-            issue=await OxydeIssue.objects.get(id=issue_id), holder_id=holder_id, intents=tuple(intents),
+            issue=await OxydeIssue.objects.get(id=issue_id), holder_id=held_by, intents=tuple(intents),
         )
 
     async def after_claim_undone(self, undone: UndoneClaim, actor_id: str) -> None:
