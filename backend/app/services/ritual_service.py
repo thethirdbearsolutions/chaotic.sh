@@ -475,6 +475,8 @@ class RitualService:
                 weight=ritual_in.weight,
                 percentage=ritual_in.percentage,
             )
+            # In a group that draws one, a new member can change the draw.
+            await sprint_rotation.authorize_moving_on(project_id)
         return ritual
 
     async def get_by_id(self, ritual_id: str, include_inactive: bool = False) -> OxydeRitual | None:

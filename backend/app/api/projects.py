@@ -155,7 +155,7 @@ def _gate_expect(project, project_in: ProjectUpdate) -> dict | None:
 
 
 @router.patch("/{project_id}", response_model=ProjectResponse)
-@writes("project.configure")
+@writes("project.configure", "sprint.modify")
 async def update_project(
     project_id: str,
     project_in: ProjectUpdate,

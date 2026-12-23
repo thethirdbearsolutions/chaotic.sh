@@ -4,13 +4,14 @@ import json
 
 import pytest
 
-from app.enums import ApprovalMode, IssueStatus, RitualTrigger, SprintStatus
+from app.enums import ApprovalMode, IssueStatus, RitualTrigger, SelectionMode, SprintStatus
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import (
     OxydeRitual, OxydeRitualAttestation, OxydeRitualGroup, OxydeRitualRejection,
 )
 from app.oxyde_models.sprint import OxydeSprint
+from app.services import ritual_selection
 from app.services.sprint_service import SprintService
 
 from .test_policy_at_issue_writes import _refused, send  # noqa: F401 -- the fixture
@@ -162,6 +163,37 @@ async def test_editing_a_ritual_moves_no_sprint(send, in_limbo):  # noqa: F811
     edited = await send({"allow": {"ritual.configure": {}}}, "PATCH", f"/rituals/{ritual.id}", {"prompt": "other"})
     assert edited.is_success, edited.text
     assert (await OxydeSprint.objects.get(id=sprint.id)).limbo
+
+
+async def test_a_new_ritual_that_changes_the_draw_moves_a_sprint_on(
+    send, in_limbo, make_ritual, test_project, monkeypatch,  # noqa: F811
+):
+    """A group that draws one ritual may draw another when a member joins:
+    one that is answered already leaves the sprint nothing to wait for."""
+    monkeypatch.setattr(
+        ritual_selection, "select_random_one",
+        lambda active, seed=None: next(r for r in active if r.name == ("second" if len(active) == 3 else "s")))
+    group = await OxydeRitualGroup.objects.create(
+        project_id=test_project.id, name="g", selection_mode=SelectionMode.RANDOM_ONE)
+    first, sprint = await in_limbo(ApprovalMode.GATE)
+    second = await make_ritual("second", trigger=RitualTrigger.EVERY_SPRINT, approval_mode=ApprovalMode.AUTO)
+    await OxydeRitual.objects.filter(id__in=[first.id, second.id]).update(group_id=group.id)
+    answered = await send(ALL, "POST", f"/rituals/{second.id}/attest", {"note": "n"})
+    assert answered.is_success, answered.text
+    assert (await OxydeSprint.objects.get(id=sprint.id)).limbo
+    call = ("POST", f"/projects/{test_project.id}/rituals",
+            {"name": "third", "prompt": "p", "trigger": "every_sprint", "group_id": group.id})
+    await _refused_and_unsaved(send, _without("sprint.modify"), "sprint.modify", *call)
+    assert (await send(ALL, *call)).is_success
+
+
+async def test_a_new_default_budget_changes_the_planned_sprint(send, test_project):  # noqa: F811
+    await SprintService().ensure_sprints_exist(test_project.id)
+    path = f"/projects/{test_project.id}"
+    await _refused_and_unsaved(send, _without("sprint.modify"), "sprint.modify", "PATCH", path, {"default_sprint_budget": 77})
+    for rules, body in ((_without("sprint.modify"), {"name": "New"}), (ALL, {"default_sprint_budget": 77})):
+        done = await send(rules, "PATCH", path, body)
+        assert done.is_success, done.text
 
 
 async def test_force_clearing(send, in_limbo, make_ritual, test_project, test_issue):  # noqa: F811

@@ -5,6 +5,7 @@ Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
+from app.auth.authorize import authorize_consequence
 from app.db.transactions import atomic
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.project import OxydeProject
@@ -88,6 +89,7 @@ class SprintService:
         for sprint in planned:
             if sprint.budget == default_budget:
                 continue
+            await authorize_consequence("sprint.modify", sprint)
             # Conditional on the row, not on this copy: a PATCH that set
             # the budget by hand or activated the sprint since it was
             # read keeps what it wrote.

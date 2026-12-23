@@ -138,7 +138,7 @@ async def pending_sprint_ritual_responses(
     return await fill_principals(rows) if fill else rows
 
 
-@writes("ritual.configure")
+@writes("ritual.configure", "sprint.modify")
 async def create_ritual(
     project_id: str,
     ritual_in: RitualCreate,
