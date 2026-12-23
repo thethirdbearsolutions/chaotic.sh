@@ -42,6 +42,9 @@ as sprint_rotation is for a sprint that waits.
                         same when it starts again (CHT-2537).
     ended               nothing. Asking again opens another.
 
+A close of a ticket nobody had claimed is asked for as a CLAIM (`for_close`):
+its answers start the ticket and say that the close is still to be asked for.
+
 A ticket started ahead of its review is not a request: the mark is on the
 attestation (claim_review). When the review is rejected, `undo_claim` calls
 its requests off and puts work under way back in todo. A closed ticket only
@@ -95,6 +98,9 @@ TICKET_CANCELED_REASON = "ticket canceled"
 CLAIM_UNREVIEWED_REASON = "its claim is still waiting for review"  # CHT-1379
 CLAIM_REJECTED_REASON = "its claim was rejected"  # CHT-1379
 MOVE_FAILED_REASON = "something went wrong on the server"
+# Why the wait to start is over and the ticket is not closed, when a close is
+# what was asked for (CHT-2517): kept as those are, on INTENT_CLEARED.
+STARTED_NOT_CLOSED = "started, not closed: the close can be asked for now"
 
 
 def as_sentence(reason: str) -> str:
@@ -316,13 +322,14 @@ async def is_stale(intent: "OxydeTicketLimbo") -> bool:
     return True
 
 
-async def _renew(intent: "OxydeTicketLimbo") -> None:
+async def _renew(intent: "OxydeTicketLimbo", for_close: bool) -> None:
     """Renew an open intent's freshness stamp (PR #261 review
     finding 2). Called on same-principal re-attempts so an actively
     working initiator never loses their intent to the TTL. Runs in
-    the caller's transaction."""
+    the caller's transaction. What they want is what they asked last."""
     intent.requested_at = datetime.now(timezone.utc)
-    await intent.save(update_fields={"requested_at"})
+    intent.for_close = for_close
+    await intent.save(update_fields={"requested_at", "for_close"})
 
 
 async def call_off(
@@ -465,6 +472,7 @@ async def ask(
     """
     if not await read_pending():
         return
+    for_close = error_class is UnclaimedCloseRitualsError
 
     # Capture whether we should broadcast INTENT_OPENED after the
     # transaction commits. Broadcasts must NOT be emitted inside
@@ -504,6 +512,7 @@ async def ask(
                     issue_id=issue.id,
                     limbo_type=limbo_type,
                     requested_by_id=user_id,
+                    for_close=for_close,
                 )
             except IntegrityError:
                 # Lost the race. Re-check who owns the intent and
@@ -546,7 +555,7 @@ async def ask(
             # Renew the lease: an initiator actively re-attempting
             # must never lose their intent to the stale-intent TTL
             # (PR #261 review finding 2).
-            await _renew(intent)
+            await _renew(intent, for_close)
             existing_blocker_rituals = {
                 b.ritual_id for b in await OxydeTicketLimboBlocker.objects.filter(
                     limbo_id=intent.id,
@@ -663,7 +672,7 @@ async def end_held(issue, intent: "OxydeTicketLimbo", new_status: IssueStatus, u
 
 async def _record(
     issue, user_id: str, limbo_type: "LimboType",
-    activity_type: "ActivityType", displaced_id: str | None = None,
+    activity_type: "ActivityType", displaced_id: str | None = None, reason: str | None = None,
 ) -> None:
     """Write the OxydeIssueActivity row for an intent event. This
     is the transactional half of intent observability — safe to
@@ -676,7 +685,8 @@ async def _record(
     that. Putting "claim"/"close" there would pollute those buckets.
     One exception: an INTENT_CANCELED row carries its reason
     ("ticket canceled", "ritual 'x' deleted") in `field_name`
-    (CHT-2193); the web feed and `chaotic activity` read it so.
+    (CHT-2193), and an INTENT_CLEARED one STARTED_NOT_CLOSED; the web
+    feed and `chaotic activity` read it so.
     """
     try:
         await OxydeIssueActivity.objects.create(
@@ -685,6 +695,7 @@ async def _record(
             activity_type=activity_type,
             old_value=displaced_id,  # whose it was, as in call_off
             new_value=limbo_type.value,
+            field_name=reason,
         )
     except Exception:
         logger.exception(
@@ -734,14 +745,14 @@ async def announce(
 
 async def _tell(
     issue, user_id: str, limbo_type: "LimboType",
-    activity_type: "ActivityType", displaced_id: str | None = None,
+    activity_type: "ActivityType", displaced_id: str | None = None, reason: str | None = None,
 ) -> None:
     """Convenience wrapper for callers NOT in a transaction.
     Writes activity + broadcasts. Inside-atomic call sites should
     use `_record` and call `announce` after the transaction commits.
     """
-    await _record(issue, user_id, limbo_type, activity_type, displaced_id)
-    await announce(issue, user_id, limbo_type, activity_type)
+    await _record(issue, user_id, limbo_type, activity_type, displaced_id, reason)
+    await announce(issue, user_id, limbo_type, activity_type, extra={"reason": reason} if reason else None)
 
 
 async def apply(
@@ -778,7 +789,7 @@ async def apply(
         # hears that the wait is over.
         if intent_id:
             await _no_longer_due(intent_id)
-            await _tell(issue, user_id, limbo_type, ActivityType.INTENT_CLEARED)
+            await _tell(issue, user_id, limbo_type, ActivityType.INTENT_CLEARED, reason=await _instead(intent_id))
         return None
 
     ended = None
@@ -820,9 +831,16 @@ async def apply(
     await _tickets().move(issue, new_status, user_id, intent_id)
 
     await _tell(
-        issue, user_id, limbo_type, ActivityType.INTENT_CLEARED,
+        issue, user_id, limbo_type, ActivityType.INTENT_CLEARED, reason=await _instead(intent_id),
     )
     return None
+
+
+async def _instead(intent_id: str | None) -> str | None:
+    """What to say of a request whose ticket has started, if it was a close
+    that was asked for (CHT-2517)."""
+    intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id) if intent_id else None
+    return STARTED_NOT_CLOSED if intent is not None and intent.for_close else None
 
 
 class MoveNotDueError(Exception):
@@ -890,8 +908,9 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
         if issue.status == target:
             # It moved; what failed came after, before the event below.
             await _forget(intent.id)
-            await _tell(issue, user_id, intent.limbo_type, ActivityType.INTENT_CLEARED)
-            return None
+            await _tell(
+                issue, user_id, intent.limbo_type, ActivityType.INTENT_CLEARED, reason=await _instead(intent.id))
+            return _started_for_a_close(issue, intent)
         try:
             async with atomic():
                 await _no_longer_due(intent.id)
@@ -907,19 +926,27 @@ async def finish(issue_id: str, intent: OxydeTicketLimbo, user_id: str) -> str |
         await announce(
             issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED, extra={"reason": reason},
         )
-    if not reason:
-        return None
     issue = await OxydeIssue.objects.get_or_none(id=issue_id)
     if issue is None:
         return None
+    if not reason:
+        return _started_for_a_close(issue, intent)
     said = f"Your answer is saved, but {issue.identifier} was not {'closed' if close else 'started'}. {detail}"
     if reason == TICKET_CANCELED_REASON:
         return said
-    if close:
-        return f"{said} Once that is settled, ask for the close again."
     # A close of a never-claimed ticket waits on its claim rituals first,
     # and these reasons need not hold a close (CHT-1672).
-    return f"{said} Once that is settled, start it again. If it was being closed, ask for the close again."
+    return f"{said} Once that is settled, {'ask for the close' if close or intent.for_close else 'start it'} again."
+
+
+def _started_for_a_close(issue: OxydeIssue, intent: OxydeTicketLimbo) -> str | None:
+    """For whoever answered: the ticket moved, but not where it was asked to."""
+    if not intent.for_close:
+        return None
+    return (
+        f"Your answer is saved, and {issue.identifier} is started, not closed: a close was asked for, and it had to "
+        "be started first. The close can be asked for now."
+    )
 
 
 async def answered(

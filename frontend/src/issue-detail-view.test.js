@@ -283,6 +283,8 @@ describe('issue-detail-view', () => {
             expect(formatActivityText({ activity_type: 'ritual_approved', new_value: 'tests-pass' })).toBe('Approved <strong>tests-pass</strong>');
             expect(formatActivityText({ activity_type: 'intent_opened', new_value: 'close' })).toBe('Tried to close it; waiting on rituals');
             expect(formatActivityText({ activity_type: 'intent_cleared', new_value: 'CLAIM' })).toBe('No longer waiting on rituals to start');
+            expect(formatActivityText({ activity_type: 'intent_cleared', new_value: 'claim', field_name: 'started, not closed' }))
+                .toBe('No longer waiting on rituals to start (started, not closed)');
             expect(formatActivityText({ activity_type: 'intent_canceled', new_value: 'claim' })).toBe('Canceled the pending start');
             // CHT-2193: the reason, when recorded, follows in brackets.
             expect(formatActivityText({ activity_type: 'intent_canceled', new_value: 'close', field_name: 'ticket canceled' }))
