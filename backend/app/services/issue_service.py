@@ -758,6 +758,9 @@ class IssueService:
         # its INTENT_CANCELED broadcast is deferred until after commit.
         canceled_stale_intent = None
 
+        # Serialised by atomic(), which is SQLite's writer from its start
+        # (app.db.write_queue, CHT-1411): of two callers here, the second
+        # reads what the first committed.
         async with atomic():
             existing_lock, canceled_stale_intent = await self._enforce_exclusive_intent_lock(
                 issue.id, limbo_type, user_id,
@@ -3356,8 +3359,10 @@ class IssueService:
     async def _take_relation_write_lock(self) -> None:
         """Take SQLite's database-wide writer lock now, before reading.
 
-        Oxyde's atomic() begins a deferred transaction, so a transaction
-        that reads first only gets the writer lock at its first write; two
+        ``atomic()`` itself does this since CHT-1411, so here it only says
+        that the reads below depend on it. Why they do: Oxyde begins a
+        deferred transaction, and one that reads first would only get the
+        writer lock at its first write; two
         transactions can both read the same graph and both insert. A
         zero-row UPDATE is a write statement, so it takes the lock (or
         waits, up to the pool's busy_timeout, for the holder to commit)

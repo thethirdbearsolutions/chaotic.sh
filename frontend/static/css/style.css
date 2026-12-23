@@ -5385,6 +5385,43 @@ textarea.field-locked {
 .toolbar-btn.is-set { color: var(--text-primary); }
 .toolbar-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
 
+/* Files waiting for the issue to exist (CHT-2148). */
+.create-issue-files {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    margin: 0 0 var(--space-xl);
+    padding: 0 var(--dialog-inset);
+    /* A few files, the last one cut in half to say there are more; the
+       buttons below stay in reach. */
+    max-height: 144px;
+    overflow-y: auto;
+}
+.create-issue-files:empty { display: none; }
+@media (max-width: 640px) { .create-issue-files { max-height: 154px; } } /* its rows are taller */
+.create-issue-files li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: var(--font-sm);
+}
+.create-issue-files svg, .create-issue-files li, .create-issue-files .icon-btn { flex-shrink: 0; }
+.create-issue-files .icon-btn { margin-left: auto; }
+.create-issue-file-name {
+    overflow: hidden;
+    color: var(--text-primary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.create-issue-file-size { flex-shrink: 0; }
+.modal:has(.create-issue-modal.is-dragover) {
+    background: linear-gradient(var(--accent-subtle), var(--accent-subtle)), var(--bg-secondary);
+    box-shadow: 0 0 0 2px var(--accent-border);
+}
+
 /* Template and due date: the only fields still behind a disclosure. */
 .more-options-toggle {
     display: inline-flex;
@@ -11487,11 +11524,28 @@ body.theme-light {
     padding: 4px 8px;
 }
 /* Set off from the facts: it is something you do (CHT-2145). */
-#issue-detail-view .reassign-back-btn { display: inline-block; margin: 4px 0 4px 8px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#issue-detail-view .issue-state .reassign-back-btn { margin: 4px 0 4px 8px; max-width: calc(100% - 8px); }
+#issue-detail-view .reassign-back-btn { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #issue-detail-view .issue-state .property-row:first-child .property-value { color: var(--text-primary); font-weight: 500; }
 
 /* Waiting on you: one flat callout; the evidence is a quote, not a box. */
 #issue-detail-view .ticket-gate { margin-bottom: 40px; }
+#issue-detail-view .ticket-ask { margin: 16px 0 40px; }
+#issue-detail-view .ticket-ask .ticket-gate-kicker { margin-top: 0; padding-right: 0; }
+/* A long question must not push its button and the ticket off the page. */
+.ticket-ask:not(.is-expanded) .ticket-gate-note { max-height: 50vh; overflow: hidden; }
+.ticket-ask.is-cut:not(.is-expanded) .ticket-gate-note { mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
+.ticket-ask-more { display: none; margin-top: var(--space-sm); }
+.ticket-ask.is-cut:not(.is-expanded) .ticket-ask-more { display: block; }
+.reassign-question {
+    max-height: 30vh;
+    margin-bottom: var(--space-xl);
+    padding-left: var(--space-lg);
+    overflow-y: auto;
+    border-left: 3px solid var(--accent-color);
+    font-size: var(--font-md);
+}
+#issue-detail-view .ticket-ask .ticket-gate-actions { margin-top: var(--space-lg); }
 #issue-detail-view .ticket-gate-step { font-size: var(--font-xl); }
 #issue-detail-view .ticket-gate-asks { font-size: var(--font-md); }
 #issue-detail-view .ticket-gate-attestation {

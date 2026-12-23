@@ -132,6 +132,9 @@ export function closeModal() {
   // it on document.body (unlike the mobile sidebar, which already does this).
   if (modalTriggerElement && document.contains(modalTriggerElement) && typeof modalTriggerElement.focus === 'function') {
     modalTriggerElement.focus();
+  } else if (modalTriggerElement?.classList?.contains('reassign-back-btn')) {
+    // The issue page redraws itself behind the dialog, this button with it.
+    document.querySelector('.reassign-back-btn')?.focus({ preventScroll: true });
   }
   modalTriggerElement = null;
 }

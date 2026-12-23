@@ -5,7 +5,9 @@
  */
 
 import { api } from './api.js';
-import { escapeHtml } from './utils.js';
+import { escapeHtml, escapeAttr, formatTimeAgo } from './utils.js';
+import { renderCommentContent } from './rich-text.js';
+import { registerActions } from './event-delegation.js';
 import { showModal, closeModal, isModalOpen, showApiError, showMentionWarnings, showToast } from './ui.js';
 
 // issue and person -> the comment already posted for a reassign whose PATCH
@@ -60,6 +62,100 @@ export function assignedToMeBy(issue, activities, me, truncated = false) {
     if (truncated || !issue.creator_id || issue.creator_id === me) return null;
     return { id: issue.creator_id, name: issue.creator_name || 'sender', since: undefined };
 }
+
+// The question can come a little before the assignment or after it: asking
+// and assigning can be two steps, in either order.
+const ASKED_WITHIN_MS = 10 * 60 * 1000;
+
+/**
+ * From when an issue's comments can matter to askWith, as an ISO time.
+ * @param {{since: string|undefined}} giver
+ * @param {{created_at: string}} issue
+ */
+export function askedFrom(giver, issue) {
+    return new Date(Date.parse(giver.since || issue.created_at) - ASKED_WITHIN_MS).toISOString();
+}
+
+/**
+ * What they are asking you (CHT-2146): the comment that came with the
+ * assignment, whoever gave you the ticket having posted it within a few
+ * minutes. What they say later ("thanks", a progress note) does not take
+ * its place. Null when they gave it to you without a word, or you have
+ * commented since: you may well have answered.
+ * @param {{id: string, since: string|undefined}|null} giver - assignedToMeBy's
+ * @param {Object} issue
+ * @param {Array} comments
+ * @param {string} me - the viewer's user id
+ */
+export function askWith(giver, issue, comments, me) {
+    if (!giver) return null;
+    const at = Date.parse(giver.since || issue.created_at);
+    const time = (c) => Date.parse(c.created_at);
+    const mine = (comments || []).filter(c => c.author_id === me).map(time);
+    // What you answered before they gave it to you belongs to an earlier round.
+    const from = Math.max(at - ASKED_WITHIN_MS, ...mine.filter(t => t < at));
+    const ask = (comments || [])
+        .filter(c => c.author_id === giver.id && time(c) >= from && time(c) <= at + ASKED_WITHIN_MS)
+        .sort((a, b) => Math.abs(time(a) - at) - Math.abs(time(b) - at))[0];
+    // Only then: "thanks" after your answer is not the question.
+    return ask && !mine.some(t => t > time(ask)) ? ask : null;
+}
+
+function reassignBackButton(issue, giver, { label, className }) {
+    return `<button type="button" class="${className} reassign-back-btn" data-action="reassign-issue-back"
+        data-issue-id="${escapeAttr(issue.id)}" data-identifier="${escapeAttr(issue.identifier)}"
+        data-user-id="${escapeAttr(giver.id)}" data-user-name="${escapeAttr(giver.name)}" data-since="${escapeAttr(giver.since || '')}">${label}</button>`;
+}
+
+/** The button alone, beside the assignee, when nothing was asked. */
+export function renderReassignBack(issue, giver) {
+    return reassignBackButton(issue, giver, {
+        label: `Reassign back to ${escapeHtml(giver.name)}`, className: 'btn btn-secondary btn-small',
+    });
+}
+
+/**
+ * The question, above the description, with the way to answer it: in the
+ * conversation it can be a long way down, below everything it sums up.
+ */
+export function renderAsk(issue, giver, ask) {
+    const name = escapeHtml(giver.name);
+    // A one-word answer agrees to whatever it says now.
+    const edited = Date.parse(ask.updated_at) - Date.parse(ask.created_at) > 1000 ? ', edited' : '';
+    return `
+        <section class="ticket-gate you ticket-ask${ask.id === expandedAsk ? ' is-expanded' : ''}" data-comment-id="${escapeAttr(ask.id)}" aria-labelledby="ticket-ask-who">
+            <h2 class="ticket-gate-kicker" id="ticket-ask-who">${name} asks you<span class="ticket-gate-when"> · ${formatTimeAgo(ask.created_at)}${edited}</span></h2>
+            <div class="ticket-gate-note comment-content markdown-body">${renderCommentContent(ask.content).trim()}</div>
+            <button type="button" class="ticket-gate-text-btn accent ticket-ask-more" data-action="expand-ask">Show all</button>
+            <div class="ticket-gate-actions">
+                ${reassignBackButton(issue, giver, { label: `Answer and reassign to ${name}`, className: 'btn btn-primary' })}
+            </div>
+        </section>`;
+}
+
+// The question shown whole, by comment id, kept when the page is redrawn.
+let expandedAsk = null;
+
+/** Offer "Show all" when the question on the page is cut off. */
+export function fitAsk() {
+    const section = document.querySelector('.ticket-ask');
+    const note = section?.querySelector('.ticket-gate-note');
+    if (!note) return;
+    const fit = () => section.classList.toggle('is-cut', note.scrollHeight > note.clientHeight + 1);
+    fit();
+    // A picture has no height until it arrives.
+    note.addEventListener('load', fit, true);
+}
+
+registerActions({
+    'expand-ask': (event, _data, target) => {
+        if (event.type !== 'click') return;
+        const section = target.closest('.ticket-ask');
+        expandedAsk = section.dataset.commentId;
+        section.classList.add('is-expanded');
+        section.querySelector('.reassign-back-btn')?.focus({ preventScroll: true });
+    },
+});
 
 /**
  * Post the comment, then reassign: the ticket never changes hands without
@@ -116,6 +212,7 @@ export async function commentAndReassign({ issueId, ref, userId, back, text, sin
  * @param {string} options.ref - the ticket's identifier
  * @param {string} options.back - their name
  * @param {string} [options.draft] - text to start from
+ * @param {Element|null} [options.question] - what they asked, shown again here
  * @param {() => boolean} [options.stillThere] - false: say nothing more, close
  * @param {(comment: string) => Promise<boolean>} options.submit
  * @param {(ours: boolean) => void} [options.done] - reassigned; `ours` if
@@ -123,7 +220,7 @@ export async function commentAndReassign({ issueId, ref, userId, back, text, sin
  * @param {() => boolean} [options.moot] - after a failure: nothing to retry
  * @param {() => void} [options.settled] - after any answer
  */
-export function openReassignBackDialog({ issueId, userId, since, ref, back, draft = '', stillThere, submit: send, done, moot, settled }) {
+export function openReassignBackDialog({ issueId, userId, since, ref, back, draft = '', question = null, stillThere, submit: send, done, moot, settled }) {
     // Already posted, by a reassign that failed after it: shown again so a
     // retry reassigns without a second comment. Something newer in your own
     // comment box comes first: you must see what is about to be sent.
@@ -131,15 +228,18 @@ export function openReassignBackDialog({ issueId, userId, since, ref, back, draf
     const start = draft.trim() || posted;
     const help = posted && start === posted
         ? `Already posted on ${escapeHtml(ref)}. Submitting reassigns it to ${escapeHtml(back)} without posting it again, unless you change it.`
-        : `Posted on ${escapeHtml(ref)} before it is reassigned, so ${escapeHtml(back)} knows why.`;
-    document.getElementById('modal-title').textContent = `Reassign ${ref} back to ${back}`;
+        : question
+            ? `Posted on ${escapeHtml(ref)}, which then goes back to ${escapeHtml(back)}.`
+            : `Posted on ${escapeHtml(ref)} before it is reassigned, so ${escapeHtml(back)} knows why.`;
+    document.getElementById('modal-title').textContent = question ? `Answer ${back} on ${ref}` : `Reassign ${ref} back to ${back}`;
     document.getElementById('modal-content').innerHTML = `
         <form id="inbox-reassign-form" class="inbox-reassign-form" novalidate>
+            ${question ? `<div class="reassign-question comment-content markdown-body" tabindex="0" role="region" aria-label="What ${escapeAttr(back)} asked"></div>` : ''}
             <div class="form-group">
                 <label for="inbox-reassign-comment">Comment for ${escapeHtml(back)}</label>
                 <textarea id="inbox-reassign-comment" rows="4" required
                     aria-describedby="inbox-reassign-help"
-                    placeholder="Why is this coming back, and what should happen next?">${escapeHtml(start)}</textarea>
+                    placeholder="${question ? 'Your answer' : 'Why is this coming back, and what should happen next?'}">${escapeHtml(start)}</textarea>
                 <p class="form-help" id="inbox-reassign-help">${help}</p>
                 <p class="form-error hidden" id="inbox-reassign-error" role="alert">Add a comment first.</p>
             </div>
@@ -150,6 +250,8 @@ export function openReassignBackDialog({ issueId, userId, since, ref, back, draf
         </form>
     `;
     const form = document.getElementById('inbox-reassign-form');
+    // As it was when you opened this: an answer is to what you read.
+    if (question) form.querySelector('.reassign-question').append(...question.cloneNode(true).childNodes);
     const textarea = document.getElementById('inbox-reassign-comment');
     const error = document.getElementById('inbox-reassign-error');
     textarea.addEventListener('input', () => {

@@ -280,6 +280,28 @@ async def db_session(db):
     yield db
 
 
+async def file_pool(busy_timeout_ms: int):
+    """The test's database, on four connections instead of one."""
+    from oxyde import AsyncDatabase, PoolSettings
+
+    from app.config import get_settings
+
+    url = get_settings().database_url.replace("sqlite+aiosqlite:///", "sqlite:///")
+    pool = AsyncDatabase(
+        url, overwrite=True, settings=PoolSettings(max_connections=4, sqlite_busy_timeout=busy_timeout_ms),
+    )
+    await pool.connect()
+    return pool
+
+
+@pytest_asyncio.fixture
+async def pool_of_four(client):
+    """The production shape: several connections, so writers meet on the
+    database rather than on a busy pool, with the production busy timeout
+    (Oxyde's 5000 ms)."""
+    return await file_pool(5000)
+
+
 @pytest_asyncio.fixture
 async def client(db):
     """Create test HTTP client.

@@ -57,6 +57,7 @@ from app.schemas.quota import QuotaReport
 from app.schemas.ritual import RitualAttestationCreate, RitualRejectCreate
 from app.schemas.user import UserUpdate
 from app.services.attachment_service import too_large
+from app.db.write_queue import BUSY_DETAIL, WriterBusy
 from app.services.project_service import ProjectService
 
 
@@ -112,6 +113,9 @@ def _translated(api_fn):
                 raise translate_http_exception(e) from e
             except PydanticValidationError as e:
                 raise translate_validation_error(e) from e
+            except WriterBusy as e:
+                # REST's 503 (app.main.busy_exception_handler).
+                raise BackendError(None, 503, BUSY_DETAIL) from e
         wrapper.api_access = access
         wrapper.api_fn = None if isinstance(api_fn, Access) else api_fn
         return wrapper

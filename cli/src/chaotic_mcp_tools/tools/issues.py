@@ -761,6 +761,12 @@ async def issue_attach(
     return {**attachment, "markdown": attachment_markdown(attachment)}
 
 
+ALREADY_ASSIGNED = (
+    "The ticket was already assigned to them, so the assignment did not notify them. "
+    "If they need to see this comment, @mention them."
+)
+
+
 async def issue_comment(
     backend: Backend,
     identifier: Annotated[str, Field(description="Issue identifier, e.g. CHT-123.")],
@@ -792,6 +798,14 @@ async def issue_comment(
     posted: if the assignment is refused, nothing is posted (and any
     files are removed again), so the call can be retried without a
     duplicate comment.
+
+    This is also how to ask a person to decide something. When it gives
+    them the ticket, the web app shows them this comment at the top of
+    it until they reply, with a button that answers and hands the ticket
+    back. So make it stand alone: what you need, what you recommend, and
+    what happens if they agree. Keep the background in the description.
+    A ticket that was theirs already shows no question and notifies
+    nobody: `warnings` says so, and an @mention reaches them.
     """
     iss = await backend.get_issue(identifier)
     # Resolve the assignee before posting, so a name that resolves to
@@ -873,6 +887,10 @@ async def issue_comment(
         comment = {k: v for k, v in comment.items() if k != "warnings"}
     if uploaded:
         comment = {**comment, "attachments": uploaded}
+    # Assigning it to whoever holds it changes nothing, so nobody is told
+    # (CHT-2146). Not worth saying about yourself.
+    if assign_to and iss.get("assignee_id") == assignee_id != comment.get("author_id"):
+        comment = {**comment, "warnings": [*(comment.get("warnings") or []), ALREADY_ASSIGNED]}
     return comment
 
 

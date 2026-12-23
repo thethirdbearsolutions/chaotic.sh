@@ -1072,7 +1072,7 @@ export function updateDetailViewField(field, updatedIssue) {
     if (field === 'assignee_id' || field === 'status') {
         const mine = updatedIssue.assignee_id === getCurrentUser()?.id;
         const closed = updatedIssue.status === 'done' || updatedIssue.status === 'canceled';
-        detailView.querySelector('.reassign-back-btn')?.classList.toggle('hidden', !mine || closed);
+        (detailView.querySelector('.ticket-ask') || detailView.querySelector('.reassign-back-btn'))?.classList.toggle('hidden', !mine || closed);
     }
 
     // Status, assignee and priority sit under the title, the rest in the
