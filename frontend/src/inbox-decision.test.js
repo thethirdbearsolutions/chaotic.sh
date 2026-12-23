@@ -44,7 +44,7 @@ vi.mock('./rituals-view.js', () => ({
     showApproveWithNoteModal: vi.fn(),
     showRejectTicketRitualModal: vi.fn(),
     showCompleteTicketRitualModal: vi.fn(),
-    completeGateRitual: vi.fn(),
+    completeGateRitual: vi.fn(), warnIfStillInLimbo: vi.fn(),
 }));
 vi.mock('./projects.js', () => ({ getProjects: vi.fn(() => []) }));
 vi.mock('./sprints.js', () => ({ loadLimboStatus: vi.fn() }));
@@ -69,7 +69,7 @@ vi.mock('./state.js', () => {
 import { api } from './api.js';
 import * as uiMocks from './ui.js';
 import { showApiError, showToast, closeModal } from './ui.js';
-import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
+import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual, warnIfStillInLimbo } from './rituals-view.js';
 import { setInboxEntries, getInboxEntries, getInboxUnreadCount, getCurrentProject, getCurrentView } from './state.js';
 import { getProjects } from './projects.js';
 import { loadLimboStatus } from './sprints.js';
@@ -410,6 +410,14 @@ describe('deciding from the Inbox', () => {
         expect(showToast).toHaveBeenCalledWith('Approved design-review on PRJ-7.', 'success');
     });
 
+    it('Approve shows what the approval did not set going (CHT-2425)', async () => {
+        const answered = { warnings: ['ENG-7 was not closed.'] };
+        api.approveTicketRitual.mockResolvedValueOnce(answered);
+        await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        expect(await decideInboxEntry(REVIEW.id)).toBe(true);
+        expect(uiMocks.showMentionWarnings).toHaveBeenCalledWith(answered);
+    });
+
     it('a failed approve keeps the row and reloads the ritual', async () => {
         await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
         api.approveTicketRitual.mockRejectedValueOnce(new Error('409'));
@@ -702,6 +710,21 @@ describe('sprint close rituals (CHT-2032)', () => {
         expect(api.approveTicketRitual).not.toHaveBeenCalled();
         expect(loadLimboStatus).toHaveBeenCalled();
         expect(api.archiveInbox).toHaveBeenCalledWith('sprint-1');
+        getCurrentProject.mockReturnValue(null);
+    });
+
+    it('says what the sprint did not do only after its limbo status is back (CHT-2426)', async () => {
+        const answered = { warnings: ['the sprint did not move on'] };
+        api.approveAttestation.mockResolvedValueOnce(answered);
+        let loaded;
+        loadLimboStatus.mockReturnValueOnce(new Promise(resolve => { loaded = resolve; }));
+        getCurrentProject.mockReturnValue('proj-1');
+        await openSprintRow(SPRINT_REVIEW, { in_limbo: true, pending_rituals: [REVIEW_R] });
+        expect(await decideInboxEntry('sprint-1')).toBe(true);
+        expect(warnIfStillInLimbo).not.toHaveBeenCalled();
+        loaded();
+        await flush();
+        expect(warnIfStillInLimbo).toHaveBeenCalledWith(answered, 'proj-1');
         getCurrentProject.mockReturnValue(null);
     });
 

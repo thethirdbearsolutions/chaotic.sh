@@ -60,9 +60,10 @@ route (`backend/app/api/sprints.py`) and from the no-op `POST .../sprints`
 create route, so simply asking "what's the current sprint?" (which
 `chaotic sprint create`, `chaotic sprint current`, and `chaotic sprint
 status` all do under the hood) is enough to lazily provision both
-sprints for a brand-new project. There's no separate provisioning step
-and no button/command that means "start the sprint" — a project always
-has exactly one `ACTIVE` and one `PLANNED` sprint once anything has
+sprints for a brand-new project. A ticket closed before anyone has asked
+provisions them too, and is charged to the new sprint (CHT-2348).
+There's no separate provisioning step and no button/command that means
+"start the sprint" — a project always has exactly one `ACTIVE` and one `PLANNED` sprint once anything has
 touched it.
 
 This is why `chaotic sprint create` says "Sprints are created
@@ -116,7 +117,9 @@ Limbo resolves via `finish_limbo(sprint)`, the actual transition to
 deleting a sprint ritual, or changing its trigger, calls
 `finish_limbo_if_done(sprint_id)`, the one place that asks whether the
 sprint still waits on anything; reading the limbo (`check_limbo`) asks
-too. An admin's force-clear calls `finish_limbo` even if it does. An atomic
+too. An admin's force-clear calls `finish_limbo` even if it does. An answer is
+kept even if finishing fails; its response then says so in `warnings`
+(CHT-2426), and reading the limbo tries again. An atomic
 `UPDATE ... WHERE limbo = 1` guards against two racing callers both
 trying to activate the next sprint (CHT-1278). Both guards are for a
 caller whose copy went stale, since the pre-checks run outside the
@@ -155,7 +158,7 @@ effect of closing, not something you call directly.
   sprint goals, etc.) in the data model today.
 - **Auto-started or manually started?** Auto-started. The first
   `ACTIVE` sprint for a project is created lazily, as `ACTIVE`, the
-  first time anything asks for the current sprint. There's no manual
+  first time anything asks for the current sprint or closes a ticket. There's no manual
   "start" action to take.
 - **Intended lifecycle: planned → active → completed?** Yes, per
   sprint instance: created `PLANNED` → promoted to `ACTIVE` by
@@ -221,7 +224,7 @@ starts at 0 points spent.
 | Attest a pending ritual to clear limbo | `chaotic ritual attest RITUAL_NAME` |
 | Admin override to force-clear a stuck limbo | `chaotic ritual force-clear` |
 
-There is no `chaotic sprint start` or `chaotic sprint complete` — both
+There are no `sprint start` or `sprint complete` commands — both
 would be no-ops/nonexistent given the above. `chaotic sprint create`
 exists only as a friendly alias that returns the current sprint (see
 "Sprints are auto-created" above); it never creates a second concurrent

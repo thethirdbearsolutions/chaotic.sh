@@ -512,6 +512,7 @@ class RegistrationService:
         full, and the window frees a slot when that one ages out."""
         now = datetime.now(timezone.utc)
         window = now - timedelta(hours=1)
+        # raw: a join along a plain id column, which the ORM knows no relation for
         rows = await execute_raw(
             "SELECT k.created_at AS created_at FROM api_keys AS k "
             "JOIN users AS u ON u.id = k.principal_user_id "

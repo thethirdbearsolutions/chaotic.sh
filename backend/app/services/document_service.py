@@ -16,8 +16,9 @@ from app.oxyde_models.document import (
     OxydeDocumentLabel,
     OxydeDocumentRevision,
 )
-from app.oxyde_models.user import OxydeUser
+from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.label import OxydeLabel
+from app.oxyde_models.project import OxydeProject
 from app.enums import DocumentActivityType
 from app.schemas.document import DocumentCreate, DocumentUpdate, DocumentCommentCreate, DocumentCommentUpdate
 
@@ -288,62 +289,14 @@ class DocumentService:
             qs = qs.filter(title__icontains=search)
         return await qs.join("author").prefetch("labels").order_by("-updated_at").offset(skip).limit(limit).all()
 
-    async def get_linked_issues(self, document_id: str) -> list:
-        """Get issues linked to a document.
-
-        Returns raw dicts from the issues table with creator/labels loaded.
-        Uses raw SQL to avoid circular import with issue_service.
-        """
-        # Get linked issue IDs
-        links = await OxydeDocumentIssue.objects.filter(document_id=document_id).all()
-        if not links:
-            return []
-
-        issue_ids = [link.issue_id for link in links]
-        placeholders = ",".join("?" for _ in issue_ids)
-
-        # Fetch issues via raw SQL (not ported to Oxyde yet)
-        rows = await execute_raw(
-            f"SELECT * FROM issues WHERE id IN ({placeholders}) ORDER BY updated_at DESC",
-            issue_ids,
-        )
-
-        # Batch-load creators
-        creator_ids = list({row.get("creator_id") for row in rows if row.get("creator_id")})
-        if creator_ids:
-            creators = await OxydeUser.objects.filter(id__in=creator_ids).all()
-            creator_map = {c.id: c for c in creators}
-        else:
-            creator_map = {}
-
-        # Batch-load labels via issue_labels junction
-        all_label_rows = await execute_raw(
-            f"SELECT issue_id, label_id FROM issue_labels WHERE issue_id IN ({placeholders})",
-            issue_ids,
-        )
-        # Group label IDs by issue
-        issue_label_ids: dict[str, list[str]] = {}
-        all_label_id_set = set()
-        for lr in all_label_rows:
-            issue_label_ids.setdefault(lr["issue_id"], []).append(lr["label_id"])
-            all_label_id_set.add(lr["label_id"])
-
-        if all_label_id_set:
-            labels = await OxydeLabel.objects.filter(id__in=list(all_label_id_set)).all()
-            label_map = {l.id: l for l in labels}
-        else:
-            label_map = {}
-
-        # Build minimal issue-like objects
-        issues = []
-        for row in rows:
-            issue = _DictObj(row)
-            issue.creator = creator_map.get(row.get("creator_id"))
-            lid_list = issue_label_ids.get(row["id"], [])
-            issue.labels = [label_map[lid] for lid in lid_list if lid in label_map]
-            issues.append(issue)
-
-        return issues
+    async def get_linked_issues(self, document_id: str) -> list[OxydeIssue]:
+        """Issues linked to a document, with their creator and labels."""
+        issue_ids = await OxydeDocumentIssue.objects.filter(
+            document_id=document_id,
+        ).values_list("issue_id", flat=True).all()
+        return await OxydeIssue.objects.filter(
+            id__in=issue_ids,
+        ).join("creator").prefetch("labels").order_by("-updated_at").all()
 
     async def link_issue(self, document_id: str, issue_id: str) -> bool:
         """Link a document to an issue. True when a link was made, False
@@ -353,14 +306,12 @@ class DocumentService:
         if not doc:
             raise ValueError("Document or issue not found")
 
-        issue_rows = await execute_raw(
-            "SELECT p.team_id FROM issues i JOIN projects p ON i.project_id = p.id WHERE i.id = ?",
-            [issue_id],
-        )
-        if not issue_rows:
+        issue = await OxydeIssue.objects.get_or_none(id=issue_id)
+        project = issue and await OxydeProject.objects.get_or_none(id=issue.project_id)
+        if not project:
             raise ValueError("Document or issue not found")
 
-        if doc.team_id != issue_rows[0]["team_id"]:
+        if doc.team_id != project.team_id:
             raise ValueError("Cannot link document and issue from different teams")
 
         # Check if already linked
@@ -508,6 +459,7 @@ class DocumentService:
         Returns list of (comment, document) tuples so the caller can
         access document.title and document.icon.
         """
+        # raw: a join along a plain id column, which the ORM knows no relation for
         rows = await execute_raw(
             "SELECT dc.id, dc.document_id FROM document_comments dc "
             "JOIN documents d ON dc.document_id = d.id "
@@ -574,11 +526,3 @@ class DocumentService:
         return await OxydeDocumentActivity.objects.filter(
             **filters,
         ).join("user", "document").order_by("-created_at", "-id").offset(skip).limit(limit).all()
-
-
-class _DictObj:
-    """Minimal object wrapper for raw SQL dicts to support attribute access."""
-
-    def __init__(self, data: dict):
-        for key, value in data.items():
-            setattr(self, key, value)

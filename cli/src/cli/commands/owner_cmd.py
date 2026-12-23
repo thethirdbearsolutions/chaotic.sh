@@ -129,7 +129,6 @@ def register(cli):
 
     @owner.command("list")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_list(project):
@@ -160,7 +159,6 @@ def register(cli):
     @owner.command("show")
     @click.argument("who")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_show(who, project):
@@ -191,7 +189,6 @@ def register(cli):
     @click.option("--range", "commits", metavar="BASE..HEAD", help="The files these commits change, as git diff reads it.")
     @click.option("--all", "every", is_flag=True, help="Every tracked file in this checkout: who has how much, and what nobody has.")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_for(paths, commits, every, project):
@@ -243,7 +240,6 @@ def register(cli):
     @click.option("--reviews", multiple=True, metavar="PATH",
                   help="A path they review when someone else changes it. Repeat it for more; replaces the list.")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_set(who, said, builds, reviews, project):
@@ -288,7 +284,6 @@ def register(cli):
     @owner.command("clear")
     @click.argument("who")
     @project_option
-    @m.json_option
     @m.require_auth
     @m.handle_error
     def owner_clear(who, project):

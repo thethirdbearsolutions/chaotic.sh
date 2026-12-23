@@ -211,9 +211,9 @@ async def test_a_number_taken_mid_move_is_retried(client, auth_headers, test_pro
     real = issue_move_service.next_free_number
     calls = {"n": 0}
 
-    async def stale(key):
+    async def stale(project_id, key):
         calls["n"] += 1
-        return 1 if calls["n"] == 1 else await real(key)
+        return 1 if calls["n"] == 1 else await real(project_id, key)
 
     monkeypatch.setattr(issue_move_service, "next_free_number", stale)
     r = await _move(client, auth_headers, a["id"], target.id)
@@ -305,9 +305,9 @@ async def _during_the_move(monkeypatch, action):
 
     real = issue_move_service.next_free_number
 
-    async def racing(key):
+    async def racing(project_id, key):
         await action()
-        return await real(key)
+        return await real(project_id, key)
     monkeypatch.setattr(issue_move_service, "next_free_number", racing)
 
 

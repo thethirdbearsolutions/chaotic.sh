@@ -31,7 +31,6 @@ def register(cli):
     """Register quota commands on the CLI group."""
 
     @cli.group("quota", invoke_without_command=True)
-    @_main().json_option
     @click.pass_context
     @_main().require_auth
     @_main().handle_error
@@ -53,7 +52,6 @@ def register(cli):
     @click.option("--free-reset", "free_reset_until", default=None, metavar="UNTIL",
                   help="You have a free reset to use, until this time (a bare date: its first moment, UTC). "
                        "Remembered until it is used or expires; a time already past takes it back.")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def quota_report(used_percent, resets_at, free_reset_until):

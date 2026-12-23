@@ -1089,7 +1089,7 @@ class TestIssueUpdateRituals:
                 {"id": "r1", "name": "run-tests", "approval_mode": "auto"},
             ],
         })
-        client.attest_ritual_for_issue = MagicMock()
+        client.update_issue = MagicMock(return_value={**mock_issue, 'attested': ['run-tests']})
 
         result = cli_runner.invoke(cli, [
             'issue', 'update', 'CHT-100',
@@ -1097,7 +1097,7 @@ class TestIssueUpdateRituals:
         ])
 
         assert result.exit_code == 0
-        client.attest_ritual_for_issue.assert_called_once_with('r1', 'issue-uuid-123', 'Trivial fix')
+        client.update_issue.assert_called_once_with('issue-uuid-123', attest={'run-tests': 'Trivial fix'})
         assert 'run-tests' in result.output
 
     def test_unceremonious_skips_gate_rituals(self, cli_runner, mock_issue):
@@ -1111,7 +1111,7 @@ class TestIssueUpdateRituals:
                 {"id": "r2", "name": "design-review", "approval_mode": "gate"},
             ],
         })
-        client.attest_ritual_for_issue = MagicMock()
+        client.update_issue = MagicMock(return_value={**mock_issue, 'attested': ['run-tests']})
 
         result = cli_runner.invoke(cli, [
             'issue', 'update', 'CHT-100',
@@ -1119,7 +1119,7 @@ class TestIssueUpdateRituals:
         ])
 
         assert result.exit_code == 0
-        client.attest_ritual_for_issue.assert_called_once_with('r1', 'issue-uuid-123', 'Skip')
+        client.update_issue.assert_called_once_with('issue-uuid-123', attest={'run-tests': 'Skip'})
         assert 'GATE' in result.output
 
     def test_unceremonious_requires_note(self, cli_runner, mock_issue):
@@ -1274,3 +1274,29 @@ class TestZeroEstimateDisplays:
         assert result.exit_code == 0, result.output
         row = next((line for line in result.output.splitlines() if mock_issue["identifier"] in line), "")
         assert row and " 0 " in row and " - " not in row
+
+
+class TestUpdateAssignee:
+    """`issue update --assignee`, as `issue create` has (CHT-2228)."""
+
+    def _update(self, cli_runner, *args):
+        from cli.main import cli, client
+
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i1", "identifier": "APP-1", "project_id": "other"})
+        client.get_project = MagicMock(return_value={"team_id": "t2"})
+        client.update_issue = MagicMock(return_value={"id": "i1", "identifier": "APP-1"})
+        with patch("cli.main.resolve_assignee_id", return_value="u1") as resolve:
+            result = cli_runner.invoke(cli, ["issue", "update", "APP-1", *args])
+        assert result.exit_code == 0, result.output
+        return client.update_issue, resolve
+
+    def test_with_the_other_fields_in_one_request(self, cli_runner):
+        update, resolve = self._update(cli_runner, "--assignee", "Ada", "--status", "todo")
+        update.assert_called_once_with("i1", assignee_id="u1", status="todo")
+        # Looked up in the issue's own team, not the current one.
+        resolve.assert_called_once_with("Ada", "t2")
+
+    def test_unassigned_clears_it(self, cli_runner):
+        update, resolve = self._update(cli_runner, "--assignee", "Unassigned")
+        update.assert_called_once_with("i1", assignee_id=None)
+        resolve.assert_not_called()

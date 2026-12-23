@@ -5,6 +5,7 @@ Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 import logging
 from datetime import datetime, timezone
 from oxyde import IntegrityError, execute_raw
+from app.db.transactions import take_writer_lock
 from app.oxyde_models.user import OxydeUser
 from app.schemas.user import UserCreate, UserUpdate
 from app.utils.email_address import fold_email
@@ -27,6 +28,16 @@ User = OxydeUser
 logger = logging.getLogger(__name__)
 
 
+async def _accounts_without_folded_address() -> list[dict]:
+    """The id and email of each account migration 0034 left without an
+    ``email_folded``, oldest first. Not as models: an address it could not
+    read (a BLOB) would fail their validation."""
+    # raw: typeof(): an address stored as anything but text is left alone
+    return await execute_raw(
+        "SELECT id, email FROM users WHERE email_folded IS NULL AND typeof(email) = 'text' ORDER BY created_at, id",
+    )
+
+
 async def give_free_addresses_to_legacy_accounts() -> list[str]:
     """Set ``email_folded`` on each account migration 0034 left without
     one whose address no account holds any more (CHT-1827), oldest
@@ -43,12 +54,8 @@ async def give_free_addresses_to_legacy_accounts() -> list[str]:
     or with a NUL character, as 0034 skips) is left alone. A concurrent
     writer that takes the address first wins: the unique index refuses
     this row's UPDATE, and it stays NULL."""
-    rows = await execute_raw(
-        "SELECT id, email FROM users WHERE email_folded IS NULL AND typeof(email) = 'text' "
-        "ORDER BY created_at, id", [],
-    )
     claimed: list[str] = []
-    for row in rows:
+    for row in await _accounts_without_folded_address():
         email = row["email"]
         if "\x00" in email:
             continue
@@ -382,13 +389,9 @@ class UserService:
         if not folded:
             return []
         rows = await OxydeUser.objects.filter(email_folded=folded).all()
-        # The NULL rows are matched on (id, email) first and only the
-        # matches loaded as models: a row 0034 could not read (a BLOB
-        # address) would fail model validation and must not break every
-        # lookup.
-        legacy = await execute_raw(
-            "SELECT id, email FROM users WHERE email_folded IS NULL AND typeof(email) = 'text'", [],
-        )
+        # Only the matches are loaded as models: one unreadable address
+        # must not break every lookup.
+        legacy = await _accounts_without_folded_address()
         legacy_ids = [row["id"] for row in legacy if fold_email(row["email"]) == folded]
         if legacy_ids:
             rows += await OxydeUser.objects.filter(id__in=legacy_ids).all()
@@ -625,10 +628,10 @@ class UserService:
         if user.is_agent:
             raise ValueError("an agent is deactivated with AgentService, not UserService.deactivate")
         async with revoking():
-            # First statement: the writer lock, so nothing read below can
+            # Under the writer lock, so nothing read below can
             # change before the writes (CHT-1411), and a second call sees
             # the first one's result.
-            await execute_raw("UPDATE team_members SET role = role WHERE 0")
+            await take_writer_lock()
             current = await OxydeUser.objects.get_or_none(id=user.id)
             if current is None or not current.is_active:
                 if current is not None:
@@ -686,13 +689,12 @@ class UserService:
         agent_service = AgentService()
         passed: dict[tuple[str, str], list[tuple[OxydeUser, int, bool]]] = {}
         async with revoking():
-            # First statement: SQLite's writer lock, so the sole-owner check
+            # Under SQLite's writer lock, so the sole-owner check
             # below and the deletes after it are one step. An owner leaving
             # at the same moment either commits first, and is seen here, or
             # waits, and then finds this account gone and is refused as the
-            # last owner (CHT-1865). Taken before any read: a transaction
-            # that has read cannot wait for the lock (CHT-1411).
-            await execute_raw("UPDATE team_members SET role = role WHERE 0")
+            # last owner (CHT-1865).
+            await take_writer_lock()
             sole = await TeamService().sole_owned_team_ids(user.id)
             if sole:
                 teams = {t.id: t for t in await OxydeTeam.objects.filter(id__in=sole).all()}

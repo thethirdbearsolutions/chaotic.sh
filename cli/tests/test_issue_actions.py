@@ -510,222 +510,74 @@ class TestIssueClose:
 
 
 class TestIssueCloseAttest:
-    """Tests for non-interactive ritual attestation on close (CHT-1326)."""
+    """--attest goes with the update as one request (CHT-1326, CHT-1472)."""
 
-    def _pending(self, *rituals):
-        return {
-            "pending_rituals": list(rituals),
-            "completed_rituals": [],
-        }
-
-    def test_close_attests_named_rituals_then_closes(self, cli_runner, mock_issue):
-        """--attest name:note attests each ritual before the close, so a
-        non-interactive close never strands a blocked intent."""
-        from cli.main import cli, client
+    @pytest.fixture
+    def client(self, mock_issue):
+        from cli.main import client
 
         client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.update_issue = MagicMock()
-        client.get_pending_issue_rituals = MagicMock(return_value=self._pending(
-            {"id": "rit-1", "name": "close-gate", "approval_mode": "auto"},
-            {"id": "rit-2", "name": "doc-refresh", "approval_mode": "auto"},
-        ))
-        client.attest_ritual_for_issue = MagicMock(return_value={"approved_at": "2026-07-23"})
-
-        result = cli_runner.invoke(cli, [
-            'issue', 'close', 'CHT-100',
-            '--attest', 'close-gate:ADR written and reviewed',
-            '--attest', 'doc-refresh:README updated',
-        ])
-
-        assert result.exit_code == 0, result.output
-        client.attest_ritual_for_issue.assert_any_call(
-            'rit-1', 'issue-uuid-123', 'ADR written and reviewed')
-        client.attest_ritual_for_issue.assert_any_call(
-            'rit-2', 'issue-uuid-123', 'README updated')
-        client.update_issue.assert_called_once_with('issue-uuid-123', status='done')
-
-    def test_close_attest_gate_ritual_uses_gate_completion(self, cli_runner, mock_issue):
-        """GATE rituals route through the gate-completion endpoint."""
-        from cli.main import cli, client
-
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.update_issue = MagicMock()
-        client.get_pending_issue_rituals = MagicMock(return_value=self._pending(
-            {"id": "rit-g", "name": "close-gate", "approval_mode": "gate"},
-        ))
-        client.complete_gate_ritual_for_issue = MagicMock(return_value={})
+        client.get_me = MagicMock(return_value={"id": "user-1"})
+        client.update_issue = MagicMock(
+            side_effect=lambda _id, attest=None, **kw: {**mock_issue, "attested": list(attest or {}) or None})
         client.attest_ritual_for_issue = MagicMock()
+        client.complete_gate_ritual_for_issue = MagicMock()
+        return client
+
+    @pytest.mark.parametrize("args,fields", [
+        (["close"], {"status": "done"}),
+        (["complete"], {"status": "done"}),
+        (["update", "--status", "done"], {"status": "done"}),
+        (["claim"], {"assignee_id": "user-1", "status": "in_progress"}),
+        (["start"], {"assignee_id": "user-1", "status": "in_progress"}),
+    ])
+    def test_notes_are_sent_with_the_update(self, cli_runner, client, args, fields):
+        from cli.main import cli
 
         result = cli_runner.invoke(cli, [
-            'issue', 'close', 'CHT-100', '--attest', 'close-gate:verified',
+            'issue', args[0], 'CHT-100', *args[1:],
+            '--attest', 'close-gate:ADR: written', '--attest', 'doc-refresh:README updated',
         ])
 
         assert result.exit_code == 0, result.output
-        client.complete_gate_ritual_for_issue.assert_called_once_with(
-            'rit-g', 'issue-uuid-123', 'verified')
+        client.update_issue.assert_called_once_with(
+            'issue-uuid-123', **fields,
+            attest={"close-gate": "ADR: written", "doc-refresh": "README updated"})
         client.attest_ritual_for_issue.assert_not_called()
+        client.complete_gate_ritual_for_issue.assert_not_called()
+        assert 'close-gate attested' in result.output and 'doc-refresh attested' in result.output
 
-    def test_close_attest_rejects_missing_note(self, cli_runner, mock_issue):
+    def test_close_attest_rejects_missing_note(self, cli_runner, client):
         """A spec without a note is refused up front."""
-        from cli.main import cli, client
+        from cli.main import cli
 
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.update_issue = MagicMock()
-
-        result = cli_runner.invoke(cli, [
-            'issue', 'close', 'CHT-100', '--attest', 'close-gate',
-        ])
+        result = cli_runner.invoke(cli, ['issue', 'close', 'CHT-100', '--attest', 'close-gate'])
 
         assert result.exit_code != 0
         client.update_issue.assert_not_called()
 
-    def test_close_attest_unknown_ritual_errors_before_close(self, cli_runner, mock_issue):
-        """Attesting a ritual that isn't pending fails loudly and does
-        not attempt the close."""
-        from cli.main import cli, client
+    def test_a_refusal_does_not_claim_the_close(self, cli_runner, client):
+        from cli.main import cli, APIError
 
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.update_issue = MagicMock()
-        client.get_pending_issue_rituals = MagicMock(return_value=self._pending(
-            {"id": "rit-1", "name": "close-gate", "approval_mode": "auto"},
-        ))
+        client.update_issue = MagicMock(side_effect=APIError("'no-such-ritual' is not a pending ticket ritual"))
 
-        result = cli_runner.invoke(cli, [
-            'issue', 'close', 'CHT-100', '--attest', 'no-such-ritual:note',
-        ])
+        result = cli_runner.invoke(cli, ['issue', 'close', 'CHT-100', '--attest', 'no-such-ritual:note'])
 
         assert result.exit_code != 0
         assert 'no-such-ritual' in result.output
-        client.update_issue.assert_not_called()
+        assert 'closed' not in result.output and 'attested' not in result.output
 
-    def test_close_attest_already_completed_is_skipped(self, cli_runner, mock_issue):
-        """An already-attested ritual is skipped (idempotent) and the
-        close still proceeds."""
-        from cli.main import cli, client
-
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.update_issue = MagicMock()
-        client.get_pending_issue_rituals = MagicMock(return_value={
-            "pending_rituals": [],
-            "completed_rituals": [{"id": "rit-1", "name": "close-gate"}],
-        })
-        client.attest_ritual_for_issue = MagicMock()
+    def test_update_attest_only_json_emits_issue(self, cli_runner, client):
+        """Attestation-only `issue update --attest --json` prints one issue."""
+        from cli.main import cli
 
         result = cli_runner.invoke(cli, [
-            'issue', 'close', 'CHT-100', '--attest', 'close-gate:done already',
+            'issue', 'update', 'CHT-100', '--attest', 'close-gate:notes here', '--json',
         ])
 
         assert result.exit_code == 0, result.output
-        client.attest_ritual_for_issue.assert_not_called()
-        client.update_issue.assert_called_once_with('issue-uuid-123', status='done')
-
-    def test_update_status_done_with_attest(self, cli_runner, mock_issue):
-        """issue update --status done --attest works the same way."""
-        from cli.main import cli, client
-
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.update_issue = MagicMock()
-        client.get_pending_issue_rituals = MagicMock(return_value=self._pending(
-            {"id": "rit-1", "name": "close-gate", "approval_mode": "auto"},
-        ))
-        client.attest_ritual_for_issue = MagicMock(return_value={"approved_at": "x"})
-
-        result = cli_runner.invoke(cli, [
-            'issue', 'update', 'CHT-100', '--status', 'done',
-            '--attest', 'close-gate:notes here',
-        ])
-
-        assert result.exit_code == 0, result.output
-        client.attest_ritual_for_issue.assert_called_once_with(
-            'rit-1', 'issue-uuid-123', 'notes here')
-        client.update_issue.assert_called_once_with('issue-uuid-123', status='done')
-
-    def test_claim_with_attest(self, cli_runner, mock_issue):
-        """issue claim --attest satisfies claim rituals inline."""
-        from cli.main import cli, client
-
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.get_me = MagicMock(return_value={"id": "user-1"})
-        client.update_issue = MagicMock()
-        client.get_pending_issue_rituals = MagicMock(return_value=self._pending(
-            {"id": "rit-c", "name": "claim-gate", "approval_mode": "auto"},
-        ))
-        client.attest_ritual_for_issue = MagicMock(return_value={"approved_at": "x"})
-
-        result = cli_runner.invoke(cli, [
-            'issue', 'claim', 'CHT-100', '--attest', 'claim-gate:branch cut',
-        ])
-
-        assert result.exit_code == 0, result.output
-        client.attest_ritual_for_issue.assert_called_once_with(
-            'rit-c', 'issue-uuid-123', 'branch cut')
-        client.update_issue.assert_called_once_with(
-            'issue-uuid-123', assignee_id='user-1', status='in_progress')
-
-    def test_complete_alias_delegates_attest(self, cli_runner, mock_issue):
-        """issue complete passes --attest through to close's callback
-        (keyword call — CHT-1222-style delegation drift guard)."""
-        from cli.main import cli, client
-
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.update_issue = MagicMock()
-        client.get_pending_issue_rituals = MagicMock(return_value=self._pending(
-            {"id": "rit-1", "name": "close-gate", "approval_mode": "auto"},
-        ))
-        client.attest_ritual_for_issue = MagicMock(return_value={"approved_at": "x"})
-
-        result = cli_runner.invoke(cli, [
-            'issue', 'complete', 'CHT-100', '--attest', 'close-gate:done',
-        ])
-
-        assert result.exit_code == 0, result.output
-        client.attest_ritual_for_issue.assert_called_once_with(
-            'rit-1', 'issue-uuid-123', 'done')
-        client.update_issue.assert_called_once_with('issue-uuid-123', status='done')
-
-    def test_start_alias_delegates_attest(self, cli_runner, mock_issue):
-        """issue start passes --attest through to claim's callback."""
-        from cli.main import cli, client
-
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.get_me = MagicMock(return_value={"id": "user-1"})
-        client.update_issue = MagicMock()
-        client.get_pending_issue_rituals = MagicMock(return_value=self._pending(
-            {"id": "rit-c", "name": "claim-gate", "approval_mode": "auto"},
-        ))
-        client.attest_ritual_for_issue = MagicMock(return_value={"approved_at": "x"})
-
-        result = cli_runner.invoke(cli, [
-            'issue', 'start', 'CHT-100', '--attest', 'claim-gate:branch cut',
-        ])
-
-        assert result.exit_code == 0, result.output
-        client.attest_ritual_for_issue.assert_called_once_with(
-            'rit-c', 'issue-uuid-123', 'branch cut')
-        client.update_issue.assert_called_once_with(
-            'issue-uuid-123', assignee_id='user-1', status='in_progress')
-
-    def test_update_attest_only_json_emits_issue(self, cli_runner, mock_issue):
-        """Attestation-only `issue update --attest --json` emits the
-        refetched issue exactly once and calls no field update."""
-        from cli.main import cli, client
-
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.update_issue = MagicMock()
-        client.get_pending_issue_rituals = MagicMock(return_value=self._pending(
-            {"id": "rit-1", "name": "close-gate", "approval_mode": "auto"},
-        ))
-        client.attest_ritual_for_issue = MagicMock(return_value={"approved_at": "x"})
-
-        result = cli_runner.invoke(cli, [
-            'issue', 'update', 'CHT-100',
-            '--attest', 'close-gate:notes here', '--json',
-        ])
-
-        assert result.exit_code == 0, result.output
-        client.update_issue.assert_not_called()
-        payload = json.loads(result.stdout)
-        assert payload["identifier"] == "CHT-100"
+        client.update_issue.assert_called_once_with('issue-uuid-123', attest={"close-gate": "notes here"})
+        assert json.loads(result.stdout)["identifier"] == "CHT-100"
 
 
 class TestIssueWontfix:

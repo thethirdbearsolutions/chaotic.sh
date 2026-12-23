@@ -167,7 +167,8 @@ class TestErrorBoundary:
         client.get_issue_by_identifier = MagicMock(side_effect=APIError("Validation error: title: field required", status_code=422, detail=detail))
         err = (await mcp_mod.issue_view(identifier="CHT-1"))["error"]
         assert err["error_code"] == "validation_error"
-        assert err["errors"] == detail
+        # Without "body", as the hosted server says it (CHT-2486).
+        assert err["errors"] == [{"loc": ["title"], "msg": "field required"}]
         assert isinstance(err["message"], str)
 
     async def test_tool_input_error_becomes_error_envelope(self, mcp_mod):
@@ -212,8 +213,9 @@ class TestErrorBoundary:
         # Not a project-scoped key (CHT-1690). Unmocked, get_me went to the
         # network unless an earlier file had left a mock client (CHT-1825).
         client.get_me = MagicMock(return_value={"id": "user-1"})
+        client.get_projects = MagicMock(return_value=[])
         result = await mcp_mod.issue_list()
-        assert "No project selected" in result["error"]["message"]
+        assert "no projects yet" in result["error"]["message"]
 
     async def test_connect_error_gets_actionable_message(self, mcp_mod, monkeypatch):
         """Network failures mirror the CLI handle_error decorator's
@@ -636,8 +638,9 @@ class TestIssueCreate:
         from cli.main import client
         monkeypatch.setattr("cli.main.get_current_project", lambda: None)
         client.get_me = MagicMock(return_value={"id": "user-1"})  # see test_no_project_selected
+        client.get_projects = MagicMock(return_value=[])
         result = await mcp_mod.issue_create(title="X")
-        assert "No project selected" in result["error"]["message"]
+        assert "no projects yet" in result["error"]["message"]
 
 
 # ---------------------------------------------------------------------------
@@ -748,92 +751,25 @@ class TestIssueUpdate:
         assert result == updated
         client.get_issue_by_identifier.assert_called_once_with("CHT-100")
 
-    async def test_update_attest_records_notes_before_close(self, mcp_mod, mock_issue):
-        """CHT-1326: the attest param satisfies note-required rituals in
-        the same call so a non-interactive close is never stranded."""
+    async def test_update_attest_goes_with_the_update(self, mcp_mod, mock_issue):
+        """CHT-1326, CHT-1472: the notes and the close are one request."""
         from cli.main import client
         client.get_issue_by_identifier = MagicMock(return_value=dict(mock_issue))
-        client.update_issue = MagicMock(return_value=dict(mock_issue, status="done"))
-        client.get_pending_issue_rituals = MagicMock(return_value={
-            "pending_rituals": [
-                {"id": "rit-1", "name": "close-gate", "approval_mode": "auto"},
-                {"id": "rit-2", "name": "doc-refresh", "approval_mode": "auto"},
-            ],
-            "completed_rituals": [],
-        })
-        client.attest_ritual_for_issue = MagicMock(return_value={"approved_at": "x"})
+        client.update_issue = MagicMock(return_value=dict(mock_issue, status="done", attested=["close-gate"]))
 
         result = await mcp_mod.issue_update(
-            identifier="CHT-100", status="done",
-            attest={"close-gate": "ADR written", "doc-refresh": "README updated"},
-        )
+            identifier="CHT-100", status="done", attest={"close-gate": "ADR written"})
 
-        assert "error" not in result
-        client.attest_ritual_for_issue.assert_any_call("rit-1", "issue-uuid-1", "ADR written", document_id=None, url=None)
-        client.attest_ritual_for_issue.assert_any_call("rit-2", "issue-uuid-1", "README updated", document_id=None, url=None)
-        client.update_issue.assert_called_once_with("issue-uuid-1", status="done")
+        assert result["attested"] == ["close-gate"]
+        client.update_issue.assert_called_once_with(
+            "issue-uuid-1", status="done", attest={"close-gate": "ADR written"})
 
-    async def test_update_attest_unknown_ritual_is_an_error(self, mcp_mod, mock_issue):
+    async def test_update_without_attest_does_not_mention_it(self, mcp_mod, mock_issue):
         from cli.main import client
         client.get_issue_by_identifier = MagicMock(return_value=dict(mock_issue))
-        client.update_issue = MagicMock(return_value=dict(mock_issue, status="done"))
-        client.get_pending_issue_rituals = MagicMock(return_value={
-            "pending_rituals": [
-                {"id": "rit-1", "name": "close-gate", "approval_mode": "auto"},
-            ],
-            "completed_rituals": [],
-        })
+        client.update_issue = MagicMock(return_value=dict(mock_issue, attested=None))
 
-        result = await mcp_mod.issue_update(
-            identifier="CHT-100", status="done", attest={"bogus": "note"},
-        )
-
-        assert "not a pending ticket ritual" in result["error"]["message"]
-        client.update_issue.assert_not_called()
-
-    async def test_update_attest_only_is_allowed(self, mcp_mod, mock_issue):
-        """attest with no field updates is a valid call — attesting the
-        last ritual may auto-transition server-side."""
-        from cli.main import client
-        client.get_issue_by_identifier = MagicMock(return_value=dict(mock_issue))
-        client.update_issue = MagicMock(return_value=dict(mock_issue, status="done"))
-        client.get_pending_issue_rituals = MagicMock(return_value={
-            "pending_rituals": [
-                {"id": "rit-1", "name": "close-gate", "approval_mode": "auto"},
-            ],
-            "completed_rituals": [],
-        })
-        client.attest_ritual_for_issue = MagicMock(return_value={"approved_at": "x"})
-
-        result = await mcp_mod.issue_update(
-            identifier="CHT-100", attest={"close-gate": "note"},
-        )
-
-        assert "error" not in result
-        client.attest_ritual_for_issue.assert_called_once_with("rit-1", "issue-uuid-1", "note", document_id=None, url=None)
-        client.update_issue.assert_not_called()
-
-    async def test_update_attest_gate_routes_to_gate_completion(self, mcp_mod, mock_issue):
-        from cli.main import client
-        client.get_issue_by_identifier = MagicMock(return_value=dict(mock_issue))
-        client.update_issue = MagicMock(return_value=dict(mock_issue, status="done"))
-        client.get_pending_issue_rituals = MagicMock(return_value={
-            "pending_rituals": [
-                {"id": "rit-g", "name": "gate-check", "approval_mode": "gate"},
-            ],
-            "completed_rituals": [],
-        })
-        client.complete_gate_ritual_for_issue = MagicMock(return_value={})
-        client.attest_ritual_for_issue = MagicMock()
-
-        result = await mcp_mod.issue_update(
-            identifier="CHT-100", status="done", attest={"gate-check": "verified"},
-        )
-
-        assert "error" not in result
-        client.complete_gate_ritual_for_issue.assert_called_once_with(
-            "rit-g", "issue-uuid-1", "verified", document_id=None, url=None)
-        client.attest_ritual_for_issue.assert_not_called()
+        assert "attested" not in await mcp_mod.issue_update(identifier="CHT-100", title="x")
 
 
 # ---------------------------------------------------------------------------
@@ -903,21 +839,16 @@ class TestIssueStartClaimParity:
     RITUAL = {"id": "r-1", "name": "claim-gate", "approval_mode": "auto",
               "attestation": None}
 
-    async def test_start_attests_claim_ritual_before_claiming(self, mcp_mod, mock_issue):
+    async def test_start_sends_attest_with_the_claim(self, mcp_mod, mock_issue):
         from cli.main import client
         client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
         client.get_me = MagicMock(return_value={"id": "user-1"})
-        client.get_pending_issue_rituals = MagicMock(
-            return_value={"pending_rituals": [self.RITUAL], "completed_rituals": []})
-        client.attest_ritual_for_issue = MagicMock(return_value={})
         client.update_issue = MagicMock(return_value={})
 
         await mcp_mod.issue_start(identifier="CHT-100", attest={"claim-gate": "branch cut"})
 
-        client.attest_ritual_for_issue.assert_called_once_with(
-            "r-1", "issue-uuid-1", "branch cut", document_id=None, url=None)
-        # Attestation happens before the claim, not after.
-        assert client.update_issue.called
+        client.update_issue.assert_called_once_with(
+            "issue-uuid-1", assignee_id="user-1", status="in_progress", attest={"claim-gate": "branch cut"})
 
     async def test_start_passes_lease_seconds(self, mcp_mod, mock_issue):
         from cli.main import client
@@ -968,18 +899,6 @@ class TestIssueStartClaimParity:
 
         assert "error" not in result
         client.attest_ritual_for_issue.assert_not_called()
-
-    async def test_start_unknown_ritual_names_the_pending_ones(self, mcp_mod, mock_issue):
-        from cli.main import client
-        client.get_issue_by_identifier = MagicMock(return_value=mock_issue)
-        client.get_pending_issue_rituals = MagicMock(
-            return_value={"pending_rituals": [self.RITUAL], "completed_rituals": []})
-        client.update_issue = MagicMock(return_value={})
-
-        result = await mcp_mod.issue_start(identifier="CHT-100", attest={"wrong-name": "x"})
-
-        assert "claim-gate" in result["error"]["message"]
-        client.update_issue.assert_not_called()
 
 
 class TestIssueRelations:

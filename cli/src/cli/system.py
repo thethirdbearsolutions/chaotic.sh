@@ -37,6 +37,7 @@ import click
 from rich.markup import escape
 
 from .markup import LineConsole, esc
+from .output import is_json_output, needs_yes, output_json
 
 from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, require_profile_choice, set_api_url
 from . import auto_upgrade, server_ops, server_settings, upgrade, upgrade_journal
@@ -49,6 +50,8 @@ def _confirm_action(prompt: str, **kwargs) -> bool:
     ctx = click.get_current_context(silent=True)
     if ctx and ctx.obj and ctx.obj.get('yes'):
         return True
+    if is_json_output():
+        raise needs_yes(prompt)
     return click.confirm(prompt, **kwargs)
 
 
@@ -5731,7 +5734,7 @@ def system_audit():
 
 def _audit_fail(as_json: bool, message: str):
     if as_json:
-        click.echo(json.dumps({"error": message}))
+        output_json({"error": message, "error_code": "command_error"})
     else:
         console.print(f"[red]The audit could not run: {esc(message)}[/red]")
     raise SystemExit(AUDIT_FAILED)
@@ -5794,7 +5797,7 @@ def system_audit_removed_members(db_path, log_file, as_json):
     partial = report["coverage"] == "partial"
     status = AUDIT_FINDINGS if findings else (AUDIT_PARTIAL if partial else AUDIT_CLEAN)
     if as_json:
-        click.echo(json.dumps(report, indent=2))
+        output_json(report)
         raise SystemExit(status)
 
     activity_since = report["activity_since"]
@@ -5954,7 +5957,7 @@ def system_audit_shared_addresses(db_path, show_emails, as_json):
             del finding["email"]
     status = AUDIT_FINDINGS if findings else AUDIT_CLEAN
     if as_json:
-        click.echo(json.dumps(report, indent=2))
+        output_json(report)
         raise SystemExit(status)
     if not findings:
         console.print("[green]Every account holds its own email address.[/green]")

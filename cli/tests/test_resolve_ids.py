@@ -171,8 +171,7 @@ class TestResolveDocumentIdNotFound:
         with pytest.raises(click.ClickException) as exc_info:
             resolve_document_id("Nonexistent", "team-123")
 
-        assert "not found" in str(exc_info.value)
-        assert "chaotic doc list" in str(exc_info.value)
+        assert "No document found matching" in str(exc_info.value)
 
 
 class TestResolveDocumentIdProjectScopedAgent:
@@ -712,7 +711,6 @@ class TestResolveProject:
         assert "Ambiguous project name" in str(exc_info.value)
         assert "P1" in str(exc_info.value)
         assert "P2" in str(exc_info.value)
-        assert "key or ID" in str(exc_info.value)
 
     def test_not_found_raises_error(self, sample_projects):
         """Non-matching identifier should fail."""

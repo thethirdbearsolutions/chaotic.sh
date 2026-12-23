@@ -107,7 +107,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
-from oxyde import IntegrityError, execute_raw
+from oxyde import IntegrityError
 
 from app.auth.actor import INTERACTIVE_HEADER
 from app.api.deps import CurrentPrincipal
@@ -294,11 +294,9 @@ async def _take(claim: _Claim, method: str, path: str, digest: str) -> None:
             if existing.claimed_at > now - STALE_CLAIM:
                 raise _in_flight()
             # Its request died before its write committed: take it over.
-            taken = await execute_raw(
-                "UPDATE idempotency_records SET claim_token = ?, claimed_at = ? "
-                "WHERE id = ? AND claim_token = ? AND status IS NULL RETURNING id",
-                [token, now, existing.id, existing.claim_token],
-            )
+            taken = await OxydeIdempotencyRecord.objects.filter(
+                id=existing.id, claim_token=existing.claim_token, status__isnull=True,
+            ).update(claim_token=token, claimed_at=now)
             if not taken:  # pragma: no cover -- the insert above holds the write lock
                 raise _in_flight()
             return
@@ -332,14 +330,21 @@ def _expired(record: OxydeIdempotencyRecord) -> HTTPException:
     )
 
 
+def _still_claimed(claim: _Claim):
+    """This request's claim, while it is this request's and unanswered.
+    What is done to it is done in the statement that checks that."""
+    return OxydeIdempotencyRecord.objects.filter(
+        user_id=claim.user_id, idempotency_key=claim.key, claim_token=claim.token, status__isnull=True,
+    )
+
+
 async def _answer(claim: _Claim, *, status_code: int, refused: bool, body: str | None,
                   headers: dict[str, str]) -> None:
     """Store the answer, inside the write's transaction, if the claim is
     still this request's."""
-    answered = await execute_raw(
-        "UPDATE idempotency_records SET status = ?, refused = ?, response_body = ?, response_headers = ? "
-        "WHERE user_id = ? AND idempotency_key = ? AND claim_token = ? AND status IS NULL RETURNING id",
-        [status_code, refused, body, json.dumps(headers, sort_keys=True), claim.user_id, claim.key, claim.token],
+    answered = await _still_claimed(claim).update(
+        status=status_code, refused=refused, response_body=body,
+        response_headers=json.dumps(headers, sort_keys=True),
     )
     if not answered:
         raise _ClaimLost(claim.token)
@@ -348,12 +353,7 @@ async def _answer(claim: _Claim, *, status_code: int, refused: bool, body: str |
 async def _release(claim: _Claim) -> bool:
     """Drop this request's claim (a resend is then a fresh attempt).
     False when it was no longer this request's."""
-    released = await execute_raw(
-        "DELETE FROM idempotency_records "
-        "WHERE user_id = ? AND idempotency_key = ? AND claim_token = ? AND status IS NULL RETURNING id",
-        [claim.user_id, claim.key, claim.token],
-    )
-    return bool(released)
+    return bool(await _still_claimed(claim).delete())
 
 
 async def _release_after_rollback(claim: _Claim) -> None:
@@ -376,16 +376,13 @@ async def _release_now(claim: _Claim) -> None:
 
 async def sweep(now: datetime | None = None) -> None:
     """Clear answers past the replay window, and delete rows past the
-    tombstone's retention (and claims that old). Raw SQL, written before
-    every timestamp took ORM range lookups (CHT-1782); kept as is."""
+    tombstone's retention (and claims that old)."""
     now = now or datetime.now(timezone.utc)
     async with atomic():
-        await execute_raw(
-            "UPDATE idempotency_records SET response_body = NULL, response_headers = NULL "
-            "WHERE created_at <= ? AND status IS NOT NULL AND response_body IS NOT NULL",
-            [now - REPLAY_WINDOW],
-        )
-        await execute_raw("DELETE FROM idempotency_records WHERE created_at <= ?", [now - TOMBSTONE_RETENTION])
+        await OxydeIdempotencyRecord.objects.filter(
+            created_at__lte=now - REPLAY_WINDOW, status__isnull=False, response_body__isnull=False,
+        ).update(response_body=None, response_headers=None)
+        await OxydeIdempotencyRecord.objects.filter(created_at__lte=now - TOMBSTONE_RETENTION).delete()
 
 
 async def _maybe_sweep() -> None:
