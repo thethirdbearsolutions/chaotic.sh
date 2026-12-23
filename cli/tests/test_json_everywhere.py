@@ -389,7 +389,7 @@ class TestCreateWritesTakeJson:
     def test_epic_create_unknown_label_is_a_json_error(self, cli_runner):
         from cli.main import cli, client
         client.create_issue = MagicMock()
-        with patch("cli.commands.epic.fetch_all_labels", return_value=[{"id": "l1", "name": "bug"}]):
+        with patch("cli.commands.shared.fetch_all_labels", return_value=[{"id": "l1", "name": "bug"}]):
             result = cli_runner.invoke(cli, ["epic", "create", "Search", "--label", "nope", "--json"])
         assert result.exit_code == 1
         data = _json(result)
