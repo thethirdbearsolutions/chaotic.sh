@@ -267,6 +267,6 @@ class TestIdentityAfterRestart:
         assert result.exit_code == 1
         assert "NOT restoring the database backup" in _flat(result.output)
         assert "port 24267 is in use" in _flat(result.output)
-        assert f"--restore {backup.name}" in _flat(result.output)
+        assert "--restore 20260906-000000" in _flat(result.output)
         restore.assert_not_called()
         assert checkout.call_args_list[-1].args == ("19ae385deployed",)

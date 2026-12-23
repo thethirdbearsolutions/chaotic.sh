@@ -5,9 +5,10 @@ SQLite). What the approver said when approving a REVIEW attestation.
 Nullable, no default: NULL means they said nothing, which is also what
 every approval from before this has. Additive only: no table rebuild, no
 foreign key, no backfill. The downgrade drops the column and every note
-in it, and deletes the REVIEW_APPROVED inbox entries: an older server does
-not know the kind, and one such row fails a person's whole inbox. The
-activity rows keep their copy of the note.
+in it, and deletes the REVIEW_APPROVED inbox entries and push preferences:
+an older server does not know the kind, and one such row fails a person's
+whole inbox, or all their push settings (CHT-2446). The activity rows keep
+their copy of the note.
 
 Created: 2026-12-22 19:12:05
 """
@@ -35,4 +36,5 @@ def upgrade(ctx):
 def downgrade(ctx):
     """Revert migration: an older server cannot read the new kind."""
     ctx.execute("DELETE FROM inbox_entries WHERE kind = 'REVIEW_APPROVED'")
+    ctx.execute("DELETE FROM push_preferences WHERE kind = 'REVIEW_APPROVED'")
     ctx.drop_column("ritual_attestations", "approval_note")
