@@ -129,6 +129,8 @@ _NO_LINK = {
     "DocumentRevisionListItem", "DocumentRevisionResponse",
     # Ids on a websocket; clients refetch the row.
     "InboxEntryEvent",
+    # Its `url` is the file's own.
+    "ProjectAttachment",
 }
 
 
