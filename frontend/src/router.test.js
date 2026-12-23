@@ -875,6 +875,57 @@ describe('router', () => {
             scrollToSpy.mockRestore();
         });
 
+        // CHT-2209: the Inbox and Dashboard paint a skeleton first.
+        it('waits for the promise a view\'s handler returns, and tells it this is a Back', async () => {
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            const inbox = vi.fn(() => load);
+            registerViews({ inbox });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/inbox';
+            window.location.pathname = '/inbox';
+            Object.defineProperty(window, 'scrollY', { value: 500, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { view: 'inbox' } }));
+            expect(inbox).toHaveBeenCalledWith({ fromHistory: true });
+            expect(scrollToSpy).not.toHaveBeenCalledWith(0, 500);
+            finish();
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 500);
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
+        it.each([['wheel', false], ['sideways wheel', true], ['none', true]])('a slow load restores early, and not over the reader\'s own scroll (%s)', async (by, again) => {
+            vi.useFakeTimers();
+            let finish;
+            const load = new Promise((r) => { finish = r; });
+            registerViews({ inbox: () => load });
+            const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => cb());
+            const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+            initRouter();
+            window.location.href = 'http://localhost/inbox';
+            window.location.pathname = '/inbox';
+            Object.defineProperty(window, 'scrollY', { value: 510, configurable: true });
+            saveScrollPosition();
+            window.dispatchEvent(new PopStateEvent('popstate', { state: { view: 'inbox' } }));
+            vi.advanceTimersByTime(1600);
+            expect(scrollToSpy).toHaveBeenCalledWith(0, 510);
+            scrollToSpy.mockClear();
+            const [dx, dy] = by === 'wheel' ? [0, 40] : [40, 3];
+            if (by !== 'none') window.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: dy }));
+            finish();
+            await load;
+            await Promise.resolve();
+            expect(scrollToSpy.mock.calls.length > 0).toBe(again);
+            vi.useRealTimers();
+            rafSpy.mockRestore();
+            scrollToSpy.mockRestore();
+        });
+
         // PR #612 review I3: an address rewrite during the load (?project=
         // canonicalised, say) still restores the entry's own position.
         it('restores the entry\'s position even if its address is rewritten while loading', async () => {

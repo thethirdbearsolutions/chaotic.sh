@@ -106,9 +106,19 @@ class ApiRemote(
             activity.map { it.toActivity() }
         }
 
-    override suspend fun members(teamId: String): Remote<List<Principal>> =
-        call({ teamsApi.listTeamMembersApiTeamsTeamIdMembersGet(teamId) }) { members ->
-            members.map { Principal(id = it.userId, name = it.userName ?: it.userEmail ?: it.userId) }
+    /** The roster, not the member list: that one still names deactivated accounts, which cannot be assigned. */
+    override suspend fun members(teamId: String, projectId: String?): Remote<List<Principal>> =
+        call({ teamsApi.teamRosterApiTeamsTeamIdRosterGet(teamId) }) { roster ->
+            // An agent made for one project can be assigned only there.
+            roster.filter { it.projectId == null || it.projectId == projectId }.map {
+                Principal(
+                    id = it.userId,
+                    name = it.name,
+                    isAgent = it.isAgent == true,
+                    ownerName = it.ownerName,
+                    asleep = it.asleep == true,
+                )
+            }
         }
 
     override suspend fun act(path: String, body: JsonObject, origin: WriteOrigin): Remote<Unit> =

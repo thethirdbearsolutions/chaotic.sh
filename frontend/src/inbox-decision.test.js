@@ -186,6 +186,21 @@ describe('an open review row', () => {
         expect(el.querySelector('[data-action="comment-inbox-entry"]')).not.toBeNull();
     });
 
+    it.each([[true, 700], [false, 1400]])('keeps the buttons in view as the panel grows, if the row was in view: %s', async (inView, bottom) => {
+        const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 600, bottom });
+        const scrolled = [];
+        const before = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function () { scrolled.push(!!this.querySelector('[data-action="approve-inbox-entry"]')); };
+        try {
+            await openRow(REVIEW, { pending_rituals: [RITUAL], completed_rituals: [] });
+        } finally {
+            box.mockRestore();
+            Element.prototype.scrollIntoView = before;
+        }
+        expect(scrolled.length).toBe(inView ? 2 : 1);
+        if (inView) expect(scrolled[1]).toBe(true);
+    });
+
     it('says when it was already decided', async () => {
         const done = { ...RITUAL, attestation: { ...RITUAL.attestation, approved_at: 'x', approved_by_name: 'pat' } };
         const el = await openRow(REVIEW, { pending_rituals: [], completed_rituals: [done] });

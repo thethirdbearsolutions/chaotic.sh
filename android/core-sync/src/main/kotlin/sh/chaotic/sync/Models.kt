@@ -11,20 +11,28 @@ package sh.chaotic.sync
 const val UNKNOWN_VALUE = "unknown"
 
 /** A person, or an agent with the person who owns it (the server's PrincipalSummary). */
-data class Principal(val id: String, val name: String, val isAgent: Boolean = false, val ownerName: String? = null)
+data class Principal(
+    val id: String,
+    val name: String,
+    val isAgent: Boolean = false,
+    val ownerName: String? = null,
+    /** An agent no session is awake as (CHT-2379). Known only for those the assignee picker offers. */
+    val asleep: Boolean = false,
+)
 
 data class Team(val id: String, val name: String, val key: String)
 
 /**
  * One call the server says the recipient can make on an inbox entry
  * (CHT-1607), so the app never builds these paths itself. [kind] and
- * [note] are the server's wire values (`approve`, `reject`, `mark_read`,
- * `archive`; `none`, `optional`, `required`).
+ * [note] are the server's wire values (`approve`, `reject`, `reply`,
+ * `mark_read`, `archive`; `none`, `optional`, `required`).
  */
 data class InboxAction(val kind: String, val path: String, val note: String = NOTE_NONE) {
     companion object {
         const val APPROVE = "approve"
         const val REJECT = "reject"
+        const val REPLY = "reply"
         const val MARK_READ = "mark_read"
         const val ARCHIVE = "archive"
         const val NOTE_NONE = "none"
@@ -42,6 +50,10 @@ data class InboxEntry(
     val projectId: String? = null,
     val issueId: String? = null,
     val issueIdentifier: String? = null,
+    /** What its issue is called; null for none, and from a server older than CHT-2394. */
+    val issueTitle: String? = null,
+    /** The ritual a decision is about (CHT-2394). */
+    val ritualName: String? = null,
     val documentId: String? = null,
     val documentTitle: String? = null,
     val source: Principal? = null,

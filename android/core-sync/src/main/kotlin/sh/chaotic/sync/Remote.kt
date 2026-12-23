@@ -92,8 +92,11 @@ interface ChaoticRemote {
 
     suspend fun activity(issueId: String): Remote<List<Activity>>
 
-    /** The people [teamId]'s issues can be assigned to. */
-    suspend fun members(teamId: String): Remote<List<Principal>>
+    /**
+     * Who an issue of [projectId] in [teamId] can be assigned to: its people,
+     * then its agents, without the sessions nobody has used for a while.
+     */
+    suspend fun members(teamId: String, projectId: String?): Remote<List<Principal>>
 
     // Writes (CHT-1613), each sent as its [WriteOrigin] says.
 

@@ -34,6 +34,8 @@ function normalizeAgentAssignee(agent) {
         kind: agent.kind || null,
         registered_by_id: agent.registered_by_id || null,
         idle: agent.idle === true,
+        // A lasting owner no session is awake as (CHT-2379): said, never hidden.
+        asleep: agent.asleep === true,
     };
 }
 
@@ -160,7 +162,7 @@ export function formatAssigneeOptionLabel(assignee, indentAgent = false) {
     // identity under its registrar, CHT-1501).
     const depth = indentAgent === true ? 1 : Number(indentAgent) || 0;
     const prefix = depth ? `${'&nbsp;&nbsp;'.repeat(depth)}- ` : '';
-    return `${prefix}${base}${parent}`;
+    return `${prefix}${base}${parent}${assignee.asleep ? ' · asleep' : ''}`;
 }
 
 /**

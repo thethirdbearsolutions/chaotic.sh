@@ -197,8 +197,12 @@ export function runNavigationCleanup() {
  * 100 ms bar (CHT-1898, about 80 ms of a 100 ms Back), and a caller that
  * focuses something in the new view right away needs it shown first
  * (CHT-1873).
+ *
+ * The load handler gets `{ fromHistory }`: true on a Back or Forward.
+ * @returns whatever the handler returns; a promise for its load has the
+ *   scroll position restored once it has painted (CHT-2209)
  */
-export function navigateTo(view, pushHistory = true, { transition = false } = {}) {
+export function navigateTo(view, pushHistory = true, { transition = false, fromHistory = false } = {}) {
     // Save scroll position of the current page before navigating away
     if (pushHistory) {
         saveScrollPosition();
@@ -237,12 +241,13 @@ export function navigateTo(view, pushHistory = true, { transition = false } = {}
 
     // Load view data
     const handler = viewHandlers[view];
-    if (handler) handler();
+    const loaded = handler ? handler({ fromHistory }) : undefined;
 
     // Scroll to top on forward navigation; popstate restores saved position
     if (pushHistory) {
         window.scrollTo(0, 0);
     }
+    return loaded;
 }
 
 // Backward-compat aliases for renamed routes. Team folded into People
@@ -282,7 +287,7 @@ export function primeRoute() {
  * Route based on the current URL path.
  * Handles detail routes (/issue/:id, /document/:id, etc.) and standard views.
  */
-export function handleRoute() {
+export function handleRoute({ fromHistory = false } = {}) {
     const path = window.location.pathname;
     const parts = path.split('/').filter(Boolean);
 
@@ -297,7 +302,7 @@ export function handleRoute() {
     let view = 'my-issues';
     let routed;
     if (parts.length === 0 || parts[0] === '') {
-        navigateTo('my-issues', false);
+        routed = navigateTo('my-issues', false, { fromHistory });
     } else if (onDetailRoute && (routed = onDetailRoute(parts))) {
         // Detail route handled. The page HTML marks Dashboard active, so on a
         // direct load or reload point the sidebar at the page's own section.
@@ -317,10 +322,10 @@ export function handleRoute() {
         }
         const validViews = getValidViews();
         if (validViews.includes(view)) {
-            navigateTo(view, false);
+            routed = navigateTo(view, false, { fromHistory });
         } else {
             view = 'my-issues';
-            navigateTo('my-issues', false);
+            routed = navigateTo('my-issues', false, { fromHistory });
         }
     }
 
@@ -328,6 +333,7 @@ export function handleRoute() {
     if (!history.state?.view) {
         history.replaceState({ ...(history.state || {}), view }, '', window.location.href);
     }
+    return routed;
 }
 
 /**
@@ -360,20 +366,26 @@ export function navigateToEpicByIdentifier(identifier) {
     if (onEpicNavigate) onEpicNavigate(identifier);
 }
 
+/** Scroll to the position saved under `keys`, next frame. False if none is. */
+function goToSaved(keys, generation, then = () => {}) {
+    const savedY = keys.map(k => scrollPositions.get(k)).find(y => y !== undefined);
+    if (savedY === undefined) return false;
+    requestAnimationFrame(() => {
+        if (generation !== restoreGeneration) return;
+        if (onBeforeScrollRestore) onBeforeScrollRestore();
+        window.scrollTo(0, savedY);
+        then();
+    });
+    return true;
+}
+
 /**
  * Restore saved scroll position for the current URL after a brief delay
  * to allow the DOM to render.
  */
 function restoreScrollPosition(keys = scrollKeys(), generation = restoreGeneration) {
-    const savedY = keys.map(k => scrollPositions.get(k)).find(y => y !== undefined);
-    if (savedY !== undefined) {
-        requestAnimationFrame(() => {
-            if (generation !== restoreGeneration) return;
-            if (onBeforeScrollRestore) onBeforeScrollRestore();
-            window.scrollTo(0, savedY);
-            restoringScroll = false;
-        });
-    } else if (generation === restoreGeneration) {
+    if (goToSaved(keys, generation, () => { restoringScroll = false; })) return;
+    if (generation === restoreGeneration) {
         restoringScroll = false;
     }
 }
@@ -419,7 +431,7 @@ function recordScrollPosition(y) {
  * next frame a loading page's position would be clamped to whatever is
  * still on screen (CHT-2205). Skipped if the address changed meanwhile.
  */
-function restoreScrollAfter(result) {
+function restoreScrollAfter(result, { early = false } = {}) {
     const generation = restoreGeneration;
     // The position saved for this entry, even if the page rewrites its
     // address while loading (?project=, say).
@@ -431,6 +443,11 @@ function restoreScrollAfter(result) {
         result.then(settle, () => {
             if (generation === restoreGeneration) restoringScroll = false;
         });
+        // A view made of several loads can be all but painted while one is
+        // slow: go to the position now, and again when all of it is there.
+        if (early) setTimeout(() => {
+            if (generation === restoreGeneration && restoringScroll) goToSaved(keys, generation);
+        }, RESTORE_EARLY_MS);
         // A load that never settles must not leave recording off for good.
         setTimeout(() => {
             if (generation === restoreGeneration) restoringScroll = false;
@@ -440,6 +457,15 @@ function restoreScrollAfter(result) {
     }
 }
 const RESTORE_TIMEOUT_MS = 10000;
+const RESTORE_EARLY_MS = 1500;
+
+/** The reader is scrolling: a restore still pending would fight them. */
+function dropPendingRestore() {
+    if (!restoringScroll) return;
+    restoringScroll = false;
+    restoreGeneration++;
+}
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'j', 'k']);
 
 /**
  * Initialize the router: sets up the popstate listener for browser back/forward.
@@ -454,6 +480,16 @@ export function initRouter() {
     window.addEventListener('scroll', () => {
         if (!restoringScroll) recordScrollPosition(window.scrollY);
     }, { passive: true });
+    for (const type of ['touchmove', 'pointerdown']) {
+        window.addEventListener(type, dropPendingRestore, { passive: true, capture: true });
+    }
+    window.addEventListener('wheel', (e) => {
+        // The rest of the sideways swipe that went Back is no scrolling.
+        if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) dropPendingRestore();
+    }, { passive: true, capture: true });
+    window.addEventListener('keydown', (e) => {
+        if (SCROLL_KEYS.has(e.key)) dropPendingRestore();
+    }, { capture: true });
     window.addEventListener('popstate', (e) => {
         restoringScroll = true;
         restoreGeneration++;
@@ -471,12 +507,11 @@ export function initRouter() {
         }
         // Standard view navigation
         if (e.state?.view) {
-            navigateTo(e.state.view, false);
-            restoreScrollPosition();
+            restoreScrollAfter(navigateTo(e.state.view, false, { fromHistory: true }), { early: true });
         } else {
             // An entry with no state (the page's first load, say) routes by
             // its address; a detail route hands back its load (CHT-2205).
-            restoreScrollAfter(handleRoute());
+            restoreScrollAfter(handleRoute({ fromHistory: true }));
         }
     });
 }

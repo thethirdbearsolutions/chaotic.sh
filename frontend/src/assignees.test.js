@@ -75,6 +75,13 @@ describe('assignees', () => {
             expect(formatAssigneeOptionLabel({ name: 'Alice', is_agent: false })).toBe('Alice');
         });
 
+        // CHT-2379
+        it('says an owner is asleep, and still offers it', () => {
+            buildAssignees(() => [], () => [{ id: 'o1', name: 'Search', parent_user_name: 'Ada', asleep: true }]);
+            const [{ assignee, indent }] = getAssigneeOptionList();
+            expect(formatAssigneeOptionLabel(assignee, indent)).toBe('Search (Ada) · asleep');
+        });
+
         it('returns name with parent for agent', () => {
             const label = formatAssigneeOptionLabel({ name: 'Bot', is_agent: true, parent_user_name: 'Alice' });
             expect(label).toContain('Bot');

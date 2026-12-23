@@ -82,6 +82,31 @@ def _ambiguous_mention_warning(token: str, handles: list[str]) -> str:
     return f"@{token} is ambiguous; nobody was notified. Use one of: {shown}."
 
 
+# How much of the comment a mention's entry carries (CHT-2300). Enough to
+# answer it from the inbox without opening the ticket (CHT-2393); it was
+# 280, which cut questions off mid-sentence. Only a pasted log is longer.
+MENTION_BODY_LIMIT = 4000
+
+
+def _mention_body(content: str | None) -> str:
+    """The comment as its entry carries it: whole, or cut at a word and
+    ending with "…"."""
+    text = content or ""
+    if len(text) <= MENTION_BODY_LIMIT:
+        return text
+    cut = text[:MENTION_BODY_LIMIT]
+    space = max(cut.rfind(" "), cut.rfind("\n"))
+    if space > MENTION_BODY_LIMIT - 200:  # not a single long word
+        cut = cut[:space]
+    return cut.rstrip() + "…"
+
+
+# Markdown that means something only at the start of a line (reply_text).
+# The last alternative is a rule: three or more of -, * or _ alone on a line.
+_BLOCK_START_RE = re.compile(
+    r"(?:```|~~~|>|<|\||#{1,6}\s|[-*+]\s|\d+[.)]\s|([-*_])(?:[ \t]*\1){2,}[ \t]*(?:\n|$))"
+)
+
 # How many settled ids a 'resolved' event names; ``count`` gives the total.
 _RESOLVED_IDS_CAP = 100
 
@@ -941,7 +966,7 @@ class InboxService:
             issue_id = None
             document_id = document.id
 
-        snippet = (content or "")[:280]
+        body = _mention_body(content)
         created = []
         for user_id in recipient_ids:
             entry = await OxydeInboxEntry.objects.create(
@@ -953,7 +978,7 @@ class InboxService:
                 document_id=document_id,
                 source_user_id=author.id,
                 title=title,
-                body=snippet,
+                body=body,
             )
             created.append(entry)
             await self._broadcast(team_id, "created", entry)
@@ -1181,7 +1206,7 @@ class InboxService:
         return entry.team_id in await self.current_team_ids(user_id)
 
     async def resolve_display_fields(
-        self, entries: list[OxydeInboxEntry],
+        self, entries: list[OxydeInboxEntry], *, confined_to: str | None = None,
     ) -> tuple[dict[str, "OxydeIssue"], dict[str, "OxydeDocument"]]:
         """The issues and documents a page of entries refers to, keyed by
         id, in two queries for the whole page (CHT-1399). The source user
@@ -1194,7 +1219,10 @@ class InboxService:
         ids are collected first and each set is fetched with one `id__in`
         filter; an empty set costs no query. This is the one place that
         decides what an inbox row may show about the things it points at,
-        so an access rule for those lookups belongs here, not in the route.
+        so an access rule for those lookups belongs here, not in the route:
+        a reader ``confined_to`` one project (a project-scoped agent) is
+        told nothing of an issue or document that is not in it, such as one
+        moved away since the entry was written (CHT-2394).
         """
         from app.oxyde_models.document import OxydeDocument
         from app.oxyde_models.issue import OxydeIssue
@@ -1207,24 +1235,41 @@ class InboxService:
             {d.id: d for d in await OxydeDocument.objects.filter(id__in=document_ids).all()}
             if document_ids else {}
         )
+        if confined_to is not None:
+            issues = {k: i for k, i in issues.items() if i.project_id == confined_to}
+            documents = {k: d for k, d in documents.items() if d.project_id == confined_to}
         return issues, documents
 
-    async def sprint_ritual_modes(self, entries: list[OxydeInboxEntry]) -> dict:
-        """The approval mode and note_required of each ritual a page's open
-        SPRINT_RITUAL entries name, in one query (CHT-2032): which call
-        approves it, and whether that call takes a note."""
+    async def rituals_by_id(self, entries: list[OxydeInboxEntry]) -> dict:
+        """The rituals a page of entries names, keyed by id, in one query:
+        their names (CHT-2394), and for a sprint ritual which call decides
+        it and whether that call takes a note (CHT-2032)."""
         from app.oxyde_models.ritual import OxydeRitual
 
-        ids = sorted({
-            e.ritual_id for e in entries
-            if e.kind == InboxEntryKind.SPRINT_RITUAL and e.ritual_id and e.resolved_at is None
-        })
+        ids = sorted({e.ritual_id for e in entries if e.ritual_id})
         if not ids:
             return {}
-        return {
-            r.id: (r.approval_mode, bool(r.note_required))
-            for r in await OxydeRitual.objects.filter(id__in=ids).all()
-        }
+        return {r.id: r for r in await OxydeRitual.objects.filter(id__in=ids).all()}
+
+    async def reply_text(self, entry: OxydeInboxEntry, text: str) -> str:
+        """`text` as the comment answering a mention (CHT-2393): it opens
+        with an @mention of whoever is being answered, so the answer
+        reaches them, unless it reaches them already or they can no
+        longer be reached from there."""
+        asker_id = entry.source_user_id
+        if not asker_id or asker_id == entry.recipient_user_id:
+            return text
+        directory = await MentionDirectory.for_team(entry.team_id)
+        handle = directory.handle_for(asker_id)
+        if handle is None or not directory.can_reach(asker_id, entry.project_id):
+            return text
+        for match in _MENTION_RE.findall(_strip_code_spans(text)):
+            if directory.claimants(normalize_token(match)) == {asker_id}:
+                return text
+        # On its own line before anything that must start one: a list, a
+        # quote, a heading, a table or a code fence.
+        gap = "\n\n" if _BLOCK_START_RE.match(text) else " "
+        return f"@{handle}{gap}{text}"
 
     async def list_for_user(
         self, user_id: str, *, team_id: str | None = None,

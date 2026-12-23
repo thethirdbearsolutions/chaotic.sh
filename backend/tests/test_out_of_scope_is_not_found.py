@@ -756,6 +756,7 @@ NOT_ROW_KEYED = {
     ("POST", "/api/teams/invitations/{token}/accept", "token"): _INVITE_TOKEN,
     ("POST", "/api/inbox/{entry_id}/read", "entry_id"): _OWN_INBOX,
     ("POST", "/api/inbox/{entry_id}/archive", "entry_id"): _OWN_INBOX,
+    ("POST", "/api/inbox/{entry_id}/reply", "entry_id"): _OWN_INBOX,
     ("GET", "/api/inbox", "before"): _OWN_INBOX,
     ("PUT", "/api/push/devices/{installation_id}", "installation_id"): _OWN_DEVICE,
     ("DELETE", "/api/push/devices/{installation_id}", "installation_id"): _OWN_DEVICE,

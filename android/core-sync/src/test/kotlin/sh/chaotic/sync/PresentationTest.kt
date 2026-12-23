@@ -13,13 +13,49 @@ class PresentationTest {
             entry("gate", kind = "gate_pending", createdAtMillis = 2),
             entry("assignment", kind = "assignment", createdAtMillis = 5),
             entry("review", kind = "review_requested", createdAtMillis = 4),
+            entry("sprint", kind = "sprint_ritual", createdAtMillis = 0),
             entry("novel", kind = "a_kind_added_later", createdAtMillis = 3),
         )
 
         val sections = InboxSections.of(entries)
 
-        assertEquals(listOf("review", "gate"), sections.needsYou.map { it.id })
+        assertEquals(listOf("review", "gate", "sprint"), sections.needsYou.map { it.id })
         assertEquals(listOf("assignment", "novel", "mention-old"), sections.forYou.map { it.id })
+    }
+
+    /** CHT-2394: a row is headed by what it is about, and says what was written. */
+    @Test
+    fun aRowSaysWhatItIsAbout() {
+        val mention = entry("m", kind = "mention").copy(
+            title = "Wren mentioned you in ENG-4",
+            issueId = "i4",
+            issueTitle = "Weekly report",
+            body = "@ada: which timezone?",
+        )
+
+        assertEquals(InboxText("Weekly report", "which timezone?"), InboxText.of(mention))
+        assertEquals(InboxText("Weekly report", "@ada"), InboxText.of(mention.copy(body = "@ada")))
+        // With several, dropping one would put its question to the reader.
+        val both = "@bob please merge this. @ada for info"
+        assertEquals(InboxText("Weekly report", both), InboxText.of(mention.copy(body = both)))
+        // What a sprint ritual asks is nowhere else on the phone.
+        val ritual = entry("r", kind = "sprint_ritual").copy(title = "Sign-off needed", body = "Is it good to ship?")
+        assertEquals(InboxText("Sign-off needed", "Is it good to ship?"), InboxText.of(ritual))
+        assertEquals(
+            InboxText("Plan", "ok?"),
+            InboxText.of(mention.copy(issueId = null, issueTitle = null, documentTitle = "Plan", body = "ok?")),
+        )
+        // An assignment's body is only the issue's title again.
+        assertEquals(
+            InboxText("Weekly report", null),
+            InboxText.of(mention.copy(kind = "assignment", body = "Weekly report")),
+        )
+        // An older server sends no title; an answer's own title says who did what.
+        assertEquals("Wren mentioned you in ENG-4", InboxText.of(mention.copy(issueTitle = null)).headline)
+        assertEquals(
+            InboxText("Ada approved", "Option B"),
+            InboxText.of(mention.copy(kind = "review_approved", title = "Ada approved", body = "Option B")),
+        )
     }
 
     @Test

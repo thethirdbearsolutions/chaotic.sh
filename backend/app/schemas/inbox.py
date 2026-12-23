@@ -1,6 +1,6 @@
 """Inbox schemas (CHT-1250)."""
 from typing import ClassVar, Literal
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.enums import InboxActionKind, InboxActionNote, InboxEntryKind, InboxEntryState
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.utils import DateTimeUTC
@@ -43,9 +43,11 @@ class InboxEntryResponse(HasPrincipals, BaseModel):
     project_id: str | None = None
     issue_id: str | None = None
     issue_identifier: str | None = None  # populated by the API layer, for deep-linking
+    issue_title: str | None = None  # its title now, so a row can say what it is about (CHT-2394)
     document_id: str | None = None
     document_title: str | None = None
     ritual_id: str | None = None
+    ritual_name: str | None = None  # its name now, None once deleted (CHT-2394)
     source_user_id: str | None = None
     source_user_name: str | None = None
     # Who, as a person or an agent (CHT-1500); see app.schemas.principal.
@@ -127,6 +129,30 @@ class InboxSyncResponse(BaseModel):
     retry_after: int | None = None
     reset: bool = False
     team_ids: list[str]
+
+
+class InboxReplyCreate(BaseModel):
+    """The body of POST /inbox/{id}/reply, in the shape every inbox action
+    with a note takes."""
+
+    note: str = Field(min_length=1)
+
+    @field_validator("note")
+    @classmethod
+    def not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("A reply needs some text")
+        return v
+
+
+class InboxReplyResponse(BaseModel):
+    """What a reply did (CHT-2393): the comment posted, the author's
+    @mention warnings about it, and the entry, archived."""
+
+    comment_id: str
+    content: str
+    warnings: list[str] = []
+    entry: InboxEntryResponse
 
 
 class MarkAllReadResponse(BaseModel):

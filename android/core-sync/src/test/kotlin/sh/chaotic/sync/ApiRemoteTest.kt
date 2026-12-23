@@ -366,23 +366,33 @@ class ApiRemoteTest {
         )
     }
 
+    /** CHT-2379: asleep is said, not hidden; another project's own agent cannot be assigned here. */
     @Test
-    fun membersAreNamedByWhatTheServerHas() = runTest {
+    fun whoCanBeAssignedIsTheRosterForThisProject() = runTest {
+        fun member(id: String, more: String = "") =
+            """{"user_id": "$id", "name": "$id", "joined_at": "2026-10-14T00:00:00Z"$more}"""
+        val agent = """, "is_agent": true, "owner_name": "Ada""""
         val api = remote {
             json(
-                """
-                [{"id": "m1", "user_id": "u1", "team_id": "t1", "role": "admin", "joined_at": "2026-10-14T00:00:00Z",
-                  "user_name": "Ada", "user_email": "ada@example.com"},
-                 {"id": "m2", "user_id": "u2", "team_id": "t1", "role": "member", "joined_at": "2026-10-14T00:00:00Z",
-                  "user_email": "grace@example.com"}]
-                """.trimIndent(),
+                listOf(
+                    member("Ada", """, "role": "owner""""),
+                    member("awake", agent),
+                    member("asleep", """$agent, "project_id": "p1", "asleep": true"""),
+                    member("elsewhere", """$agent, "project_id": "p2""""),
+                ).joinToString(",", "[", "]"),
             )
         }
 
         assertEquals(
-            Remote.Ok(listOf(Principal("u1", "Ada"), Principal("u2", "grace@example.com"))),
-            api.members("t1"),
+            Remote.Ok(
+                listOf(
+                    Principal("Ada", "Ada"),
+                    Principal("awake", "awake", isAgent = true, ownerName = "Ada"),
+                    Principal("asleep", "asleep", isAgent = true, ownerName = "Ada", asleep = true),
+                ),
+            ),
+            api.members("t1", "p1"),
         )
-        assertEquals("/api/teams/t1/members", requests.single().url.encodedPath)
+        assertEquals(listOf("/api/teams/t1/roster"), requests.map { it.url.encodedPath })
     }
 }

@@ -72,6 +72,8 @@ ROUTES_NOT_FOR_THE_CLIENT = {
     # Inbox sync (CHT-1607): the native app's offline cache. The CLI reads
     # the inbox live (`GET /api/inbox`) and keeps no cache to sync.
     ("GET", "/api/inbox/sync"): "inbox cursor sync: the native app's offline cache",
+    # The CLI answers a mention with `issue comment` / `doc comment`.
+    ("POST", "/api/inbox/{entry_id}/reply"): "answering from the inbox row (CHT-2393): the web and native apps",
     # Invitation landing page (CHT-1265): the public preview the emailed
     # /invite/<token> link shows before sign-in. The CLI accepts a token
     # directly (`chaotic team accept`) and has nothing to preview.

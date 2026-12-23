@@ -30,6 +30,7 @@ vi.mock('./ui.js', () => ({
     showApiError: vi.fn(),
     showToast: vi.fn(),
     showMentionWarnings: vi.fn(),
+    isModalOpen: vi.fn(() => false),
     showModal: vi.fn(),
     closeModal: vi.fn(),
 }));
@@ -945,6 +946,19 @@ describe('issue-detail-view', () => {
                 resolve(mockIssue);
                 await pending;
             });
+        });
+
+        // The epic page stays in the document, hidden, with the same rows.
+        it('sends a field shortcut to this ticket only, never to a hidden epic', async () => {
+            await viewIssue('issue-1');
+            document.querySelector('#issue-detail-view [data-field="status"]').remove();
+            const epicRow = document.createElement('div');
+            epicRow.innerHTML = '<div class="view hidden" id="epic-detail-view"><div class="property-row" data-field="status"></div></div>';
+            document.body.append(epicRow);
+            const clicked = vi.fn();
+            epicRow.addEventListener('click', clicked);
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
+            expect(clicked).not.toHaveBeenCalled();
         });
 
         it('fetches issue data from API', async () => {
@@ -2342,12 +2356,85 @@ describe('issue-detail-view', () => {
             expect(api.getIssueByIdentifier).toHaveBeenCalledWith('TEST-1');
         });
 
-        it('navigates to my-issues on error', async () => {
-            api.getIssueByIdentifier.mockRejectedValue(new Error('Not found'));
+        // CHT-2210: it used to show the Dashboard and say nothing.
+        const shown = () => document.getElementById('issue-detail-content');
 
-            await viewIssueByPath('TEST-999');
+        it('says a missing issue was not found, by name', async () => {
+            api.getIssueByIdentifier.mockRejectedValueOnce(Object.assign(new Error('Issue not found'), { status: 404 }));
+            expect(await viewIssueByPath('TEST-999')).toBe(false);
+            expect(shown().querySelector('h3').textContent).toBe('Issue TEST-999 not found');
+            expect(document.getElementById('issue-detail-view').classList.contains('hidden')).toBe(false);
+            expect(shown().querySelector('[data-action="navigate-to"]').dataset.view).toBe('issues');
+            expect(navigateTo).not.toHaveBeenCalled();
+        });
 
-            expect(navigateTo).toHaveBeenCalledWith('my-issues', false);
+        it.each(['found', 'missing'])('a late answer (%s) paints nothing over a page opened since', async (answer) => {
+            const before = window.location.pathname;
+            let reply;
+            api.getIssueByIdentifier.mockReturnValueOnce(new Promise((yes, no) => {
+                reply = () => (answer === 'found' ? yes({ id: 'issue-1' }) : no(Object.assign(new Error('no'), { status: 404 })));
+            }));
+            api.getIssue.mockClear();
+            const pending = viewIssueByPath('TEST-1');
+            shown().innerHTML = 'the document';
+            History.prototype.pushState.call(history, null, '', '/document/d-1');
+            reply();
+            expect(await pending).toBe(false);
+            expect(api.getIssue).not.toHaveBeenCalled();
+            expect(shown().textContent).toBe('the document');
+            History.prototype.replaceState.call(history, null, '', before);
+        });
+
+        it('does not repeat an odd address back as a name', async () => {
+            api.getIssueByIdentifier.mockRejectedValueOnce(Object.assign(new Error('no'), { status: 404 }));
+            await viewIssueByPath('%3Cb%3E-x');
+            expect(shown().querySelector('h3').textContent).toBe('Issue not found');
+        });
+
+        it('offers Retry when it could not be loaded', async () => {
+            api.getIssueByIdentifier.mockRejectedValueOnce(new Error('offline'));
+            expect(await viewIssueByPath('TEST-9')).toBe(false);
+            expect(shown().querySelector('h3').textContent).toBe('Failed to load TEST-9');
+            expect(shown().querySelector('[data-action="retry-issue-path"]').dataset.ref).toBe('TEST-9');
+        });
+
+        it('offers Retry when the issue is found but its page then fails to load', async () => {
+            api.getIssueByIdentifier.mockResolvedValueOnce({ id: 'issue-9' });
+            api.getIssue.mockRejectedValueOnce(new Error('offline'));
+            expect(await viewIssueByPath('TEST-9')).toBe(false);
+            expect(shown().querySelector('[data-action="retry-issue-path"]')).not.toBeNull();
+        });
+
+        it('says not found when the issue went between the two requests', async () => {
+            api.getIssueByIdentifier.mockResolvedValueOnce({ id: 'issue-9' });
+            api.getIssue.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+            expect(await viewIssueByPath('TEST-9')).toBe(false);
+            expect(shown().querySelector('h3').textContent).toBe('Issue TEST-9 not found');
+        });
+
+        it('says so on Back to an issue deleted since, which the history names by id', async () => {
+            const { pathname } = window.location;
+            history.replaceState({}, '', '/issue/TEST-9');
+            api.getIssue.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+            await viewIssue('issue-9', false);
+            expect(shown().querySelector('h3').textContent).toBe('Issue TEST-9 not found');
+            expect(document.activeElement).toBe(shown().querySelector('.empty-state-cta'));
+            history.replaceState({}, '', pathname);
+        });
+
+        it.each([['fails', false], ['answers', true]])('a lookup the reader has left paints nothing when it %s late', async (_how, ok) => {
+            let settle;
+            api.getIssueByIdentifier.mockReturnValueOnce(new Promise((resolve, reject) => {
+                settle = () => (ok ? resolve({ id: 'issue-9' }) : reject(new Error('offline')));
+            }));
+            const loading = viewIssueByPath('TEST-9');
+            abandonIssueLoad();
+            shown().innerHTML = 'another page';
+            api.getIssue.mockClear();
+            settle();
+            expect(await loading).toBe(false);
+            expect(shown().innerHTML).toBe('another page');
+            expect(api.getIssue).not.toHaveBeenCalled();
         });
     });
 
@@ -2770,7 +2857,7 @@ describe('issue-detail-view', () => {
             // Matches production markup closely enough to be focusable
             // (real <button data-action="edit-description">), unlike a bare
             // div — needed for the focus-restoration assertions (CHT-1214).
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header">
                         <h3>Description</h3>
@@ -3384,7 +3471,7 @@ describe('issue-detail-view', () => {
         let globalEscapeBlur;
 
         beforeEach(() => {
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header">
                         <h3>Description</h3>
@@ -3440,7 +3527,7 @@ describe('issue-detail-view', () => {
 
     describe('setDescriptionEditorMode', () => {
         beforeEach(async () => {
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Test</div>
@@ -3474,7 +3561,7 @@ describe('issue-detail-view', () => {
         it('replaces description content with inline editor', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Old desc' });
             // Set up the description section in DOM
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Old desc</div>
@@ -3493,7 +3580,7 @@ describe('issue-detail-view', () => {
 
         it('cancel restores original content', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Original' });
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Original</div>
@@ -3509,7 +3596,7 @@ describe('issue-detail-view', () => {
 
         it('save calls updateIssue and shows toast', async () => {
             setCurrentDetailIssue({ id: 'i1', description: 'Old' });
-            document.body.innerHTML += `
+            document.getElementById('issue-detail-view').innerHTML += `
                 <div class="issue-detail-description">
                     <div class="section-header"><h3>Description</h3></div>
                     <div class="description-content markdown-body">Old</div>

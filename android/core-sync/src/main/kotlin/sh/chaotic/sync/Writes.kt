@@ -14,6 +14,9 @@ enum class WriteKind {
 
     /** Reject a gate or review; [PendingWrite.value] is the reason. */
     REJECT,
+
+    /** Answer a mention from its row (CHT-2393), which archives it; [PendingWrite.value] is the text. */
+    REPLY,
     MARK_READ,
     ARCHIVE,
 
@@ -75,7 +78,8 @@ data class PendingWrite(
      * Whether this write, made after [earlier], makes it moot: a newer
      * value for the same field of the same issue, or a newer decision (or
      * mark-read) on the same entry. Sending [earlier] after this one would
-     * undo what the person chose last. A comment supersedes nothing.
+     * undo what the person chose last. A comment supersedes nothing, and
+     * nothing supersedes a reply: it is something the person wrote.
      */
     fun supersedes(earlier: PendingWrite): Boolean = when (kind) {
         WriteKind.COMMENT -> false
@@ -85,7 +89,7 @@ data class PendingWrite(
 
         WriteKind.MARK_READ -> earlier.kind == WriteKind.MARK_READ && entryId != null && earlier.entryId == entryId
 
-        WriteKind.APPROVE, WriteKind.REJECT, WriteKind.ARCHIVE ->
+        WriteKind.APPROVE, WriteKind.REJECT, WriteKind.REPLY, WriteKind.ARCHIVE ->
             earlier.kind in DECISION_KINDS && entryId != null && earlier.entryId == entryId
     }
 
@@ -163,9 +167,9 @@ object WritePaths {
  * not on its way, and the person is shown it to retry or discard.
  */
 object PendingOverlay {
-    private val DECIDED = setOf(WriteKind.APPROVE, WriteKind.REJECT, WriteKind.ARCHIVE)
+    private val DECIDED = setOf(WriteKind.APPROVE, WriteKind.REJECT, WriteKind.REPLY, WriteKind.ARCHIVE)
 
-    /** [entries] without those decided or archived, and read where a mark-read waits. */
+    /** [entries] without those decided, answered or archived, and read where a mark-read waits. */
     fun inbox(entries: List<InboxEntry>, queued: List<PendingWrite>): List<InboxEntry> {
         val writes = queued.filterNot { it.stalled }
         if (writes.isEmpty()) return entries

@@ -231,7 +231,7 @@ class TestApi:
         assert entry["kind"] == "sprint_ritual"
         approve = [a for a in entry["actions"] if a["kind"] == InboxActionKind.APPROVE.value]
         assert [a["path"] for a in approve] == [
-            f"/api/rituals/{gate.id}/complete?project_id={test_project.id}",
+            f"/api/rituals/{gate.id}/complete",
         ]
         assert approve[0]["note"] == "required"  # the ritual's note_required (PR #549 review)
         assert not [a for a in entry["actions"] if a["kind"] == InboxActionKind.REJECT.value]
@@ -249,7 +249,7 @@ class TestApi:
 
         [entry] = (await client.get("/api/inbox", headers=auth_headers)).json()
         [approve] = [a for a in entry["actions"] if a["kind"] == InboxActionKind.APPROVE.value]
-        assert approve["path"] == f"/api/rituals/{review.id}/approve?project_id={test_project.id}"
+        assert approve["path"] == f"/api/rituals/{review.id}/approve"
         assert approve["note"] == "optional"
 
     async def test_a_member_is_offered_no_decision(

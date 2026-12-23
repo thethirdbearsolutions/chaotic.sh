@@ -68,7 +68,8 @@ class SessionRemote(
 
     override suspend fun activity(issueId: String): Remote<List<Activity>> = call { activity(issueId) }
 
-    override suspend fun members(teamId: String): Remote<List<Principal>> = call { members(teamId) }
+    override suspend fun members(teamId: String, projectId: String?): Remote<List<Principal>> =
+        call { members(teamId, projectId) }
 
     override suspend fun act(path: String, body: JsonObject, origin: WriteOrigin): Remote<Unit> =
         call { act(path, body, origin) }
