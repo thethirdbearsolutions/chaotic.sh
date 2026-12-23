@@ -19,6 +19,7 @@ import json
 import os
 import pathlib
 import re
+from unittest.mock import AsyncMock
 from contextlib import asynccontextmanager
 
 import pytest
@@ -2526,6 +2527,15 @@ class TestOwnerTools:
         refused = self._call("issue_create", fake, title="T", owner="Zed")
         assert "Owners in this project: Ada." in str(refused)
         assert len(fake.calls_to("create_issue")) == 1
+
+    def test_no_name_is_refused_and_an_older_server_is_warned_about(self):
+        for tool, about in (("issue_create", {"title": "T"}), ("issue_update", {"identifier": "CHT-1"})):
+            fake = FakeBackend()
+            assert self._call(tool, fake, **about, owner="")["error"]["error_code"] == "tool_input"
+            saved = {"id": "i1", "identifier": "CHT-1", "title": "T", "warnings": ["w"]}
+            fake.create_issue = fake.update_issue = AsyncMock(return_value=saved)
+            first, warning = self._call(tool, fake, **about, owner="ada")["warnings"]
+            assert first == "w" and "too old" in warning
 
     def test_a_ticket_says_whose_part_it_looks_like(self):
         assert self._call("issue_create", FakeBackend(), title="Fix billing/a.py")["suggested_owner"]["owners"]

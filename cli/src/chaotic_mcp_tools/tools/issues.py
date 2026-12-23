@@ -378,7 +378,7 @@ async def issue_create(
         await backend.resolve_assignee(assignee, await backend.team_for_project(project_id), project_id=project_id)
         if assignee and assignee.strip().lower() != "unassigned" else None
     )
-    owner_id = await _owner_id(backend, project_id, owner) if owner else None
+    owner_id = await _owner_id(backend, project_id, owner) if owner is not None else None
     created = await backend.create_issue(
         project_id,
         title=title,
@@ -422,7 +422,8 @@ def _owner_kept(row: dict, owner_id: str | None) -> dict:
     """An older server drops a field it does not know, and answers success."""
     if owner_id is None or "owner_id" in row:
         return row
-    return {**row, "owner_not_kept": "The issue was saved, but this server is too old to keep whose part it is."}
+    return {**row, "warnings": [
+        *(row.get("warnings") or []), "The issue was saved, but this server is too old to keep whose part it is (`owner`)."]}
 
 
 async def _project_for_new_issue(
