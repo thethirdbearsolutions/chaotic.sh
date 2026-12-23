@@ -13,7 +13,7 @@ import re
 
 import pytest
 
-from app.services import label_service, waiting_move
+from app.services import issue_relations, label_service, waiting_move
 from app.mcp_server import context, tools
 from .mcp_principal import api_key_principal
 
@@ -377,17 +377,15 @@ class TestIssueReady:
         """The whole reason this tool exists rather than an issue_list filter."""
         from app.oxyde_models.issue import OxydeIssue
         from app.schemas.issue import IssueRelationCreate
-        from app.services.issue_service import IssueService
 
         blocker = await tools.issue_create(title="Do this first", status="todo")
         blocked = await tools.issue_create(title="Waits on the other", status="todo")
 
-        svc = IssueService()
         blocked_row = await OxydeIssue.objects.get(identifier=blocked["identifier"])
         blocker_row = await OxydeIssue.objects.get(identifier=blocker["identifier"])
         # Direction matters: a BLOCKS relation runs blocker -> blocked,
         # and list_ready_issues filters on the *incoming* edge.
-        await svc.create_relation(
+        await issue_relations.create_relation(
             blocker_row.id,
             IssueRelationCreate(
                 issue_id=blocker_row.id,
@@ -2161,7 +2159,7 @@ class TestCompactListing:
     async def test_python_sorted_keys_probe_by_offset(self, test_project):
         """priority/status are re-sorted in Python after SQL LIMIT; the page
         must be the same rows as before the truncation probe existed."""
-        from app.services.issue_service import _SORT_PYTHON_KEYS
+        from app.services.issue_lists import _SORT_PYTHON_KEYS
         assert set(tools.OFFSET_PROBE_SORT_KEYS) == set(_SORT_PYTHON_KEYS), (
             "OFFSET_PROBE_SORT_KEYS must name exactly the service's Python-sorted keys"
         )

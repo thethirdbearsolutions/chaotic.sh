@@ -7,6 +7,8 @@ backlog. It never closes itself. Setting its status by hand pins it;
 """
 import pytest
 
+from app.services import claim_leases
+
 
 async def _create(client, headers, project_id, **fields):
     body = {"title": fields.pop("title", "A ticket"), **fields}
@@ -180,7 +182,7 @@ async def test_lease_expiry_rederives(test_project, test_user, db):
     await OxydeIssue.objects.filter(id=child.id).update(
         lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
     )
-    released = await svc.release_lease_if_expired(await svc.get_by_id(child.id))
+    released = await claim_leases.release_lease_if_expired(await svc.get_by_id(child.id))
     assert released.status == IssueStatus.TODO
     assert (await svc.get_by_id(epic.id)).status == IssueStatus.TODO
 
