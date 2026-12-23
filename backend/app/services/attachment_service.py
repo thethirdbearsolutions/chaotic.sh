@@ -136,6 +136,7 @@ def _raise_the_limit(quota: int) -> str:
     return (
         f"The limit is a setting on the server, so ask whoever runs it to raise {QUOTA_SETTING} (to double it: "
         f"`chaotic system config set {QUOTA_SETTING} {quota * 2}`, then restart). "
+        "Or ask a team admin to clear the files on long-closed tickets. "
         "Don't delete other people's files to make room. `chaotic project attachments` lists what takes the space."
     )
 
@@ -394,8 +395,42 @@ def sqlite_path(url: str) -> str | None:
 
 # On a ticket that is done or canceled (enums are stored by name).
 _CLOSED = "(i.status IN ('DONE', 'CANCELED'))"
-# A link to an attachment, in any text that markdown is written in.
+# On a ticket of one project closed before a moment (two parameters). A
+# canceled ticket has no completed_at: count from its last change, which
+# is never earlier than the closing.
+_LONG_CLOSED = (
+    f"i.project_id = ? AND {_CLOSED} "
+    "AND CASE WHEN i.status = 'DONE' THEN COALESCE(i.completed_at, i.updated_at) ELSE i.updated_at END < ?"
+)
+# A link to an attachment.
 _LINK = re.compile(r"/attachments/([0-9a-fA-F-]{36})")
+_LINK_BATCH = 200
+
+
+@dataclass(frozen=True)
+class _LinkSource:
+    table: str
+    columns: tuple[str, ...]
+    issue: str | None = None  # the column naming the ticket the text is on
+    large: bool = False  # and has an updated_at that every edit moves
+
+
+# Every text on this server that is shown as markdown, and so can show an
+# attachment: a file that one of them links to is not cleared. A new such
+# text needs a row here. Old revisions are not among them.
+_LINK_SOURCES = (
+    _LinkSource("issues", ("description",), issue="id", large=True),
+    _LinkSource("issue_comments", ("content",), issue="issue_id", large=True),
+    _LinkSource("documents", ("content",), large=True),
+    _LinkSource("document_comments", ("content",), large=True),
+    _LinkSource("ritual_attestations", ("note", "approval_note"), issue="issue_id"),
+    _LinkSource("ritual_rejections", ("note", "attestation_note"), issue="issue_id"),
+    _LinkSource("rituals", ("prompt",)),
+    _LinkSource("projects", ("description",)),
+    _LinkSource("teams", ("description",)),
+    _LinkSource("sprints", ("description",)),
+    _LinkSource("templates", ("description", "body")),
+)
 
 
 @dataclass(frozen=True)
@@ -429,10 +464,11 @@ class AttachmentService:
             # 409, not 413: it says how the project stands now, not what
             # the file is, so an Idempotency-Key does not store it and a
             # resend after a deletion goes through.
+            says = "is full" if used >= quota else "has no room for this file"
             needs = f", and this file needs {_size(adding)}" if adding else ""
             raise AttachmentRefused(
                 409, "attachment_quota_exceeded",
-                f"This project's attachment space is full: {_size(used)} of {_size(quota)} used{needs}. "
+                f"This project's attachment space {says}: {_size(used)} of {_size(quota)} used{needs}. "
                 f"The file was not attached. {_raise_the_limit(quota)}",
             )
 
@@ -483,24 +519,26 @@ class AttachmentService:
 
     async def clear_closed(self, project, closed_before: datetime, *, dry_run: bool) -> ClearResult:
         """Delete the files on the project's tickets closed before then,
-        or with ``dry_run`` only count them. A file that an open ticket, a
-        comment on one or a document still links to is kept. Their blobs
-        stay for the sweep, as after any delete."""
-        async with atomic():
-            # The writer lock first: a ticket reopened, or a link added,
-            # between the check and the delete cannot lose its file.
-            await execute_raw("UPDATE attachments SET size = size WHERE 0", [])
-            rows = await execute_raw(
-                # A canceled ticket has no completed_at: count from its
-                # last change, which is never earlier than the closing.
-                "SELECT a.id, a.issue_id, a.size, a.sha256 FROM attachments a JOIN issues i ON i.id = a.issue_id "
-                f"WHERE i.project_id = ? AND {_CLOSED} "
-                "AND CASE WHEN i.status = 'DONE' THEN COALESCE(i.completed_at, i.updated_at) ELSE i.updated_at END < ?",
-                [project.id, closed_before.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")],
-            )
-            linked = await self._linked_from_live(project.team_id) if rows else set()
-            going = [row for row in rows if row["id"] not in linked]
-            if not dry_run and going:
+        or with ``dry_run`` only count them. A file that anything else
+        still links to is kept (``_LINK_SOURCES``). Their blobs stay for
+        the sweep, as after any delete.
+
+        The links are read before the transaction, because reading them
+        all takes a while on a big server and nobody else can write
+        meanwhile. Inside it only what changed since is read again."""
+        # Always four digits for the year, unlike strftime: compared as text.
+        cutoff = closed_before.astimezone(timezone.utc).replace(tzinfo=None).isoformat(sep=" ", timespec="seconds")
+        started = datetime.now(timezone.utc)
+        rows = await self._closed_files(project.id, cutoff)
+        linked = await self._linked_elsewhere(project.id, cutoff) if rows else set()
+        going = [row for row in rows if row["id"] not in linked]
+        if not dry_run and going:
+            async with atomic():
+                # From here nothing is reopened, linked or edited until the end.
+                now = await self._closed_files(project.id, cutoff)
+                since = started if {r["id"] for r in rows} == {r["id"] for r in now} else None
+                rows, linked = now, linked | await self._linked_elsewhere(project.id, cutoff, since)
+                going = [row for row in rows if row["id"] not in linked]
                 shas = {row["sha256"] for row in going}
                 await asyncio.to_thread(lambda: [self.store.touch(sha) for sha in shas])
                 for start in range(0, len(going), _SWEEP_BATCH):
@@ -512,22 +550,42 @@ class AttachmentService:
         )
 
     @staticmethod
-    async def _linked_from_live(team_id: str) -> set[str]:
-        """The attachments that the team's open tickets, comments on them,
-        documents and comments on those link to."""
-        in_team = "i.project_id IN (SELECT id FROM projects WHERE team_id = ?)"
-        sources = (
-            f"SELECT i.description AS body FROM issues i WHERE {in_team} AND NOT {_CLOSED}",
-            f"SELECT c.content AS body FROM issue_comments c JOIN issues i ON i.id = c.issue_id "
-            f"WHERE {in_team} AND NOT {_CLOSED}",
-            "SELECT content AS body FROM documents WHERE team_id = ?",
-            "SELECT c.content AS body FROM document_comments c JOIN documents d ON d.id = c.document_id "
-            "WHERE d.team_id = ?",
+    async def _closed_files(project_id: str, cutoff: str) -> list[dict]:
+        return await execute_raw(
+            "SELECT a.id, a.issue_id, a.size, a.sha256 FROM attachments a JOIN issues i ON i.id = a.issue_id "
+            f"WHERE {_LONG_CLOSED}",
+            [project_id, cutoff],
         )
+
+    @staticmethod
+    async def _linked_elsewhere(project_id: str, cutoff: str, since: datetime | None = None) -> set[str]:
+        """The attachments that any text links to, on any ticket but the
+        ones being cleared. With ``since``, the large tables are read only
+        where they changed after it."""
         found: set[str] = set()
-        for source in sources:
-            for row in await execute_raw(f"SELECT body FROM ({source}) WHERE body LIKE '%/attachments/%'", [team_id]):
-                found.update(m.lower() for m in _LINK.findall(row["body"]))
+        for source in _LINK_SOURCES:
+            body = " || ' ' || ".join(f"COALESCE(t.{column}, '')" for column in source.columns)
+            join, where, params = "", "", []
+            if source.issue is not None:
+                join = f"LEFT JOIN issues i ON i.id = t.{source.issue}"
+                where = f"AND (i.id IS NULL OR NOT ({_LONG_CLOSED}))"
+                params = [project_id, cutoff]
+            if since is not None and source.large:
+                where += " AND t.updated_at >= ?"
+                params.append(since)
+            last = 0
+            while True:
+                rows = await execute_raw(
+                    f"SELECT t.rowid AS at, {body} AS body FROM {source.table} t {join} "
+                    f"WHERE t.rowid > ? AND ({body}) LIKE '%/attachments/%' {where} ORDER BY t.rowid LIMIT {_LINK_BATCH}",
+                    [last, *params],
+                )
+                if rows:
+                    texts = [row["body"] for row in rows]
+                    found |= await asyncio.to_thread(lambda: {m.lower() for t in texts for m in _LINK.findall(t)})
+                    last = rows[-1]["at"]
+                if len(rows) < _LINK_BATCH:
+                    break
         return found
 
     async def upload(

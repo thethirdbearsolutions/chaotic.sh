@@ -16,9 +16,10 @@ from fastapi.responses import FileResponse, Response
 from app.api.deps import CurrentUser
 from app.api.idempotency import HEADER as IDEMPOTENCY_HEADER
 from app.api.idempotency import IdempotentRoute, idempotent
-from app.api.paging import LimitParam, SkipParam
+from app.api.paging import SkipParam
 from app.api.visibility import visible_attachment, visible_issue, visible_project
 from app.auth.access import reads, writes
+from app.auth.actor import is_human_request
 from app.config import get_settings
 from app.enums import IssueStatus
 from app.schemas.attachment import (
@@ -187,7 +188,7 @@ async def list_project_attachments(
         description="Only files on done or canceled tickets (true), or only on open ones (false).",
     )] = None,
     skip: SkipParam = 0,
-    limit: LimitParam = 50,
+    limit: Annotated[int, Query(ge=1, le=500, description="The most files to return.")] = 50,
 ) -> ProjectAttachments:
     """How much of its attachment space a project uses, and its files with
     the ticket each is on (CHT-2409). The totals cover the whole project,
@@ -219,8 +220,10 @@ async def clear_project_attachments(
     """Delete the files on tickets closed before ``closed_before``, or,
     unless ``dry_run`` is false, only say what would go (CHT-2409). For a
     team admin, and a person: the files are other people's work, so an
-    agent may not decide it. A file that an open ticket or a document
-    still links to is kept. Nothing ever does this by itself."""
+    agent may not decide it, nor a script or an agent signed in as a
+    person (``X-Chaotic-Interactive``, which only the deleting call
+    needs). A file that something else still links to is kept. Nothing
+    ever does this by itself."""
     project = await visible_project(current_user, project_id)
     if current_user.is_agent:
         raise HTTPException(
@@ -230,6 +233,12 @@ async def clear_project_attachments(
     if not await TeamService().is_team_admin(project.team_id, current_user.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Only a team admin can clear a project's old attachments",
+        )
+    if not clear.dry_run and not is_human_request():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a person at a terminal can clear a project's old attachments: "
+                   "run `chaotic project clear-attachments` there yourself",
         )
     service = AttachmentService()
     result = await service.clear_closed(project, clear.closed_before, dry_run=clear.dry_run)

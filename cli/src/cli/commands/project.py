@@ -52,6 +52,22 @@ def _attachment_usage(project_id: str) -> dict | None:
     return {k: v for k, v in usage.items() if k != "attachments"}
 
 
+def _space_call(call, *args, **kwargs):
+    """An attachment space request, saying so when the server is from
+    before them. The project was just read, so a 404 is the route's; an
+    older server can also answer with the web app."""
+    APIError = _main().APIError
+    try:
+        return call(*args, **kwargs)
+    except APIError as e:
+        code = e.detail.get("error_code") if isinstance(e.detail, dict) else None
+        if e.status_code in (404, 405) or code == "not_the_api":
+            raise click.ClickException(
+                "This server is too old to show or clear a project's attachment space; upgrade it first."
+            ) from e
+        raise
+
+
 def _project_or_current(identifier: str | None) -> dict:
     m = _main()
     if identifier:
@@ -232,7 +248,7 @@ def register(cli):
         space = _attachment_usage(project_id)
 
         if m.is_json_output():
-            m.output_json({**p, "attachments": space})
+            m.output_json({**p, "attachment_space": space})
             return
 
         space_line = f"Attachments: {esc(_space_text(space))}\n" if space else ""
@@ -278,7 +294,7 @@ def register(cli):
         current project. Each file is listed with the ticket it is on.
         """
         p = _project_or_current(identifier)
-        usage = _client().get_project_attachments(p["id"], sort=sort, closed=closed, limit=limit)
+        usage = _space_call(_client().get_project_attachments, p["id"], sort=sort, closed=closed, limit=limit)
         console.print(f"[bold]{esc(p['name'])}[/bold]: {esc(_space_text(usage))} in {esc(usage['count'])} file(s)")
         if usage["nearly_full"]:
             console.print("[yellow]Nearly full: once it is, new files are refused. Whoever runs the server can raise "
@@ -302,7 +318,7 @@ def register(cli):
     @project.command("clear-attachments")
     @click.argument("identifier", required=False)
     @click.option("--closed-for", required=True, metavar="DURATION",
-                  help="Clear files on tickets that have been closed at least this long, e.g. 90d")
+                  help="Clear files on tickets that have been closed at least this long, e.g. 90d (one day or more)")
     @click.option("--dry-run", is_flag=True, help="Only say what would be deleted")
     @click.option("--yes", "-y", is_flag=True, help="Delete without asking first")
     @_main().json_option
@@ -312,9 +328,10 @@ def register(cli):
     def project_clear_attachments(identifier, closed_for, dry_run, yes):
         """Delete the files on a project's long-closed tickets.
 
-        For a team admin, and a person: an agent is refused. Says what
-        would go and asks first. A file that an open ticket or a document
-        still links to is kept. The tickets and their comments stay; a
+        For a team admin, in a terminal: agents and scripts are refused
+        (--dry-run works anywhere for an admin). Says what would go and
+        asks first. A file that something else still links to is kept:
+        another ticket, a document, a ritual, a project. The tickets and their comments stay; a
         comment that shows a deleted file shows it as missing.
         """
         m = _main()
@@ -328,8 +345,8 @@ def register(cli):
         except OverflowError:
             raise click.BadParameter(f"--closed-for {closed_for!r} is too long ago.") from None
         p = _project_or_current(identifier)
-        plan = _client().clear_project_attachments(p["id"], before, dry_run=True)
-        kept = (f" {plan['kept_count']} more stay, because an open ticket or a document links to them."
+        plan = _space_call(_client().clear_project_attachments, p["id"], before, dry_run=True)
+        kept = (f" {plan['kept_count']} more stay, because something else links to them."
                 if plan["kept_count"] else "")
         if not plan["count"]:
             console.print(f"Nothing to delete in {esc(p['name'])}.{esc(kept)}")

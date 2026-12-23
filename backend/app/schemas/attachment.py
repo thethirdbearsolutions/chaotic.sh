@@ -1,5 +1,5 @@
 """Attachment schemas (CHT-1996)."""
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, ClassVar
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
@@ -73,10 +73,26 @@ class ProjectAttachments(BaseModel):
     attachments: list[ProjectAttachment]
 
 
-class AttachmentsClear(BaseModel):
-    """Which files to clear: those on tickets closed before a moment."""
+# The least a ticket must have been closed for its files to be cleared: a
+# slip in the date must not take the work of the last few hours.
+CLEAR_AFTER = timedelta(days=1)
 
-    closed_before: Annotated[datetime, AfterValidator(ensure_utc)]
+
+def _long_enough_ago(value: datetime) -> datetime:
+    try:
+        value = ensure_utc(value).astimezone(timezone.utc)
+    except OverflowError:
+        raise ValueError("not a date this server can use") from None
+    if value > datetime.now(timezone.utc) - CLEAR_AFTER:
+        raise ValueError("must be at least a day ago")
+    return value
+
+
+class AttachmentsClear(BaseModel):
+    """Which files to clear: those on tickets closed before a moment, at
+    least a day ago."""
+
+    closed_before: Annotated[datetime, AfterValidator(_long_enough_ago)]
     # Say what would go and delete nothing, unless told otherwise.
     dry_run: bool = True
 
@@ -88,8 +104,8 @@ class AttachmentsCleared(BaseModel):
     count: int
     bytes: int
     issue_count: int
-    # Files left because something still in use links to them: an open
-    # ticket, one of its comments, or a document.
+    # Files left because something else links to them: another ticket, a
+    # comment or ritual note on one, a document, a ritual, a project.
     kept_count: int
     # What the project's attachments take now.
     used_bytes: int

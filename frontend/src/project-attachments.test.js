@@ -35,7 +35,7 @@ describe('attachment space', () => {
         await loadProjectAttachments('p1');
         expect(api.getProjectAttachments).toHaveBeenCalledWith('p1', { sort: 'size', skip: 0, limit: 10 });
         expect(text()).toContain('512.0 MB of 1.0 GB used (50%)');
-        expect(text()).toContain('256.0 MB of it is on closed tickets.');
+        expect(text()).toContain('256.0 MB of it is on closed tickets. A team admin can clear old ones');
         const link = section().querySelector('a');
         expect(link.getAttribute('href')).toBe('/issue/ENG-1');
         expect(link.textContent).toBe('ENG-1 Fix <login>');
@@ -66,7 +66,9 @@ describe('attachment space', () => {
             .mockResolvedValueOnce(answer([file(2), file(3)], { count: 3 }));
         await loadProjectAttachments('p1');
         const more = section().querySelector('[data-action="more-project-attachments"]');
+        more.focus();
         await actions['more-project-attachments']({}, {}, more);
+        expect(document.activeElement).toBe(section().querySelectorAll('.space-file')[2]);
         expect(api.getProjectAttachments).toHaveBeenLastCalledWith('p1', { sort: 'size', skip: 2, limit: 10 });
         expect(section().querySelectorAll('.space-file')).toHaveLength(3);
         expect(section().querySelector('[data-action="more-project-attachments"]')).toBeNull();
@@ -76,11 +78,13 @@ describe('attachment space', () => {
         api.getProjectAttachments.mockResolvedValue(answer([file(1), file(2)]));
         await loadProjectAttachments('p1');
         const select = section().querySelector('select');
+        select.focus();
         select.value = 'oldest';
         actions['sort-project-attachments']({ type: 'click', target: select });
         expect(api.getProjectAttachments).toHaveBeenCalledTimes(1);
         await actions['sort-project-attachments']({ type: 'change', target: select });
         expect(api.getProjectAttachments).toHaveBeenLastCalledWith('p1', { sort: 'oldest', skip: 0, limit: 10 });
+        expect(document.activeElement).toBe(section().querySelector('select'));
     });
 
     it('an answer for a project since left draws nothing', async () => {

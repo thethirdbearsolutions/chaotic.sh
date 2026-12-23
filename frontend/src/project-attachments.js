@@ -25,7 +25,7 @@ function draw(html) {
 function renderFile(a) {
     const meta = [formatFileSize(a.size), a.uploader_name || 'Unknown', formatTimeAgo(a.created_at)];
     return `
-        <li class="space-file">
+        <li class="space-file" tabindex="-1">
             <div class="space-file-name">${escapeHtml(a.filename)}</div>
             <a class="space-file-issue" href="/issue/${encodeURIComponent(a.issue_identifier)}" data-action="navigate-issue" data-issue-id="${escapeAttr(a.issue_id)}" data-identifier="${escapeAttr(a.issue_identifier)}">${escapeHtml(a.issue_identifier)} ${escapeHtml(a.issue_title)}</a>
             <div class="space-file-meta">${meta.map(escapeHtml).join(' \u00b7 ')} \u00b7 ${escapeHtml(formatStatus(a.issue_status))}</div>
@@ -41,7 +41,7 @@ export function renderSpace({ usage, files, sort }) {
         ? `<p class="space-warning">${full ? 'Full: new files are refused.' : 'Nearly full. Once it is, new files are refused.'} Whoever runs this server can raise the limit, the setting <code>CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES</code>.</p>`
         : '';
     const closed = usage.closed_count
-        ? `<p class="settings-hint">${escapeHtml(formatFileSize(usage.closed_bytes))} of it is on closed tickets.</p>` : '';
+        ? `<p class="settings-hint">${escapeHtml(formatFileSize(usage.closed_bytes))} of it is on closed tickets. A team admin can clear old ones with <code>chaotic project clear-attachments</code>.</p>` : '';
     const summary = `
         <div class="space-usage">
             <div class="space-bar" aria-hidden="true"><div class="space-bar-fill ${level}" style="width: ${Math.min(percent, 100)}%"></div></div>
@@ -71,6 +71,11 @@ async function fetchPage(view) {
     draw(renderSpace(view));
 }
 
+/** Drawing replaces the control in use: put the focus back in the list. */
+function focusAgain(el) {
+    if (el && (document.activeElement === document.body || !document.activeElement)) el.focus();
+}
+
 /** Load the section for a project, from its first page. */
 export async function loadProjectAttachments(projectId, { sort = 'size' } = {}) {
     const again = shown?.projectId === projectId;
@@ -89,9 +94,12 @@ export async function loadProjectAttachments(projectId, { sort = 'size' } = {}) 
 async function showMore(button) {
     const view = shown;
     if (!view?.usage) return;
+    const had = view.files.length;
     button.disabled = true;
     try {
         await fetchPage(view);
+        // The first of the new files, which is where the button was.
+        if (shown === view) focusAgain(document.querySelectorAll(`#${CONTAINER} .space-file`)[had]);
     } catch {
         button.disabled = false;
         button.textContent = 'Could not load more. Try again';
@@ -102,6 +110,8 @@ registerActions({
     'more-project-attachments': (event, dataset, target) => showMore(target),
     'retry-project-attachments': () => shown && loadProjectAttachments(shown.projectId, { sort: shown.sort }),
     'sort-project-attachments': (event) => {
-        if (event.type === 'change' && shown) loadProjectAttachments(shown.projectId, { sort: event.target.value });
+        if (event.type !== 'change' || !shown) return undefined;
+        return loadProjectAttachments(shown.projectId, { sort: event.target.value })
+            .then(() => focusAgain(document.querySelector(`#${CONTAINER} select`)));
     },
 });

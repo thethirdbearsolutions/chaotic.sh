@@ -133,8 +133,9 @@ MAX_DAYS = 3650  # the server's bound (app.config)
 MAX_COUNT = 100_000  # a whole-number cap such as SIGNUP_MAILS_MAX_PER_HOUR: the server's le= (CHT-2259)
 
 
-_BYTES = re.compile(r"([0-9]{1,18})\s*(?:([KMGT])(?:i?B)?|B)?", re.IGNORECASE)
+_BYTES = re.compile(r"([0-9]{1,18})\s*(?:([KMGT])(?:i?B)?|B)?", re.IGNORECASE | re.ASCII)
 _BYTE_UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+MIN_BYTES = 1 << 20  # less is a slip, such as 5 for 5GiB, and would refuse every file
 MAX_BYTES = 1 << 50  # more than any disk this runs on; the server itself sets no ceiling
 
 
@@ -145,7 +146,7 @@ def _byte_count(text: str) -> int | None:
     if not match:
         return None
     count = int(match[1]) * _BYTE_UNITS.get((match[2] or "").upper(), 1)
-    return count if 1 <= count <= MAX_BYTES else None
+    return count if MIN_BYTES <= count <= MAX_BYTES else None
 
 
 def _encodable(value: str) -> bool:
@@ -428,7 +429,7 @@ def normalize(name: str, value: str) -> tuple[str, str | None]:
     elif kind == "bytes":
         count = _byte_count(value)
         if count is None:
-            return value, f"{name} must be a size in bytes, or one like 500MiB or 5GiB (at most 1024TiB), not {shown}"
+            return value, f"{name} must be a size in bytes, or one like 500MiB or 5GiB (1MiB to 1024TiB), not {shown}"
         value = str(count)
     elif kind == "days":
         digits = value.strip()

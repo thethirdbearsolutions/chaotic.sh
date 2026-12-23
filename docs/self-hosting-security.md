@@ -625,7 +625,7 @@ limit (CHT-2409):
 chaotic system config set CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES 5GiB   # then restart the server
 ```
 
-A number alone is bytes; that is also what the environment variable
+A number alone is bytes (1 MiB is the least accepted); that is also what the environment variable
 takes. From 90% on, every upload's answer warns, and at the limit new
 files are refused with 409 `attachment_quota_exceeded`. Nothing is
 deleted to make room.
@@ -634,9 +634,11 @@ deleted to make room.
   **Attachment space** in the web app's project settings.
 - **Making room:** `chaotic project clear-attachments --closed-for 90d`
   deletes the files on tickets closed at least that long ago. It says
-  what would go and asks first. A team admin runs it, signed in as a
-  person: an agent is refused. A file is kept while an open ticket, a
-  comment on one, or a document in the team still links to it.
+  what would go and asks first. A team admin runs it in a
+  terminal: an agent or a script is refused, though a team admin's
+  `--dry-run` works anywhere. A file is kept while anything else on the
+  server links to it: another ticket, a comment or ritual note on one, a
+  document, a ritual, or the description of a project or sprint.
 - **On disk**, a deleted file's bytes stay for 30 days, so a database
   restored from a backup still finds them. Clearing makes room under the
   project's limit at once, and on the disk a month later.

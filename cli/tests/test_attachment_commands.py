@@ -686,13 +686,25 @@ class TestProjectSpace:
         result, said = self.run(cli_runner, "show")
         assert "Attachments: 950.0 MiB of 1.0 GiB (92%), nearly full" in said, result.output
         result, _ = self.run(cli_runner, "show", "--json")
-        assert json.loads(result.stdout)["attachments"] == USAGE
+        assert json.loads(result.stdout)["attachment_space"] == USAGE
 
     @pytest.mark.parametrize("status", [404, 200])  # 200: it answered with the web app
     def test_show_works_with_an_older_server(self, cli_runner, space, status):
         space.get_project_attachments.side_effect = _error("no such route", status)
         result, said = self.run(cli_runner, "show")
         assert result.exit_code == 0 and "Attachments" not in said
+
+    @pytest.mark.parametrize(("status", "detail"), [(404, "Not Found"), (200, {"error_code": "not_the_api"})])
+    def test_an_older_server_is_named_as_the_trouble(self, cli_runner, space, status, detail):
+        from cli.main import APIError
+
+        for args, method in (
+            (("attachments",), "get_project_attachments"),
+            (("clear-attachments", "--closed-for", "90d"), "clear_project_attachments"),
+        ):
+            getattr(space, method).side_effect = APIError("no", status_code=status, detail=detail)
+            result, said = self.run(cli_runner, *args)
+            assert result.exit_code != 0 and "too old" in said
 
     def test_clear_says_what_goes_and_asks(self, cli_runner, space):
         result, said = self.run(cli_runner, "clear-attachments", "--closed-for", "90d", input="n\n")
