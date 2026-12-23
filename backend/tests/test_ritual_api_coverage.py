@@ -12,6 +12,8 @@ from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation
 from app.enums import TeamRole, RitualTrigger, ApprovalMode
 from app.oxyde_models.sprint import OxydeSprint
 from app.utils.security import get_password_hash, create_access_token
+from app.services import sprint_rotation
+from app.services.ritual_selection import is_pending
 
 
 @pytest_asyncio.fixture
@@ -926,7 +928,7 @@ async def test_pending_ticket_rituals_issue_not_found(db, test_project):
 
 @pytest.mark.asyncio
 async def test_is_ritual_pending_gate_mode(db, test_project, test_user):
-    """_is_ritual_pending returns True for GATE mode without approval (covers L427)."""
+    """is_pending returns True for GATE mode without approval (covers L427)."""
     from app.services.ritual_service import RitualService
 
     ritual = await OxydeRitual.objects.create(
@@ -952,7 +954,7 @@ async def test_is_ritual_pending_gate_mode(db, test_project, test_user):
     )
 
     service = RitualService()
-    assert service._is_ritual_pending(ritual, attestation) is True
+    assert is_pending(ritual, attestation) is True
 
 
 @pytest.mark.asyncio
@@ -1020,8 +1022,8 @@ async def test_selection_includes_orphans_of_a_deleted_group(db, test_project):
     r1 = await OxydeRitual.objects.get(id=ritual_id)
 
     service = RitualService()
-    assert await service._load_groups([r1]) == {}
-    assert r1 in (await service._select([r1], "s1")).chosen
+    assert await sprint_rotation.load_groups([r1]) == {}
+    assert r1 in (await sprint_rotation._offer([r1], "s1")).chosen
 
 
 @pytest.mark.asyncio
@@ -1042,8 +1044,8 @@ async def test_selection_skips_a_group_with_no_active_rituals(db, test_project):
     )
 
     service = RitualService()
-    assert list((await service._load_groups([r1])).keys()) == [group.id]  # one query, keyed by id
-    assert (await service._select([r1], "s1")).chosen == []
+    assert list((await sprint_rotation.load_groups([r1])).keys()) == [group.id]  # one query, keyed by id
+    assert (await sprint_rotation._offer([r1], "s1")).chosen == []
 
 
 @pytest.mark.asyncio
