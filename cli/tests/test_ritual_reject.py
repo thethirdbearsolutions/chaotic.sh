@@ -91,6 +91,15 @@ class TestRitualApproveTicket:
         client.approve_issue_attestation.assert_called_once_with("rit-1", "issue-1", None)
         assert "approved for CHT-100" in result.output
 
+    def test_json_is_the_approval(self, cli_runner):
+        import json
+
+        from cli.main import cli, client
+        _setup(client)
+        client.approve_issue_attestation = MagicMock(return_value={"id": "att-1", "approved_at": "2026-12-22"})
+        result = cli_runner.invoke(cli, ["ritual", "approve", "code-review", "--ticket", "CHT-100", "--json"])
+        assert json.loads(result.stdout) == {"id": "att-1", "approved_at": "2026-12-22"}
+
     def test_a_note_is_sent_trimmed(self, cli_runner):
         """CHT-2359."""
         from cli.main import cli, client
