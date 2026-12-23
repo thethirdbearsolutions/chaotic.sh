@@ -409,6 +409,7 @@ class DocumentService:
             if author is not None:
                 await tell(Mentioned(
                     text=comment_in.content, to=recipient_ids, by=author, team_id=document.team_id, document=document,
+                    comment_id=comment.id,
                 ))
 
         await comment.refresh()
@@ -426,17 +427,26 @@ class DocumentService:
     async def update_comment(
         self, comment: OxydeDocumentComment, comment_in: DocumentCommentUpdate
     ) -> OxydeDocumentComment:
-        """Update a comment."""
-        comment.content = comment_in.content
-        comment.updated_at = datetime.now(timezone.utc)
-        await comment.save(update_fields={"content", "updated_at"})
+        """Update a comment, and what the inboxes of those it mentions show."""
+        from app.services.inbox_service import InboxService
+
+        async with atomic():
+            await InboxService().reword_mentions(comment, comment_in.content)
+            comment.content = comment_in.content
+            comment.updated_at = datetime.now(timezone.utc)
+            await comment.save(update_fields={"content", "updated_at"})
         await comment.refresh()
         # Re-fetch with author
         return await self.get_comment_by_id(comment.id)
 
     async def delete_comment(self, comment: OxydeDocumentComment) -> None:
-        """Delete a comment."""
-        await comment.delete()
+        """Delete a comment. The inbox entries of those it mentions stay,
+        without the text."""
+        from app.services.inbox_service import InboxService
+
+        async with atomic():
+            await InboxService().reword_mentions(comment, None)
+            await comment.delete()
 
     async def list_comments(
         self, document_id: str, skip: int = 0, limit: int = 100

@@ -128,6 +128,7 @@ class Notice:
     issue_id: str | None = None
     document_id: str | None = None
     ritual_id: str | None = None
+    comment_id: str | None = None
     #: Whom the entry shows as its sender.
     source_id: str | None = None
     #: Who caused it, when the entry does not show them: not woken by it.
@@ -243,7 +244,7 @@ async def _entry_for(user_id: str, notice: Notice, again: Again) -> OxydeInboxEn
     fields = dict(
         recipient_user_id=user_id, kind=notice.kind, team_id=notice.team_id,
         project_id=notice.project_id, issue_id=notice.issue_id, document_id=notice.document_id,
-        ritual_id=notice.ritual_id, source_user_id=notice.source_id, title=notice.title, body=notice.body,
+        ritual_id=notice.ritual_id, comment_id=notice.comment_id, source_user_id=notice.source_id, title=notice.title, body=notice.body,
     )
     if again is Again.TELL:
         return await OxydeInboxEntry.objects.create(**fields)
@@ -345,6 +346,8 @@ class Mentioned(Event):
     team_id: str
     issue: object | None = None
     document: object | None = None
+    #: The comment it is in; none for a description.
+    comment_id: str | None = None
 
     async def notices(self) -> Sequence[Notice]:
         from app.services import inbox_service
@@ -361,7 +364,7 @@ class Mentioned(Event):
             team_id=self.team_id, project_id=(self.issue or self.document).project_id,
             issue_id=self.issue.id if self.issue is not None else None,
             document_id=self.document.id if self.document is not None else None,
-            source_id=self.by.id,
+            comment_id=self.comment_id, source_id=self.by.id,
         )]
 
 
