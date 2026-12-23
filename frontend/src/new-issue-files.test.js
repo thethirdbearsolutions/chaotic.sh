@@ -12,6 +12,7 @@ vi.mock('./issue-detail-view.js', () => ({ viewIssue: vi.fn() }));
 vi.mock('./issues-view.js', () => ({ loadIssues: vi.fn() }));
 vi.mock('./dashboard.js', () => ({ loadMyIssues: vi.fn() }));
 vi.mock('./inline-dropdown.js', () => ({
+    renderAssigneeOptions: vi.fn(() => ''), setupDropdownKeys: vi.fn(),
     getCreateIssueLabelIds: vi.fn(() => []), setCreateIssueLabelIds: vi.fn(), updateCreateIssueLabelsLabel: vi.fn(),
     renderCreateIssueLabelDropdown: vi.fn(), positionDropdown: vi.fn(),
 }));
