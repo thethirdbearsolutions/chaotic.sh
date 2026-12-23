@@ -13,13 +13,10 @@ Profile support:
 - Profile config is loaded instead of config.json
 - Useful for multiple agents (claude, codex, etc.) on same workstation
 """
-import hashlib
 import json
 import os
 import sys
 import subprocess
-import threading
-import time
 from pathlib import Path
 
 import click
@@ -27,20 +24,32 @@ import click
 
 # Module-level profile setting (set by CLI --profile flag)
 _current_profile: str | None = None
+# What chose it: "--profile", "CHAOTIC_PROFILE" or "only_profile".
+_profile_source: str | None = None
 
-# Set when a --help run skipped the profile-ambiguity check (CHT-2185).
+# Set until a command's own code runs: usage, --help and a mistyped command
+# line need no profile (CHT-2185, CHT-2339).
 _ambiguity_deferred: bool = False
 
 
-def set_profile(profile: str | None):
-    """Set the current profile (called by CLI --profile flag)."""
-    global _current_profile
+def set_profile(profile: str | None, source: str = "--profile"):
+    """Set the current profile, and what chose it."""
+    global _current_profile, _profile_source
     _current_profile = profile
+    _profile_source = source if profile else None
 
 
 def get_profile() -> str | None:
     """Get current profile from module state or environment."""
     return _current_profile or os.environ.get("CHAOTIC_PROFILE")
+
+
+def profile_source() -> str:
+    """What chose the profile: `--profile`, `CHAOTIC_PROFILE`,
+    `only_profile` (there is just the one), or `default` when nothing did."""
+    if _current_profile and _profile_source:
+        return _profile_source
+    return "CHAOTIC_PROFILE" if get_profile() else "default"
 
 
 def get_chaotic_home() -> Path:
@@ -454,285 +463,6 @@ def set_token(token: str | None):
     save_global_config(config)
 
 
-# Teams this process settled on when none is configured: the stdio MCP
-# server's default, the key's only accessible team (CHT-1687). In memory
-# only, and per (server, credential), so a key changed while the server
-# runs does not inherit the old key's team. A configured current_team
-# always wins. Set by cli.mcp_backend and by the CLI's require_team
-# (cli.main.default_team, CHT-1950); session identity never sets it.
-_process_teams: dict[tuple[str, str], str] = {}
-
-
-def lookup_credential() -> str | None:
-    """What the process-wide team lookups are keyed on: the configured
-    credential, or, when a proxy supplies the registrar key for this
-    session (CHT-1906), a fixed marker for the session identity, which is
-    then the only credential and the one the lookups go as."""
-    from cli import session_identity  # imports this module
-
-    if session_identity.proxied_ref():
-        return session_identity.HEADER_FP
-    return get_api_key() or get_token()
-
-
-def _process_team_slot() -> tuple[str, str] | None:
-    credential = lookup_credential()
-    if not credential:
-        return None
-    return _team_slot(get_api_url(), credential)
-
-
-def set_process_team(team_id: str) -> None:
-    """Use `team_id` for the rest of this process, with the current server
-    and credential, when no current team is configured. Never written to a
-    config file."""
-    slot = _process_team_slot()
-    if slot:
-        _process_teams[slot] = team_id
-
-
-# The single team a (server, credential) can see, per process (CHT-1691):
-# one /teams lookup shared by the stdio MCP server's default team and
-# session identity's person-registrar team. Only an answer of exactly one
-# team is kept, so a person who joins a team or is given one mid-process
-# is asked again rather than told an old answer. Not the current team:
-# remembering it here does not make it one; only set_process_team does.
-_only_teams: dict[tuple[str, str], dict] = {}
-
-
-def _team_slot(api_url: str, credential: str) -> tuple[str, str]:
-    return api_url.rstrip("/"), hashlib.sha256(credential.encode()).hexdigest()[:16]
-
-
-def known_only_team(api_url: str, credential: str) -> str | None:
-    """The only team `credential` sees on `api_url`, if this process has
-    already listed it (see accessible_teams); never makes a request."""
-    team = _only_teams.get(_team_slot(api_url, credential))
-    return team["id"] if team else None
-
-
-def configured_team() -> str | None:
-    """The current team chosen by configuration (CHAOTIC_TEAM once
-    resolved, `chaotic team use`, a repository .chaotic, or, once looked
-    up, the team CHAOTIC_PROJECT chose), never the process default."""
-    if env_team():
-        return _env_resolved("team", _env_teams, env_team())
-    return load_config().get("current_team") or _env_choice(_env_project_teams, env_project())
-
-
-# CHAOTIC_TEAM / CHAOTIC_PROJECT (CHT-1950): a team or project named by
-# key, name or id in the environment, which overrides the configured one
-# (as CHAOTIC_API_KEY overrides the profile's key). A key needs a lookup
-# to become an id: the getters run the resolver cli.main registers
-# (set_env_resolvers) the first time they are asked, so every reader,
-# session identity and the MCP tools included, sees the environment's
-# choice, and the id is kept here per (server, credential, value). The
-# project is also keyed on the team it was looked up in.
-TEAM_ENV = "CHAOTIC_TEAM"
-PROJECT_SCOPE_GONE = "This API key's scoped project no longer exists."
-PROJECT_ENV = "CHAOTIC_PROJECT"
-_env_teams: dict[tuple, str] = {}
-_env_projects: dict[tuple, str] = {}
-# The team CHAOTIC_PROJECT chose, of several, with no team set (CHT-2214).
-_env_project_teams: dict[tuple, str] = {}
-
-
-def env_team() -> str | None:
-    """The CHAOTIC_TEAM value, if set and not blank."""
-    return (os.environ.get(TEAM_ENV) or "").strip() or None
-
-
-def env_project() -> str | None:
-    """The CHAOTIC_PROJECT value, if set and not blank."""
-    return (os.environ.get(PROJECT_ENV) or "").strip() or None
-
-
-def _env_choice(memo: dict, *parts) -> str | None:
-    slot = _process_team_slot()
-    return memo.get((slot, *parts)) if slot else None
-
-
-_env_resolvers: dict[str, object] = {}
-# Lookups in progress on this thread: an error path that asks for the
-# current team inside its own lookup gets None rather than recursing.
-# Per thread, since the stdio MCP server runs calls in worker threads; a
-# lookup on another thread is waited for under _env_lock instead.
-_env_local = threading.local()
-_env_lock = threading.RLock()
-# A value that matched nothing, per (server, credential, kind, value...):
-# (the message, when it was found), raised again without asking (PR #496
-# re-review m1) for ENV_MISS_TTL seconds, then asked again: a long-running
-# `chaotic mcp` sees a team or project created after it started
-# (CHT-1986). _clock is patched by tests.
-_env_failures: dict[tuple, tuple[str, str | None, float]] = {}
-ENV_MISS_TTL = 60.0
-_clock = time.monotonic
-
-
-def set_env_resolvers(team, project, project_team=None) -> None:
-    """Register the lookups that turn CHAOTIC_TEAM / CHAOTIC_PROJECT into
-    ids (cli.main's resolve_env_team / resolve_env_project, and
-    default_team for the team a project chooses). They raise
-    click.ClickException when the value matches nothing."""
-    _env_resolvers.update(team=team, project=project)
-    if project_team:
-        _env_resolvers["project_team"] = project_team
-
-
-def _resolving_here() -> set:
-    active = getattr(_env_local, "kinds", None)
-    if active is None:
-        active = _env_local.kinds = set()
-    return active
-
-
-def _env_resolved(kind: str, memo: dict, *parts) -> str | None:
-    """The id the environment names, looked up on first use, once per
-    process: concurrent readers wait for the one lookup and get its
-    answer. None with no credential to ask with, no resolver registered,
-    or inside this thread's own lookup. A value that matches nothing
-    fails the same way on later reads without asking again, for
-    ENV_MISS_TTL seconds (CHT-1986)."""
-    import click
-
-    found = _env_choice(memo, *parts)
-    slot = _process_team_slot()
-    if found or not slot or kind not in _env_resolvers:
-        return found
-    active = _resolving_here()
-    if kind in active:
-        return None
-    failure_key = (slot, kind, *parts)
-    with _env_lock:
-        found = _env_choice(memo, *parts)
-        if found:
-            return found
-        failure = _env_failures.get(failure_key)
-        if failure is not None:
-            message, code, found_at = failure
-            if _clock() - found_at < ENV_MISS_TTL:
-                replay = click.ClickException(message)
-                if code:
-                    # The first answer's own code, kept (CHT-1986).
-                    replay.error_code = code
-                raise replay
-            del _env_failures[failure_key]
-        active.add(kind)
-        try:
-            return _env_resolvers[kind]()
-        except click.ClickException as exc:
-            # No match: an answer. A server or network error is not, and
-            # is asked again.
-            _env_failures[failure_key] = (exc.format_message(), getattr(exc, "error_code", None), _clock())
-            raise
-        finally:
-            active.discard(kind)
-
-
-def set_env_team(team_id: str) -> None:
-    """Record what CHAOTIC_TEAM names, for this process, server and
-    credential."""
-    slot = _process_team_slot()
-    if slot and env_team():
-        _env_teams[(slot, env_team())] = team_id
-
-
-def set_env_project_team(team_id: str) -> None:
-    """Record the team CHAOTIC_PROJECT chose, and use it from now on."""
-    set_process_team(team_id)
-    slot = _process_team_slot()
-    if slot and env_project():
-        _env_project_teams[(slot, env_project())] = team_id
-
-
-def project_team() -> str | None:
-    """The team, of several, that CHAOTIC_PROJECT chooses for the
-    configured credential, looked up when need be. None without the
-    variable or a resolver."""
-    if not env_project() or "project_team" not in _env_resolvers:
-        return None
-    return _env_choice(_env_project_teams, env_project()) or _env_resolvers["project_team"]()
-
-
-def known_env_project() -> str | None:
-    """The id CHAOTIC_PROJECT is already known to name in the current team."""
-    return _env_choice(_env_projects, get_current_team(), env_project())
-
-
-def set_env_project(project_id: str) -> None:
-    """Record what CHAOTIC_PROJECT names in the current team."""
-    slot = _process_team_slot()
-    if slot and env_project():
-        _env_projects[(slot, get_current_team(), env_project())] = project_id
-
-
-# A project-scoped key's own project, used when none is configured
-# (CHT-1950), like _process_teams for the team: in memory only, per
-# (server, credential). Set by cli.main after asking /auth/me. Only set
-# when that project is in the current team.
-_process_projects: dict[tuple[str, str], str] = {}
-
-
-# The project scope of each (server, credential)'s key, asked once per
-# process by cli.main.key_project (for the CLI and the stdio MCP server
-# alike): a project dict, or None when the key is not project-scoped.
-_key_projects: dict[tuple[str, str], dict | None] = {}
-# The /auth/me answer `chaotic status` already has for (server,
-# credential), when key_project would make the same request (CHT-1954).
-_known_me: dict[tuple[str, str], dict] = {}
-
-
-def set_process_project(project_id: str) -> None:
-    slot = _process_team_slot()
-    if slot:
-        _process_projects[slot] = project_id
-
-
-def process_team(api_url: str, credential: str) -> str | None:
-    """The team set_process_team chose for (api_url, credential), if any:
-    a lookup result, unlike a configured current_team."""
-    return _process_teams.get(_team_slot(api_url, credential))
-
-
-def forget_only_team(api_url: str, credential: str) -> None:
-    """Drop the remembered only team for (api_url, credential): the server
-    just refused a key in it, and the person may have left it. A process
-    default that was that same lookup answer goes with it, so the stdio
-    MCP server lists the teams again too."""
-    slot = _team_slot(api_url, credential)
-    team = _only_teams.pop(slot, None)
-    if team and _process_teams.get(slot) == team["id"]:
-        del _process_teams[slot]
-
-
-def accessible_teams(api_url: str, credential: str, fetch) -> list[dict]:
-    """The teams `credential` can see on `api_url`: from this process's
-    memo when it already found exactly one, else `fetch()` (a call to
-    GET /teams with that credential), remembering a single answer."""
-    slot = _team_slot(api_url, credential)
-    if slot in _only_teams:
-        return [_only_teams[slot]]
-    teams = fetch()
-    teams = teams if isinstance(teams, list) else []
-    if len(teams) == 1 and isinstance(teams[0], dict) and teams[0].get("id"):
-        _only_teams[slot] = teams[0]
-    return teams
-
-
-def get_current_team() -> str | None:
-    """Get current team ID (prefers local, falls back to global, then to
-    this process's default for the current server and credential, see
-    set_process_team)."""
-    if env_team():
-        return _env_resolved("team", _env_teams, env_team())
-    config = load_config()
-    team_id = config.get("current_team")
-    if team_id or not _process_teams:
-        return team_id
-    slot = _process_team_slot()
-    return _process_teams.get(slot) if slot else None
-
-
 def set_current_team(team_id: str | None, local: bool = True):
     """Set current team ID (local by default for per-project config)."""
     if local:
@@ -749,24 +479,6 @@ def set_current_team(team_id: str | None, local: bool = True):
         elif "current_team" in config:
             del config["current_team"]
         save_global_config(config)
-
-
-def get_current_project() -> str | None:
-    """Get current project ID: what CHAOTIC_PROJECT names, else local,
-    then global config, then a project-scoped key's own project (see
-    set_process_project). While CHAOTIC_TEAM names another team than the
-    configured one, the configured project is not used: it belongs to
-    the configured team, as `team use` resetting the project ensures."""
-    if env_project():
-        return _env_resolved("project", _env_projects, get_current_team(), env_project())
-    config = load_config()
-    project_id = config.get("current_project")
-    if project_id and env_team() and config.get("current_team") != get_current_team():
-        project_id = None
-    if project_id or not _process_projects:
-        return project_id
-    slot = _process_team_slot()
-    return _process_projects.get(slot) if slot else None
 
 
 def set_current_project(project_id: str | None, local: bool = True):
@@ -880,7 +592,7 @@ def profile_loads(name: str) -> bool:
     """Whether profile `name` loads: its file, if any, is a readable JSON
     object (CHT-2156). `default` is config.json, the file the CLI uses
     when no profile is chosen. Leaves the chosen profile as it was."""
-    saved = get_profile()
+    saved, source = _current_profile, _profile_source
     # By name, `default` included, so a left-over default.json that makes
     # `-p default` refuse reads as unusable here too (PR #715 re-review 9).
     set_profile(name)
@@ -890,7 +602,7 @@ def profile_loads(name: str) -> bool:
     except (ConfigFileError, ProfileError):
         return False
     finally:
-        set_profile(saved)
+        set_profile(saved, source)
 
 
 def get_effective_profile() -> str:
@@ -903,16 +615,19 @@ def get_effective_profile() -> str:
     return profile if profile else "default"
 
 
-class ProfileAmbiguityError(Exception):
-    """Raised when multiple profiles exist but none is selected."""
+class ProfileAmbiguityError(click.ClickException):
+    """Several profiles and none chosen (CHT-2153): exit 1, with
+    error_code profile_ambiguous under --json. A ClickException, not a
+    UsageError: that would make it exit 2 with error_code usage_error."""
+
+    error_code = "profile_ambiguous"
 
     def __init__(self, profiles: list[str]):
         self.profiles = profiles
-        profiles_str = ", ".join(profiles)
         super().__init__(
-            f"Multiple profiles found but CHAOTIC_PROFILE not set.\n"
-            f"Available profiles: {profiles_str}\n"
-            f"Set CHAOTIC_PROFILE=<name> or use --profile <name>"
+            "Multiple profiles found but CHAOTIC_PROFILE not set.\n"
+            f"Available profiles: {', '.join(profiles)}\n"
+            "Set CHAOTIC_PROFILE=<name> or use --profile <name>"
         )
 
 
@@ -942,35 +657,50 @@ def check_profile_ambiguity():
     # the same as selecting none)
     if len(profiles) == 1:
         if profiles[0] != "default":
-            set_profile(profiles[0])
+            set_profile(profiles[0], "only_profile")
         return
 
     # Multiple profiles without explicit selection - fail closed
     raise ProfileAmbiguityError(profiles)
 
 
-class ProfileAmbiguousError(click.ClickException):
-    """Several profiles and none chosen (CHT-2153): exit 1, with
-    error_code profile_ambiguous under --json. A ClickException, not a
-    UsageError: that would make it exit 2 with error_code usage_error."""
-
-    error_code = "profile_ambiguous"
-
-
 def defer_profile_ambiguity_check(deferred: bool = True):
-    """Skip the up-front ambiguity check for a --help run (CHT-2185).
+    """Leave the ambiguity check until a command runs.
 
-    Printing help needs no identity, so `chaotic issue --help` must work
-    with several profiles and none chosen. If anything reads the global
-    config anyway, get_global_config_file() runs the check then, so an
-    unchosen identity is still never used."""
+    Help and usage errors need no identity, so `chaotic issue --help` and
+    `chaotic issue` must answer the same with several profiles and none
+    chosen (CHT-2185, CHT-2339). If anything reads the global config first,
+    get_global_config_file() runs the check then, so an unchosen identity
+    is never used."""
     global _ambiguity_deferred
     _ambiguity_deferred = deferred
 
 
+class ProfileNotFound(click.ClickException):
+    """The chosen profile has no file (CHT-2336)."""
+
+    error_code = "profile_not_found"
+
+
+def missing_profile() -> ProfileNotFound | None:
+    """The error to give when the chosen profile has no file, else None.
+    For what is about to fail for want of a login: `auth login` and
+    `auth set-key` make the file, and CHAOTIC_API_KEY needs none."""
+    name = get_profile()
+    if not name or name == "default" or os.path.lexists(get_global_config_file()):
+        return None
+    source = profile_source()
+    named = f"--profile {name}" if source == "--profile" else f"{source}={name}"
+    available = ", ".join(list_profiles()) or "none"
+    return ProfileNotFound(
+        f"Profile '{name}' not found ({named}). Available profiles: {available}. "
+        f"To make it, run 'chaotic profile create {name}'."
+    )
+
+
 def require_profile_choice():
-    """Run a deferred check now: for a command that writes a profile's
-    config at its end, so it is refused before it changes anything."""
+    """Run a deferred check now: every command does before its own code
+    (`ask_for_profile_first`), so it is refused before it changes anything."""
     if _ambiguity_deferred and not get_profile():
         _check_deferred_ambiguity()
 
@@ -979,10 +709,7 @@ def _check_deferred_ambiguity():
     """Run the deferred check. The flag stays set until it passes, so a
     caller that swallows the error cannot then read config.json."""
     global _ambiguity_deferred
-    try:
-        check_profile_ambiguity()
-    except ProfileAmbiguityError as e:
-        raise ProfileAmbiguousError(str(e)) from e
+    check_profile_ambiguity()
     _ambiguity_deferred = False
 
 

@@ -376,7 +376,7 @@ async def _epic_now(scope: str, project_ids: list[str]):
         f"WHERE l.cleared_at IS NULL AND b.resolved_at IS NULL AND r.is_active AND r.project_id IN ({scope}) "
         f"AND r.approval_mode IN ({_placeholders(_spellings(ApprovalMode.GATE))}) "
         # The banner first resolves a blocker whose ritual already has an
-        # approved attestation on the ticket (_cleanup_orphaned_ticket_limbo);
+        # approved attestation on the ticket (waiting_move.settle_orphans);
         # this read leaves it as it is and skips it the same way.
         "AND NOT EXISTS (SELECT 1 FROM ritual_attestations a2 WHERE a2.ritual_id = b.ritual_id "
         "AND a2.issue_id = l.issue_id AND a2.approved_at IS NOT NULL)"
