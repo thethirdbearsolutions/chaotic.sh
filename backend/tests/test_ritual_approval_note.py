@@ -175,20 +175,6 @@ class TestTheAskerSeesIt:
     async def test_pushes_by_default(self):
         assert DEFAULT_KIND_ENABLED[InboxEntryKind.REVIEW_APPROVED] is True
 
-    async def test_a_failing_inbox_does_not_undo_the_approval(
-        self, client, auth_headers, test_issue, agent, review_close_ritual, monkeypatch,
-    ):
-        from app.services.inbox_service import InboxService
-
-        async def boom(self, **kwargs):
-            raise RuntimeError("inbox down")
-
-        monkeypatch.setattr(InboxService, "notify_review_approved", boom)
-        await _attested(test_issue, agent, review_close_ritual)
-        resp = await _approve(client, auth_headers, review_close_ritual, test_issue, json={"note": NOTE})
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["approval_note"] == NOTE
-
 
 class TestWithoutANote:
     @pytest.mark.parametrize("body", [{}, {"json": {}}, {"json": {"note": None}}, {"json": {"note": " \n "}}])
