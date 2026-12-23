@@ -273,7 +273,8 @@ async def list_inbox(
     """List the current user's inbox entries, newest first, after the
     decisions that work is already under way on (``claimed_work``). The
     first page holds all of those, and at least one entry after them, even
-    if that is more than ``limit``.
+    if that is more than ``limit``: with ``skip``, pass the number of
+    entries received so far.
 
     Paged with ``before`` (the last entry's id) or ``skip``/``limit``. A
     ``before`` that names no entry of the caller's is a 404; the entry

@@ -539,10 +539,11 @@ class RitualService:
             # It means nothing there, and must not come back by itself if
             # the ritual does.
             update_data["claim_before_approval"] = False
-        if (
+        lets_go = (
             trigger != RitualTrigger.TICKET_CLAIM or mode == ApprovalMode.AUTO
             or update_data.get("is_active") is False
-        ):
+        )
+        if lets_go:
             await self._check_lets_nothing_go(ritual, by_person)
 
         # Check for duplicate name if renaming
@@ -622,6 +623,8 @@ class RitualService:
             ritual.updated_at = datetime.now(timezone.utc)
             changed_fields = set(update_data.keys()) | {"updated_at"}
             await ritual.save(update_fields=changed_fields)
+            if lets_go:
+                await self._let_claims_go(ritual)
             if mode_changed and ritual.is_active:
                 await self._carry_decisions_to_mode(ritual)
 
@@ -728,6 +731,15 @@ class RitualService:
                 "skip. Have a person approve or reject them first, or make the change in the web app."
             )
 
+    @staticmethod
+    async def _let_claims_go(ritual: OxydeRitual) -> None:
+        """Nobody decides this ritual now, so no claim waits for it. For
+        good: changing it back must not hold them again, with nothing in
+        any inbox to say so."""
+        await OxydeRitualAttestation.objects.filter(
+            ritual_id=ritual.id, approved_at=None,
+        ).update(claimed_unapproved_at=None)
+
     async def delete(
         self, ritual: OxydeRitual, deleted_by_id: str | None = None, *, by_person: bool = False,
     ) -> None:
@@ -753,6 +765,7 @@ class RitualService:
             await self._repoint_group_past(ritual)
             ritual.is_active = False
             await ritual.save(update_fields={"is_active"})
+            await self._let_claims_go(ritual)
 
             blockers = await OxydeTicketLimboBlocker.objects.filter(
                 ritual_id=ritual.id, resolved_at=None,
@@ -1266,7 +1279,12 @@ class RitualService:
         its conditions."""
         pending = await self._pending_ticket_rituals(project_id, issue_id, RitualTrigger.TICKET_CLAIM)
         listed = {r.id for r in pending}
-        return pending + [r for r in await claim_review.rituals_waiting_on(issue_id) if r.id not in listed]
+        held = [r for r in await claim_review.rituals_waiting_on(issue_id) if r.id not in listed]
+        # Its group asked for that one, so for no other member.
+        taken = {
+            g.id for g in (await self._load_groups(held)).values() if g.selection_mode != SelectionMode.PERCENTAGE
+        }
+        return [r for r in pending if r.group_id not in taken] + held
 
     async def attestations_to_claim_on(
         self, pending: list[OxydeRitual], issue_id: str,
@@ -1780,10 +1798,12 @@ class RitualService:
         await self._validate_not_agent_for_gate(ritual, user_id)
         # Whether it applies comes before the note (PR #685 review). A
         # ticket claimed ahead of it waits for it whatever changed since.
-        if ritual.id not in {r.id for r in await claim_review.rituals_waiting_on(issue_id)}:
+        held = ritual.id in {r.id for r in await claim_review.rituals_waiting_on(issue_id)}
+        if not held:
             await self._validate_conditions_match(ritual, issue)
         self._validate_note(ritual, note)
-        await self._validate_group_selection(ritual, issue_id, issue)
+        if not held:
+            await self._validate_group_selection(ritual, issue_id, issue)
         artifact_ref = await self._validate_artifact(
             ritual, user_id, document_id=document_id, url=url,
             since=issue.created_at, since_label="the ticket", scope=("issue_id", issue_id),

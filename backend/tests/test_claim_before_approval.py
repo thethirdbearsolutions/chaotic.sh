@@ -25,7 +25,7 @@ from app.schemas.issue import IssueUpdate
 from app.schemas.ritual import RitualUpdate
 from app.services import claim_review
 from app.services.issue_service import (
-    AssigneeChangedError, ClaimUnreviewedError, IssueAlreadyClaimedError, IssueService,
+    ClaimUndoneError, ClaimUnreviewedError, IssueService,
 )
 from app.services.ritual_service import RitualService
 from app.utils.security import WEB_LOGIN, WEB_LOGIN_CLAIM, create_access_token
@@ -233,10 +233,24 @@ class TestClose:
         the write."""
         stale = await _row(test_issue)
         await RitualService().reject_for_issue(design, test_issue.id, test_user.id, note="No.")
-        with pytest.raises((AssigneeChangedError, IssueAlreadyClaimedError)):
+        with pytest.raises(ClaimUndoneError, match="was rejected"):
             await IssueService().update(stale, IssueUpdate(status=IssueStatus(status)), user_id=agent.id)
         row = await _row(test_issue)
         assert row.status == IssueStatus.TODO and row.claimed_at is None
+
+    async def test_nor_through_a_close_request_that_raced_the_rejection(
+        self, client, claimed, agent, test_user, design, auto_close_ritual, test_issue,
+    ):
+        """The close is refused for its own ritual, and must not leave a
+        request that fires once that is attested."""
+        stale = await _row(test_issue)
+        await RitualService().reject_for_issue(design, test_issue.id, test_user.id, note="No.")
+        with pytest.raises(ClaimUndoneError):
+            await IssueService().update(
+                stale, IssueUpdate(status=IssueStatus.DONE), user_id=agent.id, is_human_request=False)
+        assert await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id, cleared_at=None).count() == 0
+        await _attest(client, agent, auto_close_ritual, test_issue, "Done.")
+        assert (await _row(test_issue)).status == IssueStatus.TODO
 
     async def test_nor_with_a_close_that_raced_the_claim(self, client, agent, design, test_user, test_issue):
         """A person whom rituals do not hold read it before the claim."""
@@ -335,7 +349,7 @@ class TestDecision:
     ):
         stale = await _row(test_issue)
         await _decide(client, web, design, test_issue, "reject", note="No.")
-        with pytest.raises(IssueAlreadyClaimedError):
+        with pytest.raises(ClaimUndoneError):
             await IssueService().update(
                 stale, IssueUpdate(status=IssueStatus.IN_PROGRESS, assignee_id=agent.id), user_id=agent.id)
         assert (await _row(test_issue)).status == IssueStatus.TODO
@@ -358,6 +372,16 @@ class TestDecision:
         assert row.status == IssueStatus.TODO and row.assignee_id is None and row.claimed_at is None
         told = await OxydeInboxEntry.objects.filter(recipient_user_id=agent.id, kind="GATE_REJECTED").first()
         assert "is unassigned and back in todo" in told.title
+
+    async def test_rejecting_leaves_a_later_holder_alone(
+        self, client, claimed, agent, other_agent, design, web, test_issue,
+    ):
+        await _lapse(client, agent, test_issue)
+        await _patch(client, web, test_issue, assignee_id=other_agent.id)
+        await _decide(client, web, design, test_issue, "reject", note="No.")
+        row = await _row(test_issue)
+        assert row.assignee_id == other_agent.id and row.claimed_at is None
+        assert await OxydeInboxEntry.objects.filter(recipient_user_id=other_agent.id, kind="GATE_REJECTED").count() == 0
 
     async def test_rejecting_a_canceled_one_leaves_it_canceled(self, client, claimed, agent, design, web, test_issue):
         await _patch(client, _headers(agent), test_issue, status="canceled")
@@ -430,6 +454,10 @@ class TestRitualChangesUnderAClaim:
         r = await go(_headers(agent))
         assert r.status_code == 403 and r.json()["detail"]["error_code"] == "human_session_required"
         assert (await go(web)).status_code in (200, 204)
+        # For good: putting the ritual back does not hold the ticket again.
+        await OxydeRitual.objects.filter(id=design.id).update(
+            is_active=True, trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.REVIEW)
+        assert await claim_review.rituals_waiting_on(test_issue.id) == []
 
     async def test_an_agent_admin_changes_it_when_nothing_waits(
         self, client, claimed, design, test_team, agent, web, test_issue,
@@ -451,6 +479,23 @@ class TestRitualChangesUnderAClaim:
         await client.patch(f"/api/rituals/{ritual.id}", headers=web, json={"approval_mode": "gate"})
         assert (await _decide(client, web, ritual, test_issue, "complete", note="Fine.")).status_code == 200
         assert (await _patch(client, _headers(agent), test_issue, status="done")).status_code == 200
+
+    async def test_a_gate_in_a_group_can_be_completed_when_the_ticket_stops_matching(
+        self, client, agent, make_ritual, web, test_project, test_issue,
+    ):
+        group = await OxydeRitualGroup.objects.create(
+            project_id=test_project.id, name="turns", selection_mode=SelectionMode.ROUND_ROBIN)
+        opted = dict(trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.REVIEW,
+                     claim_before_approval=True, group_id=group.id)
+        ra = await make_ritual(name="ra", conditions='{"estimate__gte": 3}', **opted)
+        await make_ritual(name="rb", **opted)
+        await OxydeIssue.objects.filter(id=test_issue.id).update(estimate=5)
+        await _attest(client, agent, ra, test_issue)
+        assert (await _claim(client, agent, test_issue)).status_code == 200
+        await _patch(client, _headers(agent), test_issue, estimate=1)
+        assert await _pending(client, agent, test_issue) == [["ra"], []]
+        await client.patch(f"/api/rituals/{ra.id}", headers=web, json={"approval_mode": "gate"})
+        assert (await _decide(client, web, ra, test_issue, "complete", note="Fine.")).status_code == 200
 
     async def test_a_round_robin_group_stays_on_the_ritual_it_was_claimed_on(
         self, client, agent, make_ritual, test_project, test_issue,
@@ -576,6 +621,20 @@ class TestInbox:
         await _decide(client, web, design, test_issue, "approve")
         rest = (await client.get("/api/inbox", headers=web, params={"before": first[-1]["id"]})).json()
         assert [e["title"] for e in rest] == ["m2", "m1"]
+
+    async def test_nor_when_the_last_entry_is_claimed_between_pages(
+        self, client, agent, design, web, test_user, test_team, test_issue,
+    ):
+        await _attest(client, agent, design, test_issue)
+        for n, title in ((-60, "older"), (60, "newer")):
+            await OxydeInboxEntry.objects.create(
+                recipient_user_id=test_user.id, kind=InboxEntryKind.MENTION, team_id=test_team.id, title=title,
+                created_at=datetime.now(timezone.utc) + timedelta(minutes=n))
+        first = (await client.get("/api/inbox", headers=web, params={"limit": 2})).json()
+        assert first[-1]["kind"] == "review_requested"
+        await _claim(client, agent, test_issue)
+        rest = (await client.get("/api/inbox", headers=web, params={"before": first[-1]["id"]})).json()
+        assert [e["title"] for e in rest] == ["older"]
 
     async def test_an_archived_one_takes_its_place_by_time(self, client, web, later, claimed):
         await OxydeInboxEntry.objects.filter(kind="REVIEW_REQUESTED").update(archived_at=datetime.now(timezone.utc))

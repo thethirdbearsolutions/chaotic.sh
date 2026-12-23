@@ -405,6 +405,27 @@ class AssigneeChangedError(Exception):
         )
 
 
+class ClaimUndoneError(AssigneeChangedError):
+    """The same lost race, against the rejection of the review the ticket
+    was claimed ahead of (CHT-1379)."""
+
+    def __init__(self, issue_id: str, identifier: str, assignee_id: str | None):
+        super().__init__(issue_id, identifier, assignee_id)
+        self.args = (
+            f"The review {identifier} was claimed ahead of was rejected while this update was being "
+            "applied, which undid the claim. Read why, attest again, then claim it again.",
+        )
+
+
+async def _claim_was_undone(issue) -> bool:
+    """Whether ``issue``, read while claimed, has since had its claim
+    undone. For use inside the transaction that acts on it."""
+    if issue.claimed_at is None:
+        return False
+    now = await OxydeIssue.objects.get_or_none(id=issue.id)
+    return now is not None and now.claimed_at is None
+
+
 # Semantic ordering maps for Python-side sorting
 # Keys include both enum names (DB storage) and values (API/Pydantic) for robustness
 _PRIORITY_ORDER = {
@@ -812,6 +833,9 @@ class IssueService:
         # (app.db.write_queue, CHT-1411): of two callers here, the second
         # reads what the first committed.
         async with atomic():
+            if await _claim_was_undone(issue):
+                # Else the request would outlive the claim it rests on.
+                raise ClaimUndoneError(issue.id, issue.identifier, None)
             existing_lock, canceled_stale_intent = await self._enforce_exclusive_intent_lock(
                 issue.id, limbo_type, user_id,
             )
@@ -1156,7 +1180,7 @@ class IssueService:
         """Undo a claim whose review was rejected (CHT-1379): the ticket
         goes back to todo, unassigned, as if never claimed, so its claim
         rituals are asked again. One already back there (its lease ran
-        out) is unassigned too. Inside the reject's transaction; the
+        out) is unassigned too, unless it was given to someone else since. Inside the reject's transaction; the
         caller runs ``after_claim_undone`` once it commits. None when the
         ticket was closed: only its claim marker goes then."""
         issue = await OxydeIssue.objects.get_or_none(id=issue_id)
@@ -1176,6 +1200,16 @@ class IssueService:
         for intent in intents:
             await self._cancel_intent(intent, actor_id, reason=CLAIM_REJECTED_REASON)
         under_way = status in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
+        if not under_way and holder_id:
+            claim = await OxydeIssueActivity.objects.filter(
+                issue_id=issue_id, activity_type=ActivityType.STATUS_CHANGED,
+                new_value=activity_value(IssueStatus.IN_PROGRESS),
+            ).order_by("-created_at").first()
+            if claim is not None and claim.user_id != holder_id:
+                await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
+                return UndoneClaim(
+                    issue=await OxydeIssue.objects.get(id=issue_id), holder_id=claim.user_id, intents=tuple(intents),
+                )
         await OxydeIssue.objects.filter(id=issue_id).update(
             status=IssueStatus.TODO if under_way else status, assignee_id=None, lease_expires_at=None, status_pinned=False,
             claimed_at=None, updated_at=now,
@@ -2270,8 +2304,7 @@ class IssueService:
                 await take_writer_lock()
                 now_row = await OxydeIssue.objects.get_or_none(id=issue.id)
                 if now_row is not None and was_claimed and now_row.claimed_at is None:
-                    lost = IssueAlreadyClaimedError if is_self_claim else AssigneeChangedError
-                    raise lost(issue.id, issue.identifier, now_row.assignee_id)
+                    raise ClaimUndoneError(issue.id, issue.identifier, now_row.assignee_id)
                 undecided = await claim_review.rituals_waiting_on(issue.id) if closing else []
                 if undecided:
                     raise ClaimUnreviewedError(issue.identifier, rituals=undecided, issue_pk=issue.id)

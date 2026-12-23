@@ -458,8 +458,8 @@ class InboxService:
         """
         on = f"{ritual.name} on {issue.identifier}"
         back = (
-            f" ({issue.identifier} is unassigned and back in {undone.issue.status.value})"
-            if undone is not None else ""
+            f" ({issue.identifier} is {'' if undone.issue.assignee_id else 'unassigned and '}back in "
+            f"{undone.issue.status.value})" if undone is not None else ""
         )
         what = "review" if ritual.approval_mode == ApprovalMode.REVIEW else "gate request"
         await self._answer_attester(
@@ -1395,11 +1395,11 @@ class InboxService:
             # route loaded it still marks the place (PR #654 review M2).
             # Its created_at was read from the column and binds back as
             # the same text, so the text comparison is in time order.
-            # An entry whose work was claimed between two pages moves up to
-            # the first ones; a reload shows it there.
-            rank = await execute_raw(f"SELECT {INBOX_RANK} AS rank FROM inbox_entries WHERE id = ?", [before.id])
-            where.append(f"({INBOX_RANK}, created_at, id) < (?, ?, ?)")
-            params += [rank[0]["rank"] if rank else 0, before.created_at, before.id]
+            # The first page held every decision with work under way, so
+            # the rest go by time alone. One claimed between two pages is
+            # left out of them; a reload shows it, first.
+            where.append(f"{INBOX_RANK} = 0 AND (created_at, id) < (?, ?)")
+            params += [before.created_at, before.id]
         elif not skip:
             # The first page takes in every decision with work under way and
             # at least one entry after them, even past `limit`. So the
