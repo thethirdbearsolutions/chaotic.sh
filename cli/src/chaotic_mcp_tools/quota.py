@@ -1,5 +1,6 @@
-"""The line about the week's quota that `issue ready` and `issue start`
-add (CHT-2371). The server writes it (app/services/quota_service.py);
+"""The line that `issue ready` and `issue start` add: the pace someone
+asked for (CHT-2372), then how the week's quota stands (CHT-2371). The
+server writes it (app/services/quota_service.py);
 here each surface says how to report a fresh reading when it is stale."""
 from __future__ import annotations
 

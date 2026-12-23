@@ -715,12 +715,12 @@ def register(cli):
             if nothing_chosen:
                 console.print(f"[yellow]{esc(nothing_chosen)}[/yellow]")  # stderr under --json
             m.output_json(issues)
-            print_quota_line(_client())
+            print_quota_line(_client(), scope.get("project_id"))
             return
 
         if not issues:
             console.print(f"[yellow]{esc(nothing_chosen or 'No ready issues.')}[/yellow]")
-            print_quota_line(_client())
+            print_quota_line(_client(), scope.get("project_id"))
             return
 
         project_keys = {}
@@ -755,7 +755,7 @@ def register(cli):
             table.add_row(*row)
 
         console.print(table)
-        print_quota_line(_client())
+        print_quota_line(_client(), scope.get("project_id"))
 
     @issue.command("search")
     @click.argument("query")
@@ -2220,7 +2220,7 @@ def register(cli):
             kwargs["lease_seconds"] = int(lease_seconds)
         _client().update_issue(iss["id"], **kwargs)
         console.print(f"[green]Issue {esc(identifier)} claimed and moved to In Progress.[/green]")
-        print_quota_line(_client())
+        print_quota_line(_client(), iss.get("project_id"))
 
     @issue.command("start")
     @click.argument("identifier")

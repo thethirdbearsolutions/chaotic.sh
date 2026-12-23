@@ -261,6 +261,10 @@ ROUTES = [
     ("POST", "/api/issues/{issue}/move", {"project_id": "{own_project}", "dry_run": True}, "issue"),
     ("POST", "/api/issues/{own_issue}/move", {"project_id": "{project}", "dry_run": True}, "project"),
     ("POST", "/api/issues/batch-update", {"issue_ids": ["{own_issue}"], "label_ids": ["{label}"]}, "label"),
+    # The project a pace or the quota line is asked for (CHT-2372).
+    ("GET", "/api/users/me/quota?project_id={project}", None, "project"),
+    ("PUT", "/api/users/me/pace", {"words": "steady", "until": "3d", "project_id": "{project}"}, "project"),
+    ("DELETE", "/api/users/me/pace?project_id={project}", None, "project"),
     ("POST", "/api/issues/batch-update", {"issue_ids": ["{own_issue}"], "add_label_ids": ["{label}"]}, "label"),
     # Comments.
     ("GET", "/api/issues/{issue}/comments", None, "issue"),
@@ -1070,6 +1074,9 @@ MCP_PROBES = [
     ("issue_move", {"identifier": "{own_identifier}", "project": "{project}", "dry_run": True}, "project"),
     ("issue_move", {"identifier": "{own_identifier}", "project": "{project_key}", "dry_run": True}, "project_key"),
     ("issue_unblock", {"identifier": "{identifier}", "related": "{own_identifier}"}, "identifier"),
+    ("pace_set", {"words": "steady", "until": "3d", "project": "{project}"}, "project"),
+    ("pace_set", {"words": "steady", "until": "3d", "project": "{project_key}"}, "project_key"),
+    ("pace_set", {"words": "steady", "until": "3d", "project": "NOPE", "team": "{team}"}, "team"),
     ("issue_unblock", {"identifier": "{own_identifier}", "related": "{identifier}"}, "identifier"),
     ("issue_unblock", {"identifier": "{own_identifier}", "relation_id": "{relation}"}, "relation"),
     ("issue_create", {"title": "x", "parent": "{identifier}"}, "identifier"),
@@ -1242,6 +1249,7 @@ MCP_NOT_ROW_KEYED = {
     **{("profile_update", a): _MCP_VALUE for a in ("name", "avatar_url", "pronouns", "tagline", "bio")},
     **{("profile_update", a): "the caller's own picture the tool uploads or removes (CHT-2045), names no row"
        for a in ("photo_path", "photo_base64", "remove_photo")},
+    **{("pace_set", a): _MCP_VALUE for a in ("words", "all_projects", "until", "clear")},
     **{("quota_report", a): "a number about the caller's own owner's account (CHT-2371), names no row"
        for a in ("used_percent", "resets_at", "free_reset_until")},
 }
