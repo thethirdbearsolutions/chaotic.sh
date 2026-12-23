@@ -34,7 +34,7 @@ class OxydeInboxEntry(Model):
     ritual_id: str | None = Field(default=None)
     # The comment, on the issue or the document, that a mention was made
     # in: its text is in ``body``, and follows it (CHT-2386). Null when a
-    # description made it, and on entries from before 0073.
+    # description made it, and on entries from before 0074.
     comment_id: str | None = Field(default=None)
     source_user_id: str | None = Field(default=None)  # who triggered this (mentioner, assigner, requester)
     # The principal whose @handle this entry is about (CHT-1778): set

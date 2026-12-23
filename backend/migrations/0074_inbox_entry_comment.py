@@ -9,7 +9,7 @@ Created: 2026-12-23 13:44:00
 
 changes_existing_data = False
 
-depends_on = "0072_claim_before_approval"
+depends_on = "0073_project_owners"
 
 
 def upgrade(ctx):

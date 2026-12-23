@@ -393,7 +393,7 @@ class InboxService:
             await self.announce(entry, "updated")
 
     async def _unlinked_mentions(self, comment) -> list[OxydeInboxEntry]:
-        """The entries from before 0073 of the people ``comment`` mentions:
+        """The entries from before 0074 of the people ``comment`` mentions:
         those written in the same moment, just after it, with its text,
         whole or cut short (at 280 characters before CHT-2300). One whose
         comment was edited before CHT-2386 is not found."""
