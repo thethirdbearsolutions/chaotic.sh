@@ -209,7 +209,7 @@ async def _deliver(notice: Notice, inbox, *, wake: bool) -> None:
             told.append(entry)
             await inbox.announce(entry)
     if wake:
-        await inbox.push(told, notice.by_id)
+        await inbox.push(told, notice.by_id or notice.source_id)
         if rule.email and notice.email is not None:
             await _email(notice.email, [entry.recipient_user_id for entry in told])
 
@@ -521,7 +521,7 @@ class ReviewRequested(Event):
             title=f"Review requested: {ritual.name} on {issue.identifier}",
             body=(self.attestation.note or "").strip() or None,
             team_id=self.team_id, project_id=issue.project_id, issue_id=issue.id, ritual_id=ritual.id,
-            source_id=self.attestation.attested_by, by_id=self.attestation.attested_by,
+            source_id=self.attestation.attested_by,
         )]
 
 
@@ -766,7 +766,7 @@ class SprintWaitsOn(Event):
             title=f"{asks}: {ritual.name} for {self.sprint.name}",
             body=ritual.prompt if attestation is None else (attestation.note or "").strip() or None,
             team_id=self.team_id, project_id=self.sprint.project_id, ritual_id=ritual.id,
-            source_id=attester_id, by_id=attester_id,
+            source_id=attester_id,
         )]
 
 
