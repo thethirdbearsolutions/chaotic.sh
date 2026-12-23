@@ -6,7 +6,7 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from ..markup import Markup, Table, esc
 
-from .shared import _client, _warn_off_scale_estimate, _warn_unreached_mentions, console, fetch_all_comments, fetch_all_labels, resolve_content_value
+from .shared import _client, _warn_off_scale_estimate, print_warnings, console, fetch_all_comments, fetch_all_labels, resolve_content_value
 
 
 def _main():
@@ -32,7 +32,6 @@ def register(cli):
     @click.option("--sprint", help="Set sprint (name, 'current', 'next', 'none', or ID)")
     @click.option("--label", "labels", multiple=True, help="Label name(s) to assign (can be used multiple times)")
     @click.option("--project", "project_key", help="Project (ID, key, or name) - overrides current project")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def epic_create(title, title_opt, description, status, priority, estimate, sprint, labels, project_key):
@@ -82,7 +81,7 @@ def register(cli):
 
         result = _client().create_issue(project_id, title, **data)
         _warn_off_scale_estimate(project_id, data.get("estimate"))
-        _warn_unreached_mentions(result)
+        print_warnings(result)
         if m.is_json_output():
             m.output_json(result)
             return
@@ -93,7 +92,6 @@ def register(cli):
     @epic.command("list")
     @click.option("--status", help="Filter by status (backlog, todo, in_progress, in_review, done, canceled). Comma-separated for multiple.")
     @click.option("--limit", "-n", type=int, default=50, help="Maximum number of epics to show (default: 50)")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def epic_list(status, limit):
@@ -167,7 +165,6 @@ def register(cli):
 
     @epic.command("show")
     @click.argument("identifier")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def epic_show(identifier):

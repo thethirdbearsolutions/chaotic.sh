@@ -431,7 +431,7 @@ class TeamService:
         )
         if excluding is not None:
             owners = owners.exclude(user_id=excluding)
-        return [owner.user_id for owner in await owners.order_by("joined_at", "id").all()]
+        return list(await owners.order_by("joined_at", "id").values_list("user_id", flat=True).all())
 
     async def sole_owned_team_ids(self, user_id: str) -> list[str]:
         """The teams ``user_id`` is the only acting owner of: an OWNER row

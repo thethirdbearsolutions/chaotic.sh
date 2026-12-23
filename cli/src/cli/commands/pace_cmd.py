@@ -29,7 +29,6 @@ def register(cli):
                   help="When it ends: 30m, 8h, 3d, 1w, or ISO 8601 (UTC if it names no zone; a bare date: its first "
                        "moment). Default: when the week's quota resets, if a reading has said when.")
     @click.option("--clear", is_flag=True, help="Take back the one for --project, or for everything.")
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def pace(words, project, all_projects, until, clear):

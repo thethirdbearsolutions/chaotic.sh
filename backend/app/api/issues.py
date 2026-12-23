@@ -1440,15 +1440,15 @@ async def _attest_and_update(issue_id: str, issue_in: IssueUpdate, current_user)
             warnings = []
             if issue_in.model_fields_set - {"attest"}:
                 warnings = (await _update_issue(issue_id, issue_in, current_user)).warnings
-            _, awaiting = await _attest_by_name(issue, issue_in.attest, current_user)
+            _, awaiting, unmoved = await _attest_by_name(issue, issue_in.attest, current_user)
             issue, _project = await visible_issue(current_user, issue_id)
-            response = IssueUpdateResponse(**(await issue_response(issue)).model_dump(), warnings=warnings)
+            response = IssueUpdateResponse(**(await issue_response(issue)).model_dump(), warnings=[*warnings, *unmoved])
         else:
             held: list = []
             abandoned = await _abandoned_intent_ids(issue, current_user)
             token = held_intents.set(held)
             try:
-                recorded, awaiting = await _attest_by_name(issue, issue_in.attest, current_user)
+                recorded, awaiting, _ = await _attest_by_name(issue, issue_in.attest, current_user)
                 await _settle_held_intents(issue, held, abandoned, issue_in.status, current_user)
                 if (
                     issue_in.status == IssueStatus.IN_PROGRESS and "assignee_id" not in issue_in.model_fields_set
@@ -1474,11 +1474,12 @@ async def _attest_and_update(issue_id: str, issue_in: IssueUpdate, current_user)
     return response
 
 
-async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[list, list[str]]:
+async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[list, list[str], list[str]]:
     """Attest (or, for a gate, complete) each named ritual pending on
     ``issue`` as its own route would. One attested already is passed over,
-    so a call can be repeated. Returns the rituals recorded now, and the
-    names that wait for a person's approval."""
+    so a call can be repeated. Returns the rituals recorded now, the
+    names that wait for a person's approval, and what the answers should
+    have set going and did not (CHT-2425)."""
     status_ = await rituals_api.get_pending_ticket_rituals(issue.id, current_user)
     pending = {r.name: r for r in status_.pending_rituals}
     completed = {r.name for r in status_.completed_rituals}
@@ -1494,7 +1495,7 @@ async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[
                 ),
             },
         )
-    recorded, awaiting = [], []
+    recorded, awaiting, unmoved = [], [], []
     for name, note in attest.items():
         ritual = pending.get(name)
         if ritual is None:
@@ -1504,10 +1505,11 @@ async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[
             gate = ritual.approval_mode == ApprovalMode.GATE
             record = rituals_api.complete_gate_ritual_for_issue if gate else rituals_api.attest_ritual_for_issue
             attestation = await record(ritual.id, issue.id, RitualAttestationCreate(note=note), current_user)
+            unmoved += attestation.warnings
             recorded.append(await OxydeRitual.objects.get(id=ritual.id))
         if attestation.approved_at is None:
             awaiting.append(name)
-    return recorded, awaiting
+    return recorded, awaiting, unmoved
 
 
 async def _abandoned_intent_ids(issue, current_user) -> set[str]:
