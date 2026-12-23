@@ -714,14 +714,9 @@ class RitualService:
     async def _announce_let_go(issue_ids: list[str]) -> None:
         """Tell open pages, whose tickets say they wait for approval
         (CHT-2429). After the commit, best effort."""
-        from app.services.issue_service import IssueService
-
         for issue_id in issue_ids:
             try:
-                # With its labels: a list replaces its row with this.
-                issue = await IssueService().get_by_id(issue_id)
-                if issue is not None:
-                    await IssueService()._broadcast_issue_updated(issue)
+                await waiting_move.show(issue_id)
             except Exception:
                 logger.exception("Failed to announce that issue=%s no longer waits for approval", issue_id)
 
@@ -1821,7 +1816,7 @@ class RitualService:
         The gate stays pending ("keep"): the ticket does not move and no
         intent is cleared. The one exception is a ticket claimed on the
         attestation ahead of its review (CHT-1379): the claim is undone
-        with it (``IssueService.undo_claim``), in this transaction.
+        with it (``waiting_move.undo_claim``), in this transaction.
 
           * REVIEW: the unapproved attestation is deleted, so the ritual
             reads as unattested again and the agent attests anew (the
@@ -1853,8 +1848,6 @@ class RitualService:
         note = (note or "").strip()
         if not note:
             raise ValueError("A rejection needs a reason.")
-
-        from app.services.issue_service import IssueService
 
         undone = None
         try:
@@ -1983,7 +1976,7 @@ class RitualService:
                     new_value=note,
                 )
                 if attestation is not None and attestation.claimed_unapproved_at is not None:
-                    undone = await IssueService().undo_claim(issue_id, rejecter_id)
+                    undone = await waiting_move.undo_claim(issue_id, rejecter_id)
                 await self._answer_reject(ritual, issue_id, rejection, undone)
         except IntegrityError:
             # uq_ritual_rejection_outstanding: a concurrent reject of the
@@ -1999,7 +1992,7 @@ class RitualService:
             ) from None
 
         if undone is not None:
-            await IssueService().after_claim_undone(undone, rejecter_id)
+            await waiting_move.after_claim_undone(undone, rejecter_id)
         await self._broadcast_reject(ritual, issue_id, rejection)
         return rejection
 

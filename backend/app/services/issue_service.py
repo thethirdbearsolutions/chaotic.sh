@@ -9,7 +9,6 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from enum import Enum
 from oxyde import execute_raw, IntegrityError, Q
 from app.db.transactions import atomic, take_writer_lock
 from oxyde.db.transaction import get_active_transaction
@@ -34,7 +33,7 @@ from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.user import OxydeUser
-from app.enums import IssueStatus, IssueType, ActivityType, IssueRelationType
+from app.enums import IssueStatus, IssueType, ActivityType, IssueRelationType, activity_value
 from app.enums import UnestimatedHandling
 from app.enums import LimboType
 from app.enums import ReadyStatuses, RitualTrigger
@@ -80,15 +79,6 @@ def _issue_has_label_in(label_ids: list[str]) -> str:
         return "0"
     placeholders = ",".join("?" for _ in label_ids)
     return f"i.id IN (SELECT il.issue_id FROM issue_labels il WHERE il.label_id IN ({placeholders}))"
-
-
-@dataclass(frozen=True)
-class UndoneClaim:
-    """A claim that rejecting its review undid (CHT-1379)."""
-
-    issue: OxydeIssue  # as it is now
-    holder_id: str | None  # who had it
-    intents: tuple = ()  # requests on the ticket that ended with it
 
 
 class RelationCycleError(Exception):
@@ -353,23 +343,6 @@ def _without_status_conditions(ritual):
     return SimpleNamespace(conditions=json.dumps(kept))
 
 
-def activity_value(value) -> str | None:
-    """The string an activity row records for a field's old or new value.
-
-    An enum member is recorded as its ``.value`` (``"high"``), the wire
-    form every client parses, never its ``.name`` or ``str(member)``:
-    ``old_value`` / ``new_value`` are plain ``str`` columns, returned to
-    clients as stored (CHT-1347). Anything else is ``str()``-ed; None
-    and "" are recorded as None, and 0 as "0" (an estimate set to 0 is
-    not a cleared one).
-    """
-    if isinstance(value, Enum):
-        return value.value
-    if value is None or value == "":
-        return None
-    return str(value)
-
-
 def identifier_lookup_sql(scope_clause: str) -> str:
     """The statement behind ``IssueService.find_id_by_identifier_in_scope``:
     parameters are ``scope_clause``'s, the identifier twice, then
@@ -502,107 +475,8 @@ class IssueService:
         # got what it asked for. Left open, the approval would claim the
         # ticket again, wherever it is by then.
         ended = [(stale, ActivityType.INTENT_CANCELED)] if stale is not None else []
-        now = datetime.now(timezone.utc)
-        for intent in await OxydeTicketLimbo.objects.filter(
-            issue_id=issue.id, limbo_type=LimboType.CLAIM, cleared_at=None,
-        ).all():
-            await OxydeTicketLimboBlocker.objects.filter(
-                limbo_id=intent.id, resolved_at=None,
-            ).update(resolved_at=now)
-            intent.cleared_at, intent.cleared_by_id = now, user_id
-            await intent.save(update_fields={"cleared_at", "cleared_by_id"})
-            await waiting_move.record(issue, user_id, LimboType.CLAIM, ActivityType.INTENT_CLEARED)
-            ended.append((intent, ActivityType.INTENT_CLEARED))
+        ended += [(i, ActivityType.INTENT_CLEARED) for i in await waiting_move.claimed_ahead(issue, user_id)]
         return ended
-
-    @staticmethod
-    async def _held_when_work_stopped(issue) -> str | None:
-        """Who had ``issue`` when it last left in_progress or in_review
-        (CHT-2432): its assignee now, taken back through each assignment
-        since. Not always who claimed it: a ticket can be handed over
-        while the work goes on. When several rows in a row say it stopped
-        (a write that raced the lapse adds one), the first of them did."""
-        under_way = {activity_value(IssueStatus.IN_PROGRESS), activity_value(IssueStatus.IN_REVIEW)}
-        held_by = stopped_with = issue.assignee_id
-        # raw: rowid breaks ties between activities of the same instant
-        for row in await execute_raw(
-            "SELECT activity_type, user_id, old_value, new_value FROM issue_activities WHERE issue_id = ? "
-            "AND activity_type IN ('LEASE_EXPIRED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED') "
-            "ORDER BY created_at DESC, rowid DESC",
-            [issue.id],
-        ):
-            if row["activity_type"] == "LEASE_EXPIRED":
-                stopped_with = row["user_id"]
-            elif row["activity_type"] != "STATUS_CHANGED":
-                held_by = row["old_value"]
-            elif row["new_value"] in under_way:
-                break
-            elif row["old_value"] in under_way:
-                stopped_with = held_by
-        return stopped_with
-
-    async def undo_claim(self, issue_id: str, actor_id: str) -> UndoneClaim | None:
-        """Undo a claim whose review was rejected (CHT-1379): the ticket
-        goes back to todo, unassigned, as if never claimed, so its claim
-        rituals are asked again. One already back there (its lease ran
-        out, or it was put back by hand) is unassigned too, unless it was
-        given to someone else since. Inside the reject's transaction; the
-        caller runs ``after_claim_undone`` once it commits. None when the
-        ticket was closed: only its claim marker goes then."""
-        issue = await OxydeIssue.objects.get_or_none(id=issue_id)
-        if issue is None:
-            return None
-        # Any other review the claim went ahead of still stands, but
-        # nothing is under way on it now.
-        await OxydeRitualAttestation.objects.filter(
-            issue_id=issue_id, approved_at=None,
-        ).update(claimed_unapproved_at=None)
-        now = datetime.now(timezone.utc)
-        status, holder_id = issue.status, issue.assignee_id
-        if status in (IssueStatus.DONE, IssueStatus.CANCELED):
-            await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
-            return None
-        intents = await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all()
-        for intent in intents:
-            await waiting_move.call_off(intent, actor_id, reason=CLAIM_REJECTED_REASON)
-        under_way = status in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
-        held_by = holder_id if under_way else await self._held_when_work_stopped(issue)
-        if holder_id and held_by != holder_id:
-            await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
-            return UndoneClaim(
-                issue=await OxydeIssue.objects.get(id=issue_id), holder_id=held_by, intents=tuple(intents),
-            )
-        await OxydeIssue.objects.filter(id=issue_id).update(
-            status=IssueStatus.TODO if under_way else status, assignee_id=None, lease_expires_at=None, status_pinned=False,
-            claimed_at=None, updated_at=now,
-        )
-        if under_way:
-            await OxydeIssueActivity.objects.create(
-                issue_id=issue_id, user_id=actor_id, activity_type=ActivityType.STATUS_CHANGED,
-                field_name="status", old_value=activity_value(status), new_value=activity_value(IssueStatus.TODO),
-            )
-        if holder_id:
-            await OxydeIssueActivity.objects.create(
-                issue_id=issue_id, user_id=actor_id, activity_type=ActivityType.UNASSIGNED,
-                field_name="assignee_id", old_value=holder_id,
-            )
-        return UndoneClaim(
-            issue=await OxydeIssue.objects.get(id=issue_id), holder_id=held_by, intents=tuple(intents),
-        )
-
-    async def after_claim_undone(self, undone: UndoneClaim, actor_id: str) -> None:
-        """What follows a committed ``undo_claim``, best effort."""
-        issue = undone.issue
-        try:
-            await self.rederive_parents([issue.id, issue.parent_id], actor_id)
-        except Exception:
-            logger.exception("Failed to re-derive parents after undoing the claim of issue=%s", issue.id)
-        await self._broadcast_issue_updated(await self.get_by_id(issue.id) or issue)
-        for intent in undone.intents:
-            await waiting_move.announce(
-                issue, actor_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
-                extra={"intent_initiator_id": intent.requested_by_id, "reason": CLAIM_REJECTED_REASON},
-            )
 
     async def _charge_sprint(self, issue, user_id: str | None = None) -> None:
         """Charge a ticket that is being closed to the project's active
@@ -713,6 +587,13 @@ class IssueService:
             )
 
     why_not_moved = staticmethod(why_not_moved)
+
+    async def show(self, issue_id: str, instead=None) -> None:
+        """Tell open pages how the ticket reads now, with its labels: a
+        list replaces its row with this. `instead`, if it is gone."""
+        issue = await self.get_by_id(issue_id) or instead
+        if issue is not None:
+            await self._broadcast_issue_updated(issue)
 
     async def _broadcast_issue_updated(self, issue) -> None:
         """Broadcast an 'issue' updated event for a service-layer status
@@ -1478,7 +1359,7 @@ class IssueService:
         # The claim marker (CHT-1672): stamped the first time the ticket
         # enters in_progress, by whatever path (gated claim, intent
         # auto-transition, human bypass), and cleared only when the claim
-        # is undone because its review was rejected (undo_claim).
+        # is undone because its review was rejected (waiting_move.undo_claim).
         if final_status == IssueStatus.IN_PROGRESS and issue.claimed_at is None:
             update_data["claimed_at"] = datetime.now(timezone.utc)
         assignee_touched = "assignee_id" in update_data
@@ -2021,7 +1902,6 @@ class IssueService:
     async def _delete_rows(self, issue) -> None:
         """delete()'s writes, in one transaction."""
         from app.oxyde_models.attachment import OxydeAttachment
-        from app.oxyde_models.ritual import OxydeRitualAttestation
 
         async with atomic():
             # A project whose default epic this was stops defaulting

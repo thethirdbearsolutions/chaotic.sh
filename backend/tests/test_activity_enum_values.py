@@ -7,7 +7,7 @@ got a different form from every other enum on the wire.
 import pytest
 
 from app.enums import IssueStatus
-from app.services.issue_service import activity_value
+from app.enums import activity_value
 
 
 def test_activity_value_records_enum_values_and_strings():
