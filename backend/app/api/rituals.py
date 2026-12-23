@@ -35,6 +35,7 @@ from app.schemas.ritual import (
     RitualRejectCreate,
     RitualRejectionResponse,
 )
+from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.ritual import OxydeRitualRejection
 from app.services.ritual_service import (
     PersonRequiredError,
@@ -84,6 +85,14 @@ async def _answered_response(att, warnings: list[str]) -> RitualAnsweredResponse
     )
 
 
+async def _say_who_answers(response: RitualAttestationResponse, ritual, issue) -> None:
+    """Whom an attestation waits for, where owners may answer (CHT-2456)."""
+    if ritual.owner_review and not response.approved_at:
+        answers = await who_answers(issue, ritual, attested_by=response.attested_by)
+        response.asked = [name_of(o.model_dump()) for o in answers.owners]
+        response.no_owner_because = answers.why_nobody
+
+
 async def pending_ritual_responses(issue_id: str | None, rituals) -> list[PendingRitualResponse]:
     """One PendingRitualResponse per ritual, with its attestation state for
     `issue_id` (None when the issue does not exist yet, e.g. a create
@@ -109,6 +118,8 @@ async def pending_ritual_responses(issue_id: str | None, rituals) -> list[Pendin
             attestation=_attestation_response(att) if att else None,
             last_rejection=_rejection_response(rejection, ritual) if rejection else None,
         ))
+        if att and ritual.owner_review:
+            await _say_who_answers(rows[-1].attestation, ritual, await OxydeIssue.objects.get(id=issue_id))
     return await fill_principals(rows)
 
 
@@ -604,10 +615,7 @@ async def attest_ritual_for_issue(
         )
 
     response = await _answered_response(attestation, warnings)
-    if ritual.owner_review and not attestation.approved_at:
-        answers = await who_answers(issue, ritual, attested_by=attestation.attested_by)
-        response.asked = [name_of(o.model_dump()) for o in answers.owners]
-        response.no_owner_because = answers.why_nobody
+    await _say_who_answers(response, ritual, issue)
     return response
 
 

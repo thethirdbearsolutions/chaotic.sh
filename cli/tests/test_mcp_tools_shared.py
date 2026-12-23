@@ -1592,6 +1592,18 @@ class TestRitualBody:
             (("r-ticket", "i1", "ok"), {"document_id": None, "url": "https://github.com/x/pull/1#issuecomment-9"}),
         ]
 
+    async def test_completing_a_review_approves_it(self, fake):
+        next(r for r in fake.rituals if r["id"] == "r-ticket").update(approval_mode="review", artifact="url")
+        fake.approve_ritual_for_issue = AsyncMock(return_value={"id": "a1", "warnings": ["it did not close"]})
+        about = {"ritual": "close-gate", "identifier": "CHT-1", "note": "ok"}
+        result = await _tools(fake)["ritual_complete"](**about)
+        assert result["warnings"] == ["it did not close"] and "warnings" not in result["attestation"]
+        fake.approve_ritual_for_issue.assert_awaited_once_with("r-ticket", "i1", "ok")
+        for extra in ({"url": "https://example.com/1"}, {"document": "Notes"}):
+            refused = await _tools(fake)["ritual_complete"](**about, **extra)
+            assert refused["error"]["error_code"] == "tool_input" and "whoever attests" in refused["error"]["message"]
+        assert fake.approve_ritual_for_issue.await_count == 1
+
     async def test_unknown_ritual_lists_the_known_ones(self, fake):
         result = await _tools(fake)["ritual_attest"](ritual="nope", note="x")
         assert "retro" in result["error"]["message"] and "close-gate" in result["error"]["message"]

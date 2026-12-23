@@ -1488,11 +1488,20 @@ class RitualService:
         waiting = await OxydeRitualAttestation.objects.filter(
             ritual_id__in=list(by_id), approved_at__isnull=True, **about).all()
         project = await OxydeProject.objects.get_or_none(id=project_id) if waiting else None
+        if project is None:
+            return
+        from app.services.owner_service import OwnerService  # it imports this module's callers
+
+        everyone = await OwnerService().in_project(project)
         for attestation in waiting:
             issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id)
-            if project is not None and issue is not None:
-                await tell(AnswerersChanged(
-                    ritual=by_id[attestation.ritual_id], issue=issue, team_id=project.team_id, attestation=attestation))
+            if issue is None:
+                continue
+            ritual = by_id[attestation.ritual_id]
+            answers = await owner_review.who_answers(
+                issue, ritual, attested_by=attestation.attested_by, everyone=everyone) if ritual.owner_review else None
+            await tell(AnswerersChanged(
+                ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers))
 
     async def _clear_limbo_for_auto_attest(
         self, ritual: OxydeRitual, issue_id: str, user_id: str,

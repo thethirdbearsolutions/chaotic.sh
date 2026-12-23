@@ -2015,7 +2015,9 @@ an admin or that owner can change. If whoever did the work also said whose
 part the ticket is in, a team admin answers: nobody picks their own
 reviewer. A team admin can always answer as well.
 
-- `asked` in the answer to an attestation names who was asked.
+- `asked` in the answer to an attestation names who was asked. A refused
+  claim or close says so too. When everyone asked is asleep, the team
+  admins are told as well.
 - When nobody can answer, `no_owner_because` says why. The ritual then waits
   for a team admin, or passes with a note that nobody else looked: whoever
   set it up in the web app chose which. It passes only when the ticket never

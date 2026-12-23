@@ -40,13 +40,14 @@ from dataclasses import dataclass, fields, replace
 from datetime import datetime, timezone
 from enum import Enum
 
+from chaotic_mcp_tools.owners import name_of
 from oxyde import IntegrityError
 
 from app.db.transactions import atomic, on_commit
 from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueType, TeamRole
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.services.email_service import EmailService, fire_and_forget
-from app.services.owner_review import who_answers
+from app.services.owner_review import Answers, who_answers
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,10 @@ class Rule:
 RULES: dict[InboxEntryKind, Rule] = {
     # Someone has to decide before work goes on.
     InboxEntryKind.GATE_PENDING: Rule("every team admin", Wakes.NOW, Again.ASK_ANEW, email=True),
-    InboxEntryKind.REVIEW_REQUESTED: Rule("every team admin", Wakes.NOW, Again.ASK_ANEW),
+    InboxEntryKind.REVIEW_REQUESTED: Rule(
+        "every team admin; or, where the ritual lets them answer, whoever looks after the ticket's part, "
+        "with the admins only when nobody there can or all are asleep", Wakes.NOW, Again.ASK_ANEW,
+    ),
     InboxEntryKind.SPRINT_RITUAL: Rule("every team admin", Wakes.NOW, Again.SKIP),
     # The answer to what they asked.
     InboxEntryKind.GATE_REJECTED: Rule("whoever asked, an agent's owner, and whoever lost their claim by it", Wakes.YES),
@@ -629,15 +633,20 @@ class ReviewRequested(Event):
     issue: object
     team_id: str
     attestation: object
+    answers: Answers | None = None  # worked out here when not given
 
     async def notices(self) -> Sequence[Notice]:
         ritual, issue = self.ritual, self.issue
         to, body = [], (self.attestation.note or "").strip()
         if ritual.owner_review:
-            answers = await who_answers(issue, ritual, attested_by=self.attestation.attested_by)
-            to = [o.user_id for o in answers.owners]
-            if answers.why_nobody:
-                body = f"{body}\n\n_Asked of you because {answers.why_nobody}._".strip()
+            answers = self.answers or await who_answers(issue, ritual, attested_by=self.attestation.attested_by)
+            to, why = [o.user_id for o in answers.owners], answers.why_nobody
+            if answers.all_asleep:
+                to = list(dict.fromkeys([*to, *await _admins(self.team_id)]))
+                names = " and ".join(name_of(o.model_dump()) for o in answers.owners)
+                why = f"{names} can answer it, but may be asleep"
+            if why:
+                body = f"{body}\n\n_Asked of the team admins because {why}._".strip()
         return [Notice(
             kind=InboxEntryKind.REVIEW_REQUESTED, to=to or await _admins(self.team_id),
             title=f"Review requested: {ritual.name} on {issue.identifier}",

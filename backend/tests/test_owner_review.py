@@ -89,6 +89,37 @@ async def test_the_owner_answers(part, crew, ticket, attest, decide, client):
     assert not await _asked(ticket)
 
 
+async def test_a_sleeping_owner_is_not_the_only_one_told(part, crew, ticket, attest, decide, test_user, monkeypatch):
+    """An inbox entry wakes nobody."""
+    from app.services import owner_service
+
+    monkeypatch.setattr(owner_service, "is_asleep", lambda use: True)
+    assert (await attest(crew["Ada"]))["asked"] == ["Post"]
+    asked = await _asked(ticket)
+    assert set(asked) == {crew["Post"].id, test_user.id}
+    assert "Post can answer it, but may be asleep" in asked[test_user.id].body
+    await decide(crew["Post"])
+    assert not await _asked(ticket)
+
+
+async def test_a_refused_close_says_who_answers(part, crew, ticket, attest, client, auth_headers):
+    async def close():
+        r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(crew["Ada"]), json={"status": "done"})
+        assert r.status_code == 409, r.text
+        return r.json()["detail"]
+
+    assert "whoever looks after this part, or a team admin, approves or rejects it" in (await close())["message"]
+    await attest(crew["Ada"])
+    said = await close()
+    assert "looked-at attested, awaiting Post, who looks after this part" in said["message"]
+    assert "Post (or a team admin) must approve looked-at before closing" in said["message"]
+    assert "human" not in said["message"] and said["awaiting_approval"] == ["looked-at"]
+    [row] = (await client.get(f"/api/rituals/issue/{ticket.id}/pending", headers=auth_headers)).json()["pending_rituals"]
+    assert row["attestation"]["asked"] == ["Post"]
+    await client.patch(f"/api/issues/{ticket.id}", headers=auth_headers, json={"owner_id": None})
+    assert "looked-at; no owner can answer it: the ticket has no owner any more" in (await close())["message"]
+
+
 async def test_the_owner_sends_it_back(part, crew, attest, decide):
     await attest(crew["Ada"])
     assert (await decide(crew["Post"], "reject", note="Not yet"))["rejected_by"] == crew["Post"].id

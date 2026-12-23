@@ -13,6 +13,17 @@ from ..principals import principal_markup
 from .shared import _client, console, print_warnings, ritual_line_markup, print_ritual_prompt, resolve_content_value, resolve_document_id, conditions_text
 
 
+def _only_in_the_web_app(ctx, param, given: bool) -> None:
+    """These loosen a gate, so only a person turns them on. Without the
+    flag, Click offers whoever tries it the one that turns it off."""
+    if given:
+        raise Fail(
+            f"Only a person signed in to the web app can turn on {param.opts[0]}.", "person_required",
+            hint="Project settings, the ritual: "
+            + ("Who can approve" if param.name == "owner_review" else "Let work start before a person approves") + ".",
+        )
+
+
 #: How the note of a review that passed because no owner could answer it
 #: begins (CHT-2456). Nobody approved it.
 UNSEEN = "Nobody else looked at this"
@@ -655,6 +666,8 @@ def register(cli):
     @click.option("--no-claim-before-approval", "claims_wait", is_flag=True,
                   help="Make claims wait for a human's approval again. Letting them go ahead of it "
                        "is turned on only in the web app, by a person signed in there (CHT-1379)")
+    @click.option("--claim-before-approval", is_flag=True, hidden=True, expose_value=False, callback=_only_in_the_web_app)
+    @click.option("--owner-review", is_flag=True, hidden=True, expose_value=False, callback=_only_in_the_web_app)
     @click.option("--no-owner-review", "admins_only", is_flag=True,
                   help="Only team admins answer it again. Letting owners answer is turned on only in the "
                        "web app, by a person signed in there")

@@ -411,7 +411,7 @@ class RitualAttestationResponse(HasPrincipals, BaseModel):
     approval_note: str | None = None  # What the approver said, if anything (CHT-2359)
     # When the ticket was claimed on this attestation, ahead of its approval (CHT-1379).
     claimed_unapproved_at: DateTimeUTC | None = None
-    # The owners asked to answer it, by name (CHT-2456). Said when attesting;
+    # The owners asked to answer it, by name (CHT-2456). Said while it waits;
     # empty when a team admin was asked.
     asked: list[str] = []
     # Why no owner was, where the ritual would let one answer.

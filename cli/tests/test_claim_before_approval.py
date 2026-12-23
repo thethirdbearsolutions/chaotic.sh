@@ -71,6 +71,18 @@ def test_owners_can_be_turned_off_too(cli_runner, client):
     client.update_ritual.assert_called_once_with("r1", owner_review=None)
 
 
+@pytest.mark.parametrize("flag, where", [
+    ("--owner-review", "Who can approve"), ("--claim-before-approval", "Let work start before a person approves")])
+def test_turning_a_gate_looser_is_refused_not_guessed(cli_runner, client, flag, where):
+    """Without these, Click offers the flag that turns it off."""
+    client.update_ritual = MagicMock()
+    from cli.main import cli
+
+    result = cli_runner.invoke(cli, ["ritual", "update", "seen", flag])
+    assert result.exit_code == 1 and f"can turn on {flag}" in result.output and where in result.output
+    assert not client.update_ritual.called and f"{flag} " not in _run(cli_runner, "ritual", "update", "--help")
+
+
 @pytest.mark.parametrize("answer, says", [
     ({"asked": ["Post", "Bea"]}, "pending Post or Bea's approval"),
     ({"no_owner_because": "the ticket has no owner"}, "No owner can answer it: the ticket has no owner."),

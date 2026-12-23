@@ -319,14 +319,19 @@ async def ritual_complete(
     """
     project_id, _ = await backend.resolve_project(project, team)
     rit = await _find_ritual(backend, project_id, ritual)
+    if _trigger_of(rit) in _TICKET_TRIGGERS and rit.get("approval_mode") == "review":
+        _needs_identifier(rit, identifier)
+        if document or url:
+            raise ToolInputError("Approving a review takes no `document` or `url`: whoever attests it adds those.")
+        iss = await backend.get_issue(identifier)
+        result = await backend.approve_ritual_for_issue(rit["id"], iss["id"], note)
+        return _with_warnings({"scope": "ticket", "ritual": rit["name"],
+                               "identifier": identifier, "attestation": result})
     document_id, url = await _artifact_of(backend, rit, document, url)
 
     if _trigger_of(rit) in _TICKET_TRIGGERS:
         _needs_identifier(rit, identifier)
         iss = await backend.get_issue(identifier)
-        if rit.get("approval_mode") == "review":
-            result = await backend.approve_ritual_for_issue(rit["id"], iss["id"], note)
-            return {"scope": "ticket", "ritual": rit["name"], "identifier": identifier, "attestation": result}
         result = await backend.complete_gate_ritual_for_issue(
             rit["id"], iss["id"], note, document_id=document_id, url=url,
         )

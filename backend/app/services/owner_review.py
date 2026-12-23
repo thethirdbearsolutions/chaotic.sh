@@ -38,6 +38,12 @@ class Answers:
     why_nobody: str | None = None
     never_anybody: bool = False
 
+    @property
+    def all_asleep(self) -> bool:
+        """An inbox entry wakes nobody (CHT-2501), so a team admin has to
+        hear of it as well."""
+        return bool(self.owners) and all(o.asleep for o in self.owners)
+
 
 #: Statuses that a ticket reaches by being worked on.
 _UNDER_WAY = {s.value for s in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW, IssueStatus.DONE)}
@@ -80,7 +86,8 @@ async def _is_admin(user_id: str, project) -> bool:
     return user is not None and not user.is_agent and await TeamService().is_team_admin(project.team_id, user_id)
 
 
-async def who_answers(issue, ritual, *, attested_by: str | None) -> Answers:
+async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) -> Answers:
+    """``everyone``: the project's owners, when they are loaded already."""
     from app.services.owner_service import OwnerService
 
     history = await OxydeIssueActivity.objects.filter(issue_id=issue.id).order_by("created_at").all()
@@ -90,7 +97,7 @@ async def who_answers(issue, ritual, *, attested_by: str | None) -> Answers:
         why = "the ticket has no owner any more" if had_another else "the ticket has no owner"
         return Answers(why_nobody=why, never_anybody=not had_another)
     project = await OxydeProject.objects.get(id=issue.project_id)
-    owners = await OwnerService().in_project(project)
+    owners = everyone if everyone is not None else await OwnerService().in_project(project)
     owner = next((o for o in owners if o.user_id == issue.owner_id), None)
     if owner is None:
         return Answers(why_nobody="the ticket's owner no longer looks after anything here")
