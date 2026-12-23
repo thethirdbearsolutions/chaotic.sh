@@ -331,3 +331,18 @@ async def test_a_close_that_passes_its_claim_ritual_met_that_claim(
     assert r.json()["status"] == "done"
     assert await activities(test_issue, ActivityType.INTENT_CLEARED, ActivityType.INTENT_CANCELED) == [
         ActivityType.INTENT_CLEARED]
+
+
+async def test_a_request_answered_beside_a_status_leaves_nothing_to_finish(
+    client, agent_headers, test_issue, auto_close_ritual,
+):
+    """The status sent with the answer is the last word on where the ticket
+    goes, even one it has already: no later start of the server closes it
+    (CHT-2537)."""
+    await OxydeIssue.objects.filter(id=test_issue.id).update(claimed_at=test_issue.created_at)
+    assert (await patch(client, test_issue, agent_headers, status="done")).status_code == 409
+    r = await patch(
+        client, test_issue, agent_headers, status=test_issue.status.value, attest={auto_close_ritual.name: "ok"})
+    assert r.status_code == 200, r.text
+    assert await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id, cleared_at__isnull=False).count() == 1
+    assert await OxydeTicketLimbo.objects.filter(issue_id=test_issue.id, move_due=True).count() == 0

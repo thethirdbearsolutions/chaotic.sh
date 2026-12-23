@@ -104,12 +104,6 @@ async def lifespan(app: FastAPI):
         await PushService().delete_stale_bindings()
     except Exception:
         logger.exception("could not sweep push devices bound to revoked credentials")
-    # CHT-2537: a ticket whose last ritual was answered as the server
-    # stopped is moved now. Fail-soft, as above.
-    try:
-        await waiting_move.finish_interrupted()
-    except Exception:
-        logger.exception("could not finish the starts and closes the last stop interrupted")
     # CHT-1294: prime the version cache at startup so the git subprocesses
     # (up to 4, each a blocking call) run here rather than on the first
     # request after a restart -- which is exactly when a deploy/health
@@ -129,6 +123,12 @@ async def lifespan(app: FastAPI):
     # startup, and a failed sweep only logs.
     # CHT-2369: from here on people may write to this database.
     first_served.say_so()
+    # CHT-2537: a ticket whose last ritual was answered as the server
+    # stopped is moved now, which may notify people. Fail-soft.
+    try:
+        await waiting_move.finish_interrupted()
+    except Exception:
+        logger.exception("could not finish the starts and closes the last stop interrupted")
     sweeper = asyncio.create_task(run_attachment_sweeper(), name="attachment-sweeper")
     try:
         async with mcp_lifespan():

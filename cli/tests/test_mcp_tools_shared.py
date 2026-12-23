@@ -411,6 +411,10 @@ class FakeBackend:
         self._rec("set_owner", project_id, user_id, **change)
         return {"user_id": user_id, **change}
 
+    async def tell_owners(self, issue_id, files, review):
+        self._rec("tell_owners", issue_id, files, review)
+        return {"owners": [], "nobody": files}
+
     async def clear_owner(self, project_id, user_id):
         self._rec("clear_owner", project_id, user_id)
 
@@ -622,6 +626,7 @@ class TestBoundary:
         "pace_set": {"words": "steady", "all_projects": True},
         "owner_for": {"paths": ["a"]},
         "owner_set": {"who": "me", "rule": "r"},
+        "owner_tell": {"identifier": "CHT-1", "paths": ["a"]},
     }
 
     def test_every_tool_is_guarded(self):
@@ -2518,6 +2523,12 @@ class TestOwnerTools:
         assert found["nobody"] == ["web/x.js"], "whoever built it has left"
         assert (found["builds"][0]["files"], found["nobody_files"]) == (1, 1)
         assert not fake.calls_to("set_owner")
+
+    def test_telling_is_about_a_ticket_and_quiet_unless_asked(self):
+        fake = FakeBackend()
+        self._call("owner_tell", fake, identifier="CHT-1", paths=["a"])
+        self._call("owner_tell", fake, identifier="CHT-1", paths=["a"], review=True)
+        assert [args[2] for args, _ in fake.calls_to("tell_owners")] == [False, True]
 
     def test_set_sends_only_what_was_passed(self):
         fake = FakeBackend()
