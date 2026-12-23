@@ -376,7 +376,7 @@ async def test_ready_and_start_carry_the_line(test_project, test_user):
 
 @pytest.mark.asyncio
 async def test_a_failed_lookup_costs_the_call_nothing(test_project, test_user, monkeypatch, caplog):
-    async def broken(self, user, now=None):
+    async def broken(self, user, now=None, project_id=None):
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(QuotaService, "status", broken)

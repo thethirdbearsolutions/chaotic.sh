@@ -75,6 +75,7 @@ MATRIX = {
     "notification.configure":  ("n", "y", "n", "n"),
     "inbox.update":            ("n", "y", "n", "n"),
     "quota.report":            ("n", "y", "n", "n"),
+    "pace.set":                ("n", "y", "n", "n"),
 }
 NAMES = ("read", "write", "triage", "worker")
 
