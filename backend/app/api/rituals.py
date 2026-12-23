@@ -500,6 +500,7 @@ async def get_pending_ticket_rituals(
 
 @router.post("/{ritual_id}/attest-issue/{issue_id}", response_model=RitualAnsweredResponse)
 @writes("ritual.attest", "issue.update_status", "issue.close", "issue.assign", "issue.lease")
+@idempotent
 async def attest_ritual_for_issue(
     ritual_id: str,
     issue_id: str,
@@ -1054,6 +1055,7 @@ async def delete_ritual(
 
 @router.post("/{ritual_id}/attest", response_model=RitualAnsweredResponse)
 @writes("ritual.attest", "sprint.modify")
+@idempotent
 async def attest_ritual(
     ritual_id: str,
     attestation_in: RitualAttestationCreate,

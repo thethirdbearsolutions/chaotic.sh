@@ -20,14 +20,16 @@ fan out one entry per team admin, mirroring the authorization check.
 import logging
 import re
 from collections.abc import Iterable, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from oxyde import IntegrityError, execute_raw
 
 from app.db.transactions import atomic, on_commit, on_commit_collect
 from app.enums import InboxEntryKind, TeamRole
+from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.inbox import OxydeInboxEntry
+from app.oxyde_models.issue import OxydeIssue
 from app.services.claim_review import INBOX_RANK
 from app.services.mention_handles import MentionDirectory, legacy_first_word_handle, normalize_token
 from app.services import notices
@@ -133,6 +135,11 @@ def _ambiguous_mention_warning(token: str, handles: list[str]) -> str:
 # answer it from the inbox without opening the ticket (CHT-2393); it was
 # 280, which cut questions off mid-sentence. Only a pasted log is longer.
 MENTION_BODY_LIMIT = 4000
+
+
+#: What a mention's entry says once its comment is deleted, or is no
+#: longer the recipient's to read.
+COMMENT_GONE = "This comment is no longer available."
 
 
 def mention_body(content: str | None) -> str:
@@ -352,6 +359,52 @@ class InboxService:
         if not entry_ids:
             return 0
         return await self.settle({"id__in": entry_ids})
+
+    async def reword_mentions(self, comment, text: str | None) -> None:
+        """A comment on a ticket or a document is being edited to ``text``,
+        or deleted (None). A mention's entry carries the comment: it now
+        says what the comment says, so that what was taken back is not
+        kept in other people's inboxes (CHT-2386). Nobody is told again,
+        and someone who cannot read the comment any more (the ticket moved,
+        they left) does not get the new text. Call it first in the
+        transaction that changes the comment."""
+        # As it is now: another edit may have landed since it was read.
+        comment = await type(comment).objects.get_or_none(id=comment.id)
+        if comment is None:
+            return
+        entries = await OxydeInboxEntry.objects.filter(comment_id=comment.id).all()
+        if not entries:
+            entries = await self._unlinked_mentions(comment)
+        if not entries:
+            return
+        directory = await MentionDirectory.for_team(entries[0].team_id) if text is not None else None
+        # Where it is now, not where the entry says: that stays behind when
+        # a document moves.
+        if hasattr(comment, "issue_id"):
+            about = await OxydeIssue.objects.get(id=comment.issue_id)
+        else:
+            about = await OxydeDocument.objects.get(id=comment.document_id)
+        now = datetime.now(timezone.utc)
+        for entry in entries:
+            entry.body, entry.updated_at = COMMENT_GONE, now
+            if directory is not None and directory.can_reach(entry.recipient_user_id, about.project_id):
+                entry.body = mention_body(text)
+            await entry.save(update_fields={"body", "updated_at"})
+            await self.announce(entry, "updated")
+
+    async def _unlinked_mentions(self, comment) -> list[OxydeInboxEntry]:
+        """The entries from before 0074 of the people ``comment`` mentions:
+        those written in the same moment, just after it, with its text,
+        whole or cut short (at 280 characters before CHT-2300). One whose
+        comment was edited before CHT-2386 is not found."""
+        about = "issue_id" if hasattr(comment, "issue_id") else "document_id"
+        entries = await OxydeInboxEntry.objects.filter(
+            kind=InboxEntryKind.MENTION, comment_id=None, source_user_id=comment.author_id,
+            **{about: getattr(comment, about)},
+            created_at__gte=comment.created_at, created_at__lt=comment.created_at + timedelta(seconds=2),
+        ).all()
+        said = comment.content or ""
+        return [e for e in entries if e.body and e.body in (said, said[:280], mention_body(said))]
 
     async def resolve_mentions(
         self, *, content: str, team_id: str, author, project_id: str | None,
@@ -674,11 +727,13 @@ class InboxService:
             # at least one entry after them, even past `limit`. So the
             # cursor for the next page is an ordinary entry, whose place
             # does not change when a decision is made between the two.
+            # raw: counts by INBOX_RANK, an expression over another table
             ahead = await execute_raw(
                 f"SELECT COUNT(*) AS n FROM inbox_entries WHERE {' AND '.join(where)} AND {INBOX_RANK} = 1", params,
             )
             if ahead[0]["n"]:
                 limit = max(limit, ahead[0]["n"] + 1)
+        # raw: orders by INBOX_RANK, an expression over another table
         rows = await execute_raw(
             f"SELECT id FROM inbox_entries WHERE {' AND '.join(where)} "
             f"ORDER BY {INBOX_RANK} DESC, created_at DESC, id DESC LIMIT ? OFFSET ?",
@@ -727,6 +782,7 @@ class InboxService:
             params += [at, at, row_id]
         sql += "ORDER BY updated_at, id LIMIT ?"
         params.append(limit + 1)
+        # raw: the cursor compares two columns at once
         ids = [row["id"] for row in await execute_raw(sql, params)]
         if not ids:
             return []
