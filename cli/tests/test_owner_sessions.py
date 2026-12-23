@@ -196,6 +196,51 @@ def test_an_owner_it_could_not_let_go_is_tried_again(server):
     assert server.live_keys == {} and si.active_ref() == REF
 
 
+def test_one_owner_that_cannot_be_let_go_does_not_keep_the_other_awake(server):
+    """Its server may be gone for good."""
+    si.wake(OWNER)
+    server.delete_fails = 1
+    si.wake("app:billing")
+    real, stuck = si._let_go, si.SessionIdentityError("Could not put app:search to sleep: gone")
+
+    def let_go(scope):
+        if scope["external_ref"] == OWNER:
+            raise stuck
+        real(scope)
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(si, "_let_go", let_go)
+        with pytest.raises(si.SessionIdentityError, match="app:search to sleep: gone.*no longer acts as an owner"):
+            si.sleep()
+    assert si.active_ref() == REF and list(server.awake) == [OWNER]
+    assert si.sleep() == OWNER and server.live_keys == {}
+
+
+def test_a_sleep_killed_halfway_is_finished_by_the_next(server):
+    si.wake(OWNER)
+
+    def killed():
+        raise KeyboardInterrupt
+
+    server.during_delete = killed
+    with pytest.raises(KeyboardInterrupt):
+        si.sleep()
+    server.during_delete = lambda: None
+    assert si.active_ref() == REF
+    assert si.sleep() == OWNER and server.live_keys == {}
+
+
+def test_an_unreadable_choice_leaves_a_way_out(server, home, monkeypatch):  # noqa: F811
+    si.wake(OWNER)
+    si.owner_path().write_text("not json")
+    monkeypatch.setenv(si.MODE_ENV, "off")
+    assert si.active_ref() is None
+    monkeypatch.setenv(si.MODE_ENV, "auto")
+    with pytest.raises(si.SessionIdentityError, match="no longer acts as an owner"):
+        si.sleep()
+    assert si.active_ref() == REF
+
+
 def test_a_request_sent_during_sleep_does_not_wake_the_owner_again(server, monkeypatch):
     """`chaotic mcp` polling while `chaotic sleep` runs."""
     si.wake(OWNER)
@@ -260,7 +305,8 @@ def test_a_failed_sleep_can_be_tried_again(server, monkeypatch):
     monkeypatch.setattr(server, "handler", down)
     with pytest.raises(si.SessionIdentityError, match="Could not put"):
         si.sleep()
-    assert si.current_owner() == OWNER
+    # It stopped acting as the owner, and remembers whose key to revoke.
+    assert si.active_ref() == REF and len(server.live_keys) == 1
     monkeypatch.setattr(server, "handler", real)
     assert si.sleep() == OWNER and si.sleep() is None
 

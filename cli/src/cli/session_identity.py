@@ -231,13 +231,11 @@ def active_ref() -> str | None:
     session_id = os.environ.get(SESSION_ENV)
     if not session_id:
         return None
+    if os.environ.get(MODE_ENV) is not None and mode() == "off":
+        return None  # one command as the configured key, awake or not
     owner = current_owner()
     if owner:
-        # Waking turned it on for this session; only an explicit "off"
-        # (one command as the configured key) turns it off again.
-        if os.environ.get(MODE_ENV) is not None and mode() == "off":
-            return None
-        return owner
+        return owner  # waking turned it on for this session
     if mode() != "auto":
         return None
     ref = REF_PREFIX + session_id.strip()
@@ -265,22 +263,32 @@ def owner_path() -> Path:
     return sessions_dir() / f"{session_tag()}.owner.json"
 
 
+def _saved() -> dict | None:
+    """The file behind `_choice`: the owner this session is awake as
+    (`external_ref` with the server, registrar and team of its key's
+    slot; absent once it sleeps) and, under `also`, owners whose key it
+    still has to revoke. None when there is neither."""
+    path = owner_path()
+    saved = read_cache(path)
+    if saved is None and not os.path.lexists(path):
+        return None
+    awake = [_scope(saved)] if saved and saved.get("external_ref") else []
+    if not saved or not all(
+            isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k] for k in SCOPE[:3])
+            for s in (*awake, *saved.get("also", ()))):
+        raise SessionIdentityError(
+            f"This session woke as an owner, but {path} cannot be read or trusted, so which one is not known. "
+            f"Run `chaotic wake <ref>` again, or `chaotic sleep` to stop. {NO_FALLBACK}"
+        )
+    return saved
+
+
 def _choice() -> dict | None:
-    """The owner this session woke as, and where: `external_ref` with the
-    server, registrar and team of its key's slot (and, under `also`,
-    owners it still has to let go). None when it never woke. A choice
+    """The owner this session is awake as, and where, or None. A choice
     that cannot be read is an error, never "nobody": the session would go
     on under another name without a word."""
-    path = owner_path()
-    choice = read_cache(path)
-    if choice is None and not os.path.lexists(path):
-        return None
-    if not choice or not all(isinstance(choice.get(k), str) and choice[k] for k in SCOPE[:3]):
-        raise SessionIdentityError(
-            f"This session woke as an owner, but {path} cannot be read or trusted. "
-            f"Run `chaotic wake <ref>` again. {NO_FALLBACK}"
-        )
-    return choice
+    saved = _saved()
+    return saved if saved and saved.get("external_ref") else None
 
 
 #: What an owner's key belongs to: with the session, its cache slot.
@@ -405,47 +413,71 @@ def wake(ref: str, *, take_over: bool = False, name: str | None = None) -> dict:
     if os.environ.get(MODE_ENV) is not None and mode() == "off":
         raise SessionIdentityError(f"{MODE_ENV} is off here, so this session cannot wake as an owner.")
     try:
-        before = _choice()
+        before = _saved()
     except SessionIdentityError:
         before = None  # unreadable: waking is how it is put right
     credential, api_url = registrar_settings()
     session_key(ref, credential, api_url, wake="take_over" if take_over else "if_asleep", name=name)
     record = _owner_record(ref, api_url, credential)
     awake = _scope(record)
-    leaving = [s for s in (*before.get("also", ()), _scope(before)) if s != awake] if before else []
-    write_cache(owner_path(), {**awake, "also": leaving})
-    left = []
-    for scope in leaving:
-        try:
-            _let_go(scope)
-        except SessionIdentityError:
-            left.append(scope)
-    if leaving:
-        write_cache(owner_path(), {**awake, "also": left})
-    return {**record, "still_awake": [scope["external_ref"] for scope in left]}
+    left = _let_all_go([s for s in _scopes(before) if s != awake], awake)
+    return {**record, "still_awake": [scope["external_ref"] for scope, _ in left]}
 
 
 def sleep() -> str | None:
     """Stop being the owner this session woke as: forget the choice, then
     revoke its key, so the next session can wake at once. Returns the
-    owner's ref, or None when this session is not one. If another session
-    has taken over, only the choice is forgotten.
+    owner's ref, or None when there is nothing to let go. If another
+    session has taken over, only the choice is forgotten.
 
     In that order, because a request sent meanwhile (`chaotic mcp`, a
     subagent) would otherwise find its key revoked and wake the owner
-    again. If the key cannot be revoked the choice comes back, so
-    `chaotic sleep` can be run again."""
-    choice = _choice()
-    if choice is None:
-        return None
-    owner_path().unlink(missing_ok=True)
+    again. A key that cannot be revoked is remembered, so running it again
+    tries again."""
     try:
-        for scope in (*choice.get("also", ()), _scope(choice)):
+        scopes = _scopes(_saved())
+    except SessionIdentityError as exc:
+        owner_path().unlink(missing_ok=True)
+        raise SessionIdentityError(
+            f"This session no longer acts as an owner, but {owner_path()} could not be read or trusted, so its key was "
+            "not revoked. The owner counts as awake until two quiet hours have passed, or until a session "
+            "wakes as it with --take-over."
+        ) from exc
+    if not scopes:
+        return None
+    left = _let_all_go(scopes, {})
+    if left:
+        raise SessionIdentityError(
+            f"{'; '.join(str(exc) for _, exc in left)}. This session no longer acts as an owner; "
+            "run `chaotic sleep` again to retry.", status_code=left[0][1].status_code,
+        )
+    return scopes[0]["external_ref"]
+
+
+def _scopes(saved: dict | None) -> list[dict]:
+    """Every owner `saved` says this session may hold a key for, the one
+    it is awake as first."""
+    if not saved:
+        return []
+    return [*([_scope(saved)] if saved.get("external_ref") else []), *saved.get("also", ())]
+
+
+def _let_all_go(scopes: list[dict], awake: dict) -> list[tuple[dict, SessionIdentityError]]:
+    """Save `awake` (a scope, or {} for nobody) as this session's choice,
+    with `scopes` still to let go; then let each go, whatever happens to
+    the others. Returns those that failed, which stay saved."""
+    write_cache(owner_path(), {**awake, "also": scopes})
+    left = []
+    for scope in scopes:
+        try:
             _let_go(scope)
-    except BaseException:
-        write_cache(owner_path(), choice)
-        raise
-    return choice["external_ref"]
+        except SessionIdentityError as exc:
+            left.append((scope, exc))
+    if awake or left:
+        write_cache(owner_path(), {**awake, "also": [scope for scope, _ in left]})
+    else:
+        owner_path().unlink(missing_ok=True)
+    return left
 
 
 def _owner_record(ref: str, api_url: str, credential: str | None) -> dict:
