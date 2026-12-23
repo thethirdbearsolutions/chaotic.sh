@@ -21,7 +21,6 @@ def register(cli):
         pass
 
     @config.command("show")
-    @_main().json_option
     def config_show():
         """Show current configuration."""
         m = _main()

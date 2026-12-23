@@ -2,6 +2,7 @@
 import sys
 
 import click
+from ..output import yes_option
 from ..markup import Table, esc
 
 from .shared import _client, console, fetch_all_labels, resolve_content_value
@@ -21,7 +22,6 @@ def register(cli):
         pass
 
     @label.command("list")
-    @_main().json_option
     @_main().require_team
     @_main().handle_error
     def label_list():
@@ -57,6 +57,7 @@ def register(cli):
         m = _main()
         result = _client().create_label(m.get_current_team(), name, color=color, description=description or None)
         console.print(f"[green]Label created: {esc(result['name'])}[/green]")
+        return result
 
     @label.command("update")
     @click.argument("label_id")
@@ -83,11 +84,13 @@ def register(cli):
         if not kwargs:
             console.print("[yellow]Nothing to update. Use --name, --color, or --description.[/yellow]")
             return
-        _client().update_label(resolved_id, **kwargs)
+        result = _client().update_label(resolved_id, **kwargs)
         console.print("[green]Label updated.[/green]")
+        return result
 
     @label.command("delete")
     @click.argument("label_id")
+    @yes_option
     @_main().require_team
     @_main().handle_error
     def label_delete(label_id):
@@ -103,5 +106,6 @@ def register(cli):
 
         _client().delete_label(resolved_id)
         console.print("[green]Label deleted.[/green]")
+        return {"deleted": True, "id": resolved_id}
 
     return label
