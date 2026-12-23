@@ -480,9 +480,13 @@ export function initRouter() {
     window.addEventListener('scroll', () => {
         if (!restoringScroll) recordScrollPosition(window.scrollY);
     }, { passive: true });
-    for (const type of ['wheel', 'touchmove', 'pointerdown']) {
+    for (const type of ['touchmove', 'pointerdown']) {
         window.addEventListener(type, dropPendingRestore, { passive: true, capture: true });
     }
+    window.addEventListener('wheel', (e) => {
+        // The rest of the sideways swipe that went Back is no scrolling.
+        if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) dropPendingRestore();
+    }, { passive: true, capture: true });
     window.addEventListener('keydown', (e) => {
         if (SCROLL_KEYS.has(e.key)) dropPendingRestore();
     }, { capture: true });

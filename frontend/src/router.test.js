@@ -899,7 +899,7 @@ describe('router', () => {
             scrollToSpy.mockRestore();
         });
 
-        it.each([['wheel', false], ['none', true]])('a slow load restores early, and not over the reader\'s own scroll (%s)', async (by, again) => {
+        it.each([['wheel', false], ['sideways wheel', true], ['none', true]])('a slow load restores early, and not over the reader\'s own scroll (%s)', async (by, again) => {
             vi.useFakeTimers();
             let finish;
             const load = new Promise((r) => { finish = r; });
@@ -915,7 +915,8 @@ describe('router', () => {
             vi.advanceTimersByTime(1600);
             expect(scrollToSpy).toHaveBeenCalledWith(0, 510);
             scrollToSpy.mockClear();
-            if (by !== 'none') window.dispatchEvent(new Event(by));
+            const [dx, dy] = by === 'wheel' ? [0, 40] : [40, 3];
+            if (by !== 'none') window.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: dy }));
             finish();
             await load;
             await Promise.resolve();

@@ -608,6 +608,9 @@ export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) 
     // Anything the reader opens after this overtakes it, as it overtakes
     // what was loading before: a late answer paints nothing (CHT-2210).
     const navigationId = ++viewIssueNavigationId;
+    // A document, epic or sprint page has its own count, but takes the address.
+    const address = window.location.pathname;
+    const overtaken = () => navigationId !== viewIssueNavigationId || window.location.pathname !== address;
     let issue;
     try {
         // Try to fetch by identifier first, then by ID
@@ -617,10 +620,10 @@ export async function viewIssueByPath(identifier, { scrollToTop = false } = {}) 
             issue = await api.getIssue(identifier);
         }
     } catch (e) {
-        if (navigationId === viewIssueNavigationId) showIssueUnavailable(identifier, e);
+        if (!overtaken()) showIssueUnavailable(identifier, e);
         return false;
     }
-    if (navigationId !== viewIssueNavigationId) return false;
+    if (overtaken()) return false;
     if (!issue) {
         showIssueUnavailable(identifier, { status: 404 });
         return false;

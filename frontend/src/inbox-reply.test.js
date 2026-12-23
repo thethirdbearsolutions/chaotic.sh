@@ -30,6 +30,7 @@ vi.mock('./projects.js', () => ({ getProjects: () => [] }));
 import { api } from './api.js';
 import { showApiError, showToast, showMentionWarnings } from './ui.js';
 import { getInboxEntries, setInboxEntries, setCurrentTeam, setCurrentView } from './state.js';
+import { getCommentDraft, setCommentDraft } from './storage.js';
 import { initEventDelegation } from './event-delegation.js';
 import {
     renderInbox, loadInbox, resetInboxLocalState, collapseInboxExpand, recordInboxEvent,
@@ -203,6 +204,17 @@ describe('replying from a mention', () => {
         expect(Object.keys(localStorage).filter(k => k.includes('m-1'))).toEqual([]);
     });
 
+    it('answered elsewhere: what was typed moves to the comment box of the ticket', async () => {
+        setCommentDraft('i-4', 'Started there');
+        open();
+        type('Eastern');
+        recordInboxEvent('archived', { id: 'm-1' });
+        expect(document.querySelector('.inbox-reply-gone').textContent).toContain('What you typed is in the comment box there');
+        expect(box().readOnly).toBe(true);
+        expect(getCommentDraft('i-4')).toBe('Started there\n\nEastern');
+        setCommentDraft('i-4', null);
+    });
+
     it('does not say a reply failed when its answer is lost but the entry was archived', async () => {
         let fail;
         api.replyInbox.mockReturnValueOnce(new Promise((_, no) => { fail = no; }));
@@ -218,13 +230,31 @@ describe('replying from a mention', () => {
     });
 
     it('says so when the server refuses a second answer', async () => {
-        api.replyInbox.mockRejectedValueOnce(Object.assign(new Error('This was already answered'), { status: 409 }));
+        api.replyInbox.mockRejectedValueOnce(Object.assign(new Error('This was already answered'), {
+            status: 409, detail: { error_code: 'inbox_entry_archived', message: 'This was already answered' },
+        }));
         open();
         type('Eastern');
         click(button());
         await settle();
         expect(showApiError).toHaveBeenCalled();
         expect(box().value).toBe('Eastern');
+        // No event said so: the row stops offering it all the same, and the text is not lost.
+        expect(button().getAttribute('aria-disabled')).toBe('true');
+        expect(getCommentDraft('i-4')).toBe('Eastern');
+        setCommentDraft('i-4', null);
+    });
+
+    it('a reply still being posted elsewhere can be tried again', async () => {
+        api.replyInbox.mockRejectedValueOnce(Object.assign(new Error('In flight'), {
+            status: 409, detail: { error_code: 'idempotency_in_flight', message: 'In flight' },
+        }));
+        open();
+        type('Eastern');
+        click(button());
+        await settle();
+        expect(button().getAttribute('aria-disabled')).toBeNull();
+        expect(getCommentDraft('i-4')).toBeNull();
     });
 
     it('forgets what was typed once the entry is archived', async () => {
