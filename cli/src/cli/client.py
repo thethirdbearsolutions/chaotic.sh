@@ -1000,8 +1000,11 @@ class Client:
         data = {"name": name, "key": key, **kwargs}
         return self._request("POST", f"/teams/{team_id}/projects", data)
 
-    def get_projects(self, team_id: str, limit: int | None = None, skip: int | None = None) -> list:
-        return self._request("GET", self._with_query(f"/teams/{team_id}/projects", skip=skip, limit=limit))
+    def get_projects(
+        self, team_id: str, limit: int | None = None, skip: int | None = None, *, as_configured: bool = False,
+    ) -> list:
+        path = self._with_query(f"/teams/{team_id}/projects", skip=skip, limit=limit)
+        return self._request("GET", path, **({"as_configured": True} if as_configured else {}))
 
     def get_project(self, project_id: str, **kwargs) -> dict:
         return self._request("GET", f"/projects/{project_id}", **kwargs)

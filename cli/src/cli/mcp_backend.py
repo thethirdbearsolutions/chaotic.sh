@@ -186,6 +186,10 @@ class RestBackend:
                 "No team selected. Run 'chaotic team list' to see available teams, "
                 "or 'chaotic quickstart' if you don't have one yet."
             )
+        if config.env_project():
+            # The team of the project CHAOTIC_PROJECT names, as the CLI
+            # chooses it (CHT-2214).
+            return await self._call(_main().default_team)
         options = ", ".join(f"{t.get('name')} ({t.get('key')})" for t in teams)
         raise ToolInputError(
             f"No team selected, and this key has access to several teams ({options}). "
