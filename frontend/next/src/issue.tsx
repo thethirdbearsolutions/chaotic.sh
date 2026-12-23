@@ -1,15 +1,13 @@
 /** One issue: on its own page, on the desk, beside triage, and in a peek. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { nameOf, openBlockers, answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply } from './data.ts';
-import { COMMANDS, current, decision, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus } from './commands.tsx';
+import { current, decisionOn, first, second, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus, type Decision } from './commands.tsx';
 import { byName, type Line } from './desk.ts';
 import { Prose, Writing, type Hand } from './editor.tsx';
 import { listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
-import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon } from './ui.tsx';
+import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon, once, useLetGo } from './ui.tsx';
 import { ago, day, kindName, points, priorityName, priorityRank, statusName, statusRank } from './words.ts';
-
-const run = (id: string) => { const next = COMMANDS.find((c) => c.id === id)!.run(); if (next) show(next); };
 
 export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boolean; line?: Line }) {
     // Asked again until it comes, and whenever this page has been out of touch.
@@ -29,8 +27,11 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
     const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && byName(data.people, wants.requested_by_name, i.assignee_id);
     const over = kids.filter((k) => !isOpen(k)).length;
     useEffect(() => { scroller.current!.scrollTop = 0; }, [same]);
+    const whole = useRef<HTMLElement>(null);
+    const what = `${same}/${wants?.ritual_id ?? ''}/${wants?.requested_at ?? ''}`;
+    useLetGo(whole, what);
     return (
-        <article className="issue" aria-label={i.identifier} onFocus={(e) => { if (where().view !== 'issue' && (e.target.isContentEditable || e.target.tagName === 'TEXTAREA')) place(listKey(where())).hold = i.id; }}>
+        <article className="issue" ref={whole} data-what={what} aria-label={i.identifier} onFocus={(e) => { if (where().view !== 'issue' && (e.target.isContentEditable || e.target.tagName === 'TEXTAREA')) place(listKey(where())).hold = i.id; }}>
             <div className="scroll" ref={scroller}>
                 <div className="page">
                     {!desk && i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}
@@ -47,7 +48,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                         {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{asker && <Face id={asker} />}{wants.requested_by_name}{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}<span className="gap" />{wants.ritual_name}</h3>
                             {wants.attestation_note ? <Prose md={wants.attestation_note} /> : <p className="note">Nothing yet. It waits for your word.</p>}</section>}
                     </div>
-                    {wants && <Choice yes="Approve" no="Send back" />}
+                    {wants && <Choice yes="Approve" no="Send back" on={{ kind: 'approval', issue: i, approval: wants }} />}
                     {kids.length > 0 && <Kids kids={kids} over={over} />}
                     {!quick && <Thread key={`t${same}${screen.redraw}`} issue={i} above={wants ? undefined : line?.words} />}
                 </div>
@@ -74,14 +75,15 @@ function Title({ issue: i }: { issue: Issue }) {
 }
 
 /** The one place that asks you for a decision, with the same two keys whatever it is. */
-export const Choice = ({ yes, no, children }: { yes: string; no?: string; children?: React.ReactNode }) => (
+/** `on`: what its buttons decide about, whatever else is selected. */
+export const Choice = ({ yes, no, on, children }: { yes: string; no?: string; on?: Decision; children?: React.ReactNode }) => (
     <section className="decide" aria-label="Your decision">{children}
-        <footer><button className="main" onClick={() => run('first')}>{yes} <Keys k="1" /></button>{no && <button onClick={() => run('second')}>{no} <Keys k="2" /></button>}</footer>
+        <footer><button className="main" onClick={once(() => first(on))}>{yes} <Keys k="1" /></button>{no && <button onClick={once(() => second(on))}>{no} <Keys k="2" /></button>}</footer>
     </section>
 );
 function Place({ issue: i }: { issue: Issue }) {
-    const d = decision();
-    return d?.kind === 'triage' && d.issue.id === i.id && <Choice yes="Accept" no="Cancel ticket"><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed in the backlog. Accept moves it to Todo.'}</p></Choice>;
+    const d = decisionOn(i);
+    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed in the backlog. Accept moves it to Todo.'}</p></Choice>;
 }
 
 function Description({ issue: i }: { issue: Issue }) {

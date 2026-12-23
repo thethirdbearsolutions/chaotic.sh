@@ -5,8 +5,8 @@
 import { flushSync } from 'react-dom';
 import { activeSprint, archive, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
 import { movedTo } from './desk.ts';
-import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
-import type { Issue, Priority, Status } from './types.ts';
+import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, swapped, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
+import type { Approval, Issue, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon } from './ui.tsx';
 import { KIND, PRIORITY, STATUS, match, points, statusName, kindName, plain } from './words.ts';
 
@@ -19,7 +19,8 @@ export function targets(): string[] {
     const w = where();
     if (w.view === 'issue') { const i = issueOf(w.key!); return i ? [i.id] : []; }
     const p = at();
-    if (p.picked.size) return [...p.picked];
+    // Looking at one, that's the one you mean.
+    if (p.picked.size && !screen.peek) return [...p.picked];
     return p.focus && data.issues.has(p.focus) ? [p.focus] : [];
 }
 /** As they are now, not as they were when a menu opened: several labels can be picked from one. */
@@ -116,37 +117,57 @@ const scroll = (by: number) => { const el = document.querySelector('.issue .scro
 const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text).then(() => toast(`${what} copied`, { detail: text.length < 80 ? text : undefined }), () => toast('The browser would not copy', { bad: true })); };
 const only = () => (targets().length === 1 ? data.issues.get(targets()[0]) : undefined);
 
-/** The decision waiting on the issue in front of you: work to approve, or a new ticket to place. */
-export function decision(): { kind: 'approval' | 'triage'; issue: Issue } | null {
-    const i = only();
-    if (!i || current.draft) return null;
-    if (data.approvals.get(i.id)?.length) return { kind: 'approval', issue: i };
-    if (where().view === 'triage' && i.status === 'backlog') return { kind: 'triage', issue: i };
-    return null;
+/** The decision waiting on a ticket: work to approve, or a new one to place. */
+export interface Decision { kind: 'approval' | 'triage'; issue: Issue; approval?: Approval }
+export function decisionOn(i: Issue): Decision | null {
+    const approval = data.approvals.get(i.id)?.[0];
+    if (approval) return { kind: 'approval', issue: i, approval };
+    return where().view === 'triage' && i.status === 'backlog' ? { kind: 'triage', issue: i } : null;
 }
-/** Not a new ticket any more: somebody has started on it, say. */
-const placed = () => { const on = targets().some((id) => data.issues.get(id)?.status !== 'backlog'); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
+export function decision(): Decision | null {
+    const i = only();
+    return i && !current.draft ? decisionOn(i) : null;
+}
+const asked = (a?: Approval) => a && [a.ritual_id, a.requested_at, a.attestation_note];
 const line = () => (where().view === 'desk' ? data.desk.find((l) => l.id === at().focus) : undefined), stopped = () => line()?.kind === 'stopped';
-/** The line under your eyes was replaced a moment ago, and the key was meant for the one before. */
-const startled = () => { const is = Date.now() - (at().swapped ?? 0) < 800; if (is) toast('The desk just changed', { detail: 'Nothing was decided. Look again, then press it once more.' }); return is; };
-const first = () => {
-    if (startled()) return;
-    if (stopped()) return void closeSprint(line()!.sprint!);
-    const d = decision();
-    const ids = targets();
-    if (!d && placed()) return;
-    at().hold = null;
-    if (d?.kind === 'approval') decide(d.issue.id, data.approvals.get(d.issue.id)![0], true, '');
-    else change(ids, { status: 'todo' }, 'accepted', true);
+/** All that a key would now decide about, down to the words of whoever asks. The app tells `inFront` after each change. */
+export const matter = () => JSON.stringify([line()?.id, targets().map((id) => { const i = data.issues.get(id); return [id, i?.status, i?.priority, i?.assignee_id, asked(data.approvals.get(id)?.[0])]; })]);
+/** Not a new ticket any more: somebody has started on it, say. */
+const placed = (ids: string[]) => { const on = ids.some((id) => data.issues.get(id)?.status !== 'backlog'); if (on) toast('Nothing to decide here', { detail: 'It has been placed already.' }); return on; };
+const stale = () => { toast('This changed just now', { detail: 'Nothing was decided. Look again, then press it once more.' }); };
+/** When you last decided something, with nothing pressed since. */
+let decided = 0;
+/** What was in front of you was replaced a moment ago, and the key was meant for the one before. */
+const startled = () => {
+    if (swapped()) { stale(); return true; }
+    if (Date.now() - decided > 300) return false;
+    toast('Only the first was decided', { detail: 'The next one had just come up. Look at it, then press again.' });
+    return true;
 };
-const second = () => {
-    if (startled()) return;
-    const d = decision();
-    const ids = targets();
-    if (!d && placed()) return;
+/** `on`: the decision a button was drawn for. A key is about what's in front of you. */
+const deciding = (on?: Decision) => {
+    const d = on ?? decision(), ids = on ? [on.issue.id] : targets();
+    if (on?.approval && JSON.stringify(asked(on.approval)) !== JSON.stringify(asked(data.approvals.get(on.issue.id)?.[0]))) return void stale();
+    if (d?.kind !== 'approval' && placed(ids)) return;
     at().hold = null;
-    if (d?.kind === 'approval') { const a = data.approvals.get(d.issue.id)![0]; askNow({ slot: `back:${d.issue.id}/${a.ritual_id}`, issue: d.issue.id, title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, done: (t) => decide(d.issue.id, a, false, t) }); }
-    else change(ids, { status: 'canceled' }, 'canceled', true);
+    return { d, ids };
+};
+export const first = (on?: Decision) => {
+    if (startled()) return;
+    if (!on && stopped()) { decided = Date.now(); return void closeSprint(line()!.sprint!); }
+    const what = deciding(on);
+    if (!what) return;
+    decided = Date.now();
+    if (what.d?.approval) decide(what.d.issue.id, what.d.approval, true, '');
+    else change(what.ids, { status: 'todo' }, 'accepted', true);
+};
+export const second = (on?: Decision) => {
+    if (startled()) return;
+    const what = deciding(on), d = what?.d, a = d?.approval;
+    if (!what) return;
+    if (d && a) return askNow({ slot: `back:${d.issue.id}/${a.ritual_id}`, issue: d.issue.id, title: `Send ${d.issue.identifier} back`, hint: `What should ${a.requested_by_name} do before you would approve it?`, action: 'Send back', need: true, done: (t) => decide(d.issue.id, a, false, t) });
+    decided = Date.now();
+    change(what.ids, { status: 'canceled' }, 'canceled', true);
 };
 /** A ticket that a ritual holds asks its question here, then carries on with what you were doing. */
 gate.ask = (issue, rites, answer) => {
@@ -171,7 +192,7 @@ export function putAway() {
     if (l.kind === 'approve') return void toast('This one stays', { detail: `It waits for an answer. ${keyOf('first')} approves it, ${keyOf('second')} sends it back.` });
     if (l.kind === 'stopped') return void toast('This one stays', { detail: 'Nothing in the project can finish until the sprint is closed.' });
     p.hold = null;
-    archive(l.entries, `${l.issue ? nameOf(l.issue.id) : l.title} put away`, l.asides);
+    archive(l.entries, `${l.issue ? nameOf(l.issue.id) : l.title} put away`, l.asides, l.news);
 }
 /** A line about several tickets opens on the first, and J goes on through them. */
 function openLine() {
@@ -187,8 +208,8 @@ const here = (view: string) => () => `/next/${project()?.key}/${view}`;
 const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void): Command => ({ id, title, keys, section: 'Issue', icon, when: some, run });
 
 export const COMMANDS: Command[] = [
-    { id: 'first', title: 'Approve or accept', keys: ['1'], section: 'Decide', icon: <Icon is="check" />, when: () => !!decision() || triaging() || stopped(), run: first },
-    { id: 'second', title: 'Send back or cancel', keys: ['2'], section: 'Decide', icon: <Icon is="x" />, when: () => !!decision() || triaging(), run: second },
+    { id: 'first', title: 'Approve or accept', keys: ['1'], section: 'Decide', icon: <Icon is="check" />, when: () => !!decision() || triaging() || stopped(), run: () => first() },
+    { id: 'second', title: 'Send back or cancel', keys: ['2'], section: 'Decide', icon: <Icon is="x" />, when: () => !!decision() || triaging(), run: () => second() },
     prop('status', 'Change status…', ['s'], <StatusIcon is="in_progress" />, pickStatus),
     prop('assign', 'Assign to…', ['a'], <Icon is="person" />, pickAssignee),
     prop('me', 'Assign to me', ['i'], <Icon is="person" />, () => { const s = subject(); if (all(s, (i) => i.assignee_id === data.me)) s.apply({ assignee_id: null }, 'unassigned'); else s.apply({ assignee_id: data.me }, 'assigned to you'); }),
@@ -268,8 +289,10 @@ const wording = (c: Command) => {
 /** The command box. It starts with what you can do to the thing in front of you. */
 export function box(): MenuSpec {
     const s = some() ? subject() : null;
+    // What it was opened on. If that changes under it, what you choose was meant for something else.
+    const was = matter();
     const usable = COMMANDS.filter((c) => !c.hide && (!c.when || c.when()));
-    const first: Item[] = usable.map((c) => ({ id: c.id, label: wording(c), icon: c.icon, keys: c.keys?.[0], section: c.section, run: c.run }));
+    const first: Item[] = usable.map((c) => ({ id: c.id, label: wording(c), icon: c.icon, keys: c.keys?.[0], section: c.section, run: () => (['Decide', 'Issue', 'Desk', 'Sprint'].includes(c.section) && matter() !== was ? stale() : c.run()) }));
     const deep: Item[] = s ? ([[pickStatus, 'Status'], [pickPriority, 'Priority'], [pickAssignee, 'Assign to'], [pickLabels, 'Label'], [pickEstimate, 'Estimate'], [pickKind, 'Type'], [pickSprint, 'Sprint'], [pickEpic, 'Epic']] as [Picker, string][])
         .flatMap(([make, word]) => make(s).items('').map((i) => ({ ...i, id: word + i.id, label: `${word}: ${i.label}`, words: `${i.label} ${i.words ?? ''} change set` }))) : [];
     return { hint: 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, items: (q) => {
@@ -331,6 +354,12 @@ let chord = '', chordTimer = 0;
 let field: HTMLElement | null = null, typedAt = 0;
 /** The mouse was used: whatever closed, closed on purpose. */
 export const onPointer = () => { field = null; };
+/**
+ * The mouse leaves no focus behind on a button: you may be somewhere else when you
+ * next press Enter or Space, and it would press that button again. A dialog keeps
+ * it, for its own keys.
+ */
+export const onRelease = () => { const el = document.activeElement as HTMLElement | null; if (el?.closest('button, a') && !el.closest('[role=dialog]')) el.blur(); };
 export function onKey(e: KeyboardEvent) {
     if (['Shift', 'Meta', 'Control', 'Alt'].includes(e.key) || e.isComposing) return;
     const el = e.target as HTMLElement;
@@ -348,7 +377,7 @@ export function onKey(e: KeyboardEvent) {
     else field = null;
     if (screen.menu || screen.prompt) return;
     if (typing && !(mod && !['mod+z', 'mod+shift+z', 'mod+a', 'mod+i', 'mod+backspace'].includes(key))) return;
-    // A button or link you have tabbed to keeps its own Enter and Space. A line you clicked doesn't: you may have moved on.
+    // A button or link you have tabbed to keeps its own Enter and Space.
     if ((key === 'enter' || key === 'space') && el.closest('button, a') && !el.closest('[role=option]') && el.matches(':focus-visible')) return;
     const full = chord ? `${chord} ${key}` : key;
     chord = '';
@@ -365,6 +394,8 @@ export function onKey(e: KeyboardEvent) {
     e.preventDefault();
     // A key held down goes on moving, and decides only once.
     if (e.repeat && ['first', 'second', 'archive'].includes(c.id)) return;
+    // Any other key in between says you're looking.
+    if (!['first', 'second'].includes(c.id)) decided = 0;
     const next = c.run();
     if (next) show(next);
 }

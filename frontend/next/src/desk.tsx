@@ -7,7 +7,7 @@ import { current, putAway } from './commands.tsx';
 import { Choice, IssueView, Row as Kid } from './issue.tsx';
 import { Bar } from './list.tsx';
 import { openIssue, place } from './screen.ts';
-import { Face, Icon, Keys, StatusIcon } from './ui.tsx';
+import { Face, Icon, Keys, StatusIcon, once, useLetGo } from './ui.tsx';
 import { ago, count, when } from './words.ts';
 
 const ICON: Partial<Record<Line['kind'], Parameters<typeof Icon>[0]['is']>> = { stopped: 'blocked', limbo: 'sprint', told: 'reply', nobody: 'person', drift: 'sprint', project: 'sprint', new: 'triage', skip: 'inbox', notice: 'bell' };
@@ -22,8 +22,6 @@ function useLine() {
     let now = all.find((l) => l.id === p.focus), gone: Line | undefined;
     if (p.focus && !now && p.last?.id === p.focus && (p.hold === p.focus || (!mine && data.caught > 0))) gone = p.last;
     else if (!now || (mine && p.hold !== p.focus && p.last?.id === p.focus && p.last.part === 'needs' && now.part !== 'needs')) {
-        // What was kept from last time gives way to what the server says.
-        if (p.focus && !mine && p.last) p.swapped = Date.now();
         p.focus = next(); now = all.find((l) => l.id === p.focus);
     }
     if (now) { p.at = ids.indexOf(now.id); p.last = now; }
@@ -31,6 +29,9 @@ function useLine() {
     const move = (d: number) => { p.hold = null; p.focus = ids[Math.max(0, Math.min(ids.length - 1, p.at + (gone ? Math.min(d, 0) : d)))] ?? null; p.last = null; changed(); };
     return { all, p, now, gone, move };
 }
+
+/** Asked for, and not here yet. Each answer changes what's still to be asked. */
+const asking = new Set<string>();
 
 export function Desk() {
     const { all, p, now, gone, move } = useLine(), needs = all.filter((l) => l.part === 'needs').length;
@@ -43,7 +44,7 @@ export function Desk() {
     useEffect(() => { if (!now?.fresh) return; const t = setTimeout(() => markRead(now.entries), 700); return () => clearTimeout(t); }, [p.focus, now?.fresh]);
     // Only the team's newest words are here from the start. Yours may hide a question, or your answer to one.
     const unheard = all.filter((l) => l.issue && ['yours', 'question', 'told'].includes(l.kind) && !data.activity.has(l.id)).slice(0, 20).map((l) => l.id).concat(data.doubts.slice(0, 20)).join();
-    useEffect(() => { for (const id of unheard.split(',')) if (id) loadThread(id).catch(() => {}); }, [unheard]);
+    useEffect(() => { for (const id of unheard.split(',')) if (id && !asking.has(id)) { asking.add(id); loadThread(id).catch(() => {}).finally(() => asking.delete(id)); } }, [unheard]);
     return (
         <main className="panel">
             <Bar title="Desk"><span className="note">since {when(data.since)}</span><span className="gap" /></Bar>
@@ -71,10 +72,12 @@ function Several({ line: l }: { line: Line }) {
     const { report: r } = l, n = r ? r.asked.length + r.unasked.length : 0, ids = [...(l.sections?.flatMap((s) => s.issues) ?? []), ...(l.said?.map((x) => x.issue) ?? [])].map((i) => i.id);
     const scroller = useRef<HTMLDivElement>(null);
     useEffect(() => { scroller.current!.scrollTop = 0; }, [l.id]);
+    const whole = useRef<HTMLElement>(null);
+    useLetGo(whole, l.id);
     return (
-        <article className="issue" aria-label={l.title}><div className="scroll" ref={scroller}><div className="page">
+        <article className="issue" ref={whole} data-what={l.id} aria-label={l.title}><div className="scroll" ref={scroller}><div className="page">
             <h2 className="name">{r ? (r.drifting ? `Most of what got finished in ${l.title.replace(' has drifted', '')} was not asked for` : r.unasked.length ? `${count(n, 'ticket')} finished in ${l.title}` : `${l.title} is working on what you asked for`) : l.title}</h2>
-            {l.kind === 'stopped' && <Choice yes="Close this sprint"><p>{l.line}</p></Choice>}
+            {l.kind === 'stopped' && <Choice yes="Close this sprint" key={l.id}><p>{l.line}</p></Choice>}
             {l.kind === 'notice' && <><p className="lede">{l.entries[0].body || l.line}</p><p className="note">Open it in the current app: this one has no page for it yet.</p></>}
             {r && <>
                 <div className="budget split" role="img" aria-label={`${r.asked.length} asked for, ${r.unasked.length} not`} data-warn={r.drifting || undefined}><i style={{ flexGrow: r.asked.length }} /><i style={{ flexGrow: r.unasked.length }} /></div>
@@ -89,7 +92,7 @@ function Several({ line: l }: { line: Line }) {
             {l.sections?.map((s) => <section className="kids" key={s.name}>{s.name && <h2>{s.name} <span className="note">{s.issues.length}</span></h2>}
                 {s.issues.map((i) => <Kid key={i.id} issue={i} note={s.note?.(i)} onClick={() => openIssue(i.id, { ids, title: l.title })} />)}</section>)}
             {l.kind === 'skip' && l.entries.filter((e) => !data.issues.has(e.issue_id ?? '')).map((e) => <p key={e.id} className="event"><span>{e.body || e.title}</span><time>{ago(e.created_at)}</time></p>)}
-            {(l.asides || l.entries.length > 0) && l.kind !== 'stopped' && <footer className="end-of"><button onClick={putAway}>Put away <Keys k="backspace" /></button></footer>}
+            {(l.asides || l.entries.length > 0) && l.kind !== 'stopped' && <footer className="end-of"><button onClick={once(putAway)}>Put away <Keys k="backspace" /></button></footer>}
         </div></div></article>
     );
 }
