@@ -224,6 +224,51 @@ class TestRitualAttestTicket:
         assert 'pending' in result.output.lower()
 
 
+class TestAnAnswerThatMovedNothing:
+    """The server's `warnings` on an answered ritual are shown (CHT-2425,
+    CHT-2426), and nothing is said without them."""
+
+    COMMANDS = {
+        "attest": ("attest_ritual", "attest_ritual_for_issue", ["--note", "Done."]),
+        "approve": ("approve_ritual", "approve_issue_attestation", []),
+        "complete": ("complete_gate_ritual", "complete_gate_ritual_for_issue", []),
+    }
+
+    def _run(self, cli_runner, command, ritual, answer, *, in_limbo=None):
+        from cli.main import cli, client
+
+        sprint_call, ticket_call, args = self.COMMANDS[command]
+        ticket = ritual["trigger"] == "ticket_close"
+        client.get_rituals = MagicMock(return_value=[ritual])
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i1", "identifier": "ENG-1"})
+        setattr(client, ticket_call if ticket else sprint_call, MagicMock(return_value=answer))
+        client.get_limbo_status = MagicMock(return_value={"in_limbo": in_limbo, "pending_rituals": []})
+        with patch('cli.main.get_current_project', return_value='p1'):
+            result = cli_runner.invoke(
+                cli, ["ritual", command, ritual["name"], *args, *(["--ticket", "ENG-1"] if ticket else [])],
+            )
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    @pytest.mark.parametrize("command", list(COMMANDS))
+    def test_a_ticket(self, cli_runner, mock_ritual, command):
+        ritual = {**mock_ritual, "trigger": "ticket_close"}
+        answer = {"approved_at": "2026-02-11T00:00:00", "warnings": ["ENG-1 was not closed."]}
+        assert "Warning: ENG-1 was not closed." in self._run(cli_runner, command, ritual, answer)
+        # An older server sends none.
+        assert "Warning" not in self._run(cli_runner, command, ritual, {"approved_at": "2026-02-11T00:00:00"})
+
+    @pytest.mark.parametrize("command", list(COMMANDS))
+    def test_a_sprint(self, cli_runner, mock_ritual, command):
+        answer = {"approved_at": "2026-02-11T00:00:00", "warnings": ["the sprint did not move on"]}
+        out = self._run(cli_runner, command, mock_ritual, answer, in_limbo=True)
+        assert "Warning: the sprint did not move on" in out
+        assert "to continue" not in out
+        # Reading the status moved it on after all.
+        out = self._run(cli_runner, command, mock_ritual, answer, in_limbo=False)
+        assert "Limbo complete" in out and "Warning" not in out
+
+
 class TestRitualStatus:
     """Tests for ritual status command."""
 

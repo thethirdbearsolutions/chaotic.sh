@@ -3,7 +3,6 @@ import sys
 
 import click
 import httpx
-from rich.markup import escape
 from rich.panel import Panel
 from ..markup import Table, esc
 
@@ -87,7 +86,6 @@ def register(cli):
     # Not read as @file or - (stdin): the value is ignored, so reading it
     # would only block on stdin or fail on a missing file (PR #729 review, M2).
     @click.option("--description", hidden=True)
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def sprint_create(name, budget, no_budget, description):
@@ -120,7 +118,6 @@ def register(cli):
 
     @sprint.command("list")
     @click.option("--status", type=click.Choice(["planned", "active", "completed"]))
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def sprint_list(status):
@@ -163,7 +160,6 @@ def register(cli):
         console.print(_SPRINT_EXPLAINER_MARKUP)
 
     @sprint.command("current")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def sprint_current():
@@ -177,12 +173,11 @@ def register(cli):
         console.print(_SPRINT_EXPLAINER_MARKUP)
 
     @sprint.command("status")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def sprint_status():
         """Show current sprint status (alias for 'current')."""
-        sprint_current.callback()
+        return sprint_current.callback()
 
     @sprint.command("budget")
     @click.argument("sprint_id", required=False)
@@ -192,7 +187,6 @@ def register(cli):
         help="Make a planned sprint follow the project default budget again "
              "(SPRINT_ID defaults to the next planned sprint).",
     )
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def sprint_budget(sprint_id, amount, follow_default):
@@ -280,7 +274,6 @@ def register(cli):
     @sprint.command("show")
     @click.argument("sprint_id", required=False)
     @click.option("--current", "-c", "show_current", is_flag=True, help="Show the current (active) sprint")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def sprint_show(sprint_id, show_current):
@@ -373,7 +366,7 @@ def register(cli):
                 console.print(f"Run `chaotic project use {esc(key)}`, then `chaotic ritual pending` to continue.")
             else:
                 console.print("Run `chaotic ritual pending` to continue.")
-            return
+            return result
 
         console.print(f"[green]Sprint '{esc(result['name'])}' in {esc(key)} closed. Next sprint is now active.[/green]")
         # Say what the caller actually needs to know -- "am I unblocked?" --
@@ -384,7 +377,7 @@ def register(cli):
         try:
             active = _client().get_current_sprint(project_id)
         except Exception:
-            return
+            return result
         budget = active.get("budget")
         spent = active.get("points_spent") or 0
         # "No longer in arrears" only when the closed sprint was: on a
@@ -405,6 +398,7 @@ def register(cli):
             )
         if was_in_arrears and (budget is None or spent <= budget):
             console.print(f"{esc(key)} is no longer in arrears.")
+        return {**result, "active_sprint": active}
 
     @sprint.command("update")
     @click.argument("sprint_id", required=False)
@@ -445,10 +439,10 @@ def register(cli):
 
         result = _client().update_sprint(sprint_id, **data)
         console.print(f"[green]Sprint '{esc(result['name'])}' updated.[/green]")
+        return result
 
     @sprint.command("add")
     @click.argument("identifiers", nargs=-1, required=True)
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def sprint_add(identifiers):
@@ -487,7 +481,7 @@ def register(cli):
                 # (ConnectError/Timeout) mid-batch shouldn't discard the
                 # per-issue results accumulated so far by escaping to the
                 # outer handle_error (CHT-1222).
-                console.print(f"[red]Failed to add {esc(identifier)}: {escape(str(e))}[/red]")
+                click.echo(f"Error: Failed to add {identifier}: {m.error_fields(e)['error']}", err=True)
                 # error_code too: a lost update says write_outcome_unknown (CHT-1957).
                 results.append({"identifier": identifier, "success": False, **m.error_fields(e)})
 
@@ -499,7 +493,6 @@ def register(cli):
 
     @sprint.command("remove")
     @click.argument("identifiers", nargs=-1, required=True)
-    @_main().json_option
     @_main().require_auth
     @_main().handle_error
     def sprint_remove(identifiers):
@@ -526,7 +519,7 @@ def register(cli):
             except (m.APIError, httpx.HTTPError) as e:
                 # See sprint_add: transport errors also get per-issue
                 # reporting instead of aborting the batch (CHT-1222).
-                console.print(f"[red]Failed to remove {esc(identifier)}: {escape(str(e))}[/red]")
+                click.echo(f"Error: Failed to remove {identifier}: {m.error_fields(e)['error']}", err=True)
                 # error_code too: a lost update says write_outcome_unknown (CHT-1957).
                 results.append({"identifier": identifier, "success": False, **m.error_fields(e)})
 
@@ -537,7 +530,6 @@ def register(cli):
             raise SystemExit(1)
 
     @sprint.command("issues")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def sprint_issues():
@@ -587,7 +579,6 @@ def register(cli):
 
     @sprint.command("transactions")
     @click.argument("sprint_id", required=False)
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def sprint_transactions(sprint_id):
@@ -629,11 +620,10 @@ def register(cli):
 
     # Also register the 'budget' shortcut at the CLI root level
     @cli.command("budget")
-    @_main().json_option
     @_main().require_project
     @_main().handle_error
     def budget_shortcut():
         """Show current sprint budget status (shortcut for 'sprint budget')."""
-        sprint_budget.callback(sprint_id=None, amount=None, follow_default=False)
+        return sprint_budget.callback(sprint_id=None, amount=None, follow_default=False)
 
     return sprint

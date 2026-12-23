@@ -68,7 +68,6 @@ from app.db.transactions import atomic, take_writer_lock
 from app.oxyde_models.attachment import OxydeAttachment
 from app.enums import IssueStatus
 from app.oxyde_models.issue import OxydeIssue
-from app.oxyde_models.project import OxydeProject
 
 logger = logging.getLogger(__name__)
 
@@ -512,11 +511,8 @@ class AttachmentService:
         if closed is not None:
             files = (files.filter if closed else files.exclude)(issue__status__in=_CLOSED_STATUSES)
         order = {"size": ("-size", "created_at", "id"), "oldest": ("created_at", "id")}[sort]
-        page = await files.order_by(*order).offset(skip).limit(limit).all()
-        issue_ids = list({a.issue_id for a in page})
-        issues = {i.id: i for i in await OxydeIssue.objects.filter(id__in=issue_ids).all()} if issue_ids else {}
-        # A file whose ticket was deleted between the reads is left out.
-        return [(a, issues[a.issue_id]) for a in page if a.issue_id in issues]
+        page = await files.join("issue").order_by(*order).offset(skip).limit(limit).all()
+        return [(file, file.issue) for file in page]
 
     async def clear_closed(self, project, closed_before: datetime, *, dry_run: bool) -> ClearResult:
         """Delete the files on the project's tickets closed before then,
@@ -647,12 +643,18 @@ class AttachmentService:
         if len(keys) != 1:
             raise ValueError("release takes exactly one of attachment_id, issue_id, project_id or team_id")
         (key, value), = keys
-        if team_id is not None:
-            project_ids = await OxydeProject.objects.filter(team_id=team_id).values_list("id", flat=True).all()
-            where = {"issue__project_id__in": project_ids}
-        else:
-            where = {{"attachment": "id", "issue": "issue_id", "project": "issue__project_id"}[key]: value}
-        shas = set(await OxydeAttachment.objects.filter(**where).values_list("sha256", flat=True).all())
+        where = {
+            "attachment": "a.id = ?",
+            "issue": "a.issue_id = ?",
+            "project": "i.project_id = ?",
+            "team": "i.project_id IN (SELECT id FROM projects WHERE team_id = ?)",
+        }[key]
+        # raw: across a relation the ORM reads the whole ticket for each file, while every writer waits
+        rows = await execute_raw(
+            f"SELECT DISTINCT a.sha256 FROM attachments a JOIN issues i ON i.id = a.issue_id WHERE {where}",
+            [value],
+        )
+        shas = [row["sha256"] for row in rows]
         if shas:
             await asyncio.to_thread(lambda: [self.store.touch(sha) for sha in shas])
 
