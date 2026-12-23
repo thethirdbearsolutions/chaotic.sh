@@ -3,7 +3,7 @@
 ``never_ready_labels`` names labels: a ticket with one is in no ready list
 and nobody can start it until the label is taken off.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -216,26 +216,61 @@ class TestStart:
         await configure(["From-Visitors"])
         assert (await client.patch(f"/api/issues/{held.id}", headers=auth_headers, json=body)).status_code == 200
 
-    async def test_its_holder_can_take_it_up_again(
+    async def _lapse(self, client, headers, held, test_project):
+        """The caller claims it, and the claim runs out."""
+        r = await client.patch(f"/api/issues/{held.id}", headers=headers, json={
+            "status": "in_progress", "assignee_id": held.creator_id})
+        assert r.status_code == 200, r.text
+        await OxydeIssue.objects.filter(id=held.id).update(
+            lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+        await IssueService().release_expired_leases(project_id=test_project.id)
+
+    async def test_its_holder_can_take_it_up_again_after_a_lapse(
         self, client, auth_headers, test_project, configure, held, ready,
     ):
-        """A lapsed claim is still theirs, and nobody else's to start."""
+        """And nobody else can, not by taking it over either."""
+        await self._lapse(client, auth_headers, held, test_project)
         await configure(["From-Visitors"])
-        await OxydeIssue.objects.filter(id=held.id).update(
-            status=IssueStatus.TODO, assignee_id=held.creator_id, claimed_at=datetime.now(timezone.utc))
         assert await ready(mine=True) == {"held"}
         assert await ready(include_assigned=True) == set()
-        service, issue = IssueService(), await OxydeIssue.objects.get(id=held.id)
-        with pytest.raises(LabelNotReadyError):
-            await service.update(issue, IssueUpdate(status=IssueStatus.IN_PROGRESS), user_id="someone-else")
+        for change in ({}, {"assignee_id": "someone-else"}):
+            issue = await OxydeIssue.objects.get(id=held.id)
+            with pytest.raises(LabelNotReadyError):
+                await IssueService().update(
+                    issue, IssueUpdate(status=IssueStatus.IN_PROGRESS, **change), user_id="someone-else")
         r = await client.patch(f"/api/issues/{held.id}", headers=auth_headers, json={"status": "in_progress"})
         assert r.status_code == 200, r.text
 
-    async def test_it_can_come_back_from_review(self, client, auth_headers, configure, held):
+    async def test_having_been_started_once_is_not_enough(
+        self, client, auth_headers, test_project, configure, held, ready,
+    ):
+        """Put back, or assigned to someone, it waits like any other."""
+        path = f"/api/issues/{held.id}"
+        await self._lapse(client, auth_headers, held, test_project)
         await configure(["From-Visitors"])
-        await OxydeIssue.objects.filter(id=held.id).update(status=IssueStatus.IN_REVIEW)
-        r = await client.patch(f"/api/issues/{held.id}", headers=auth_headers, json={"status": "in_progress"})
-        assert r.status_code == 200, r.text
+        for assignee in (None, held.creator_id):
+            r = await client.patch(path, headers=auth_headers, json={"assignee_id": assignee})
+            assert r.status_code == 200, r.text
+        assert await ready(mine=True) == set()
+        assert (await client.patch(path, headers=auth_headers, json={"status": "in_progress"})).status_code == 400
+
+    async def test_it_can_come_back_from_review(self, client, auth_headers, configure, held):
+        path = f"/api/issues/{held.id}"
+        await client.patch(path, headers=auth_headers, json={"status": "in_progress"})
+        await configure(["From-Visitors"])
+        for status in ("in_review", "in_progress"):
+            r = await client.patch(path, headers=auth_headers, json={"status": status})
+            assert r.status_code == 200, r.text
+
+    @pytest.mark.parametrize("before", [[], ["in_progress", "backlog"]])
+    async def test_review_is_no_way_round(self, client, auth_headers, configure, held, before):
+        path = f"/api/issues/{held.id}"
+        for status in before:
+            assert (await client.patch(path, headers=auth_headers, json={"status": status})).status_code == 200
+        await configure(["From-Visitors"])
+        assert (await client.patch(path, headers=auth_headers, json={"status": "in_review"})).status_code == 200
+        r = await client.patch(path, headers=auth_headers, json={"status": "in_progress"})
+        assert r.status_code == 400, r.text
 
     @pytest.mark.parametrize("first", ["done", "in_progress"])
     async def test_a_cleared_claim_ritual_does_not_start_it(

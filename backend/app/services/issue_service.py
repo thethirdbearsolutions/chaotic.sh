@@ -313,6 +313,15 @@ CLOSED_STATUSES = frozenset({IssueStatus.DONE, IssueStatus.CANCELED})
 # The reason an INTENT_CANCELED row gives when its ticket was canceled
 # (CHT-2193); the feeds show it after "Canceled the pending close".
 TICKET_CANCELED_REASON = "ticket canceled"
+# SQL: nothing has happened to issue ``i``'s status or assignee since a
+# lapsed lease released it.
+_LEASE_LAPSED = """(
+    SELECT a.activity_type FROM issue_activities a
+    WHERE a.issue_id = i.id
+      AND a.activity_type IN ('LEASE_EXPIRED', 'STATUS_CHANGED', 'ASSIGNED', 'UNASSIGNED')
+    ORDER BY a.created_at DESC LIMIT 1
+) = 'LEASE_EXPIRED'"""
+
 NEVER_READY_REASON = "a label keeps it from being started"  # CHT-2150
 
 
@@ -1170,7 +1179,7 @@ class IssueService:
     async def _claim_is_held(self, issue, intent_id: str | None) -> bool:
         """Whether a never-ready label stops a cleared claim intent."""
         intent = await OxydeTicketLimbo.objects.get_or_none(id=intent_id) if intent_id else None
-        if self._may_resume(issue, intent.requested_by_id if intent else None):
+        if await self._may_resume(issue, intent.requested_by_id if intent else None):
             return False
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         return bool(project and await self._never_ready_among(project, await self._label_ids_of(issue.id)))
@@ -1549,14 +1558,24 @@ class IssueService:
         return [label.name for label in labels if label.name in never]
 
     @staticmethod
-    def _may_resume(issue, user_id: str | None) -> bool:
+    async def _may_resume(issue, user_id: str | None) -> bool:
         """Whether moving this ticket to in progress goes on with work
         already under way, which a never-ready label does not stop: it
-        comes back from review, or its holder, whose claim lapsed, takes
-        it up again."""
-        return issue.status == IssueStatus.IN_REVIEW or (
-            issue.claimed_at is not None and user_id is not None and issue.assignee_id == user_id
-        )
+        went from in progress to review and comes back, or its holder,
+        whose claim just lapsed, takes it up again. Read off its history:
+        ``claimed_at`` is never cleared, so it would let anyone restart a
+        ticket that was started once and put back."""
+        if issue.status == IssueStatus.IN_REVIEW:
+            rows = await execute_raw(
+                "SELECT old_value FROM issue_activities WHERE issue_id = ? AND activity_type = 'STATUS_CHANGED' "
+                "ORDER BY created_at DESC LIMIT 1", [issue.id],
+            )
+            return bool(rows) and rows[0]["old_value"] == activity_value(IssueStatus.IN_PROGRESS)
+        if user_id is None or issue.assignee_id != user_id:
+            return False
+        return bool(await execute_raw(
+            f"SELECT 1 FROM issues i WHERE i.id = ? AND i.status = 'TODO' AND {_LEASE_LAPSED}", [issue.id],
+        ))
 
     async def _refuse_never_ready(self, what: str, project, label_ids: list[str]) -> None:
         """Refuse to start a ticket that has one of its project's
@@ -1881,7 +1900,7 @@ class IssueService:
                 # Whoever asks, a person included: someone has to take the
                 # label off first (CHT-2150). Under skip_ritual_check
                 # apply_intent_transition has asked already.
-                if project and not skip_ritual_check and not self._may_resume(issue, user_id):
+                if project and not skip_ritual_check and not await self._may_resume(issue, user_id):
                     await self._refuse_never_ready(
                         issue.identifier, project,
                         issue_in.label_ids if issue_in.label_ids is not None
@@ -3006,7 +3025,7 @@ class IssueService:
         params.append(project_id or team_id)
         if assignee_id and assignee_id != "any":
             # Its holder may resume what they had started (_may_resume).
-            held = f"({held} OR i.claimed_at IS NOT NULL)"
+            held = f"({held} OR (i.status = 'TODO' AND {_LEASE_LAPSED}))"
         conditions.append(held)
         if project_id:
             conditions.append("i.project_id = ?")
