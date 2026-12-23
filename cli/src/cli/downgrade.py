@@ -15,6 +15,7 @@ import subprocess
 from dataclasses import dataclass
 
 from . import auto_upgrade, upgrade_journal
+from .server_ops import ServerOps
 
 
 @dataclass
@@ -23,12 +24,12 @@ class Plan:
     back_to: str  # the newest migration that stays
 
 
-def plan(target_commit: str) -> Plan | str | None:
+def plan(ops: ServerOps, target_commit: str) -> Plan | str | None:
     """What must be undone for `target_commit` to run on this database:
     None if nothing, or why it cannot be done."""
     if not _system.DATABASE_PATH.exists():
         return None
-    applied, known = _applied_in_order(), upgrade_journal.migrations_at(target_commit)
+    applied, known = _applied_in_order(), upgrade_journal.migrations_at(ops, target_commit)
     if applied is None or known is None:
         return "which database changes the older version has could not be read"
     undo = [name for name in applied if name not in known]

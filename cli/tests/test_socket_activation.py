@@ -14,6 +14,8 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
+from cli.server_ops import ServerOps
+from cli import upgrade
 from click.testing import CliRunner
 
 from cli import system
@@ -375,7 +377,7 @@ class TestReviewFindings:
         monkeypatch.setattr(system, "wait_for_service_settled",
                             lambda *a, **k: seen.append(system._deploy_gate_fd) or "inactive")
         monkeypatch.setattr(system, "is_service_running", lambda: True)
-        system._handle_failed_stop(PORT, HOST)
+        system._handle_failed_stop(ServerOps.real(), PORT, HOST)
         assert seen == [None]
 
     def test_rollback_removes_a_socket_created_beside_an_unchanged_unit(self, linux, monkeypatch):
@@ -388,9 +390,9 @@ class TestReviewFindings:
                             "start_service": True, "database_in_use": False,
                             "_print_service_state": None}.items():
             monkeypatch.setattr(system, name, lambda *a, _v=value, **k: _v)
-        monkeypatch.setattr(system, "_resync_for_rollback", lambda *a, **k: None)
+        monkeypatch.setattr(upgrade, "_resync_for_rollback", lambda *a, **k: None)
 
-        system._roll_back("19ae385deployed", None, port=PORT, host=HOST, service_update=update)
+        upgrade._roll_back(ServerOps.real(), "19ae385deployed", None, port=PORT, host=HOST, service_update=update)
 
         assert not (unit_dir / SYSTEMD_SOCKET).exists()
 

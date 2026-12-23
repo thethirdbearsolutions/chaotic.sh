@@ -38,7 +38,9 @@ from pathlib import Path
 
 import click
 
+from . import server_ops
 from .markup import LineConsole, esc
+from .server_ops import ServerOps
 
 console = LineConsole()
 
@@ -156,14 +158,14 @@ def frontend(ok: bool, message: str) -> None:
         _run.notes.append("The web app could not be rebuilt, so it may be older than the server.")
 
 
-def fetch(target_version: str | None) -> bool:
+def fetch(ops: ServerOps, target_version: str | None) -> bool:
     """Fetch the target. Unattended, a branch is fetched by name: that fails
     when it was deleted, where a plain fetch keeps the last one seen and
     every night would look like nothing new."""
     if _run is not None and os.environ.get(HANDED_OVER_ENV):
         return True  # by the CLI that handed over
     if _run is None or not (target_version or "").startswith("origin/"):
-        return _system.fetch_updates()
+        return ops.git.fetch_updates()
     return fetch_branch(target_version.removeprefix("origin/"))
 
 
@@ -210,28 +212,28 @@ def check_direction(direction: str) -> None:
         raise SystemExit(1)
 
 
-def _answers_as(commit: str | None) -> bool:
+def _answers_as(ops: ServerOps, commit: str | None) -> bool:
     """The server is up and says it runs `commit`."""
-    info = _system.load_server_json()
+    info = ops.service.load_server_json()
     port, host = info.get("port", _system.DEFAULT_PORT), info.get("host", "127.0.0.1")
-    return bool(commit) and _system.health_check(port, host=host) and (
-        _system.verify_deployed_commit(port, commit, host=host)[0] is True)
+    return bool(commit) and ops.probe.health_check(port, host=host) and (
+        ops.probe.verify_deployed_commit(port, commit, host=host)[0] is True)
 
 
-def _stopped_by_hand(died: bool) -> bool:
+def _stopped_by_hand(ops: ServerOps, died: bool) -> bool:
     """`chaotic system stop` leaves a mark. For one stopped with systemctl:
     that closes chaotic.socket too, or leaves the service inactive, unless
     it was an upgrade that `died` which did it. The service's state alone
     cannot tell: its process exits non-zero when it is told to stop, which
     systemd calls failed, as it does a crash."""
-    state = _system.service_state()
-    if state not in _system._STOPPED_STATES or _system._socket_active():
+    state = ops.service.service_state()
+    if state not in _system._STOPPED_STATES or ops.service.socket_active():
         return False
     if _marked_since_boot():
         return True
     if died:
         return False
-    if _system.socket_mode_installed():
+    if ops.service.socket_mode_installed():
         return _systemctl("is-active", _system.SYSTEMD_SOCKET).stdout.strip() == "inactive"
     return state == "inactive"
 
@@ -247,7 +249,7 @@ def _marked_since_boot() -> bool:
         return True
 
 
-def check_server(commit: str | None, unfinished: bool = False) -> None:
+def check_server(ops: ServerOps, commit: str | None, unfinished: bool = False) -> None:
     """Before anything else: is the server running, as the checkout says?
 
     One stopped by hand is left alone. One that an earlier run may have left
@@ -258,17 +260,17 @@ def check_server(commit: str | None, unfinished: bool = False) -> None:
     if _run is None:
         return
     died = _run.down or unfinished or _system.DEPLOY_HOLD.exists()
-    if _stopped_by_hand(died):
+    if _stopped_by_hand(ops, died):
         _stop("skipped", "The server was stopped, so the upgrade left it alone.")
     if unfinished:
         _run.answering = _run.down = False
         return
-    _run.answering = _answers_as(commit)
+    _run.answering = _answers_as(ops, commit)
     if _run.answering:
         _system.STOPPED_BY_HAND.unlink(missing_ok=True)  # started with systemctl since
     if died and not _run.answering:
         console.print("An earlier upgrade did not finish. Starting the server...")
-        _run.answering = _system.start_service() and _answers_as(commit)
+        _run.answering = ops.service.start_service() and _answers_as(ops, commit)
     _run.down = died and not _run.answering
     if _run.down:
         _run.reason = "An earlier upgrade stopped partway and the server could not be started again."
@@ -281,12 +283,12 @@ def failed_before(commit: str) -> bool:
     return _run is not None and _run.failed["failed_commit"] == commit
 
 
-def started_after_all(commit: str) -> bool:
+def started_after_all(ops: ServerOps, commit: str) -> bool:
     """Unattended: whether all a version that does not answer needed was a
     start. By hand, the upgrade that follows starts it."""
     if _run is None:
         return False
-    _run.answering = _system.start_service() and _answers_as(commit)
+    _run.answering = ops.service.start_service() and _answers_as(ops, commit)
     return _run.answering
 
 
@@ -317,7 +319,7 @@ def by_hand(commit: str) -> str:
     return f"`chaotic system upgrade --version {commit[:12]}`"
 
 
-def check_holds(target_commit: str) -> None:
+def check_holds(ops: ServerOps, target_commit: str) -> None:
     """Whether an unattended upgrade to `target_commit` may go ahead. Runs
     before anything is prepared or stopped."""
     if _run is None:
@@ -327,7 +329,7 @@ def check_holds(target_commit: str) -> None:
                       f"{_run.failed['failed_step']}, so it is not tried again. A newer version will be. To retry this "
                       f"one, run {by_hand(target_commit)} on the server.")
     try:
-        holds = pending_data_changes(target_commit)
+        holds = pending_data_changes(ops, target_commit)
     except CannotTell as e:
         _stop("held", f"{e} So it is not known whether this version would change existing data. Someone has to look.")
     if holds:
@@ -380,14 +382,14 @@ def _applied_migrations() -> set[str] | None:
         return None
 
 
-def pending_data_changes(target_commit: str) -> list[str]:
+def pending_data_changes(ops: ServerOps, target_commit: str) -> list[str]:
     """One sentence for each migration that `target_commit` would run here
     and that changes existing data, or does not say whether it does.
     CannotTell when that cannot be read."""
     applied = _applied_migrations()
     if applied is None:
         raise CannotTell("Could not read which migrations the database already has.")
-    listing = _system._git_query(["ls-tree", "--name-only", target_commit, f"{MIGRATIONS}/"])
+    listing = ops.git.git_query(["ls-tree", "--name-only", target_commit, f"{MIGRATIONS}/"])
     if listing is None or listing.returncode != 0 or not listing.stdout.strip():
         raise CannotTell("Could not read the new version's migrations.")
     holds = []
@@ -396,7 +398,7 @@ def pending_data_changes(target_commit: str) -> list[str]:
         # What Oxyde takes for a migration: [0-9]*.py.
         if not path.endswith(".py") or not name[:1].isdigit() or name in applied:
             continue
-        shown = _system._git_query(["show", f"{target_commit}:{path}"])
+        shown = ops.git.git_query(["show", f"{target_commit}:{path}"])
         declared = declared_data_change(shown.stdout) if shown is not None and shown.returncode == 0 else None
         if declared is None:
             holds.append(f"Migration {name} does not say whether it changes existing data.")
@@ -463,6 +465,7 @@ def runs_unattended(func):
     @functools.wraps(func)
     def wrapper(unattended=False, **kwargs):
         global _run
+        ops = kwargs["ops"] = server_ops.for_command()
         if not unattended:
             return func(**kwargs)
         refused = [flag for flag, name in (("--no-backup", "no_backup"), ("--fake-initial", "fake_initial"),
@@ -481,15 +484,15 @@ def runs_unattended(func):
             except (KeyboardInterrupt, click.Abort):
                 code = 130
             except BaseException:
-                _finish(run, 1)
+                _finish(ops, run, 1)
                 raise
-            raise SystemExit(_finish(run, code))
+            raise SystemExit(_finish(ops, run, code))
         finally:
             _run = None
     return wrapper
 
 
-def _finish(run: UnattendedRun, code: int) -> int:
+def _finish(ops: ServerOps, run: UnattendedRun, code: int) -> int:
     """Write the outcome; the exit code systemd should see."""
     outcome, reason, failed = run.outcome, run.reason, run.failed
     if outcome is None and code == 0:
@@ -510,7 +513,7 @@ def _finish(run: UnattendedRun, code: int) -> int:
         elif not run.stopped and run.intact:
             reason += " The server was not stopped." if run.answering else f" {_NOT_ANSWERING}"
         else:
-            reason += f" {_state_after(run)}"
+            reason += f" {_state_after(ops, run)}"
         if run.blame and interrupted:
             failed = {}  # being told to stop is not the version's fault
         console.print(f"[red]{esc(reason)}[/red]")
@@ -518,11 +521,11 @@ def _finish(run: UnattendedRun, code: int) -> int:
     return code
 
 
-def _state_after(run: UnattendedRun) -> str:
+def _state_after(ops: ServerOps, run: UnattendedRun) -> str:
     """What is running now that a stopped upgrade failed, checked rather
     than assumed."""
     short = (run.from_commit or "")[:8]
-    back = _answers_as(run.from_commit)
+    back = _answers_as(ops, run.from_commit)
     # One that was dead before, and was put back whole, is as this run found
     # it: a newer version may still be the cure.
     run.down = not back and (run.answering or not run.intact)
@@ -724,11 +727,12 @@ def auto_upgrade():
 @click.option("--branch", default=DEFAULT_BRANCH, show_default=True, help="The branch to follow.")
 def auto_upgrade_on(at, branch):
     """Turn it on, or change its time or branch."""
+    ops = server_ops.for_command()
     if _system.get_os() != "linux":
         console.print("[red]This needs systemd, so it only works on Linux.[/red]")
         console.print("Elsewhere, have your own scheduler run: chaotic system upgrade --unattended")
         raise SystemExit(1)
-    if not _system.is_server_installed():
+    if not ops.service.is_server_installed():
         console.print("[red]Chaotic server is not installed.[/red]")
         console.print("Run 'chaotic system install' first.")
         raise SystemExit(1)
