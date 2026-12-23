@@ -1,7 +1,8 @@
-"""Cancelling a task inside Oxyde's BEGIN, COMMIT or ROLLBACK leaves the
-transaction in a known state (CHT-2389).
+"""A transaction has ended before its connection goes back to the pool: when
+its task is cancelled inside Oxyde's BEGIN, COMMIT or ROLLBACK (CHT-2389),
+and when SQLite refuses the COMMIT (CHT-2434).
 
-All are futures of the Rust core, and cancelling the awaiting task drops
+**Cancelled.** All are futures of the Rust core, and cancelling the awaiting task drops
 the future wherever it happens to be:
 
 * BEGIN: SQLite may have begun already, but nobody has the transaction's
@@ -26,21 +27,32 @@ Cancelling a statement needs nothing: the rollback that follows undoes it.
 Of two cancellations during one call the first is raised. If that one is
 anyio's, its scope keeps it, and the task goes on in spite of the other.
 
-Not fixed: a COMMIT that SQLite refuses, cancelled or not, leaves its
-connection inside the transaction, and the core has forgotten the id a
-rollback would need (CHT-2434). Oxyde's migrations call the core
-directly, without any of this.
+**Refused.** SQLite may answer a COMMIT with an error and keep the
+transaction open (a deferred foreign key; another process reading, when the
+file is not in WAL mode). The core forgets the transaction's id before it
+asks, so nobody could roll it back, and the connection went back to the pool
+inside it, with the same harm as a dropped BEGIN. Now the COMMIT is sent as
+one of the transaction's statements, while the id is still good, and a
+refusal is followed by a ROLLBACK. The BEGIN sent along with it gives the
+core's own COMMIT, which hands the connection back, an empty transaction to
+end.
+
+Oxyde's migrations call the core directly, without any of this: a process
+whose migration fails does not go on to use the connection.
 """
 import asyncio
 import logging
 
+from oxyde._msgpack import msgpack
 from oxyde.db import transaction
+from oxyde.db.registry import get_connection
 
 logger = logging.getLogger(__name__)
 
 oxyde_begin = transaction._begin_transaction
 oxyde_commit = transaction._commit_transaction
 oxyde_rollback = transaction._rollback_transaction
+oxyde_execute = transaction._execute_in_transaction
 oxyde_rollback_to_savepoint = transaction._rollback_to_savepoint
 
 # Rollbacks nobody waits for, kept referenced until they finish.
@@ -94,8 +106,31 @@ async def _to_the_end(function, *args) -> asyncio.CancelledError | None:
     return cancelled
 
 
+_COMMIT = msgpack.packb({"proto": 1, "op": "raw", "table": "", "sql": "COMMIT; BEGIN", "params": []})
+
+
+async def commit_or_roll_back(tx_id: int) -> None:
+    if not (await get_connection("default")).url.startswith("sqlite"):
+        await oxyde_commit(tx_id)  # elsewhere a refused COMMIT ends the transaction
+        return
+    try:
+        await oxyde_execute("default", tx_id, _COMMIT)
+    except Exception:
+        try:
+            await oxyde_rollback(tx_id)
+        except Exception as exc:
+            # After an I/O error or on a full disk SQLite has done it already.
+            if "no transaction is active" not in str(exc):
+                logger.exception("could not roll back a transaction whose commit was refused")
+        raise
+    try:
+        await oxyde_commit(tx_id)
+    except Exception:  # of nothing: what the caller wrote is committed
+        logger.exception("could not hand back the connection of a committed transaction")
+
+
 async def _commit(tx_id: int) -> None:
-    if (cancelled := await _to_the_end(oxyde_commit, tx_id)) is not None:
+    if (cancelled := await _to_the_end(commit_or_roll_back, tx_id)) is not None:
         cancelled.committed = True
         raise cancelled
 

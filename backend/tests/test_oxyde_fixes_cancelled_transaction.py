@@ -1,4 +1,5 @@
-"""A cancelled transaction leaves nothing behind (CHT-2389).
+"""A cancelled transaction leaves nothing behind (CHT-2389), nor does one
+whose COMMIT SQLite refuses (CHT-2434).
 
 These cancel for real, inside Oxyde's own calls, on the production shape
 of several pooled connections, and then look at every one of them.
@@ -285,7 +286,7 @@ async def test_a_commit_that_fails_while_cancelled_is_logged(pool_of_four, test_
         await cancelled_transaction.oxyde_rollback(tx_id)
         raise RuntimeError("disk full")
 
-    monkeypatch.setattr(cancelled_transaction, "oxyde_commit", refused)
+    monkeypatch.setattr(cancelled_transaction, "commit_or_roll_back", refused)
     dropped = []
 
     async def change():
@@ -393,3 +394,124 @@ async def test_the_first_of_two_cancellations_is_the_one_raised(pool_of_four, te
     scopes[0].cancel()
     await asyncio.wait([task])
     assert task.cancelled()
+
+
+# --- a COMMIT that SQLite refuses (CHT-2434) ------------------------------
+
+_REFUSED_ALONE = """
+import asyncio, os, sys
+from oxyde import AsyncDatabase, PoolSettings, atomic, execute_raw
+
+async def main():
+    db = AsyncDatabase(sys.argv[1], overwrite=True, settings=PoolSettings(max_connections=1))
+    await db.connect()
+    await execute_raw("CREATE TABLE a (id INTEGER PRIMARY KEY)")
+    await execute_raw("CREATE TABLE b (a REFERENCES a (id) DEFERRABLE INITIALLY DEFERRED)")
+    try:
+        async with atomic():
+            await execute_raw("INSERT INTO b VALUES (99)")
+    except RuntimeError as e:
+        assert "787" in str(e), e
+    else:
+        return "never refused"
+    try:
+        async with atomic():
+            return "clean"
+    except RuntimeError as e:
+        return str(e)
+
+print(asyncio.new_event_loop().run_until_complete(main()), flush=True)
+os._exit(0)
+"""
+
+
+def test_oxyde_still_needs_the_one_for_a_refused_commit(tmp_path):
+    """Fails when an Oxyde upgrade rolls back by itself: remove the fix."""
+    found = subprocess.run(
+        [sys.executable, "-c", _REFUSED_ALONE, f"sqlite:///{tmp_path}/alone.db"],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert "within a transaction" in found.stdout, found
+
+
+async def _refused(project, dropped):
+    """A write SQLite takes, in a transaction whose COMMIT it does not."""
+    async with atomic():
+        await execute_raw("PRAGMA defer_foreign_keys = ON")
+        await OxydeProject.objects.filter(id=project.id).update(description="refused")
+        await execute_raw("UPDATE projects SET team_id = 'nobody' WHERE id = ?", [project.id])
+        defer(_never, on_drop=lambda: dropped.append(True))
+
+
+async def test_a_refused_commit_leaves_no_connection_in_its_transaction(pool_of_four, test_project):
+    await _change(test_project, "before")
+    for attempt in range(8):
+        dropped = []
+        with pytest.raises(Exception, match="FOREIGN KEY"):
+            await _refused(test_project, dropped)
+        assert dropped == [True] and write_queue.idle()
+        assert _on_disk(test_project) == ("before" if attempt == 0 else f"{attempt - 1}")
+        await _every_connection_is_clean()
+        await asyncio.gather(*(_change(test_project, f"{attempt}") for _ in range(4)))
+        assert _on_disk(test_project) == f"{attempt}"
+
+
+async def test_nor_when_cancelled_while_it_is_refused(pool_of_four, test_project, monkeypatch, caplog):
+    for attempt in range(8):
+        dropped = []
+        task = await _cancel_inside(monkeypatch, "commit", _refused(test_project, dropped), after=attempt % 4)
+        assert task.cancelled() and dropped == [True]
+        await _every_connection_is_clean()
+        assert write_queue.idle()
+    assert "FOREIGN KEY" in caplog.text
+
+
+# In a process of its own, whose files may not grow: what SQLite sees on a
+# full disk. It rolls back by itself then, so there is nothing left to undo.
+_FULL_DISK = """
+import asyncio, logging, os, resource, sys
+import app
+from oxyde import AsyncDatabase, PoolSettings, atomic, execute_raw
+
+async def main():
+    path = sys.argv[1]
+    db = AsyncDatabase("sqlite:///" + path, overwrite=True, settings=PoolSettings(max_connections=1))
+    await db.connect()
+    await execute_raw("CREATE TABLE a (v)")
+    unlimited = resource.getrlimit(resource.RLIMIT_FSIZE)
+    for attempt in range(3):
+        try:
+            async with atomic():
+                await execute_raw("INSERT INTO a VALUES (randomblob(200000))")
+                resource.setrlimit(resource.RLIMIT_FSIZE, (os.path.getsize(path + "-wal") + 20000, unlimited[1]))
+        except RuntimeError as e:
+            assert "code: 778" in str(e) or "code: 13" in str(e), e
+        else:
+            return "never refused"
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, unlimited)
+        async with atomic():
+            await execute_raw("INSERT INTO a VALUES (1)")
+    return [row["v"] for row in await execute_raw("SELECT v FROM a")]
+
+print(asyncio.new_event_loop().run_until_complete(main()), flush=True)
+os._exit(0)
+"""
+
+
+def test_a_commit_that_finds_the_disk_full(tmp_path):
+    found = subprocess.run(
+        [sys.executable, "-c", _FULL_DISK, f"{tmp_path}/full.db"], capture_output=True, text=True, timeout=60,
+    )
+    assert (found.stdout, "roll back" in found.stderr) == ("[1, 1, 1]\n", False), found
+
+
+async def test_what_was_committed_is_not_called_refused(pool_of_four, test_project, monkeypatch, caplog):
+    """The core's own COMMIT comes after the one that counts."""
+    async def fails(tx_id):
+        await cancelled_transaction.oxyde_rollback(tx_id)
+        raise RuntimeError("gone")
+
+    monkeypatch.setattr(cancelled_transaction, "oxyde_commit", fails)
+    await _change(test_project, "committed")
+    assert _on_disk(test_project) == "committed" and "gone" in caplog.text
