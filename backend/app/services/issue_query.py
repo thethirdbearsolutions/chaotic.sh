@@ -828,9 +828,13 @@ class _Compiler:
     async def _owner_who_left(self, lowered: str) -> str | None:
         """Someone who left still has their part and its tickets until
         those are given away, so their queue can be listed (CHT-2457).
-        Only owners in the projects asked about, whom the caller can list."""
-        rows = await OxydeProjectOwner.objects.filter(project_id__in=self.scope.project_ids).all()
-        users = await OxydeUser.objects.filter(id__in=list({r.user_id for r in rows})).all() if rows else []
+        Only owners in the projects asked about, whom the caller can list,
+        and of tickets there."""
+        there = {"project_id__in": self.scope.project_ids}
+        ids = {r.user_id for r in await OxydeProjectOwner.objects.filter(**there).all()} | {
+            r["owner_id"] for r in await OxydeIssue.objects.filter(
+                owner_id__isnull=False, **there).values("owner_id").distinct().all()}
+        users = await OxydeUser.objects.filter(id__in=list(ids)).all() if ids else []
         found = [u.id for u in users if lowered in (u.id.lower(), (u.name or "").lower())]
         return found[0] if len(found) == 1 else None
 

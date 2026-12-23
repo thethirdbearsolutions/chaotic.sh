@@ -383,6 +383,11 @@ def suggest(owners: list[dict], *texts: str | None) -> dict | None:
     return {"owners": [{k: r[k] for k in ("user_id", "name", "paths")} for r in found["builds"]], "nobody": nobody}
 
 
+def means_nobody(who: str) -> bool:
+    """`nobody`, or the word that `assignee` takes for it."""
+    return who.strip().casefold() in ("nobody", "unassigned")
+
+
 def owner_named(owners: list[dict], who: str, my_id: str | None = None) -> dict:
     """The owner to give a ticket to. ValueError says why there is none."""
     owners = [o for o in owners if o["here"]]

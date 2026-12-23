@@ -30,7 +30,7 @@ from ..constants import (
     TEAM_FIELD_DESC,
     WHERE_DESC,
 )
-from ..owners import named_in, owner_named, suggest
+from ..owners import means_nobody, named_in, owner_named, suggest
 from ..query import simple_filter_rows
 from ..errors import (
     ISSUE_NOT_FOUND_DETAIL,
@@ -404,7 +404,7 @@ async def issue_create(
 
 async def _owner_id(backend: Backend, project_id: str, owner: str) -> str | None:
     """Whom `owner` names among those with a part of the project."""
-    if owner.strip().casefold() == "nobody":
+    if means_nobody(owner):
         return None
     owners, me = await backend.list_owners(project_id), await backend.me_id()
     try:

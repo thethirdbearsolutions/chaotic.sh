@@ -2524,6 +2524,8 @@ class TestOwnerTools:
         self._call("issue_create", fake, title="T", owner="ada")
         self._call("issue_update", fake, identifier="CHT-1", owner="nobody")
         assert fake.calls_to("create_issue")[0][1]["owner_id"] and fake.calls_to("update_issue")[0][1] == {"owner_id": None}
+        self._call("issue_update", fake, identifier="CHT-1", owner="unassigned")
+        assert fake.calls_to("update_issue")[1][1] == {"owner_id": None}
         refused = self._call("issue_create", fake, title="T", owner="Zed")
         assert "Owners in this project: Ada." in str(refused)
         assert len(fake.calls_to("create_issue")) == 1

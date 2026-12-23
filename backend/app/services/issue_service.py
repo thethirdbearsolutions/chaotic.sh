@@ -2396,6 +2396,14 @@ class IssueService:
                         "Parent issue does not belong to this project (it was moved or deleted while "
                         "this issue was being updated)."
                     )
+            if update_data.get("owner_id"):
+                # As for a parent: a move may have taken the ticket to where
+                # its owner looks after nothing (CHT-2457).
+                await take_writer_lock()
+                now_row = await OxydeIssue.objects.get_or_none(id=issue.id)
+                if now_row is None or now_row.project_id != issue.project_id:
+                    raise ParentProjectChangedError(
+                        "The ticket was moved or deleted while its owner was being set. Try again.")
             if closing or (was_claimed and works_on):
                 # The checks above read the ticket before this transaction.
                 # A rejection may have undone its claim since, or another

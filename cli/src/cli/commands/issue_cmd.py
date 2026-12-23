@@ -2,6 +2,7 @@
 import errno
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import click
@@ -339,12 +340,12 @@ def _issue_query(m, *, where, status, priority, sprint, no_sprint, epic, label,
     )
 
 
-def _owner_id(m, project_id: str, owner: str) -> str | None:
+def _owner_id(m, project_id: str, owner: str, team_id: Callable[[], str]) -> str | None:
     """Whom `--owner` names among those who look after part of the project
     (CHT-2457); None for 'nobody'."""
-    from chaotic_mcp_tools.owners import owner_named
+    from chaotic_mcp_tools.owners import means_nobody, owner_named
 
-    if owner.strip().casefold() == "nobody":
+    if means_nobody(owner):
         return None
     owners, me = _client().get_owners(project_id), _client().get_me()["id"]
     try:
@@ -352,7 +353,7 @@ def _owner_id(m, project_id: str, owner: str) -> str | None:
     except ValueError as e:
         # A handle or an email, which the list of owners does not carry.
         try:
-            return owner_named(owners, m.resolve_assignee_id(owner), me)["user_id"]
+            return owner_named(owners, m.resolve_assignee_id(owner, team_id()), me)["user_id"]
         except (click.ClickException, m.APIError, ValueError):
             raise click.ClickException(str(e)) from e
 
@@ -544,11 +545,13 @@ def register(cli):
         Reference: docs/issue-query.md.
         """
         m = _main()
-        if owner:
+        if owner is not None:
             import json
 
+            from chaotic_mcp_tools.owners import means_nobody
+
             # Quoted, so that a name is one value whatever is in it.
-            who = "" if owner.strip().casefold() == "nobody" else json.dumps(owner.strip(), ensure_ascii=False)
+            who = "" if means_nobody(owner) else json.dumps(owner.strip(), ensure_ascii=False)
             where = (*where, f"owner={who}")
         if where:
             return _issue_query(
@@ -948,17 +951,18 @@ def register(cli):
         # a project in another team than the current one.
         if assignee and assignee.strip().lower() == "unassigned":
             assignee = None  # issue_update's word for no assignee; here, the default
-        team_id = None
-        if assignee or labels:
-            team_id = (
+        def its_team():
+            return (
                 _client().get_project(project_id)["team_id"] if parent_project or project_key
                 else m.get_current_team()
             )
+
+        team_id = its_team() if assignee or labels else None
         if assignee:
             # Before the create, so a name that matches nobody refuses the
             # command instead of leaving an unassigned issue (CHT-1951).
             data["assignee_id"] = m.resolve_assignee_id(assignee, team_id=team_id)
-        if owner and (owner_id := _owner_id(m, project_id, owner)):
+        if owner is not None and (owner_id := _owner_id(m, project_id, owner, its_team)):
             data["owner_id"] = owner_id
         if labels:
             all_labels = fetch_all_labels(team_id)
@@ -989,7 +993,7 @@ def register(cli):
         if result.get("url"):
             console.print(f"[dim]{esc(result['url'])}[/dim]", soft_wrap=True)
         _warn_lost_owner(result, data.get("owner_id"))
-        if not owner:
+        if owner is None:
             _suggest_owner(project_id, result, title, description)
 
         # Create relations if specified. Must run unconditionally, before
@@ -1344,7 +1348,7 @@ def register(cli):
         if estimate is not None:
             data["estimate"] = estimate
         if owner is not None:
-            data["owner_id"] = _owner_id(m, iss["project_id"], owner)
+            data["owner_id"] = _owner_id(m, iss["project_id"], owner, issue_team_id)
         if parent:
             parent_issue = resolve("--parent", parent)[1]
             if parent_issue["id"] == iss["id"]:

@@ -94,6 +94,8 @@ async def test_someone_who_left_gets_no_tickets_and_theirs_can_still_be_listed(
     r = await client.get(
         f"/api/projects/{test_project.id}/issues/query", headers=auth_headers, params={"where": "owner=unassigned"})
     assert "write `owner=`" in r.json()["detail"]
+    await client.delete(f"/api/projects/{test_project.id}/owners/{test_user2.id}", headers=auth_headers)
+    assert await _found(client, auth_headers, test_project, f"owner={test_user2.id}") == {ticket["identifier"]}
     assert (await client.get(
         f"/api/projects/{test_project.id}/issues/query", headers=auth_headers,
         params={"where": f"assignee={test_user2.id}"})).status_code == 400
@@ -131,3 +133,25 @@ async def test_a_move_says_which_tickets_lose_their_owner(
     assert await move() == [top["identifier"]]
     assert [(await OxydeIssue.objects.get(id=i["id"])).owner_id for i in (top, kept, late)] == [
         None, test_user2.id, test_user2.id]
+
+
+async def test_an_owner_is_not_set_on_a_ticket_that_moves_meanwhile(
+    client, auth_headers, create, owners, test_team, monkeypatch,
+):
+    from app.api import issues as api
+
+    other = (await client.post(
+        f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
+    ticket = (await create()).json()
+    checked = api._validate_owner
+
+    async def then_move(*args):
+        await checked(*args)
+        r = await client.post(
+            f"/api/issues/{ticket['id']}/move", headers=auth_headers, json={"project_id": other["id"]})
+        assert r.status_code == 200, r.text
+
+    monkeypatch.setattr(api, "_validate_owner", then_move)
+    r = await client.patch(f"/api/issues/{ticket['id']}", headers=auth_headers, json={"owner_id": owners.id})
+    assert r.status_code == 400 and "moved" in r.json()["detail"]
+    assert (await OxydeIssue.objects.get(id=ticket["id"])).owner_id is None

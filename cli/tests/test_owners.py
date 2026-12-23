@@ -404,9 +404,20 @@ class TestWhosePartATicketIs:
         assert client.create_issue.call_args.kwargs["owner_id"] == "id-Cable" and "looks after" not in out
         assert "Owners in this project: Ada, Cable" in self._issue(cli_runner, "create", "T", "--owner", "Zed", code=1)
         assert client.create_issue.call_count == 1
-        with patch("cli.main.resolve_assignee_id", return_value="id-Ada"):  # a handle
-            self._issue(cli_runner, "create", "T", "--owner", "@ada-2")
-        assert client.create_issue.call_args.kwargs["owner_id"] == "id-Ada"
+        assert "No single owner" in self._issue(cli_runner, "create", "T", "--owner", "", code=1)
+        for nobody in ("nobody", "unassigned"):
+            assert "looks after" not in self._issue(cli_runner, "create", "Fix cli/x.py", "--owner", nobody)
+            assert "owner_id" not in client.create_issue.call_args.kwargs
+
+    def test_a_handle_is_looked_up_in_the_projects_team(self, cli_runner, client):
+        self._filed(client)
+        client.get_project = MagicMock(return_value={"id": "p2", "team_id": "other-team"})
+        client.get_issue_by_identifier = MagicMock(return_value={"id": "i9", "identifier": "OPS-9", "project_id": "p2"})
+        client.update_issue = MagicMock(return_value={"id": "i9", "identifier": "OPS-9", "title": "T", "owner_id": "id-Ada"})
+        with patch("cli.main.resolve_assignee_id", return_value="id-Ada") as resolve:
+            self._issue(cli_runner, "update", "OPS-9", "--owner", "@ada-2")
+        resolve.assert_called_once_with("@ada-2", "other-team")
+        client.update_issue.assert_called_with("i9", owner_id="id-Ada")
 
     def test_filing_without_one_says_whose_it_looks_like(self, cli_runner, client):
         self._filed(client)
