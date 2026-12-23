@@ -1201,14 +1201,15 @@ class IssueService:
             await self._cancel_intent(intent, actor_id, reason=CLAIM_REJECTED_REASON)
         under_way = status in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW)
         if not under_way and holder_id:
-            claim = await OxydeIssueActivity.objects.filter(
-                issue_id=issue_id, activity_type=ActivityType.STATUS_CHANGED,
-                new_value=activity_value(IssueStatus.IN_PROGRESS),
+            # The lapse names whoever held it then, which need not be the
+            # one who claimed it.
+            lapse = await OxydeIssueActivity.objects.filter(
+                issue_id=issue_id, activity_type=ActivityType.LEASE_EXPIRED,
             ).order_by("-created_at").first()
-            if claim is not None and claim.user_id != holder_id:
+            if lapse is not None and lapse.user_id != holder_id:
                 await OxydeIssue.objects.filter(id=issue_id).update(claimed_at=None, updated_at=now)
                 return UndoneClaim(
-                    issue=await OxydeIssue.objects.get(id=issue_id), holder_id=claim.user_id, intents=tuple(intents),
+                    issue=await OxydeIssue.objects.get(id=issue_id), holder_id=lapse.user_id, intents=tuple(intents),
                 )
         await OxydeIssue.objects.filter(id=issue_id).update(
             status=IssueStatus.TODO if under_way else status, assignee_id=None, lease_expires_at=None, status_pinned=False,

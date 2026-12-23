@@ -383,6 +383,15 @@ class TestDecision:
         assert row.assignee_id == other_agent.id and row.claimed_at is None
         assert await OxydeInboxEntry.objects.filter(recipient_user_id=other_agent.id, kind="GATE_REJECTED").count() == 0
 
+    async def test_rejecting_unassigns_the_one_it_was_handed_to(
+        self, client, claimed, agent, other_agent, design, web, test_issue,
+    ):
+        """Handed over mid-work, then lapsed: that is the holder."""
+        await _patch(client, web, test_issue, assignee_id=other_agent.id)
+        await _lapse(client, agent, test_issue)
+        await _decide(client, web, design, test_issue, "reject", note="No.")
+        assert (await _row(test_issue)).assignee_id is None
+
     async def test_rejecting_a_canceled_one_leaves_it_canceled(self, client, claimed, agent, design, web, test_issue):
         await _patch(client, _headers(agent), test_issue, status="canceled")
         await _decide(client, web, design, test_issue, "reject", note="No.")
