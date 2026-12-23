@@ -489,11 +489,11 @@ LEASE_CASES = [
 @pytest.mark.asyncio
 @pytest.mark.parametrize("start_status,start_assignee,leased,kwargs", LEASE_CASES)
 async def test_lease_need_matches_what_the_service_does(
-    db, test_issue, test_user, test_user2, start_status, start_assignee, leased, kwargs,
+    db, test_issue, test_user, user2_in_team, start_status, start_assignee, leased, kwargs,
 ):
     from app.services.issue_service import IssueService
 
-    ids = {"ME": test_user.id, "ME2": test_user2.id, None: None}
+    ids = {"ME": test_user.id, "ME2": user2_in_team.id, None: None}
     test_issue.status = IssueStatus(start_status)
     test_issue.assignee_id = ids[start_assignee]
     test_issue.lease_expires_at = SOON if leased else None
@@ -541,11 +541,11 @@ SERVICE_CASES = [
 @pytest.mark.asyncio
 @pytest.mark.parametrize("start_status,start_type,start_assignee,kwargs", SERVICE_CASES)
 async def test_needs_match_what_the_service_changes(
-    db, test_issue, test_user, test_user2, test_sprint, start_status, start_type, start_assignee, kwargs,
+    db, test_issue, test_user, user2_in_team, test_sprint, start_status, start_type, start_assignee, kwargs,
 ):
     from app.services.issue_service import IssueService
 
-    ids = {"ME": test_user.id, "ME2": test_user2.id, "SPRINT": test_sprint.id, None: None}
+    ids = {"ME": test_user.id, "ME2": user2_in_team.id, "SPRINT": test_sprint.id, None: None}
     test_issue.status = IssueStatus(start_status)
     test_issue.assignee_id = ids[start_assignee]
     # An epic whose status was set by hand is pinned, as the service
