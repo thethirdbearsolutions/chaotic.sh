@@ -11,7 +11,9 @@ vi.mock('./api.js', () => ({
         archiveInbox: vi.fn(() => Promise.resolve({})),
         markAllInboxRead: vi.fn(() => Promise.resolve({ marked_count: 0 })),
         updateIssue: vi.fn(() => Promise.resolve({})),
-        getIssue: vi.fn(),
+        getIssue: vi.fn(() => Promise.resolve({ id: 'issue-9', assignee_id: 'u-me', status: 'in_progress' })),
+        getActivities: vi.fn(() => Promise.resolve([])),
+        getCommentsPage: vi.fn(() => Promise.resolve([])),
         createComment: vi.fn(() => Promise.resolve({ id: 'c-1' })),
     },
 }));
