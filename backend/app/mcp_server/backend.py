@@ -37,6 +37,7 @@ from app.api import documents as documents_api
 from app.api import inbox as inbox_api
 from app.api import issues as issues_api
 from app.api import labels as labels_api
+from app.api import owners as owners_api
 from app.api import projects as projects_api
 from app.api import rituals as rituals_api
 from app.api import sprints as sprints_api
@@ -53,6 +54,7 @@ from app.schemas.document import DocumentCreate, DocumentUpdate
 from app.schemas.issue import (
     AddLabelRequest, IssueCommentCreate, IssueCreate, IssueMoveRequest, IssueRelationCreate, IssueUpdate,
 )
+from app.schemas.owner import ProjectOwnerUpdate
 from app.schemas.pace import PaceSet
 from app.schemas.quota import QuotaReport
 from app.schemas.ritual import RitualAttestationCreate, RitualRejectCreate
@@ -678,6 +680,18 @@ class InProcessBackend:
     @_translated(users_api.clear_my_pace)
     async def clear_pace(self, project_id: str | None) -> dict:
         return _dump(await users_api.clear_my_pace(self._user, project_id))
+
+    @_translated(owners_api.list_owners)
+    async def list_owners(self, project_id: str) -> list:
+        return _dump_list(await owners_api.list_owners(project_id, self._user))
+
+    @_translated(owners_api.set_owner)
+    async def set_owner(self, project_id: str, user_id: str, **change) -> dict:
+        return _dump(await owners_api.set_owner(project_id, user_id, ProjectOwnerUpdate(**change), self._user))
+
+    @_translated(owners_api.clear_owner)
+    async def clear_owner(self, project_id: str, user_id: str) -> None:
+        await owners_api.clear_owner(project_id, user_id, self._user)
 
     @_translated(users_api.report_my_quota)
     async def report_quota(self, used_percent: float, resets_at, free_reset_until) -> dict:

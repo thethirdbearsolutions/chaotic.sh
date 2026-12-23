@@ -944,17 +944,18 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/issues/search
         * Search Issues
-        * Search issues by title, description, or identifier.  If project_id is provided, only search within that project. Otherwise, search across all projects in the team.
+        * Search issues by title, description, or identifier.  &#x60;&#x60;status&#x60;&#x60; filters by status and may be repeated, as on every list; &#x60;&#x60;issue_status&#x60;&#x60; is its older name here, for one value, and counts only without &#x60;&#x60;status&#x60;&#x60; (CHT-2483).  If project_id is provided, only search within that project. Otherwise, search across all projects in the team.
          * @param teamId  
          * @param q  
          * @param projectId  (optional)
          * @param issueStatus  (optional)
          * @param skip How many rows to skip before the page. (optional, default to 0)
          * @param limit The most rows to return. (optional, default to 50)
+         * @param status  (optional)
          * @return kotlin.collections.List<IssueResponse>
         */
             @Suppress("UNCHECKED_CAST")
-        open suspend fun searchIssuesApiIssuesSearchGet(teamId: kotlin.String, q: kotlin.String, projectId: kotlin.String? = null, issueStatus: IssueStatus? = null, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50): HttpResponse<kotlin.collections.List<IssueResponse>> {
+        open suspend fun searchIssuesApiIssuesSearchGet(teamId: kotlin.String, q: kotlin.String, projectId: kotlin.String? = null, issueStatus: IssueStatus? = null, skip: kotlin.Int? = 0, limit: kotlin.Int? = 50, status: kotlin.collections.List<IssueStatus>? = null): HttpResponse<kotlin.collections.List<IssueResponse>> {
 
             val localVariableAuthNames = listOf<String>("HTTPBearer")
 
@@ -968,6 +969,7 @@ import io.ktor.http.ParametersBuilder
             issueStatus?.apply { localVariableQuery["issue_status"] = listOf("$issueStatus") }
             skip?.apply { localVariableQuery["skip"] = listOf("$skip") }
             limit?.apply { localVariableQuery["limit"] = listOf("$limit") }
+            status?.apply { localVariableQuery["status"] = toMultiValue(this, "multi") }
 
             val localVariableHeaders = mutableMapOf<String, String>()
 

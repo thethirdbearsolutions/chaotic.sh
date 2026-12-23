@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+from cli.server_ops import ServerOps
 from cli import auto_upgrade, downgrade, system, upgrade_journal
 from cli.upgrade_journal import CHANGING, WayBack
 from test_service_stop_start import _flat, _upgrade
@@ -31,7 +32,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(system, "DATABASE_PATH", path)
     monkeypatch.setattr(system, "validate_git_ref", lambda ref: True)
     known = {OLDER: set(ALL[:2]), NEWER: set(ALL)}
-    monkeypatch.setattr(upgrade_journal, "migrations_at", lambda commit: known.get(commit))
+    monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ops, commit: known.get(commit))
 
     def applied(*names):
         connection.execute("DELETE FROM oxyde_migrations")
@@ -46,45 +47,45 @@ def server(tmp_path, monkeypatch):
 
 class TestPlan:
     def test_undoes_what_the_older_version_does_not_have(self, server):
-        assert downgrade.plan(OLDER) == downgrade.Plan(["0003_c", "0004_d"], "0002_b")
+        assert downgrade.plan(ServerOps.real(), OLDER) == downgrade.Plan(["0003_c", "0004_d"], "0002_b")
 
     def test_nothing_to_undo(self, server):
-        assert downgrade.plan(NEWER) is None
+        assert downgrade.plan(ServerOps.real(), NEWER) is None
         server(*ALL[:2])
-        assert downgrade.plan(OLDER) is None
+        assert downgrade.plan(ServerOps.real(), OLDER) is None
 
     def test_half_undone_goes_on(self, server):
         server(*ALL[:3])
-        assert downgrade.plan(OLDER) == downgrade.Plan(["0003_c"], "0002_b")
+        assert downgrade.plan(ServerOps.real(), OLDER) == downgrade.Plan(["0003_c"], "0002_b")
 
     def test_applied_out_of_order_is_refused(self, server):
         """Oxyde would undo the last two applied: 0002 and 0004."""
         server("0001_a", "0003_c", "0002_b", "0004_d")
-        assert "order of their numbers" in downgrade.plan(OLDER)
+        assert "order of their numbers" in downgrade.plan(ServerOps.real(), OLDER)
 
     def test_a_file_never_applied_in_between_is_refused(self, server):
         """Oxyde counts files, so it would undo one too many."""
         server("0001_a", "0002_b", "0004_d")
-        assert "order of their numbers" in downgrade.plan(OLDER)
+        assert "order of their numbers" in downgrade.plan(ServerOps.real(), OLDER)
 
     def test_without_the_code_that_can_undo_them(self, server):
         (server.folder / "0004_d.py").unlink()
-        assert "0004_d" in downgrade.plan(OLDER)
+        assert "0004_d" in downgrade.plan(ServerOps.real(), OLDER)
 
     def test_unreadable(self, server):
-        assert "could not be read" in downgrade.plan("unheard-of")
+        assert "could not be read" in downgrade.plan(ServerOps.real(), "unheard-of")
         system.DATABASE_PATH.write_text("not a database, but long enough to look at " * 20)
-        assert "could not be read" in downgrade.plan(OLDER)
+        assert "could not be read" in downgrade.plan(ServerOps.real(), OLDER)
 
     def test_a_database_without_the_record_needs_nothing(self, server):
         """The older server runs on it as it is."""
         system.DATABASE_PATH.unlink()
         sqlite3.connect(system.DATABASE_PATH).execute("CREATE TABLE issues (id TEXT)").connection.close()
-        assert downgrade.plan(OLDER) is None
+        assert downgrade.plan(ServerOps.real(), OLDER) is None
 
     def test_no_database(self, server):
         system.DATABASE_PATH.unlink()
-        assert downgrade.plan(OLDER) is None
+        assert downgrade.plan(ServerOps.real(), OLDER) is None
 
 
 class TestUndo:
@@ -199,7 +200,7 @@ class TestSystemUpgrade:
         assert steps == []
 
     def test_an_upgrade_undoes_nothing(self, server, monkeypatch):
-        monkeypatch.setattr(downgrade, "plan", lambda commit: pytest.fail("an upgrade asked what to undo"))
+        monkeypatch.setattr(downgrade, "plan", lambda ops, commit: pytest.fail("an upgrade asked what to undo"))
         result, _ = _upgrade()
         assert result.exit_code == 0, result.output
 
@@ -217,26 +218,26 @@ class TestKilled:
         return upgrade_journal.read()
 
     def test_before_anything_was_undone(self, server, monkeypatch, tmp_path):
-        assert upgrade_journal.way_back(self._entry(monkeypatch, tmp_path)).as_it_is
+        assert upgrade_journal.way_back(ServerOps.real(), self._entry(monkeypatch, tmp_path)).as_it_is
 
     @pytest.mark.parametrize("left", [ALL[:3], ALL[:2]])
     def test_after_the_backup_goes_back(self, server, monkeypatch, tmp_path, left):
         entry = self._entry(monkeypatch, tmp_path)
         server(*left)
-        assert upgrade_journal.way_back(entry) == WayBack(NEWER, tmp_path / "backup")
+        assert upgrade_journal.way_back(ServerOps.real(), entry) == WayBack(NEWER, tmp_path / "backup")
 
     def test_not_if_the_older_version_cannot_say_whether_it_served(self, server, monkeypatch, tmp_path):
         entry = self._entry(monkeypatch, tmp_path, says=1)
         server(*ALL[:2])
-        assert "may have been used since" in upgrade_journal.way_back(entry)
+        assert "may have been used since" in upgrade_journal.way_back(ServerOps.real(), entry)
 
     def test_half_undone_goes_back_whatever_it_can_say(self, server, monkeypatch, tmp_path):
         """Neither version starts on such a database, so nobody used it."""
         entry = self._entry(monkeypatch, tmp_path, says=1)
         server(*ALL[:3])
-        assert upgrade_journal.way_back(entry) == WayBack(NEWER, tmp_path / "backup")
+        assert upgrade_journal.way_back(ServerOps.real(), entry) == WayBack(NEWER, tmp_path / "backup")
 
     def test_nor_without_a_backup(self, server, monkeypatch, tmp_path):
         entry = self._entry(monkeypatch, tmp_path, backup=False)
         server(*ALL[:2])
-        assert "no backup" in upgrade_journal.way_back(entry)
+        assert "no backup" in upgrade_journal.way_back(ServerOps.real(), entry)

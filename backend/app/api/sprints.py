@@ -20,7 +20,7 @@ router = APIRouter()
 async def list_sprints(
     project_id: str,
     current_user: CurrentUser,
-    sprint_status: SprintStatus | None = None,
+    sprint_status: SprintStatus | list[SprintStatus] | None = None,
     skip: SkipParam = 0,
     limit: LimitParam = 100,
 ) -> list[SprintResponse]:

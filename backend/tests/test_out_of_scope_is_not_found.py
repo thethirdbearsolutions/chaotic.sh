@@ -265,6 +265,13 @@ ROUTES = [
     ("GET", "/api/users/me/quota?project_id={project}", None, "project"),
     ("PUT", "/api/users/me/pace", {"words": "steady", "until": "3d", "project_id": "{project}"}, "project"),
     ("DELETE", "/api/users/me/pace?project_id={project}", None, "project"),
+    # Who looks after what in a project (CHT-2454).
+    ("GET", "/api/projects/{project}/owners", None, "project"),
+    ("PATCH", "/api/projects/{project}/owners/{user}", {"rule": "x"}, "project"),
+    ("DELETE", "/api/projects/{project}/owners/{user}", None, "project"),
+    ("GET", "/api/users/{user}/looks-after", None, "user"),
+    ("PATCH", "/api/projects/{own_project}/owners/{user}", {"rule": "x"}, "user"),
+    ("DELETE", "/api/projects/{own_project}/owners/{user}", None, "user"),
     ("POST", "/api/issues/batch-update", {"issue_ids": ["{own_issue}"], "add_label_ids": ["{label}"]}, "label"),
     # Comments.
     ("GET", "/api/issues/{issue}/comments", None, "issue"),
@@ -698,7 +705,8 @@ async def test_out_of_scope_answers_like_missing(
     refused = REFUSED_ALIKE.get((method, path, placeholder), {}).get(principal)
     if refused is not None:
         assert existing.status_code == missing.status_code == 403, existing.text
-        assert existing.json() == echoed == {"detail": _fill(refused, values)}
+        assert existing.json() == echoed
+        assert existing.json()["detail"] == _fill(refused, values)
     elif (method, path, placeholder) in SUCCEED_ALIKE:
         assert existing.status_code == SUCCEED_ALIKE[(method, path, placeholder)], existing.text
     else:
@@ -1077,6 +1085,16 @@ MCP_PROBES = [
     ("pace_set", {"words": "steady", "until": "3d", "project": "{project}"}, "project"),
     ("pace_set", {"words": "steady", "until": "3d", "project": "{project_key}"}, "project_key"),
     ("pace_set", {"words": "steady", "until": "3d", "project": "NOPE", "team": "{team}"}, "team"),
+    ("owner_list", {"project": "{project}"}, "project"),
+    ("owner_list", {"project": "{project_key}"}, "project_key"),
+    ("owner_list", {"project": "NOPE", "team": "{team}"}, "team"),
+    ("owner_for", {"paths": ["a"], "project": "{project}"}, "project"),
+    ("owner_for", {"paths": ["a"], "project": "{project_key}"}, "project_key"),
+    ("owner_for", {"paths": ["a"], "project": "NOPE", "team": "{team}"}, "team"),
+    ("owner_set", {"who": "me", "rule": "x", "project": "{project}"}, "project"),
+    ("owner_set", {"who": "me", "rule": "x", "project": "{project_key}"}, "project_key"),
+    ("owner_set", {"who": "me", "rule": "x", "project": "NOPE", "team": "{team}"}, "team"),
+    ("owner_set", {"who": "{user}", "rule": "x", "project": "{own_project}"}, "user"),
     ("issue_unblock", {"identifier": "{own_identifier}", "related": "{identifier}"}, "identifier"),
     ("issue_unblock", {"identifier": "{own_identifier}", "relation_id": "{relation}"}, "relation"),
     ("issue_create", {"title": "x", "parent": "{identifier}"}, "identifier"),
@@ -1249,6 +1267,8 @@ MCP_NOT_ROW_KEYED = {
     **{("profile_update", a): _MCP_VALUE for a in ("name", "avatar_url", "pronouns", "tagline", "bio")},
     **{("profile_update", a): "the caller's own picture the tool uploads or removes (CHT-2045), names no row"
        for a in ("photo_path", "photo_base64", "remove_photo")},
+    ("owner_for", "paths"): "file paths matched as text against the project's owners (CHT-2454), names no row",
+    **{("owner_set", a): _MCP_VALUE for a in ("rule", "builds", "reviews", "clear")},
     **{("pace_set", a): _MCP_VALUE for a in ("words", "all_projects", "until", "clear")},
     **{("quota_report", a): "a number about the caller's own owner's account (CHT-2371), names no row"
        for a in ("used_percent", "resets_at", "free_reset_until")},
@@ -1451,7 +1471,7 @@ class TestVisibleButForbidden:
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
         response = await client.delete(f"/api/projects/{test_project.id}", headers=auth_headers2)
         assert response.status_code == 403
-        assert response.json() == {"detail": "Only admins can delete projects"}
+        assert response.json()["detail"] == "Only admins can delete projects"
 
     async def test_plain_member_editing_another_members_comment(
         self, client, world, test_team, test_user2, auth_headers2,
@@ -1463,7 +1483,7 @@ class TestVisibleButForbidden:
             headers=auth_headers2,
         )
         assert response.status_code == 403
-        assert response.json() == {"detail": "Can only update own comments"}
+        assert response.json()["detail"] == "Can only update own comments"
 
     async def test_project_agent_renaming_its_teams_label(self, client, world, test_team):
         headers = world["project_agent"][0]

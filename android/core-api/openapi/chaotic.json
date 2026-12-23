@@ -2335,7 +2335,7 @@
           "issues"
         ],
         "summary": "Search Issues",
-        "description": "Search issues by title, description, or identifier.\n\nIf project_id is provided, only search within that project.\nOtherwise, search across all projects in the team.",
+        "description": "Search issues by title, description, or identifier.\n\n``status`` filters by status and may be repeated, as on every list;\n``issue_status`` is its older name here, for one value, and counts\nonly without ``status`` (CHT-2483).\n\nIf project_id is provided, only search within that project.\nOtherwise, search across all projects in the team.",
         "operationId": "search_issues_api_issues_search_get",
         "security": [
           {
@@ -2422,6 +2422,25 @@
               "title": "Limit"
             },
             "description": "The most rows to return."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IssueStatus"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
           }
         ],
         "responses": {
@@ -4401,6 +4420,225 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/owners": {
+      "get": {
+        "tags": [
+          "owners"
+        ],
+        "summary": "List Owners",
+        "description": "Everyone who looks after a part of the project: the rule they decide,\nthe paths they build and the paths they review. The server keeps the\npaths as text and does not know which files a repository has.",
+        "operationId": "list_owners_api_projects__project_id__owners_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectOwnerResponse"
+                  },
+                  "title": "Response List Owners Api Projects  Project Id  Owners Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/owners/{user_id}": {
+      "patch": {
+        "tags": [
+          "owners"
+        ],
+        "summary": "Set Owner",
+        "description": "Say what a person or an agent looks after, or change it: their\npart is made if they have none, which answers 200 too. They must be able to work in the\nproject. It refuses nobody else's changes to those files.",
+        "operationId": "set_owner_api_projects__project_id__owners__user_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectOwnerUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectOwnerResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "owners"
+        ],
+        "summary": "Clear Owner",
+        "description": "They look after nothing in the project any more.",
+        "operationId": "clear_owner_api_projects__project_id__owners__user_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/{user_id}/looks-after": {
+      "get": {
+        "tags": [
+          "owners"
+        ],
+        "summary": "Looks After",
+        "description": "What a person or an agent looks after, in every project you can see.",
+        "operationId": "looks_after_api_users__user_id__looks_after_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectOwnerResponse"
+                  },
+                  "title": "Response Looks After Api Users  User Id  Looks After Get"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -10199,7 +10437,7 @@
           "nested-aliases"
         ],
         "summary": "List Project Sprints",
-        "description": "List a project's sprints (CHT-1223). Replaces ``GET /sprints?project_id=...``.\n\n``sprint_status`` filters by status (e.g. ``active``); dropping it silently\nmade callers like ``chaotic sprint transactions`` (no-arg) resolve the wrong\nsprint (CHT-1295).",
+        "description": "List a project's sprints (CHT-1223). Replaces ``GET /sprints?project_id=...``.\n\n``status`` filters by status (e.g. ``active``) and may be repeated, as\non every list; ``sprint_status`` is its older name here, for one value,\nand counts only without ``status`` (CHT-2483). Dropping it silently\nmade callers like ``chaotic sprint transactions`` (no-arg) resolve the wrong\nsprint (CHT-1295).",
         "operationId": "list_project_sprints_api_projects__project_id__sprints_get",
         "security": [
           {
@@ -10259,6 +10497,25 @@
               "title": "Limit"
             },
             "description": "The most rows to return."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SprintStatus"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
           }
         ],
         "responses": {
@@ -10540,7 +10797,7 @@
     "/{full_path}": {
       "get": {
         "summary": "Spa Fallback",
-        "description": "Serve the SPA for all non-API routes.\n\nExcept ``/.well-known/*`` (CHT-1550): clients probing for discovery\ndocuments (OAuth, OIDC, security.txt, ...) expect JSON or a 404, and\nwould try to parse the SPA's HTML. The documents this server does\nserve are routed ahead of this catch-all.",
+        "description": "Serve the SPA for all non-API routes.\n\nExcept ``/.well-known/*`` (CHT-1550): clients probing for discovery\ndocuments (OAuth, OIDC, security.txt, ...) expect JSON or a 404, and\nwould try to parse the SPA's HTML. The documents this server does\nserve are routed ahead of this catch-all. ``/api/*`` likewise\n(CHT-2475): a client would read the page as an empty answer.",
         "operationId": "spa_fallback__full_path__get",
         "parameters": [
           {
@@ -13868,6 +14125,9 @@
             },
             "type": "array",
             "title": "Detail"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ErrorSummary"
           }
         },
         "type": "object",
@@ -18587,6 +18847,156 @@
         "title": "ProjectCreate",
         "description": "Schema for creating a project."
       },
+      "ProjectOwnerResponse": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "project_key": {
+            "type": "string",
+            "title": "Project Key"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule"
+          },
+          "builds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Builds"
+          },
+          "reviews": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reviews"
+          },
+          "here": {
+            "type": "boolean",
+            "title": "Here"
+          },
+          "asleep": {
+            "type": "boolean",
+            "title": "Asleep",
+            "default": false
+          },
+          "set_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set By Id"
+          },
+          "set_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "project_key",
+          "user_id",
+          "builds",
+          "reviews",
+          "here",
+          "updated_at"
+        ],
+        "title": "ProjectOwnerResponse",
+        "description": "One owner's part of one project."
+      },
+      "ProjectOwnerUpdate": {
+        "properties": {
+          "rule": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule",
+            "description": "The one thing they decide, in a sentence, such as \"who gets told, and how\". Null clears it."
+          },
+          "builds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builds",
+            "description": "What they build. Where two builders' paths meet, the more specific has it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders."
+          },
+          "reviews": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviews",
+            "description": "What they review when someone else changes it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders."
+          }
+        },
+        "type": "object",
+        "title": "ProjectOwnerUpdate",
+        "description": "Only the fields sent change; a list replaces the whole list."
+      },
       "ProjectResponse": {
         "properties": {
           "id": {
@@ -22850,6 +23260,25 @@
         ],
         "title": "VapidPublicKeyResponse",
         "description": "The server's VAPID public key, for the app to pass to its push\ndistributor: the uncompressed P-256 point, base64url (Web Push's\napplicationServerKey)."
+      },
+      "ErrorSummary": {
+        "description": "What every API error says: a sentence, and a name that does not change.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "error_code"
+        ],
+        "title": "ErrorSummary",
+        "type": "object"
       }
     },
     "securitySchemes": {

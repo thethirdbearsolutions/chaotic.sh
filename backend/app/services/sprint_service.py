@@ -196,12 +196,6 @@ class SprintService:
         (CHT-1366).
         """
         update_data = sprint_in.model_dump(exclude_unset=True)
-        # NOT NULL columns: an explicit null means "leave it", not a
-        # failed write (CHT-1924 review 3; kept when CHT-1924 itself was
-        # reverted).
-        for field in ("name", "status"):
-            if field in update_data and update_data[field] is None:
-                del update_data[field]
         # The one status change PATCH makes is starting a planned sprint;
         # the rest go through close (CHT-2177). Checked before anything is
         # written, so a refused PATCH changes nothing.
@@ -291,10 +285,10 @@ class SprintService:
         project_id: str,
         skip: int = 0,
         limit: int = 100,
-        status: SprintStatus | None = None,
+        status: SprintStatus | list[SprintStatus] | None = None,
     ) -> list[OxydeSprint]:
-        """List sprints for a project."""
+        """List sprints for a project, of one status or any of several."""
         qs = OxydeSprint.objects.filter(project_id=project_id)
         if status:
-            qs = qs.filter(status=status)
+            qs = qs.filter(status__in=status if isinstance(status, list) else [status])
         return await qs.order_by("-created_at").offset(skip).limit(limit).all()

@@ -342,12 +342,12 @@ async def test_project_lead_must_be_in_the_team(client, auth_headers, test_team,
     assert created.status_code == 201 and created.json()["lead_id"] == test_user.id
     for lead_id in (test_user2.id, "00000000-0000-0000-0000-000000000000", ""):
         refused = await client.patch(f"/api/projects/{test_project.id}", json={"lead_id": lead_id}, headers=auth_headers)
-        assert (refused.status_code, refused.json()) == (400, {"detail": "Lead not found"}), lead_id
+        assert (refused.status_code, refused.json()["detail"]) == (400, "Lead not found"), lead_id
         refused = await client.post(
             f"/api/teams/{test_team.id}/projects", json={"name": "X", "key": "XLD", "lead_id": lead_id},
             headers=auth_headers,
         )
-        assert (refused.status_code, refused.json()) == (400, {"detail": "Lead not found"}), lead_id
+        assert (refused.status_code, refused.json()["detail"]) == (400, "Lead not found"), lead_id
     cleared = await client.patch(f"/api/projects/{test_project.id}", json={"lead_id": None}, headers=auth_headers)
     assert cleared.status_code == 200 and cleared.json()["lead_id"] is None
 
@@ -368,4 +368,4 @@ async def test_a_stale_lead_resent_unchanged_is_kept(client, auth_headers, test_
     assert kept.status_code == 200 and kept.json()["lead_id"] == test_user2.id
     assert (await client.patch(url, json={"lead_id": None}, headers=auth_headers)).status_code == 200
     refused = await client.patch(url, json={"lead_id": test_user2.id}, headers=auth_headers)
-    assert (refused.status_code, refused.json()) == (400, {"detail": "Lead not found"})
+    assert (refused.status_code, refused.json()["detail"]) == (400, "Lead not found")

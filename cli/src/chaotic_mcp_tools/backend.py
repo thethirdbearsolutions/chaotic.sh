@@ -334,6 +334,18 @@ class Backend(Protocol):
     async def clear_pace(self, project_id: str | None) -> dict:
         """``DELETE /users/me/pace``. Returns as ``get_pace``."""
 
+    # -- who looks after what (CHT-2454) ------------------------------------------
+
+    async def list_owners(self, project_id: str) -> list:
+        """``GET /projects/{id}/owners``: each owner's rule and paths."""
+
+    async def set_owner(self, project_id: str, user_id: str, **change) -> dict:
+        """``PATCH /projects/{id}/owners/{user_id}``: ``rule``, ``builds``,
+        ``reviews``; only what is passed changes. Returns the owner."""
+
+    async def clear_owner(self, project_id: str, user_id: str) -> None:
+        """``DELETE /projects/{id}/owners/{user_id}``."""
+
     async def report_quota(
         self, used_percent: float, resets_at: str | int | None, free_reset_until: str | int | None,
     ) -> dict:

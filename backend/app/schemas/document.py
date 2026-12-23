@@ -1,6 +1,7 @@
 """Document schemas."""
 from typing import ClassVar
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from app.schemas.partial import PartialUpdate
 from app.schemas.authorship import name_deleted_author
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.web_link import HasWebLink
@@ -18,8 +19,10 @@ class DocumentCreate(BaseModel):
     sprint_id: str | None = None
 
 
-class DocumentUpdate(BaseModel):
+class DocumentUpdate(PartialUpdate):
     """Schema for updating a document."""
+
+    never_empty: ClassVar[frozenset[str]] = frozenset({"title"})
 
     title: str | None = Field(default=None, min_length=1, max_length=500)
     content: str | None = None

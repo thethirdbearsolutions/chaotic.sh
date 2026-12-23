@@ -397,6 +397,22 @@ class FakeBackend:
         self._rec("delete_avatar")
         return {"id": "user-me", "name": "Ada", "avatar_url": None}
 
+    async def list_owners(self, project_id):
+        self._rec("list_owners", project_id)
+        return [
+            {"user_id": "u-ada", "user": {"name": "Ada"}, "rule": "bills", "builds": ["billing"], "reviews": [],
+             "here": True, "asleep": False},
+            {"user_id": "u-gone", "user": {"name": "Gone"}, "rule": None, "builds": ["web"], "reviews": [],
+             "here": False, "asleep": False},
+        ]
+
+    async def set_owner(self, project_id, user_id, **change):
+        self._rec("set_owner", project_id, user_id, **change)
+        return {"user_id": user_id, **change}
+
+    async def clear_owner(self, project_id, user_id):
+        self._rec("clear_owner", project_id, user_id)
+
     async def get_pace(self):
         self._rec("get_pace")
         return {"paces": [], "note": None}
@@ -603,6 +619,8 @@ class TestBoundary:
         "profile_update": {"bio": "b"},
         "quota_report": {"used_percent": 36},
         "pace_set": {"words": "steady", "all_projects": True},
+        "owner_for": {"paths": ["a"]},
+        "owner_set": {"who": "me", "rule": "r"},
     }
 
     def test_every_tool_is_guarded(self):
@@ -2477,3 +2495,61 @@ async def test_comment_attach_undoes_its_uploads_when_cancelled():
 
     assert [name for name, *_ in backend.calls if name == "delete_attachment"] == ["delete_attachment"]
     assert not [name for name, *_ in backend.calls if name == "create_comment"]
+
+
+class TestOwnerTools:
+    """Who looks after what (CHT-2454). The matching is in test_owners.py."""
+
+    @staticmethod
+    def _call(name, fake, **kwargs):
+        body = next(t for t in ALL_TOOLS if t.__name__ == name)
+        return asyncio.run(bind(body, fake)(**kwargs))
+
+    def test_for_a_change(self):
+        fake = FakeBackend()
+        found = self._call("owner_for", fake, paths=["./billing/a.py", "web/x.js"])
+        assert [(r["name"], r["paths"]) for r in found["builds"]] == [("Ada", ["billing/a.py"])]
+        assert found["nobody"] == ["web/x.js"], "whoever built it has left"
+        assert (found["builds"][0]["files"], found["nobody_files"]) == (1, 1)
+        assert not fake.calls_to("set_owner")
+
+    def test_set_sends_only_what_was_passed(self):
+        fake = FakeBackend()
+        self._call("owner_set", fake, who="me", builds=[])
+        [(_, change)] = fake.calls_to("set_owner")
+        assert change == {"builds": []}
+
+    @pytest.mark.parametrize("args", [{}, {"clear": True, "rule": "x"}])
+    def test_set_says_one_thing(self, args):
+        fake = FakeBackend()
+        assert "Pass at least one" in self._call("owner_set", fake, who="me", **args)["error"]["message"]
+        assert not fake.calls
+
+    def test_a_file_git_put_in_quotes(self):
+        found = self._call("owner_for", FakeBackend(), paths=['"billing/caf\\303\\251.md"', "/billing/a", ""])
+        assert found["builds"][0]["paths"] == ["billing/café.md", "billing/a"] and found["nobody"] == []
+
+    def test_set_says_whose_path_it_is(self):
+        class Two(FakeBackend):
+            async def list_owners(self, project_id):
+                ada, _ = await super().list_owners(project_id)
+                return [ada, {**ada, "user_id": "user-me", "user": {"name": "Me"}, "builds": ["billing/a"]}]
+
+        [met] = self._call("owner_set", Two(), who="me", builds=["billing/a"])["overlaps"]
+        assert (met["name"], met["inside_name"], met["inside"]) == ("Me", "Ada", "billing")
+        assert "overlaps" not in self._call("owner_set", Two(), who="me", rule="x")
+        assert "overlaps" not in self._call("owner_set", FakeBackend(), who="me", builds=["x"])
+
+    def test_the_part_of_someone_who_left_can_be_changed(self):
+        class Left(FakeBackend):
+            async def resolve_assignee(self, value, team_id, project_id=None, purpose="assign"):
+                raise ToolInputError(f"no {value}")
+
+        fake = Left()
+        assert self._call("owner_set", fake, who="Gone", builds=["x"])["user_id"] == "u-gone"
+        assert "no Nobody" in self._call("owner_set", fake, who="Nobody", builds=["x"])["error"]["message"]
+
+    def test_someone_who_left_can_be_cleared(self):
+        fake = FakeBackend()
+        assert self._call("owner_set", fake, who="Gone", clear=True) == {"cleared": "u-gone"}
+        assert not fake.calls_to("resolve_assignee")

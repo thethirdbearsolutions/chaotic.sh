@@ -170,9 +170,8 @@ class TestStatementsOutsideATransaction:
 
     async def test_reads_never_wait(self, pool_of_four, client, auth_headers, test_project, impatient):
         async with atomic():
-            for page in ("epics", "issues"):
-                answer = await asyncio.create_task(
-                    client.get(f"/api/projects/{test_project.id}/{page}", headers=auth_headers))
+            for page in (f"projects/{test_project.id}/epics", f"issues?project_id={test_project.id}"):
+                answer = await asyncio.create_task(client.get(f"/api/{page}", headers=auth_headers))
                 assert answer.status_code == 200, (page, answer.text)
 
     async def test_an_api_key_reads_while_others_write(
