@@ -29,6 +29,9 @@ calls that database current. `rollback_migration` is ported the same way:
 the DELETE is the downgrade's last statement, and a record still there
 afterwards is an error.
 
+Neither can help a migration that ends the transaction itself, with a
+`COMMIT` in its own SQL: what follows it is on its own. None does.
+
 SQLite only, the one dialect Chaotic runs on: on any other dialect
 Oxyde's own function runs (MySQL cannot roll DDL back anyway).
 
@@ -323,23 +326,28 @@ def _still_recorded(name: str, files: list[str], recorded: list[str], url: str, 
     what = "marked rolled back (--fake, no SQL ran)" if fake else "rolled back"
     head = (
         f"Migration {name} was {what} but is still recorded in {MIGRATIONS_TABLE}, so a server would take the "
-        "database for up to date. Nothing before it was rolled back (`oxyde showmigrations` lists what is recorded)."
+        "database for up to date. The run stopped here; what it rolled back before this stays rolled back "
+        "(`oxyde showmigrations` lists what is recorded). First check the schema: another process may have applied "
+        f"{name} again since, and then the record is right and must stay."
+    )
+    by_hand = (
+        f"{head} If its change is gone, delete its row from {MIGRATIONS_TABLE} by hand (CHT-2262)."
     )
     at = files.index(name)
     if recorded[-1] != name or any(later in recorded for later in files[at + 1:]):
-        return f"{head} Delete its row from {MIGRATIONS_TABLE} by hand (CHT-2262)."
+        return by_hand
     # With nothing before it, it is the only record: "zero" removes them all.
     if at > 0:
         before = files[at - 1]
     elif recorded == [name]:
         before = "zero"
     else:
-        return f"{head} Delete its row from {MIGRATIONS_TABLE} by hand (CHT-2262)."
+        return by_hand
     command = (
         f"cd {shlex.quote(os.getcwd())} && DATABASE_URL={shlex.quote(url)} "
         f"uv run --frozen oxyde migrate {shlex.quote(before)} --fake"
     )
-    return f"{head} Once whatever keeps it there is gone, remove the record with: {command} (CHT-2262)."
+    return f"{head} If its change is gone, remove the record with: {command} (CHT-2262)."
 
 
 _HOOK = "_chaotic_cht1473_apply_migrations"

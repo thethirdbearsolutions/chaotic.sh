@@ -431,7 +431,7 @@ def test_no_command_when_the_record_is_not_the_last(migrated):
     assert _migrate(path, migrations).returncode == 0
     result = _migrate(path, migrations, which="fixed-back")
     assert result.returncode != 0 and "is still recorded in oxyde_migrations" in result.stderr
-    assert "Delete its row from oxyde_migrations by hand" in result.stderr
+    assert "delete its row from oxyde_migrations by hand" in result.stderr
     assert "DATABASE_URL=" not in result.stderr
 
 
@@ -477,3 +477,49 @@ def test_the_first_migration_s_record_is_removed_with_zero(chain, tmp_path):
     result = run_oxyde(tmp_path, "migrate", "zero", database=path)
     assert result.returncode != 0
     assert "uv run --frozen oxyde migrate zero --fake (CHT-2262)" in result.stdout
+
+
+def _still_recorded(name, recorded):
+    files = ["0001_a", "0002_b", "0003_c"]
+    return atomic_migration_record._still_recorded(name, files, recorded, "sqlite:///x.db", False)
+
+
+@pytest.mark.parametrize("name, recorded, command", [
+    ("0002_b", ["0001_a", "0002_b"], "oxyde migrate 0001_a --fake"),
+    ("0001_a", ["0001_a"], "oxyde migrate zero --fake"),
+    # Recorded last, but a later file is recorded: the command would take both.
+    ("0002_b", ["0001_a", "0003_c", "0002_b"], None),
+    # The last file, but not recorded last: it would take another's.
+    ("0003_c", ["0001_a", "0003_c", "0002_b"], None),
+    # The first, beside a record with no file: "zero" would take both.
+    ("0001_a", ["0000_gone", "0001_a"], None),
+])
+def test_the_command_is_offered_only_where_it_removes_just_that_record(name, recorded, command):
+    said = _still_recorded(name, recorded)
+    # Another process may have applied it again: then the record is right.
+    assert said.index("First check the schema") < said.index("If its change is gone")
+    if command:
+        assert command in said
+    else:
+        assert "by hand" in said and "oxyde migrate" not in said
+
+
+def test_a_missing_downgrade_is_an_error_that_changes_nothing(migrated):
+    path, prepare = migrated
+    result = _migrate(path, prepare(second=_SECOND), which="fixed-back")
+    assert result.returncode != 0 and "missing downgrade() function" in result.stderr
+    assert _state(path) == {"recorded": BOTH, "widgets": True}
+
+
+async def test_other_dialects_run_oxyde_s_own_rollback(monkeypatch):
+    calls = []
+
+    async def connection(alias):
+        return type("Db", (), {"url": "postgresql://db/x"})()
+
+    async def own(*args):
+        calls.append(args)
+    monkeypatch.setattr(atomic_migration_record, "_get_connection", connection)
+    monkeypatch.setattr(atomic_migration_record, "original_rollback_migration", own)
+    await atomic_migration_record.rollback_migration("0002_b", "some/dir", "other", True)
+    assert calls == [("0002_b", "some/dir", "other", True)]
