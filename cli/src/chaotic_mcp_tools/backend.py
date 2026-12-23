@@ -172,7 +172,8 @@ class Backend(Protocol):
         priority as strings, ``sprint_id=None`` to unschedule,
         ``assignee_id=None`` to unassign, ``parent_id=None`` to detach
         from a parent). An explicit None must reach the API as a set
-        field, not be dropped as "unset"."""
+        field, not be dropped as "unset". ``attest`` (ritual name -> note)
+        is recorded with the fields as one write."""
 
     async def create_comment(self, issue_id: str, content: str) -> dict: ...
 
