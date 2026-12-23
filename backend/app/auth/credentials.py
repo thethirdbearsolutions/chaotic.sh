@@ -107,8 +107,8 @@ class Principal:
     # The policy this credential acts under (``app.auth.authorize``), by
     # name, and the team whose own policies that name may mean; a built-in
     # needs none. API keys and session JWTs do everything their user can
-    # (CHT-1440 gives keys a policy of their own).
-    policy_name: str = "write"
+    # (CHT-1440 gives keys a policy of their own); any other kind must say.
+    policy_name: str | None = None
     policy_team_id: str | None = None
 
     @property
@@ -126,6 +126,10 @@ class Principal:
             ALL in self.scopes or not all(isinstance(s, str) for s in self.scopes)
         ):
             raise ValueError(f"a {self.kind.value} credential carries the scopes it was granted, never the wildcard")
+        if self.policy_name is None:
+            if self.kind not in WILDCARD_KINDS:
+                raise ValueError(f"a {self.kind.value} credential must name the policy it was granted")
+            object.__setattr__(self, "policy_name", "write")
 
     def has_scope(self, scope: str) -> bool:
         return ALL in self.scopes or scope in self.scopes

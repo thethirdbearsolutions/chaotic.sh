@@ -2431,7 +2431,7 @@ class TestProfileUpdate:
         from .mcp_principal import acting_as
 
         app_session = Principal(
-            user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS,
+            user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
             scopes=frozenset({"chaotic:read", "chaotic:write"}), holder_via=HolderVia.APP,
         )
         with acting_as(app_session):

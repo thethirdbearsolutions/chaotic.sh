@@ -175,7 +175,7 @@ async def list_team_members(
 _ROLE_ORDER = {TeamRole.OWNER: 0, TeamRole.ADMIN: 1, TeamRole.MEMBER: 2}
 
 
-def _profile_writes_allowed(principal) -> tuple[bool, bool]:
+async def _profile_writes_allowed(principal) -> tuple[bool, bool]:
     """May this login edit its own profile (PATCH /users/me), and agents'
     (PATCH /agents/{id})? Whatever the user may do, the credential can
     forbid it (PR #681 review): a registrar's key only registers and
@@ -185,15 +185,17 @@ def _profile_writes_allowed(principal) -> tuple[bool, bool]:
     from app.api.agents import update_agent
     from app.api.users import update_me
     from app.auth.access import admit
+    from app.auth.authorize import refuse_by_policy
 
-    def allowed(fn) -> bool:
+    async def allowed(fn) -> bool:
         try:
             admit(principal, fn)
+            await refuse_by_policy(fn)
         except HTTPException:
             return False
         return True
 
-    return allowed(update_me) and not principal.is_app_session, allowed(update_agent)
+    return await allowed(update_me) and not principal.is_app_session, await allowed(update_agent)
 
 
 async def _agents_manageable_by(user: OxydeUser, agents) -> set[str]:
@@ -271,7 +273,7 @@ async def team_roster(
         team_agents,  # deactivated ones too: they date a word's claim (CHT-1740)
     )
     roles = {m.user_id: m for m in members}
-    may_edit_self, may_edit_agents = _profile_writes_allowed(principal)
+    may_edit_self, may_edit_agents = await _profile_writes_allowed(principal)
     manageable = await _agents_manageable_by(current_user, agents) if may_edit_agents else set()
 
     def entry(user, **extra) -> RosterEntry:

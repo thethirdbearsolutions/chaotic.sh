@@ -14,6 +14,8 @@ from app.mcp_server import tools
 from app.oxyde_models.access_policy import OxydeAccessPolicy
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.label import OxydeLabel
+from app.oxyde_models.team import OxydeTeam
+from app.services.oauth_consent_service import AVAILABLE_POLICIES
 
 from .mcp_principal import acting_as
 
@@ -127,6 +129,32 @@ async def test_labels_are_judged_by_name(test_user, test_team, test_label, test_
     await authorize(Need("label.apply", label_ids=frozenset({test_label.id})), test_issue)
     for ids in ({test_label.id, other.id}, {"no-such-label"}):
         await _refusal(Need("label.apply", label_ids=frozenset(ids)), test_issue)
+
+
+async def test_another_teams_label_is_refused_like_a_missing_one(test_user, test_label, test_issue, make_policy):
+    theirs = await OxydeLabel.objects.create(
+        team_id=(await OxydeTeam.objects.create(name="Other", key="OTH")).id, name="hidden", color="#000000")
+    under(test_user, *await make_policy("one-label", {"allow": {"label.apply": {"labels_in": [test_label.name]}}}))
+    said = [(await _refusal(Need("label.apply", label_ids=frozenset({i})), test_issue))["message"].replace(i, "ID")
+            for i in (theirs.id, "no-such-label")]
+    assert said[0] == said[1] and "hidden" not in said[0]
+
+
+async def test_a_team_document_has_no_project_whatever_the_caller_says(test_user, test_document, make_policy):
+    test_document.project_id = None
+    under(test_user, *await make_policy("home", {"allow": {"doc.update": {"projects_in": ["home"]}}}))
+    await _refusal("doc.update", test_document, project_id="home")
+
+
+def test_a_granted_token_must_name_its_policy(test_user):
+    with pytest.raises(ValueError, match="must name the policy"):
+        Principal(user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS, scopes=frozenset())
+
+
+def test_nothing_narrower_can_be_granted_until_every_write_asks():
+    """Offer another policy only once every write calls ``authorize()``
+    (CHT-2468): one that forgets ignores the policy's conditions."""
+    assert AVAILABLE_POLICIES == {"write"}
 
 
 class TestAPolicyThatCannotBeRead:

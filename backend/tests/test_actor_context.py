@@ -197,7 +197,7 @@ class TestOAuthCredentialKinds:
 
         holder_via = HolderVia[via]
         principal = Principal(
-            user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS,
+            user=test_user, holder_user_id=test_user.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write",
             scopes=frozenset({"chaotic:write"}), holder_session_id="hs-1", holder_via=holder_via,
         )
         token = set_actor(principal)

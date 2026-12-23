@@ -38,7 +38,7 @@ WRITE = frozenset({"chaotic:write"})
 
 def _principal(user, scopes):
     # The kind an OAuth token will have; nothing here depends on it.
-    return Principal(user=user, holder_user_id=user.id, kind=CredentialKind.OAUTH_ACCESS, scopes=frozenset(scopes))
+    return Principal(user=user, holder_user_id=user.id, kind=CredentialKind.OAUTH_ACCESS, policy_name="write", scopes=frozenset(scopes))
 
 
 @reads

@@ -163,13 +163,26 @@ def _facts(subject, actor_id: str) -> tuple[str | None, bool | None]:
     raise TypeError(f"authorize() does not know what a {type(subject).__name__} is judged on")
 
 
-async def _label_names(label_ids: frozenset[str]) -> frozenset[str]:
-    """Names for ``labels_in``. An id with no row keeps its id, which no
-    list of names has in it, so it fails."""
+def _carries_project(subject) -> bool:
+    """Whether the row itself says its project, in which case the caller
+    may not: a team-level document's None is an answer."""
+    from app.oxyde_models.project import OxydeProject
+
+    return hasattr(subject, "project_id") or isinstance(subject, OxydeProject)
+
+
+async def _label_names(label_ids: frozenset[str], user) -> frozenset[str]:
+    """Names for ``labels_in``. An id with no row, or whose label the user
+    can't see, keeps its id: no list of names has it, so it fails, and the
+    refusal doesn't say which of the two it was."""
+    from app.auth.reach import can_see_label
     from app.oxyde_models.label import OxydeLabel
 
-    rows = {label.id: label.name for label in await OxydeLabel.objects.filter(id__in=list(label_ids)).all()}
-    return frozenset(rows.get(i, i) for i in label_ids)
+    names = {
+        label.id: label.name for label in await OxydeLabel.objects.filter(id__in=list(label_ids)).all()
+        if await can_see_label(user, label)
+    }
+    return frozenset(names.get(i, i) for i in label_ids)
 
 
 async def authorize(needs: str | Need | Iterable[Need], subject: Any = None, *, project_id: str | None = None) -> None:
@@ -191,12 +204,14 @@ async def authorize(needs: str | Need | Iterable[Need], subject: Any = None, *, 
             effective = await _policy_of(actor, need.action)
             constraints = effective.constraints_for(need.action) or {}
             row_project, is_own = _facts(subject, actor.effective.id)
+            if not _carries_project(subject):
+                row_project = project_id
             decision = effective.allows(need.action, PolicyContext(
                 # A move is judged on where the row goes; the need for where
                 # it is comes separately (CHT-1438).
-                project_id=need.project_id if need.moves_to_project else (row_project or project_id),
+                project_id=need.project_id if need.moves_to_project else row_project,
                 status=need.status,
-                labels=(await _label_names(need.label_ids)
+                labels=(await _label_names(need.label_ids, actor.effective)
                         if "labels_in" in constraints and need.label_ids is not None else None),
                 is_own=is_own,
             ))

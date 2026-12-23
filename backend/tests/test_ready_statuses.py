@@ -271,14 +271,14 @@ class TestChosenBeforeStarted:
         assert (await OxydeIssue.objects.get(id=epic.id)).status == IssueStatus.IN_PROGRESS
 
     async def test_the_tool_says_the_same(self, test_user, backlog):
-        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        token = bind(api_key_principal(test_user))
         try:
             refused = await tools.issue_start(backlog.identifier)
             assert "hasn't been chosen yet" in refused["error"]["message"]
             await tools.issue_update(backlog.identifier, status="todo")
             assert (await tools.issue_start(backlog.identifier))["status"] == "in_progress"
         finally:
-            context.current_mcp_principal.reset(token)
+            unbind(token)
 
 
 class TestToolSaysNothingIsChosen:
