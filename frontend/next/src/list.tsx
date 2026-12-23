@@ -13,7 +13,7 @@ export const TALL = 32;
 const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', search: 'Search', epic: 'Epic', desk: 'Desk', issue: '' };
 
 /** How many wait in triage, counted as the list counts them: one you have touched stays until you leave. */
-export const newIn = (p: { id: string; key: string }) => { const stay = place(`triage/${p.key}`).stay; return [...data.issues.values()].filter((i) => i.project_id === p.id && (isNew(i) || (where().view === 'triage' && stay.has(i.id) && i.status === 'backlog'))).length; };
+export const newIn = (p: { id: string; key: string }) => { const stay = place(`triage/${p.key}`).stay, there = where().view === 'triage'; return [...data.issues.values()].filter((i) => i.project_id === p.id && (isNew(i) || (there && stay.has(i.id) && i.status === 'backlog'))).length; };
 /** What you've selected stays where you can see it, whatever becomes of it, until you let it go. */
 function belongs(w: Where, stay: Set<string>) {
     const p = data.projects.find((x) => x.key === w.project)?.id, sprint = p && activeSprint(p)?.id;

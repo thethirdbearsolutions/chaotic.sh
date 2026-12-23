@@ -36,11 +36,13 @@ go on, so no key lands on a line you haven't seen.
 Shift+Enter there opens what it found as a list like any other, at an address
 of its own. Ctrl+A selects everything a list shows, never what a closed group
 hides. Then any key that changes one ticket changes them all, and one undo
-takes it back.
+takes it back. What you've selected stays in the list until you let it go, even
+when it no longer fits the filter.
 
 Those changes go out as one request for up to 50 (`src/batch.ts`), each with a
 key and an answer of its own, so nothing else in the app knows they went
-together. Labels still go one by one. What the server refused is named, with the
+together. Looking again before an undo goes the same way, up to 100 tickets in
+one question. Labels still go one by one. What the server refused is named, with the
 reason, and a button selects just those.
 
 ## Every change goes through one place

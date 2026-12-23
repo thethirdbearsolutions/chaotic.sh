@@ -107,6 +107,16 @@ await press('Control+a'); say = (all) => all; await press('p', '4'); await want(
 say = () => []; await press('Control+z'); await want('undo passes over it, to the change before', async () => { const s = (await now(made)).map((i) => i.priority).sort().join(); return s === 'high,high,urgent,urgent,urgent,urgent' || s; });
 await p.unroute('**/issues/batch');
 
+// ---- one of many has a question to answer first
+await call('POST', `/projects/${seed.project}/rituals`, { name: 'spill-check', prompt: 'Did any oil spill?', trigger: 'ticket_close', approval_mode: 'auto', conditions: { estimate__gte: 2 } });
+const oil = []; for (const n of [1, 1, 2]) oil.push(await call('POST', `/projects/${seed.project}/issues`, { title: `Oil can ${oil.length}`, estimate: n, status: 'todo', priority: 'low' }));
+await p.waitForTimeout(800); await press('Escape', 'Shift+F', 'f'); await type('oil can'); await press('Enter', 'Control+a', 's'); await type('canceled'); await press('Enter');
+await want('three canceled', () => every(oil, (i) => i.status === 'canceled')); await press('Control+z'); await want('and not', () => every(oil, (i) => i.status === 'todo'));
+await press('s'); await type('done'); await press('Enter'); await want('two are done, and it asks about the third', async () => (/spill-check/.test(await p.locator('.draft.ask').innerText({ timeout: 300 }).catch(() => '')) && (await now(oil)).filter((i) => i.status === 'done').length === 2) || [await toast(), (await now(oil)).map((i) => i.status)]);
+await type('None did.'); await press('Control+Enter'); await want('then the third', () => every(oil, (i) => i.status === 'done')); await shot('7-answered');
+await want('and says it of that one', async () => { const t = await p.locator('.toast').allInnerTexts(); return (t.some((x) => x.includes(`${oil[2].identifier} moved to Done`)) && !t.some((x) => /[13] issues/.test(x))) || t; });
+await press('Control+z', 'Control+z'); await want('undo counts those it was about', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(' | '); return /2 issues moved to Done: undone/.test(t) || t; });
+
 // ---- triage
 await press('Escape', 'g', 't'); await p.waitForTimeout(300); const news = await rows(); await press('Control+a', 'j');
 await want('triage shows what is selected', async () => (await p.locator('.row[data-picked]').count()) === news && (await p.locator('.issue .decide kbd').count()) === 0 && /Accept\s*1/.test(await p.locator('.picked').innerText()));

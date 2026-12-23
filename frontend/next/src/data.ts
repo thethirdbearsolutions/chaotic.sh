@@ -258,7 +258,9 @@ const load = {
 };
 type Loads = keyof typeof load;
 const soon = new Map<string, number>();
-function later(key: string, run: () => Promise<unknown>, ms = 150) {
+/** Much is being said at once, so what it makes us ask again waits until it's over. */
+let pouring = false;
+function later(key: string, run: () => Promise<unknown>, ms = pouring ? 1000 : 150) {
     clearTimeout(soon.get(key));
     // Asked again until it's answered: nothing else would say that what's shown is old.
     soon.set(key, window.setTimeout(() => run().then(learned, (e) => { unheard(e); if (!(e instanceof Refusal && e.status >= 400 && e.status < 500)) later(key, run, Math.min(30000, Math.max(1000, ms * 2))); }), ms));
@@ -404,7 +406,7 @@ function connect() {
     };
     let opened = false;
     ws.onopen = () => { opened = true; void catching(); };
-    ws.onmessage = (m) => hear(JSON.parse(m.data));
+    ws.onmessage = (m) => pushed(JSON.parse(m.data));
     // Neither open nor refused: some proxies just say nothing.
     const slow = setTimeout(() => { if (ws.readyState === WebSocket.CONNECTING) ws.close(); }, 5000);
     ws.onclose = (e) => {
@@ -434,6 +436,17 @@ export function reconnect() {
     const old = line;
     line = undefined; old?.close();
     connect();
+}
+type Word = Parameters<typeof hear>[0];
+/** One by one they're heard at once. When thousands come in a row, each would draw the whole page again, so they're taken a few times a second. */
+const words: Word[] = [];
+let listened = 0, listening = 0;
+function pushed(m: Word) {
+    words.push(m);
+    if (listening) return;
+    const listen = () => { listening = 0; listened = Date.now(); pouring = words.length > 5; words.splice(0).forEach(hear); pouring = false; };
+    const left = listened + 250 - Date.now();
+    if (left <= 0) listen(); else listening = window.setTimeout(listen, Math.min(250, left));
 }
 function hear(m: { type: string; entity: string; data: any }) {
     const { type, entity, data: d } = m;
