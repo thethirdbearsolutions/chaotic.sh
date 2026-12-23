@@ -39,7 +39,7 @@ Add `just ci-android` when you touch `android/`.
 
 | Suite | Command | Notes |
 |---|---|---|
-| Backend | `cd backend && uv run pytest -q` | About 30s, parallel. `-n 0` runs serially for debugging. 90% coverage gate. |
+| Backend | `cd backend && uv run pytest -q` | About five minutes on four cores, parallel. `-n 0` runs serially for debugging. 90% coverage gate. |
 | CLI | `cd cli && uv run pytest -q` | About a minute on four cores, parallel. `-n 0` runs serially. |
 | End-to-end | `cd e2e && uv run pytest -q` | The real CLI against a real server. Run it if you change an API route or a CLI command. |
 | Frontend | `cd frontend && npm test` | Also `npm run lint`. |
