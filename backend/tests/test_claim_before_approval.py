@@ -436,12 +436,21 @@ class TestRitualChangesUnderAClaim:
         assert (await client.get(f"/api/issues/{test_issue.id}", headers=web)).json()["claim_pending_review"] is False
 
     @pytest.mark.parametrize("change", ["auto", "deleted"])
-    async def test_a_ritual_nobody_decides_any_more_holds_nothing(self, client, claimed, design, web, test_issue, change):
+    async def test_a_ritual_nobody_decides_any_more_holds_nothing(
+        self, client, claimed, design, web, test_issue, change, monkeypatch,
+    ):
+        told = []
+
+        async def record(team_id, event, data, **kwargs):
+            told.append((event, data["id"], data["claim_pending_review"]))
+
+        monkeypatch.setattr("app.websocket.broadcast_issue_event", record)
         if change == "auto":
             await client.patch(f"/api/rituals/{design.id}", headers=web, json={"approval_mode": "auto"})
         else:
             await client.delete(f"/api/rituals/{design.id}", headers=web)
         assert (await client.get(f"/api/issues/{test_issue.id}", headers=web)).json()["claim_pending_review"] is False
+        assert told == [("updated", test_issue.id, False)]  # open boards drop the mark (CHT-2429)
 
 
     @pytest.mark.parametrize("change", ["auto", "ticket_close", "inactive", "deleted"])

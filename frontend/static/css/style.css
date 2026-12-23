@@ -3248,6 +3248,19 @@ input[type="checkbox"] {
     :is(#issues-list, #my-issues-list) .issue-row .sprint-badge {
         max-width: 72px;
     }
+
+    /* "!" for "Needs approval", which a screen reader still reads. */
+    :is(#issues-list, #my-issues-list) .review-chip::before {
+        content: "!" / "";
+    }
+
+    :is(#issues-list, #my-issues-list) .review-chip-text {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
 }
 
 /* Phones keep two-line rows, about 72-88px tall: estimate that, so the
@@ -12871,10 +12884,10 @@ a.logbook-run-head:hover .logbook-run-title {
 
 .review-chip {
     background: rgba(210, 153, 34, 0.16);
-    color: #d29922;
+    color: #e3b341;
 }
 
-body.theme-light .review-chip { color: #9a6700; }
+body.theme-light .review-chip { color: #7d4e00; }
 body.theme-light .lease-held { color: #1a7f37; }
 body.theme-light .lease-lapsed { color: #9a6700; }
 

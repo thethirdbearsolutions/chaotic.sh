@@ -70,7 +70,7 @@ import { api } from './api.js';
 import * as uiMocks from './ui.js';
 import { showApiError, showToast, closeModal } from './ui.js';
 import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual } from './rituals-view.js';
-import { setInboxEntries, getInboxEntries, getInboxUnreadCount, getCurrentProject } from './state.js';
+import { setInboxEntries, getInboxEntries, getInboxUnreadCount, getCurrentProject, getCurrentView } from './state.js';
 import { getProjects } from './projects.js';
 import { loadLimboStatus } from './sprints.js';
 import { registerActions } from './event-delegation.js';
@@ -798,18 +798,59 @@ describe('sprint close rituals (CHT-2032)', () => {
         expect(document.querySelectorAll('.inbox-row-claimed-work').length).toBe(1);
     });
 
-    it('looks again, once, when a listed decision\'s ticket moves (CHT-2429)', async () => {
-        api.getInbox.mockResolvedValueOnce([REVIEW]);
+    it('looks again at a listed decision\'s ticket, even while events keep coming (CHT-2429)', async () => {
+        const gate = { ...REVIEW, id: 'gate-claimed', kind: 'gate_pending', issue_id: 'issue-8' };
+        api.getInbox.mockResolvedValue([REVIEW, gate]);
         await loadInbox();
-        api.getInbox.mockClear();
+        vi.useFakeTimers();
+        try {
+            api.getInbox.mockClear();
+            refreshWorkUnderWay('another-ticket');
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(api.getInbox).not.toHaveBeenCalled();
+            // One event every 200 ms for 6 s: a look about every 2 s.
+            for (let t = 0; t < 6000; t += 200) {
+                refreshWorkUnderWay(REVIEW.issue_id);
+                await vi.advanceTimersByTimeAsync(200);
+            }
+            const looks = api.getInbox.mock.calls.length;
+            expect(looks).toBeGreaterThanOrEqual(2);
+            expect(looks).toBeLessThanOrEqual(3);
+            await vi.advanceTimersByTimeAsync(5000);
+            api.getInbox.mockClear();
+            refreshWorkUnderWay('issue-8');
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(api.getInbox).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('loads nothing for it behind an open ticket or on another page (CHT-2429)', async () => {
         api.getInbox.mockResolvedValue([REVIEW]);
-        refreshWorkUnderWay('another-ticket');
-        await new Promise(r => setTimeout(r, 350));
-        expect(api.getInbox).not.toHaveBeenCalled();
-        refreshWorkUnderWay(REVIEW.issue_id);
-        refreshWorkUnderWay(REVIEW.issue_id);
-        await new Promise(r => setTimeout(r, 350));
-        expect(api.getInbox).toHaveBeenCalledTimes(1);
+        await loadInbox();
+        const view = document.createElement('div');
+        view.id = 'inbox-view';
+        document.body.append(view);
+        vi.useFakeTimers();
+        try {
+            api.getInbox.mockClear();
+            view.className = 'view hidden';
+            refreshWorkUnderWay(REVIEW.issue_id);
+            await vi.advanceTimersByTimeAsync(2000);
+            view.className = 'view';
+            getCurrentView.mockReturnValue('board');
+            refreshWorkUnderWay(REVIEW.issue_id);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(api.getInbox).not.toHaveBeenCalled();
+            getCurrentView.mockReturnValue('inbox');
+            refreshWorkUnderWay(REVIEW.issue_id);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(api.getInbox).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+            view.remove();
+        }
     });
 
     it('keeps them in the day groups on the unfiltered view', async () => {

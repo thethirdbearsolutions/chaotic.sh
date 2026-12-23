@@ -1273,21 +1273,25 @@ export function refreshOpenAsk(issueId) {
     askTimer = setTimeout(() => { if (open()?.id === entry.id) loadAsk(open()); }, ASK_REFRESH_MS);
 }
 
+// A reload is the whole list, so at most one in this long.
+const WORK_REFRESH_MS = 2000;
 let workTimer = null;
 
 /**
  * Something happened on this ticket: if a decision about it is listed,
  * look again, shortly, at how far the work has got (CHT-2429). Nothing
- * in the inbox itself changed, so no inbox event says so.
+ * in the inbox itself changed, so no inbox event says so. A wait already
+ * running is left to end, or steady comments would put it off for good.
+ * Behind an open ticket nothing is loaded: coming back loads the list.
  */
 export function refreshWorkUnderWay(issueId) {
-    const listed = () => issueId && getInboxEntries().some(e => e.issue_id === issueId
-        && e.kind === 'review_requested' && !isInboxEntrySettled(e));
-    if (!listed()) return;
-    clearTimeout(workTimer);
+    if (workTimer || !issueId || !getInboxEntries().some(e => e.issue_id === issueId
+        && DECISION_KINDS.has(e.kind) && !isInboxEntrySettled(e))) return;
     workTimer = setTimeout(() => {
-        if (getCurrentView() === 'inbox') loadInbox({ background: true });
-    }, ASK_REFRESH_MS);
+        workTimer = null;
+        const onScreen = !document.getElementById('inbox-view')?.classList.contains('hidden');
+        if (getCurrentView() === 'inbox' && onScreen) loadInbox({ background: true });
+    }, WORK_REFRESH_MS);
 }
 
 /** True when no part of [row] is above or below the window. */

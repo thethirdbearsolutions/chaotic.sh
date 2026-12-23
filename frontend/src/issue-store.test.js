@@ -282,6 +282,8 @@ describe('issue-store', () => {
             const labelled = row('a', { labels: [{ id: 'l', name: 'bug', color: '#f00' }] });
             expect(sameRows([labelled], [{ ...labelled, labels: [{ id: 'l', name: 'defect', color: '#f00' }] }])).toBe(false);
             expect(sameRows([row('a')], [row('a', { sprint_id: 's' })])).toBe(false);
+            // An approval leaves updated_at alone (CHT-2429).
+            expect(sameRows([row('a', { claim_pending_review: true })], [row('a', { claim_pending_review: false })])).toBe(false);
             expect(sameRows([row('a', { description: null })], [row('a', { description: 'x' })])).toBe(false);
         });
 
