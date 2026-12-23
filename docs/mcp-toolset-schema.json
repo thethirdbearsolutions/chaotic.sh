@@ -72,10 +72,10 @@
       ],
       "error_envelope": {
         "always": [
-          "message"
+          "message",
+          "error_code"
         ],
         "when_known": [
-          "error_code",
           "http_status"
         ]
       },

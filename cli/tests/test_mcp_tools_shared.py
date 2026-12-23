@@ -571,7 +571,7 @@ class TestBoundary:
     async def test_backend_error_string_detail(self):
         fake = FakeBackend(fail_on={"update_issue": BackendError("Label not found", 404, "Label not found")})
         result = await _tools(fake)["issue_update"]("CHT-1", status="done")
-        assert result == {"error": {"message": "Label not found", "http_status": 404}}
+        assert result == {"error": {"message": "Label not found", "error_code": "label_not_found", "http_status": 404}}
 
     async def test_issue_not_found_says_it_may_be_out_of_reach(self):
         """The same words and code on both transports, naming the MCP
@@ -665,7 +665,7 @@ class TestEnvelope:
     def test_error_envelope_shape(self):
         assert error_envelope("m") == {"error": {"message": "m"}}
         assert error_envelope("m", "code", extra=1) == {"error": {"message": "m", "error_code": "code", "extra": 1}}
-        assert RESPONSE_SHAPES["error_envelope"] == {"always": ["message"], "when_known": ["error_code", "http_status"]}
+        assert RESPONSE_SHAPES["error_envelope"] == {"always": ["message", "error_code"], "when_known": ["http_status"]}
 
     def test_validation_payload_is_value_blind(self):
         payload = validation_payload([{"loc": ["body", "title"], "msg": "field required", "input": "SECRET"}])
@@ -695,7 +695,7 @@ class TestEnvelope:
 
     def test_dict_detail_without_message_prefers_the_adapter_rendering(self):
         payload = backend_error_payload(BackendError("Rendered by the CLI", 400, {"arrears_by": 3}))
-        assert payload == {"arrears_by": 3, "message": "Rendered by the CLI", "http_status": 400}
+        assert payload == {"arrears_by": 3, "message": "Rendered by the CLI", "error_code": "bad_request", "http_status": 400}
 
     def test_dict_detail_with_message_wins(self):
         payload = backend_error_payload(BackendError("cli text", 409, {"message": "server text", "error_code": "c"}))
@@ -705,9 +705,18 @@ class TestEnvelope:
         payload = backend_error_payload(BackendError("Validation error: x", 422, [{"loc": ["x"], "msg": "bad"}]))
         assert payload["error_code"] == "validation_error" and payload["http_status"] == 422
 
+    @pytest.mark.parametrize("status,detail,code", [
+        (400, "Bad", "bad_request"), (401, "Invalid API key", "not_authenticated"), (403, "No", "forbidden"),
+        (404, "Team not found", "team_not_found"), (404, "Not Found", "not_found"), (409, {"arrears_by": 3}, "conflict"), (500, "Oops", "unexpected"), (503, "Busy", "unavailable"),
+        (None, None, "request_failed"), (409, {"error_code": "x_y"}, "x_y"),
+    ])
+    def test_there_is_always_a_code(self, status, detail, code):
+        """CHT-2536."""
+        assert backend_error_payload(BackendError("m", status, detail))["error_code"] == code
+
     def test_string_detail(self):
-        assert backend_error_payload(BackendError("Not found", 404, "Not found")) == {"message": "Not found", "http_status": 404}
-        assert backend_error_payload(BackendError("local", None, None)) == {"message": "local"}
+        assert backend_error_payload(BackendError("Not found", 404, "Not found")) == {"message": "Not found", "error_code": "not_found", "http_status": 404}
+        assert backend_error_payload(BackendError("local", None, None)) == {"message": "local", "error_code": "request_failed"}
 
 
 # ---------------------------------------------------------------------------
@@ -1211,7 +1220,7 @@ class TestRevisionTools:
             ("issue_revision", {"identifier": "CHT-1", "version": 9}),
         ):
             result = await _tools(fake)[name](**kwargs)
-            assert result == {"error": {"message": "Revision not found", "http_status": 404}}, name
+            assert result == {"error": {"message": "Revision not found", "error_code": "revision_not_found", "http_status": 404}}, name
 
     async def test_issue_revisions_go_through_the_issue_id(self, fake):
         result = await _tools(fake)["issue_revisions"]("CHT-1")
@@ -1394,7 +1403,7 @@ class TestLabelBody:
 
     async def test_exact_id_and_id_prefix_resolve(self, fake):
         result = await _tools(fake)["issue_label"]("CHT-2", add=["lab-2"], remove=["lab-"])
-        assert "error" in result and "Ambiguous label id prefix" in result["error"]["message"]
+        assert "error" in result and "Ambiguous label ID prefix" in result["error"]["message"]
         result = await _tools(fake)["issue_label"]("CHT-2", add=["lab-2"])
         assert result["labels_added"] == ["lab-2"]
         fake.labels.append({"id": "zz-unique", "name": "other"})
@@ -1412,7 +1421,7 @@ class TestLabelBody:
     async def test_non_auth_backend_error_during_lookup_propagates(self):
         fake = FakeBackend(fail_on={"list_labels": BackendError("boom", 500, "boom")})
         result = await _tools(fake)["issue_label"]("CHT-1", add=["bug"])
-        assert result["error"] == {"message": "boom", "http_status": 500}
+        assert result["error"] == {"message": "boom", "error_code": "unexpected", "http_status": 500}
 
 
 class TestSprintBody:

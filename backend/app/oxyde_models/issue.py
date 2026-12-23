@@ -209,6 +209,10 @@ class OxydeTicketLimbo(Model):
     requested_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     cleared_at: DateTimeUTC | None = Field(default=None)
     cleared_by_id: str | None = Field(default=None, db_on_delete="SET NULL")
+    # Its last ritual is answered and the ticket has yet to move: set with
+    # the answer, cleared with the move or with the reason there was none.
+    # Still set at startup, the server stopped in between (CHT-2537).
+    move_due: bool = Field(default=False)
 
     class Meta:
         is_table = True

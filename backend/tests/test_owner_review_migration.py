@@ -1,4 +1,4 @@
-"""migrations/0077_owner_review.py (CHT-2456): every ritual and owner that
+"""migrations/0078_owner_review.py (CHT-2456): every ritual and owner that
 exists starts strict, and down and up again leaves both tables as they were."""
 import sqlite3
 import subprocess
@@ -8,7 +8,7 @@ from contextlib import closing
 from .test_api_key_hash_migration import _ROLLBACK
 from .test_parent_user_fk_migration import BACKEND, _migrate
 
-THIS = "0077_owner_review"
+THIS = "0078_owner_review"
 
 
 def test_there_and_back(tmp_path):
@@ -23,7 +23,7 @@ def test_there_and_back(tmp_path):
         with closing(sqlite3.connect(path)) as c:
             return c.execute(sql).fetchall()
 
-    _migrate(path, target="0076_ticket_owner")
+    _migrate(path, target="0077_ticket_owner")
     with closing(sqlite3.connect(path)) as c:
         c.execute("INSERT INTO project_owners (id, project_id, user_id, builds, reviews, always_review, created_at, updated_at) "
                   "VALUES ('o1', 'p1', 'u1', '[\"src\"]', '[]', '[]', '2026-10-01', '2026-10-01')")
