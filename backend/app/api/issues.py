@@ -2109,52 +2109,12 @@ async def create_comment(
     """Create a comment on an issue. `warnings` names each @handle that
     reached nobody (CHT-1735)."""
     issue, project = await visible_issue(current_user, issue_id)
-    await authorize("comment.create", issue)
-
-    warnings: list[str] = []
-    comment = await issue_comments.create_comment(issue_id, comment_in, current_user.id, warnings=warnings)
-
-    # Auto-link cross-referenced issues (CHT-133)
-    try:
-        await issue_relations.create_cross_references(
-            issue_id, comment_in.content, project_id=confined_project_id(current_user),
-        )
-    except Exception:
-        logger.warning("Failed to create cross-references for issue %s", issue_id, exc_info=True)
-
-    response = IssueCommentCreated(
-        id=comment.id,
-        issue_id=comment.issue_id,
-        author_id=comment.author_id,
-        author_name=current_user.name,
-        content=comment.content,
-        created_at=ensure_utc(comment.created_at),
-        updated_at=ensure_utc(comment.updated_at),
-        warnings=warnings,
-    )
-    await fill_principals(response)
-    await _with_recipients([response])
-    # The warnings are the author's alone.
-    await broadcast_comment_event(
-        project.team_id, "created", response.model_dump(mode="json", exclude={"warnings"}),
-        project_id=project.id,
-    )
-    await broadcast_activity_event(project.team_id, "created", {"issue_id": comment.issue_id}, project_id=project.id)
-    return response
+    return await issue_comments.post(issue, project, comment_in, current_user)
 
 
 # The most rows one cursor read returns (PR #643 review): that path loads
 # its page by id, one SQL parameter each.
 MAX_COMMENT_CURSOR_PAGE = 1000
-
-
-async def _with_recipients(responses: list) -> list:
-    """Fill each comment response's `recipients` (CHT-2251): one query
-    per list."""
-    found = await issue_comments.comment_recipients([r.id for r in responses])
-    for r in responses:
-        r.recipients = [CommentRecipient(id=i, name=n) for i, n in found.get(r.id, [])]
-    return responses
 
 
 @router.get("/{issue_id}/comments", response_model=list[IssueCommentResponse])
@@ -2215,7 +2175,7 @@ async def list_comments(
     comments = await issue_comments.list_comments(
         issue.id, skip, limit, after=cursor, since=since, newest=newest,
     )
-    return await _with_recipients(await fill_principals([
+    return await issue_comments.with_recipients(await fill_principals([
         IssueCommentResponse(
             id=c.id,
             issue_id=c.issue_id,
@@ -2274,7 +2234,7 @@ async def update_comment(
         updated_at=ensure_utc(comment.updated_at),
     )
     await fill_principals(response)
-    await _with_recipients([response])
+    await issue_comments.with_recipients([response])
     project = await project_service.get_by_id(issue.project_id)
     if project:
         await broadcast_comment_event(project.team_id, "updated", response.model_dump(mode="json"), project_id=project.id)

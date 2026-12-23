@@ -11,7 +11,9 @@ from app.auth.authorize import authorize
 from app.api.paging import MAX_PAGE_NUMBER
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.deps import CurrentPrincipal, CurrentUser, confined_project_id
+from app.api.visibility import visible_document, visible_issue
 from app.enums import ApprovalMode, InboxActionKind, InboxActionNote, InboxEntryKind, InboxEntryState
+from app.schemas.document import DocumentCommentCreate
 from app.schemas.inbox import (
     ClaimedWork,
     InboxEntryAction,
@@ -22,8 +24,10 @@ from app.schemas.inbox import (
     MarkAllReadResponse,
     UnreadCountResponse,
 )
+from app.schemas.issue import IssueCommentCreate
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.services import claim_review
+from app.services import claim_review, issue_comments
+from app.services.document_service import DocumentService
 from app.services.inbox_service import InboxService
 from app.services.principals import load_principals
 from app.utils.sync_cursor import InvalidCursorError, SyncPosition, decode_cursor, encode_cursor, teams_digest
@@ -471,11 +475,6 @@ async def reply_to_inbox_entry(
     already archived is a 409: answering archives it, so it may have been
     answered from another device, or by a request whose response was lost.
     """
-    from app.api.documents import create_comment as comment_on_document
-    from app.api.issues import create_comment as comment_on_issue
-    from app.schemas.document import DocumentCommentCreate
-    from app.schemas.issue import IssueCommentCreate
-
     inbox_service = InboxService()
     entry = await inbox_service.get_by_id(entry_id)
     if (
@@ -502,9 +501,11 @@ async def reply_to_inbox_entry(
     await authorize("inbox.update")  # it archives the entry; the comment asks for itself
     content = await inbox_service.reply_text(entry, reply_in.note.strip())
     if entry.issue_id:
-        comment = await comment_on_issue(entry.issue_id, IssueCommentCreate(content=content), current_user)
+        issue, project = await visible_issue(current_user, entry.issue_id)
+        comment = await issue_comments.post(issue, project, IssueCommentCreate(content=content), current_user)
     else:
-        comment = await comment_on_document(entry.document_id, DocumentCommentCreate(content=content), current_user)
+        document = await visible_document(current_user, entry.document_id)
+        comment = await DocumentService().post_comment(document, DocumentCommentCreate(content=content), current_user)
     archived = await archive_inbox_entry(entry_id, current_user, principal)
     return InboxReplyResponse(
         comment_id=comment.id, content=comment.content, warnings=comment.warnings, entry=archived,

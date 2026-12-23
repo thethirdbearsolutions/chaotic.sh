@@ -5,6 +5,8 @@ Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 import logging
 from datetime import datetime, timezone
 from oxyde import execute_raw, IntegrityError
+from app import websocket
+from app.auth.authorize import authorize
 from app.db.transactions import atomic
 
 logger = logging.getLogger(__name__)
@@ -20,14 +22,32 @@ from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.enums import DocumentActivityType
-from app.schemas.document import DocumentCreate, DocumentUpdate, DocumentCommentCreate, DocumentCommentUpdate
+from app.schemas.document import (
+    DocumentCommentCreate, DocumentCommentCreated, DocumentCommentResponse, DocumentCommentUpdate, DocumentCreate,
+    DocumentUpdate,
+)
 from app.services.notices import Deleted, Mentioned, tell, try_to_tell
+from app.services.principals import fill_principals
+from app.utils import ensure_utc
 
 # Type aliases for API compatibility
 Document = OxydeDocument
 DocumentComment = OxydeDocumentComment
 DocumentActivity = OxydeDocumentActivity
 DocumentRevision = OxydeDocumentRevision
+
+
+def comment_response(comment, author_name: str | None = None) -> DocumentCommentResponse:
+    """Build a DocumentCommentResponse with author_name."""
+    return DocumentCommentResponse(
+        id=comment.id,
+        document_id=comment.document_id,
+        author_id=comment.author_id,
+        author_name=author_name if author_name is not None else (comment.author and comment.author.name),
+        content=comment.content,
+        created_at=ensure_utc(comment.created_at),
+        updated_at=ensure_utc(comment.updated_at),
+    )
 
 
 class DocumentService:
@@ -366,6 +386,25 @@ class DocumentService:
         ).delete()
 
     # Comment methods
+    async def post_comment(
+        self, document: OxydeDocument, comment_in: DocumentCommentCreate, author,
+    ) -> DocumentCommentCreated:
+        """Comment on a document ``author`` can see, once their credential's
+        policy allows it, and show it to whoever is looking. The answer's
+        `warnings` names each @handle that reached nobody (CHT-1735)."""
+        await authorize("doc.comment", document)
+        warnings: list[str] = []
+        comment = await self.create_comment(document.id, comment_in, author.id, warnings=warnings)
+        response = await fill_principals(DocumentCommentCreated(
+            **comment_response(comment, author_name=author.name).model_dump(), warnings=warnings,
+        ))
+        # The warnings are the author's alone.
+        await websocket.broadcast_comment_event(
+            document.team_id, "created", response.model_dump(mode="json", exclude={"warnings"}),
+            project_id=document.project_id,
+        )
+        return response
+
     async def create_comment(
         self, document_id: str, comment_in: DocumentCommentCreate, author_id: str,
         *, warnings: list[str] | None = None,

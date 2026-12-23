@@ -117,7 +117,7 @@ async def test_update_issue_broadcasts_activity(client, auth_headers, test_issue
 @pytest.mark.asyncio
 async def test_create_comment_broadcasts_event(client, auth_headers, test_issue):
     """POST /issues/{id}/comments should broadcast comment event."""
-    with patch("app.api.issues.broadcast_comment_event", new_callable=AsyncMock) as mock_broadcast:
+    with patch("app.websocket.broadcast_comment_event", new_callable=AsyncMock) as mock_broadcast:
         response = await client.post(
             f"/api/issues/{test_issue.id}/comments",
             headers=auth_headers,
@@ -191,7 +191,7 @@ async def test_document_comment_broadcast_includes_document_id(client, auth_head
     """Document comment broadcasts must carry document_id so the frontend
     can match it against the currently-open document (CHT-1213 — ws-handlers.js
     previously only ever checked issue_id, silently dropping this)."""
-    with patch("app.api.documents.broadcast_comment_event", new_callable=AsyncMock) as mock_broadcast:
+    with patch("app.websocket.broadcast_comment_event", new_callable=AsyncMock) as mock_broadcast:
         response = await client.post(
             f"/api/documents/{test_document.id}/comments",
             headers=auth_headers,
