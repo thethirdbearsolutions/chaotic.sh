@@ -28,7 +28,7 @@ from app.api.idempotency import (
     is_idempotent,
 )
 from app.db import write_queue
-from app.db.transactions import atomic
+from app.db.transactions import atomic, drain_detached
 from app.enums import InboxEntryKind, IssueStatus, TeamRole
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.oxyde_models.inbox import OxydeInboxEntry
@@ -776,6 +776,78 @@ class TestConcurrentResend:
         assert resp.status_code == 409
         assert resp.json()["detail"]["error_code"] == "idempotency_in_flight"
         assert await _comments(test_issue) == []
+
+
+class TestCancelled:
+    """A request cancelled at any point leaves nothing that holds up its
+    resend (CHT-2435)."""
+
+    async def _cancelled(self, client, headers, issue, entered: asyncio.Event, times: int = 1) -> None:
+        task = asyncio.ensure_future(_comment(client, headers, issue, key="k-1"))
+        await asyncio.wait_for(entered.wait(), 5)
+        for _ in range(times):
+            task.cancel()
+            await asyncio.sleep(0)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await drain_detached()
+
+    async def _resend_goes_through(self, client, headers, issue) -> None:
+        assert await OxydeIdempotencyRecord.objects.count() == 0
+        resent = await _comment(client, headers, issue, key="k-1")
+        assert resent.status_code == 201, resent.text
+        assert REPLAYED_HEADER not in resent.headers
+        assert len(await _comments(issue)) == 1
+
+    async def test_once_the_claim_has_committed(self, client, auth_headers, test_issue):
+        """As when it comes during that commit, which lands all the same
+        (CHT-2389)."""
+        entered = asyncio.Event()
+        original, committed = idempotency._take, []
+
+        async def take(*args):
+            await original(*args)
+            committed.append(await OxydeIdempotencyRecord.objects.count())
+            entered.set()
+            await asyncio.sleep(5)
+
+        with patch.object(idempotency, "_take", take):
+            await self._cancelled(client, auth_headers, test_issue, entered)
+        assert committed == [1]
+        await self._resend_goes_through(client, auth_headers, test_issue)
+
+    async def test_during_the_sweep(self, client, auth_headers, test_issue):
+        entered = asyncio.Event()
+
+        async def slow_sweep() -> None:
+            entered.set()
+            await asyncio.sleep(5)
+
+        with patch.object(idempotency, "_maybe_sweep", slow_sweep):
+            await self._cancelled(client, auth_headers, test_issue, entered)
+        await self._resend_goes_through(client, auth_headers, test_issue)
+
+    @pytest.mark.parametrize("times", [1, 2, 3, 6, 12])
+    async def test_during_the_write_and_again_during_the_release(self, client, auth_headers, test_issue, times):
+        entered = asyncio.Event()
+        with _slow_comment(entered, 5, before_write=False):
+            await self._cancelled(client, auth_headers, test_issue, entered, times)
+        await self._resend_goes_through(client, auth_headers, test_issue)
+
+    async def test_a_cancelled_resend_leaves_the_first_one_s_claim(self, client, auth_headers, test_user, test_issue):
+        """Its own token never held the key, so it releases nothing."""
+        path = f"/api/issues/{test_issue.id}/comments"
+        await _claim_row(test_user, "k-1", path, claimed_minutes_ago=1)
+        entered = asyncio.Event()
+
+        async def slow(*_args) -> None:
+            entered.set()
+            await asyncio.sleep(5)
+
+        with patch.object(idempotency, "_take", slow):
+            await self._cancelled(client, auth_headers, test_issue, entered)
+        [claim] = await OxydeIdempotencyRecord.objects.all()
+        assert claim.claim_token == "other"
 
 
 class TestRituals:
