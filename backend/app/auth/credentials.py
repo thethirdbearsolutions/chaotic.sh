@@ -36,7 +36,7 @@ and a failed token of any other kind with the ``invalid_token`` one.
 
 Scopes: API keys and session JWTs carry every scope (``ALL_SCOPES``),
 and only they may (``WILDCARD_KINDS``, CHT-1574). An OAuth access token
-carries what it was granted, and ``app.auth.access.authorize`` enforces
+carries what it was granted, and ``app.auth.access.admit`` enforces
 them at the registrar rule's place (CHT-1562; architecture review
 e10bc055, finding 3).
 """
@@ -104,6 +104,12 @@ class Principal:
     # How an OAuth access token's holder session holds its principal
     # (``HolderVia``); None for every other kind.
     holder_via: HolderVia | None = None
+    # The policy this credential acts under (``app.auth.authorize``), by
+    # name, and the team whose own policies that name may mean; a built-in
+    # needs none. API keys and session JWTs do everything their user can
+    # (CHT-1440 gives keys a policy of their own).
+    policy_name: str = "write"
+    policy_team_id: str | None = None
 
     @property
     def is_app_session(self) -> bool:
@@ -305,6 +311,8 @@ async def _verify_oauth_access(token: str, audience: str | None) -> Principal:
         holder_user_id=validated.holder_user_id,
         kind=kind,
         scopes=frozenset(validated.scopes),
+        policy_name=validated.policy_name,
+        policy_team_id=validated.team_id,
         holder_session_id=validated.holder_session_id,
         holder_via=validated.via,
     )
@@ -351,6 +359,8 @@ async def _verify_app_session(validated, invalid: Callable[..., CredentialError]
         holder_user_id=user.id,
         kind=kind,
         scopes=frozenset(validated.scopes),
+        policy_name=validated.policy_name,
+        policy_team_id=validated.team_id,
         holder_session_id=validated.holder_session_id,
         holder_via=HolderVia.APP,
     )

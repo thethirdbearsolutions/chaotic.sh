@@ -12,13 +12,13 @@ used to combine ``is_agent`` with ``X-Chaotic-Interactive`` themselves.
 needs the user changes nothing.
 
 Fields that later phases of the agent identities work fill in
-(``grantee``, ``policy``, ``request_context``) are present and default to
+(``grantee``, ``request_context``) are present and default to
 None; ``holder_session_id`` is set for an OAuth access token already.
 """
 from __future__ import annotations
 
 import contextvars
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.auth.credentials import CredentialKind, Principal
 from app.oxyde_models.user import OxydeUser as User
@@ -29,6 +29,19 @@ from app.oxyde_models.user import OxydeUser as User
 INTERACTIVE_HEADER = "X-Chaotic-Interactive"
 
 
+class Ledger:
+    """What ``app.auth.authorize`` has established for this request: the
+    credential's policy, once read, and the actions that passed. A task
+    the request starts shares it."""
+
+    __slots__ = ("policy", "actions", "asked")
+
+    def __init__(self):
+        self.policy = None  # an EffectivePolicy
+        self.actions: set[str] = set()
+        self.asked = False
+
+
 @dataclass(frozen=True)
 class ActorContext:
     """The resolved actor of one request."""
@@ -37,11 +50,10 @@ class ActorContext:
     # The client said a person is at an interactive terminal or browser.
     interactive: bool = False
     # Filled in by later phases (spec 2026-09, §2.3): the principal a
-    # grant lets this credential act for, the named policy, and what the
-    # caller declared about the request.
+    # grant lets this credential act for, and what the caller declared about the request.
     grantee: User | None = None
-    policy: str | None = None
     request_context: dict | None = None
+    ledger: Ledger = field(default_factory=Ledger, compare=False, repr=False)
 
     @property
     def effective(self) -> User:
@@ -52,6 +64,11 @@ class ActorContext:
     def via(self) -> CredentialKind:
         """What kind of credential the request came with."""
         return self.principal.kind
+
+    @property
+    def policy(self) -> str:
+        """The name of the credential's policy."""
+        return self.principal.policy_name
 
     @property
     def credential_id(self) -> str | None:

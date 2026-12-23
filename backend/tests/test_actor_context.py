@@ -60,7 +60,7 @@ class TestActorContext:
 
     async def test_fields_of_later_phases_default_to_none(self, test_user):
         actor = ActorContext(principal=_principal(test_user))
-        assert actor.grantee is None and actor.policy is None and actor.request_context is None
+        assert actor.grantee is None and actor.policy == "write" and actor.request_context is None
         assert actor.credential_id is None and actor.holder_session_id is None
         assert actor.via is CredentialKind.SESSION_JWT
 

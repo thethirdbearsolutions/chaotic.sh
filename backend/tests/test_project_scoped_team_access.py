@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 
 from app.api.visibility import PROJECT_SCOPED_TEAM_DATA_DETAIL, TEAM_HIDDEN_DETAIL
-from app.mcp_server import context, tools
+from app.mcp_server import tools
 from app.oxyde_models.document import OxydeDocument, OxydeDocumentComment
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueComment
 from app.oxyde_models.project import OxydeProject
@@ -24,7 +24,7 @@ from app.oxyde_models.team import OxydeTeam
 from app.schemas.agent import AgentCreate
 from app.services.agent_service import AgentService
 
-from .mcp_principal import api_key_principal
+from .mcp_principal import api_key_principal, bind, unbind
 
 pytestmark = pytest.mark.asyncio
 
@@ -286,9 +286,9 @@ class TestMcp:
 
     @pytest_asyncio.fixture
     async def as_agent(self, proj_agent):
-        token = context.current_mcp_principal.set(api_key_principal(proj_agent[0]))
+        token = bind(api_key_principal(proj_agent[0]))
         yield proj_agent[0]
-        context.current_mcp_principal.reset(token)
+        unbind(token)
 
     async def test_team_wide_tools_refused(self, as_agent, test_team):
         for result in (

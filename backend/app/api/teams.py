@@ -184,11 +184,11 @@ def _profile_writes_allowed(principal) -> tuple[bool, bool]:
     edit routes run, so the roster's ``can_edit`` cannot drift from them."""
     from app.api.agents import update_agent
     from app.api.users import update_me
-    from app.auth.access import authorize
+    from app.auth.access import admit
 
     def allowed(fn) -> bool:
         try:
-            authorize(principal, fn)
+            admit(principal, fn)
         except HTTPException:
             return False
         return True

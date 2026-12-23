@@ -448,7 +448,7 @@ class TestBusyIsSaidPlainly:
             raise ManagerError("no such column: x")
 
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(backend, "authorize", lambda *a: None)
+            mp.setattr(backend, "admit", lambda *a: None)
             mp.setattr(backend, "get_current_mcp_principal", lambda: None)
             with pytest.raises(BackendError) as refused:
                 await backend._translated(Access.WRITE)(busy)(None)

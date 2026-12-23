@@ -13,14 +13,14 @@ from app.enums import (
     ActivityType, ApprovalMode, IssueRelationType, IssueStatus, IssueType, ReadyStatuses, RitualTrigger,
     SprintStatus,
 )
-from app.mcp_server import context, tools
+from app.mcp_server import tools
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueRelation, OxydeTicketLimbo
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.ritual import RitualCreate
 from app.services import claim_leases
 from app.services.ritual_service import RitualService
-from .mcp_principal import api_key_principal
+from .mcp_principal import api_key_principal, bind, unbind
 from .test_ready_and_leases import _make_issue
 
 
@@ -284,9 +284,9 @@ class TestChosenBeforeStarted:
 class TestToolSaysNothingIsChosen:
     @pytest.fixture(autouse=True)
     def _as(self, test_user):
-        token = context.current_mcp_principal.set(api_key_principal(test_user))
+        token = bind(api_key_principal(test_user))
         yield
-        context.current_mcp_principal.reset(token)
+        unbind(token)
 
     async def test_the_default_answer_is_unchanged(self, test_project):
         result = await tools.issue_ready()
