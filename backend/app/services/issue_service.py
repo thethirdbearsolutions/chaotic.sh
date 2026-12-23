@@ -1781,12 +1781,11 @@ class IssueService:
             return True
         if issue.status == IssueStatus.BACKLOG:
             return False
-        rows = await execute_raw(
-            "SELECT old_value FROM issue_activities WHERE issue_id = ? AND activity_type = 'STATUS_CHANGED' "
-            "AND old_value IN (?, ?, ?) ORDER BY created_at DESC LIMIT 1",
-            [issue.id, *(activity_value(s) for s in (IssueStatus.BACKLOG, IssueStatus.TODO, IssueStatus.IN_PROGRESS))],
-        )
-        return bool(rows) and rows[0]["old_value"] != activity_value(IssueStatus.BACKLOG)
+        last_move = await OxydeIssueActivity.objects.filter(
+            issue_id=issue.id, activity_type=ActivityType.STATUS_CHANGED,
+            old_value__in=[activity_value(s) for s in (IssueStatus.BACKLOG, IssueStatus.TODO, IssueStatus.IN_PROGRESS)],
+        ).order_by("-created_at").first()
+        return last_move is not None and last_move.old_value != activity_value(IssueStatus.BACKLOG)
 
     @staticmethod
     def _refuse_not_chosen(what: str, project, choose: str = "move it to todo") -> None:

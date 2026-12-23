@@ -27,7 +27,6 @@ APP = Path(app.__file__).parent
 # Calls from before this check that nobody has gone through yet. Lower a
 # number when you have; never raise one.
 UNEXPLAINED = {
-    "api/idempotency.py": 5,
     "services/inbox_service.py": 3,
     "services/ritual_service.py": 1,
     "services/sprint_service.py": 8,
