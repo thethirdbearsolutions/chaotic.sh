@@ -384,6 +384,7 @@ class DocumentService:
         mention_warnings: list[str] = []
         if author is not None:
             # Before the transaction: every other writer waits for that.
+            # (With an Idempotency-Key the request already is one.)
             recipient_ids, mention_warnings = await InboxService().resolve_mentions(
                 content=comment_in.content, team_id=document.team_id, author=author,
                 project_id=document.project_id,

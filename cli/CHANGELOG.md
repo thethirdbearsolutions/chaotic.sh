@@ -72,7 +72,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- When the answer to closing a sprint, attesting a ritual or commenting on a document is lost on the way, `chaotic` now sends it again by itself and it is done once. Before, it gave up and said the write may have landed. Needs an up-to-date server: with an older one, a document comment resent this way can be posted twice (CHT-2548).
+- When the answer to closing a sprint, attesting a ritual or commenting on a document is lost on the way, `chaotic` now sends it again by itself and it is done once. Before, it gave up and said the write may have landed. Needs an up-to-date server: with an older one, a document comment resent this way can be posted twice, and closing or attesting may still end in "may have landed", so check first (CHT-2548).
 - Answering the last ritual a ticket or sprint waits on now says so when the ticket or sprint did not move: `chaotic ritual attest`, `approve` and `complete`, the MCP tools and the web app show why, such as a sprint over its budget, and what to do. Your answer is kept. It used to say only that it had worked. The ticket's activity records it too, so `chaotic await` stops waiting for a close that is not coming. (CHT-2425, CHT-2426)
 - `--json` as the value of another option, as in `chaotic issue create --title --json`, is no longer taken for the flag (CHT-2313).
 - `chaotic project clear-attachments` honors `chaotic --yes`, and under `--json` its refusal to go ahead without it has the `error_code` `confirmation_required`, like every other command that asks first. Also, closing a sprint that is waiting on its rituals names the commands to run (CHT-2470).
