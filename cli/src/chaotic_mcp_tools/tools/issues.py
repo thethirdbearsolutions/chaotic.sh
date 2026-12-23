@@ -351,7 +351,9 @@ async def issue_create(
     backend: Backend,
     title: Annotated[str, Field(description="Issue title.")],
     description: Annotated[str | None, Field(description="Issue description (markdown).")] = None,
-    status: Annotated[STATUS_VALUES, Field(description="Initial status.")] = "backlog",
+    status: Annotated[STATUS_VALUES, Field(description=(
+        "Initial status. Not in_progress where the project's `ready_statuses` is `todo`."
+    ))] = "backlog",
     priority: Annotated[PRIORITY_VALUES, Field(description="Priority.")] = "no_priority",
     issue_type: Annotated[
         str,
@@ -525,7 +527,10 @@ async def _validate_new_parent(backend: Backend, iss: dict, identifier: str, par
 async def issue_update(
     backend: Backend,
     identifier: Annotated[str, Field(description="Issue identifier, e.g. CHT-123.")],
-    status: Annotated[STATUS_VALUES | None, Field(description="New status.")] = None,
+    status: Annotated[STATUS_VALUES | None, Field(description=(
+        "New status. in_progress is refused where issue_start would refuse it, "
+        "e.g. for a backlog ticket in a project whose `ready_statuses` is `todo`."
+    ))] = None,
     priority: Annotated[PRIORITY_VALUES | None, Field(description="New priority.")] = None,
     estimate: Annotated[int | None, Field(description="New story point estimate.")] = None,
     assignee: Annotated[
@@ -942,7 +947,10 @@ async def issue_start(
 
     Refused while the issue has one of its project's `never_ready_labels`
     (see project_list). Leave the label to whoever decides: don't take it
-    off yourself to get past this.
+    off yourself to get past this. Also refused, where the project's
+    `ready_statuses` is `todo`, while the issue is still in the backlog:
+    nobody has chosen it. Moving it to todo chooses it, so do that only
+    for a ticket you were asked to work on.
 
     Equivalent to `chaotic issue start` (itself an alias for `issue
     claim`). Re-claiming a ticket you already hold extends the lease.
@@ -1012,8 +1020,8 @@ async def issue_ready(
     whose `ready_statuses` is `todo` (see project_list). There the backlog
     is a memory, not a queue: with nothing chosen the list is empty and
     `message` says so with `backlog_count`. Report that rather than
-    picking from the backlog yourself; a ticket you were asked for by name
-    can still be started with issue_start. Excludes anything already
+    picking from the backlog yourself: issue_start refuses a backlog
+    ticket there until someone moves it to todo. Excludes anything already
     in_progress/in_review/done/canceled, issues with an unresolved
     blocking relation, and issues with one of their project's
     `never_ready_labels`, which issue_start refuses too: leave those to
