@@ -90,7 +90,7 @@
  },
  "doc_create {\"content\": \"y\", \"project\": \"{project_key}\", \"title\": \"x\"}": {
   "cross": {
-   "None: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent sibling_agent",
+   "bad_request: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent sibling_agent",
    "ok sees @admin SIB.project TA.team": "admin",
    "ok sees @author SIB.project TA.team": "author",
    "ok sees @member SIB.project TA.team": "member",
@@ -103,7 +103,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "other_team_agent",
+   "bad_request: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "other_team_agent",
    "ok sees @outsider QQQ.project TB.team": "outsider",
    "tool_input: Project 'QQQ' not found in this team. Available: Free (FREE), Project (PROJ), Sibling (SIB).": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: This API key is scoped to project 'Project' (PROJ); 'QQQ' is not accessible to it.": "project_agent",
@@ -112,7 +112,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent project_agent",
+   "bad_request: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent project_agent",
    "ok sees @admin PROJ.project TA.team": "admin",
    "ok sees @author PROJ.project TA.team": "author",
    "ok sees @member PROJ.project TA.team": "member",
@@ -127,7 +127,7 @@
  },
  "doc_create {\"content\": \"y\", \"title\": \"x\"}": {
   "home": {
-   "None: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "project_agent sibling_agent other_team_agent",
+   "bad_request: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "project_agent sibling_agent other_team_agent",
    "ok sees @outsider QQQ.project TB.team": "outsider",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
    "tool_input: This API key's user has no accessible team.": "no_team",
@@ -136,7 +136,7 @@
  },
  "doc_create {\"is_global\": true, \"team\": \"{team}\", \"title\": \"x\"}": {
   "foreign": {
-   "None: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "other_team_agent",
+   "bad_request: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "other_team_agent",
    "ok sees @outsider TB.team": "outsider",
    "ok sees @two_teams TB.team": "two_teams",
    "tool_input: Team '<TB.team>' not found or not accessible. Accessible teams: Team A (TA).": "member author admin owner owner_app owner_read_only",
@@ -145,7 +145,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent",
+   "bad_request: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent",
    "ok sees @admin TA.team": "admin",
    "ok sees @author TA.team": "author",
    "ok sees @member TA.team": "member",
@@ -161,7 +161,7 @@
  },
  "doc_create {\"project\": \"{project}\", \"title\": \"x\"}": {
   "cross": {
-   "None: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent sibling_agent",
+   "bad_request: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent sibling_agent",
    "ok sees @admin SIB.project TA.team": "admin",
    "ok sees @author SIB.project TA.team": "author",
    "ok sees @member SIB.project TA.team": "member",
@@ -174,7 +174,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "other_team_agent",
+   "bad_request: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "other_team_agent",
    "ok sees @outsider QQQ.project TB.team": "outsider",
    "tool_input: Project '<QQQ.project>' not found in this team. Available: Free (FREE), Project (PROJ), Sibling (SIB).": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: This API key is scoped to project 'Project' (PROJ); '<QQQ.project>' is not accessible to it.": "project_agent",
@@ -183,7 +183,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent project_agent",
+   "bad_request: Documents created by agents must include an emoji icon (the icon field; --icon in the CLI)": "team_agent project_agent",
    "ok sees @admin PROJ.project TA.team": "admin",
    "ok sees @author PROJ.project TA.team": "author",
    "ok sees @member PROJ.project TA.team": "member",
@@ -205,7 +205,7 @@
    "tool_input: No document found matching '<SIB.document>'.": "no_team outsider project_agent other_team_agent"
   },
   "foreign": {
-   "None: Document and issue must be in the same team": "two_teams",
+   "forbidden: Document and issue must be in the same team": "two_teams",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "outsider other_team_agent",
    "tool_input: No document found matching '<QQQ.document>'.": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar"
   },
@@ -225,7 +225,7 @@
    "tool_input: No document found matching '<PROJ.document>'.": "no_team outsider sibling_agent other_team_agent"
   },
   "foreign": {
-   "None: Document and issue must be in the same team": "two_teams",
+   "forbidden: Document and issue must be in the same team": "two_teams",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: No document found matching '<PROJ.document>'.": "no_team outsider sibling_agent other_team_agent"
   },
@@ -355,15 +355,15 @@
  },
  "doc_revision {\"document_id\": \"{document}\", \"version\": 1}": {
   "cross": {
-   "None: Revision not found": "member author admin owner two_teams owner_app owner_read_only team_agent sibling_agent registrar",
+   "revision_not_found: Revision not found": "member author admin owner two_teams owner_app owner_read_only team_agent sibling_agent registrar",
    "tool_input: No document found matching '<SIB.document>'.": "no_team outsider project_agent other_team_agent"
   },
   "foreign": {
-   "None: Revision not found": "outsider two_teams other_team_agent",
+   "revision_not_found: Revision not found": "outsider two_teams other_team_agent",
    "tool_input: No document found matching '<QQQ.document>'.": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar"
   },
   "home": {
-   "None: Revision not found": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar",
+   "revision_not_found: Revision not found": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: No document found matching '<PROJ.document>'.": "no_team outsider sibling_agent other_team_agent"
   }
  },
@@ -390,7 +390,7 @@
    "tool_input: No document found matching '<SIB.document>'.": "no_team outsider project_agent other_team_agent"
   },
   "foreign": {
-   "None: Document and issue must be in the same team": "two_teams",
+   "forbidden: Document and issue must be in the same team": "two_teams",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "outsider other_team_agent",
    "tool_input: No document found matching '<QQQ.document>'.": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar"
   },
@@ -410,7 +410,7 @@
    "tool_input: No document found matching '<PROJ.document>'.": "no_team outsider sibling_agent other_team_agent"
   },
   "foreign": {
-   "None: Document and issue must be in the same team": "two_teams",
+   "forbidden: Document and issue must be in the same team": "two_teams",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: No document found matching '<PROJ.document>'.": "no_team outsider sibling_agent other_team_agent"
   },
@@ -600,7 +600,7 @@
  },
  "inbox_mark_read {\"entry_id\": \"{entry}\"}": {
   "home": {
-   "None: Inbox entry not found": "no_team outsider member author admin two_teams team_agent project_agent sibling_agent other_team_agent",
+   "inbox_entry_not_found: Inbox entry not found": "no_team outsider member author admin two_teams team_agent project_agent sibling_agent other_team_agent",
    "ok sees @owner PROJ.identifier PROJ.issue PROJ.project TA.team entry": "owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
@@ -646,7 +646,7 @@
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
   },
   "foreign": {
-   "None: Cannot create relations between issues in different teams": "two_teams",
+   "forbidden: Cannot create relations between issues in different teams": "two_teams",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent other_team_agent registrar"
   },
   "home": {
@@ -664,7 +664,7 @@
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
   },
   "foreign": {
-   "None: Cannot create relations between issues in different teams": "two_teams",
+   "forbidden: Cannot create relations between issues in different teams": "two_teams",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent other_team_agent registrar"
   },
   "home": {
@@ -1214,7 +1214,7 @@
  "issue_label {\"add\": [\"{label_name}\"], \"identifier\": \"{own_identifier}\"}": {
   "foreign": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
-   "tool_input: No label matching 'TB label'. Team labels: TA label.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
+   "tool_input: Label 'TB label' not found in this team. Available: TA label.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
   },
   "home": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
@@ -1244,7 +1244,7 @@
  "issue_label {\"add\": [\"{label}\"], \"identifier\": \"{own_identifier}\"}": {
   "foreign": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
-   "tool_input: No label matching '<TB.label>'. Team labels: TA label.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
+   "tool_input: Label '<TB.label>' not found in this team. Available: TA label.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
   },
   "home": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
@@ -1256,7 +1256,7 @@
  "issue_label {\"identifier\": \"{own_identifier}\", \"remove\": [\"{label_name}\"]}": {
   "foreign": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
-   "tool_input: No label matching 'TB label'. Team labels: TA label.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
+   "tool_input: Label 'TB label' not found in this team. Available: TA label.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
   },
   "home": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
@@ -1266,7 +1266,7 @@
  "issue_label {\"identifier\": \"{own_identifier}\", \"remove\": [\"{label}\"]}": {
   "foreign": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
-   "tool_input: No label matching '<TB.label>'. Team labels: TA label.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
+   "tool_input: Label '<TB.label>' not found in this team. Available: TA label.": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
   },
   "home": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
@@ -1518,7 +1518,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"assignee={agent}\"}": {
   "foreign": {
-   "None: no one on this team is '<TB.agent>'": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no one on this team is '<TB.agent>'": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1534,7 +1534,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"assignee={sib_agent}\"}": {
   "home": {
-   "None: no one on this team is '<@sibling_agent>'": "project_agent",
+   "bad_request: no one on this team is '<@sibling_agent>'": "project_agent",
    "ok sees @sibling_agent": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1544,7 +1544,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"assignee={user}\"}": {
   "foreign": {
-   "None: no one on this team is '<@outsider>'": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no one on this team is '<@outsider>'": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1560,7 +1560,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"blocked_by={identifier}\"}": {
   "cross": {
-   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "bad_request: no issue <SIB.identifier> in this team": "project_agent",
    "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1568,7 +1568,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1584,7 +1584,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"blocked_by={old_identifier}\"}": {
   "cross": {
-   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "bad_request: no issue <SIB.identifier> in this team": "project_agent",
    "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1592,7 +1592,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1608,7 +1608,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"blocks={identifier}\"}": {
   "cross": {
-   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "bad_request: no issue <SIB.identifier> in this team": "project_agent",
    "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1616,7 +1616,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1632,7 +1632,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"blocks={old_identifier}\"}": {
   "cross": {
-   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "bad_request: no issue <SIB.identifier> in this team": "project_agent",
    "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1640,7 +1640,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1656,7 +1656,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"creator={user_email}\"}": {
   "foreign": {
-   "None: no one on this team is 'outsider@example.com'": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no one on this team is 'outsider@example.com'": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1672,7 +1672,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"label=\\\"{label_name}\\\"\"}": {
   "foreign": {
-   "None: no label 'TB label' in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no label 'TB label' in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1688,7 +1688,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"parent={identifier}\"}": {
   "cross": {
-   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "bad_request: no issue <SIB.identifier> in this team": "project_agent",
    "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1696,7 +1696,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1712,7 +1712,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"parent={old_identifier}\"}": {
   "cross": {
-   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "bad_request: no issue <SIB.identifier> in this team": "project_agent",
    "ok sees SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1720,7 +1720,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1736,7 +1736,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"project={project_key}\"}": {
   "cross": {
-   "None: no project 'SIB' in this team": "project_agent",
+   "bad_request: no project 'SIB' in this team": "project_agent",
    "ok": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1744,7 +1744,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no project 'QQQ' in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no project 'QQQ' in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1760,7 +1760,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"related={identifier}\"}": {
   "cross": {
-   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "bad_request: no issue <SIB.identifier> in this team": "project_agent",
    "ok sees PROJ.identifier SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1768,7 +1768,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1784,7 +1784,7 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"related={old_identifier}\"}": {
   "cross": {
-   "None: no issue <SIB.identifier> in this team": "project_agent",
+   "bad_request: no issue <SIB.identifier> in this team": "project_agent",
    "ok sees PROJ.identifier SIB.identifier": "member author admin owner owner_app owner_read_only team_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
@@ -1792,7 +1792,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no issue <QQQ.identifier> in this team": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1808,14 +1808,14 @@
  },
  "issue_list {\"project\": \"{own_project}\", \"where\": \"sprint=\\\"{sprint_name}\\\"\"}": {
   "cross": {
-   "None: no sprint 'SIB sprint' here (use a sprint name, id, or `current`)": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no sprint 'SIB sprint' here (use a sprint name, id, or `current`)": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "foreign": {
-   "None: no sprint 'QQQ sprint' here (use a sprint name, id, or `current`)": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
+   "bad_request: no sprint 'QQQ sprint' here (use a sprint name, id, or `current`)": "member author admin owner owner_app owner_read_only team_agent project_agent registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -1918,7 +1918,7 @@
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider two_teams other_team_agent"
   },
   "home": {
-   "None: <PROJ.identifier> is already in PROJ.": "member author admin owner two_teams owner_app team_agent project_agent",
+   "bad_request: <PROJ.identifier> is already in PROJ.": "member author admin owner two_teams owner_app team_agent project_agent",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
@@ -1938,7 +1938,7 @@
    "tool_input: This API key is scoped to project 'Project' (PROJ); 'QQQ' is not accessible to it.": "project_agent"
   },
   "home": {
-   "None: PROJ-2 is already in PROJ.": "member author admin owner two_teams owner_app team_agent project_agent",
+   "bad_request: PROJ-2 is already in PROJ.": "member author admin owner two_teams owner_app team_agent project_agent",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
@@ -1958,7 +1958,7 @@
    "tool_input: This API key is scoped to project 'Project' (PROJ); '<QQQ.project>' is not accessible to it.": "project_agent"
   },
   "home": {
-   "None: PROJ-2 is already in PROJ.": "member author admin owner two_teams owner_app team_agent project_agent",
+   "bad_request: PROJ-2 is already in PROJ.": "member author admin owner two_teams owner_app team_agent project_agent",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
@@ -2099,16 +2099,16 @@
  },
  "issue_revision {\"identifier\": \"{identifier}\", \"version\": 1}": {
   "cross": {
-   "None: Revision not found": "member author admin owner two_teams owner_app owner_read_only team_agent sibling_agent registrar",
-   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider project_agent other_team_agent"
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider project_agent other_team_agent",
+   "revision_not_found: Revision not found": "member author admin owner two_teams owner_app owner_read_only team_agent sibling_agent registrar"
   },
   "foreign": {
-   "None: Revision not found": "outsider two_teams other_team_agent",
-   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar"
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar",
+   "revision_not_found: Revision not found": "outsider two_teams other_team_agent"
   },
   "home": {
-   "None: Revision not found": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar",
-   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent"
+   "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
+   "revision_not_found: Revision not found": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar"
   }
  },
  "issue_revisions {\"identifier\": \"{identifier}\"}": {
@@ -2218,16 +2218,16 @@
  },
  "issue_unblock {\"identifier\": \"{own_identifier}\", \"relation_id\": \"{relation}\"}": {
   "cross": {
-   "None: Relation not found": "member author admin owner two_teams owner_app team_agent project_agent",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
-   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "relation_not_found: Relation not found": "member author admin owner two_teams owner_app team_agent project_agent"
   },
   "foreign": {
-   "None: Relation not found": "member author admin owner two_teams owner_app team_agent project_agent",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
-   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar"
+   "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "relation_not_found: Relation not found": "member author admin owner two_teams owner_app team_agent project_agent"
   },
   "home": {
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
@@ -2898,7 +2898,7 @@
  },
  "ritual_attest {\"document\": \"{doc_title}\", \"identifier\": \"{own_identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_doc_review_name}\"}": {
   "cross": {
-   "None: Document 'SIB doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent",
+   "bad_request: Document 'SIB doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent",
    "ok sees @author PROJ.issue2 PROJ.own_doc_review SIB.document": "author",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
@@ -2916,7 +2916,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Document 'PROJ doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent project_agent",
+   "bad_request: Document 'PROJ doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent project_agent",
    "ok sees @author PROJ.document PROJ.issue2 PROJ.own_doc_review": "author",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
@@ -2928,7 +2928,7 @@
  },
  "ritual_attest {\"document\": \"{document}\", \"identifier\": \"{own_identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_doc_review_name}\"}": {
   "cross": {
-   "None: Document 'SIB doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent",
+   "bad_request: Document 'SIB doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent",
    "ok sees @author PROJ.issue2 PROJ.own_doc_review SIB.document": "author",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
@@ -2946,7 +2946,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Document 'PROJ doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent project_agent",
+   "bad_request: Document 'PROJ doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent project_agent",
    "ok sees @author PROJ.document PROJ.issue2 PROJ.own_doc_review": "author",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
@@ -2965,7 +2965,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Document 'TA team doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent",
+   "bad_request: Document 'TA team doc' is not yours; ritual 'PROJ-own_doc_review' requires a document written by the attester.": "member admin owner owner_app team_agent",
    "ok sees @author PROJ.issue2 PROJ.own_doc_review TA.team_doc": "author",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
@@ -2978,7 +2978,7 @@
  },
  "ritual_attest {\"identifier\": \"{identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_ritual_name}\"}": {
   "cross": {
-   "None: Ritual does not belong to this issue's project": "member author admin owner owner_app team_agent",
+   "bad_request: Ritual does not belong to this issue's project": "member author admin owner owner_app team_agent",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
@@ -3210,8 +3210,8 @@
  },
  "ritual_complete {\"document\": \"{doc_title}\", \"identifier\": \"{own_identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_doc_review_name}\"}": {
   "cross": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent",
-   "None: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: No document found matching 'SIB doc'.": "project_agent",
@@ -3228,8 +3228,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
-   "None: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3240,8 +3240,8 @@
  },
  "ritual_complete {\"document\": \"{document}\", \"identifier\": \"{own_identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_doc_review_name}\"}": {
   "cross": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent",
-   "None: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: No document found matching '<SIB.document>'.": "project_agent",
@@ -3258,8 +3258,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
-   "None: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3277,8 +3277,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent",
-   "None: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "bad_request: Ritual 'PROJ-own_doc_review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: No document found matching '<TA.team_doc>'.": "project_agent",
@@ -3290,8 +3290,8 @@
  },
  "ritual_complete {\"identifier\": \"{identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_ritual_name}\"}": {
   "cross": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent",
-   "None: Ritual does not belong to this issue's project": "admin owner owner_app",
+   "bad_request: Ritual does not belong to this issue's project": "admin owner owner_app",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
@@ -3308,8 +3308,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
-   "None: Ritual 'PROJ-review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "bad_request: Ritual 'PROJ-review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3320,7 +3320,7 @@
  },
  "ritual_complete {\"identifier\": \"{own_identifier}\", \"note\": \"x\", \"project\": \"PROJ\", \"ritual\": \"PROJ-gate\"}": {
   "home": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
    "ok sees @admin PROJ.gate PROJ.issue2": "admin",
    "ok sees @owner PROJ.gate PROJ.issue2": "owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
@@ -3347,8 +3347,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
-   "None: Ritual 'PROJ-review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "bad_request: Ritual 'PROJ-review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3373,8 +3373,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
-   "None: Ritual 'PROJ-review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "bad_request: Ritual 'PROJ-review' is not a GATE mode ritual. Use 'chaotic ritual attest' instead.": "admin owner owner_app",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3385,7 +3385,7 @@
  },
  "ritual_complete {\"note\": \"x\", \"project\": \"PROJ\", \"ritual\": \"PROJ-sprint_gate\"}": {
   "home": {
-   "None: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
+   "forbidden: Only admins can complete GATE mode rituals": "member author team_agent project_agent",
    "ok sees @admin PROJ.sprint_gate": "admin",
    "ok sees @owner PROJ.sprint_gate": "owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
@@ -3813,8 +3813,8 @@
  },
  "ritual_reject {\"identifier\": \"{identifier}\", \"note\": \"x\", \"project\": \"{own_project}\", \"ritual\": \"{own_ritual_name}\"}": {
   "cross": {
-   "None: Only admins can reject attestations": "member author team_agent",
-   "None: Ritual does not belong to this issue's project": "admin owner owner_app",
+   "bad_request: Ritual does not belong to this issue's project": "admin owner owner_app",
+   "forbidden: Only admins can reject attestations": "member author team_agent",
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
@@ -3831,8 +3831,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Only admins can reject attestations": "member author team_agent project_agent",
-   "None: Ritual 'PROJ-review' has no attestation on this ticket to reject.": "admin owner owner_app",
+   "forbidden: Only admins can reject attestations": "member author team_agent project_agent",
+   "not_found: Ritual 'PROJ-review' has no attestation on this ticket to reject.": "admin owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3843,7 +3843,7 @@
  },
  "ritual_reject {\"identifier\": \"{own_identifier}\", \"note\": \"x\", \"project\": \"PROJ\", \"ritual\": \"PROJ-pending\"}": {
   "home": {
-   "None: Only admins can reject attestations": "member author team_agent project_agent",
+   "forbidden: Only admins can reject attestations": "member author team_agent project_agent",
    "ok sees @admin @author PROJ.issue2 PROJ.pending": "admin",
    "ok sees @author @owner PROJ.issue2 PROJ.pending": "owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
@@ -3870,8 +3870,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Only admins can reject attestations": "member author team_agent project_agent",
-   "None: Ritual 'PROJ-review' has no attestation on this ticket to reject.": "admin owner owner_app",
+   "forbidden: Only admins can reject attestations": "member author team_agent project_agent",
+   "not_found: Ritual 'PROJ-review' has no attestation on this ticket to reject.": "admin owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3896,8 +3896,8 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Only admins can reject attestations": "member author team_agent project_agent",
-   "None: Ritual 'PROJ-review' has no attestation on this ticket to reject.": "admin owner owner_app",
+   "forbidden: Only admins can reject attestations": "member author team_agent project_agent",
+   "not_found: Ritual 'PROJ-review' has no attestation on this ticket to reject.": "admin owner owner_app",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -3928,10 +3928,10 @@
  },
  "sprint_add {\"identifiers\": [\"{identifier}\"], \"project\": \"{own_project}\"}": {
   "cross": {
+   "failed: [{\"error\": {\"error_code\": \"bad_request\", \"http_status\": 400, \"message\": \"Sprint does not belong to this project\"}, \"identifier\": \"<SIB.identifier>\"}]": "member author admin owner owner_app team_agent",
    "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"<SIB.identifier>\"}]": "project_agent",
    "failed: [{\"error\": {\"error_code\": \"policy_denied\", \"granted_scopes\": [\"chaotic:read\"], \"http_status\": 403, \"message\": \"This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.\", \"required_scopes\": [\"chaotic:write\"]}, \"identifier\": \"<SIB.identifier>\"}]": "owner_read_only",
    "failed: [{\"error\": {\"error_code\": \"registrar_cannot_write\", \"http_status\": 403, \"message\": \"This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.\"}, \"identifier\": \"<SIB.identifier>\"}]": "registrar",
-   "failed: [{\"error\": {\"http_status\": 400, \"message\": \"Sprint does not belong to this project\"}, \"identifier\": \"<SIB.identifier>\"}]": "member author admin owner owner_app team_agent",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Sibling' (SIB); '<PROJ.project>' is not accessible to it.": "sibling_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -4006,10 +4006,10 @@
  },
  "sprint_add {\"identifiers\": [\"{own_identifier}\"], \"project\": \"{project}\"}": {
   "cross": {
+   "failed: [{\"error\": {\"error_code\": \"bad_request\", \"http_status\": 400, \"message\": \"Sprint does not belong to this project\"}, \"identifier\": \"PROJ-2\"}]": "member author admin owner owner_app team_agent",
    "failed: [{\"error\": {\"error_code\": \"issue_not_found\", \"http_status\": 404, \"message\": \"Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.\"}, \"identifier\": \"PROJ-2\"}]": "sibling_agent",
    "failed: [{\"error\": {\"error_code\": \"policy_denied\", \"granted_scopes\": [\"chaotic:read\"], \"http_status\": 403, \"message\": \"This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.\", \"required_scopes\": [\"chaotic:write\"]}, \"identifier\": \"PROJ-2\"}]": "owner_read_only",
    "failed: [{\"error\": {\"error_code\": \"registrar_cannot_write\", \"http_status\": 403, \"message\": \"This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.\"}, \"identifier\": \"PROJ-2\"}]": "registrar",
-   "failed: [{\"error\": {\"http_status\": 400, \"message\": \"Sprint does not belong to this project\"}, \"identifier\": \"PROJ-2\"}]": "member author admin owner owner_app team_agent",
    "tool_input: Project '<SIB.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
    "tool_input: This API key is scoped to project 'Project' (PROJ); '<SIB.project>' is not accessible to it.": "project_agent",
    "tool_input: This API key's user belongs to multiple teams (Team A (TA), Team B (TB)); pass `team` to disambiguate.": "two_teams",
@@ -4061,7 +4061,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Can only close an active sprint": "member author admin owner owner_app team_agent project_agent",
+   "bad_request: Can only close an active sprint": "member author admin owner owner_app team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",
@@ -4086,7 +4086,7 @@
    "tool_input: This API key's user has no accessible team.": "no_team"
   },
   "home": {
-   "None: Can only close an active sprint": "member author admin owner owner_app team_agent project_agent",
+   "bad_request: Can only close an active sprint": "member author admin owner owner_app team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "tool_input: Project '<PROJ.project>' not found in this team. Available: Q (QQQ).": "outsider other_team_agent",

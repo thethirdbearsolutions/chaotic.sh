@@ -7,7 +7,9 @@ from unittest.mock import patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api.errors import CODE_BY_DETAIL, error_body
+from chaotic_mcp_tools.errors import CODE_BY_DETAIL
+
+from app.api.errors import error_body
 from app.db import write_queue
 from app.main import app
 
