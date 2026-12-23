@@ -378,8 +378,8 @@ def register(cli):
                   help="Agents must file a ticket under an epic before closing it "
                        "(the default epic is used when one is set)")
     @click.option("--ready-statuses", type=click.Choice(list(READY_LABELS), case_sensitive=False),
-                  help="What 'issue ready' lists: todo leaves the backlog out until someone "
-                       "moves a ticket to todo (default: backlog_and_todo)")
+                  help="What 'issue ready' lists and what can be started: todo leaves the backlog "
+                       "out until someone moves a ticket to todo (default: backlog_and_todo)")
     @click.option("--never-ready-label", "never_ready_labels", multiple=True, metavar="NAME",
                   help="Keep tickets with this label out of 'issue ready', and from being started, until "
                        "someone takes the label off. Repeat for more; replaces the current list")

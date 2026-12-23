@@ -678,8 +678,9 @@ def register(cli):
         anything already in_progress/in_review/done/canceled. A project
         can count only todo as ready ('chaotic project update
         --ready-statuses todo'); then the backlog is never listed, and an
-        empty answer says how big it is (on stderr with --json). 'issue
-        start' still takes a backlog issue you name. Excludes
+        empty answer says how big it is (on stderr with --json), and
+        'issue start' refuses a backlog issue until someone moves it to
+        todo. Excludes
         issues with an unresolved blocking relation (a 'blocks' relation
         whose blocker isn't done or canceled), and issues with a label the
         project never counts as ready ('chaotic project update
@@ -2202,7 +2203,8 @@ def register(cli):
         todo the next time anyone reads or lists the issue; it stays
         assigned to you, and anyone else's 'issue start' takes it over.
         Pending claim rituals can be attested inline with repeated
-        --attest 'name:note'.
+        --attest 'name:note'. Where the project counts only todo as ready,
+        a backlog issue is refused until someone moves it to todo.
         """
         lease_seconds = parse_duration(lease_spec, flag_name="--lease")
         iss = _client().get_issue_by_identifier(identifier)
