@@ -801,6 +801,7 @@ class TestGitCutShort:
         index = server / ".git" / "index"
         index.write_bytes(damage(index.read_bytes()))
         (server / "a").write_text("half")
+        upgrade_journal.mend_index()
         assert system.checkout_version(versions[0], force=True) == (True, "")
         assert (server / "a").read_text() == "1"
         assert not (server / "new.py").exists()
@@ -817,17 +818,12 @@ class TestGitCutShort:
         assert system.checkout_version(versions[0], force=True)[0]
         assert not left.exists() and own.exists()
 
-    def test_another_error_is_said_as_it_is(self, server, versions):
-        run, tried = system.run_command, []
-
-        def full(cmd, **kwargs):
-            tried.append(cmd[1])
-            if cmd[1] == "reset":
-                raise subprocess.CalledProcessError(128, "git", "", "error: Could not write new index file.")
-            return run(cmd, **kwargs)
-        with patch.object(system, "run_command", side_effect=full):
-            assert system.checkout_version("HEAD", force=True) == (False, "error: Could not write new index file.")
-        assert tried == ["reset"]
+    def test_a_good_index_is_left_alone(self, server, versions):
+        (server / "own").write_text("")
+        subprocess.run(["git", "-C", str(server), "add", "own"], check=True)
+        before = (server / ".git" / "index").read_bytes()
+        upgrade_journal.mend_index()
+        assert (server / ".git" / "index").read_bytes() == before
 
     def test_no_migration_goes_when_git_cannot_say_which_are_needed(self, server, versions, monkeypatch):
         old, new = versions
@@ -872,6 +868,13 @@ class TestGitCutShort:
         with patch.object(upgrade_journal, "remove_stale_git_locks") as remove:
             _again()
         remove.assert_called_once_with(killed=killed)
+
+    def test_the_index_is_mended_before_the_fetch_which_needs_it(self):
+        done = []
+        with patch.object(upgrade_journal, "mend_index", side_effect=lambda: done.append("mend")), \
+                patch.object(auto_upgrade, "fetch", side_effect=lambda _: done.append("fetch") or True):
+            _again()
+        assert done[:2] == ["mend", "fetch"]
 
     def test_a_reset_that_outlives_the_command_keeps_the_upgrade_lock(self, server):
         with patch.object(system, "run_command", wraps=system.run_command) as run:

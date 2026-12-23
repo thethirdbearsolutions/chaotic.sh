@@ -2352,18 +2352,7 @@ def checkout_version(version: str, force: bool = False) -> tuple[bool, str]:
             # For upgrades: reset hard to handle dirty state from uv sync etc.
             # own_group: one that outlives this command keeps the upgrade
             # lock, so no second one runs beside it.
-            reset = ["git", "reset", "--hard", version]
-            try:
-                run_command(reset, cwd=SERVER_DIR, own_group=True)
-            except subprocess.CalledProcessError:
-                # A power cut can leave git's index cut short, which git
-                # refuses. Make it again from HEAD, so that git still knows
-                # which files are its own to remove (CHT-2369).
-                listing = _git_query(["ls-files"])
-                if listing is None or listing.returncode == 0:
-                    raise
-                run_command(["git", "read-tree", "HEAD"], cwd=SERVER_DIR)
-                run_command(reset, cwd=SERVER_DIR, own_group=True)
+            run_command(["git", "reset", "--hard", version], cwd=SERVER_DIR, own_group=True)
             upgrade_journal.remove_leftover_migrations(version)
         else:
             run_command(["git", "checkout", version], cwd=SERVER_DIR)
@@ -4898,6 +4887,7 @@ def system_upgrade(target_version, no_backup, yes, fake_initial, allow_downgrade
     unfinished = upgrade_journal.find(current_commit)
     auto_upgrade.check_server(current_commit, unfinished=unfinished is not None)
     upgrade_journal.remove_stale_git_locks(killed=unfinished is not None)
+    upgrade_journal.mend_index()
     superseded = None
     if unfinished is not None:
         if upgrade_journal.should_undo(unfinished):

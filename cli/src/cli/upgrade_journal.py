@@ -421,5 +421,14 @@ def remove_stale_git_locks(killed: bool) -> None:
             pass  # git then says what is wrong
 
 
+def mend_index() -> None:
+    """A power cut can leave git's index cut short, and then every git
+    command refuses, a fetch too. Make it again from HEAD, so that git still
+    knows which files are its own to remove."""
+    listing = _system._git_query(["ls-files"])
+    if listing is not None and listing.returncode != 0:
+        _system._git_query(["read-tree", "HEAD"])
+
+
 # Last, as in auto_upgrade.py: system.py imports this module at its top.
 from . import system as _system  # noqa: E402
