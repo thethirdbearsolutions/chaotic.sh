@@ -27,7 +27,9 @@ from oxyde import IntegrityError, execute_raw
 
 from app.db.transactions import atomic, on_commit, on_commit_collect
 from app.enums import InboxEntryKind, TeamRole
+from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.inbox import OxydeInboxEntry
+from app.oxyde_models.issue import OxydeIssue
 from app.services.claim_review import INBOX_RANK
 from app.services.mention_handles import MentionDirectory, legacy_first_word_handle, normalize_token
 from app.services import notices
@@ -376,10 +378,16 @@ class InboxService:
         if not entries:
             return
         directory = await MentionDirectory.for_team(entries[0].team_id) if text is not None else None
+        # Where it is now, not where the entry says: that stays behind when
+        # a document moves.
+        if hasattr(comment, "issue_id"):
+            about = await OxydeIssue.objects.get(id=comment.issue_id)
+        else:
+            about = await OxydeDocument.objects.get(id=comment.document_id)
         now = datetime.now(timezone.utc)
         for entry in entries:
             entry.body, entry.updated_at = COMMENT_GONE, now
-            if directory is not None and directory.can_reach(entry.recipient_user_id, entry.project_id):
+            if directory is not None and directory.can_reach(entry.recipient_user_id, about.project_id):
                 entry.body = mention_body(text)
             await entry.save(update_fields={"body", "updated_at"})
             await self.announce(entry, "updated")

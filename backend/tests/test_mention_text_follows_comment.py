@@ -6,7 +6,10 @@ import pytest
 from app.enums import InboxEntryKind
 from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.inbox import OxydeInboxEntry
+from app.oxyde_models.issue import OxydeIssue
+from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.team import OxydeTeamMember
+from app.oxyde_models.user import OxydeUser
 from app.schemas.document import DocumentCommentCreate, DocumentCommentUpdate
 from app.schemas.issue import IssueCommentCreate, IssueCommentUpdate
 from app.services.document_service import DocumentService
@@ -107,6 +110,23 @@ async def test_the_new_text_is_not_sent_to_someone_who_cannot_read_it(thread, za
     await OxydeTeamMember.objects.filter(team_id=test_team.id, user_id=user.id).delete()
     await edit(comment, f"@{handle} two")
     assert await _bodies(user) == [COMMENT_GONE]
+
+
+async def test_nor_to_an_agent_whose_project_it_left(thread, zara, test_user, test_team, test_project):
+    post, edit, _ = thread
+    agent = await OxydeUser.objects.create(
+        name="Helper", email="helper@agent.local", hashed_password="x", is_agent=True, parent_user_id=test_user.id,
+        agent_team_id=test_team.id, agent_project_id=test_project.id,
+    )
+    comment = await post(f"@{zara[1]} for now")
+    model, about = (OxydeIssue, comment.issue_id) if hasattr(comment, "issue_id") else (OxydeDocument, comment.document_id)
+    await model.objects.filter(id=about).update(project_id=test_project.id)
+    comment = await post("@Helper one")
+    assert await _bodies(agent) == ["@Helper one"]
+    elsewhere = await OxydeProject.objects.create(team_id=test_team.id, name="Other", key="OTH")
+    await model.objects.filter(id=about).update(project_id=elsewhere.id)
+    await edit(comment, "@Helper two")
+    assert await _bodies(agent) == [COMMENT_GONE]
 
 
 @pytest.mark.parametrize("cut", [None, 280])

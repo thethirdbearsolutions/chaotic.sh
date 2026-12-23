@@ -479,15 +479,25 @@ class TestInterruptReviewFixes:
         assert out.count("Rolling back...") == 1
         m["resync_checkout"].assert_not_called()
 
+    def test_an_interrupted_rollback_names_every_step_by_hand(self, tmp_path):
+        db = tmp_path / "chaotic.db"
+        db.write_bytes(b"")
+        result, _ = _upgrade(
+            args=(), DATABASE_PATH=dict(new=db), create_backup=dict(return_value=tmp_path / "b"),
+            cleanup_old_backups=dict(return_value=None), run_migrations=dict(return_value=(False, "no")),
+            checkout_version=dict(side_effect=[(True, None), KeyboardInterrupt]))
+        out = _flat(result.output)
+        assert "The rollback was interrupted" in out and f"git reset --hard {_COMMITS[0]}" in out
+
     def test_the_unit_rewrite_is_not_cut_in_half(self):
         """A signal during reconcile_service_file is held until it returns,
         so the rollback knows what to restore (I4)."""
-        import os
         import signal as _signal
         seen = {}
 
         def reconcile(*a, **k):
-            os.kill(os.getpid(), _signal.SIGINT)  # held back until the step ends
+            # To this thread: pytest-xdist has others, which do not hold it.
+            _signal.raise_signal(_signal.SIGINT)  # held back until the step ends
             seen["finished"] = True
             return system.ServiceFileUpdate("updated", backup="/tmp/unit.bak")
         with patch("cli.system.restore_service_file", return_value=True) as restore:
