@@ -6,18 +6,20 @@ import {
     getActivityIcon,
     formatActivityActor,
     formatActivityText,
-    renderDescriptionContent,
+    renderDescriptionSection,
+    editDescription,
+    clickIsForReading,
     viewIssue,
 } from './issue-detail-view.js';
 import { api } from './api.js';
 import { getCurrentView, getCurrentTeam } from './state.js';
 import { showApiError, showToast } from './ui.js';
 import { navigateTo, saveScrollPosition } from './router.js';
-import { getProjects, formatEstimate, followDetailProject } from './projects.js';
-import { getAssigneeById, formatAssigneeName } from './assignees.js';
-import { formatStatus, formatPriority, formatTimeAgo, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
-import { getStatusIcon, getPriorityIcon, renderIssueRow } from './issue-list.js';
-import { setInlineEditHolder, isInlineDropdownOpen } from './inline-dropdown.js';
+import { getProjects, followDetailProject } from './projects.js';
+import { formatTimeAgo, escapeHtml, escapeAttr } from './utils.js';
+import { renderIssueRow } from './issue-list.js';
+import { renderStateRows, renderLabelsRow, renderEstimateRow } from './issue-fields.js';
+import { setInlineEditHolder, isInlineDropdownOpen, withEditsInFlight } from './inline-dropdown.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { registerActions } from './event-delegation.js';
 import { getCurrentEpics, renderSprintStrip } from './epics.js';
@@ -55,8 +57,8 @@ export async function viewEpicByPath(identifier) {
  * View epic detail: the epic-wide picture (CHT-2097). What waits on you
  * (as Inbox rows), the docs across the tree, its tickets by status at
  * any depth, sub-epics, what closed in each sprint, and activity across
- * all of it. Editing the epic's own fields and comments is the ticket
- * page ("Open as ticket").
+ * all of it. The epic's own fields and description are changed here
+ * (CHT-1765); its comments, type and sprint are on the ticket page.
  * @param {string} epicId - Epic ID
  * @param {boolean} pushHistory - Whether to push to browser history
  * @param {{focus?: string|null, pathRef?: string|null}} [options] pathRef:
@@ -91,6 +93,9 @@ export async function viewEpic(epicId, pushHistory = true, { focus = null, pathR
 
         const state = { epic, overview, progress, inbox: inbox || [] };
         detailView._epicState = state;
+        // An editor left open here before you went elsewhere: its text is a
+        // draft now, and what it was opened on may be old.
+        detailView.querySelector('.description-inline-editor')?.remove();
         drawEpicPage(detailView);
         holdSubIssues(detailView, state);
         wireEpicPage(detailView);
@@ -138,7 +143,9 @@ function epicRefreshBlocker(view) {
     if (isInlineDropdownOpen()) return true;
     // An approval row you opened would close (PR #588 review 2), and an
     // older-activity page in flight would land in a detached list (3).
-    if (view.querySelector('.inbox-row-expanded, [data-epic-more-activity]:disabled')) return true;
+    // Nor under an open description editor: its Save compares with the
+    // server's text itself.
+    if (view.querySelector('.inbox-row-expanded, [data-epic-more-activity]:disabled, .description-inline-editor')) return true;
     const active = document.activeElement;
     return !!active && view.contains(active) && active.matches('input, textarea, select, [contenteditable="true"]');
 }
@@ -169,12 +176,30 @@ export async function refreshEpic(epicId) {
     if (openEpicTree()?.epicId !== epicId || view._epicState !== shownState) return 'dropped';
     if (epicRefreshBlocker(view)) return 'retry';
     const pageY = window.scrollY;
-    const state = { epic, ...page, inbox: page.inbox || [] };
+    // An edit still on its way keeps the value you picked.
+    const state = { epic: withEditsInFlight(epic), ...page, inbox: page.inbox || [] };
     view._epicState = state;
     drawEpicPage(view);
     holdSubIssues(view, state);
     if (window.scrollY !== pageY) window.scrollTo(window.scrollX, pageY);
     return 'rendered';
+}
+
+/**
+ * Replace everything in `root` with `fresh`'s, except `keep`, which takes the
+ * place of `standIn` and never leaves the page: an open editor taken out and
+ * put back loses the focus, and what you type next goes to the page's
+ * shortcuts (PR #756 review I1).
+ */
+function drawAround(root, fresh, keep, standIn) {
+    for (let old = keep, now = standIn; old !== root; old = old.parentElement, now = now.parentElement) {
+        while (old.previousSibling) old.previousSibling.remove();
+        while (old.nextSibling) old.nextSibling.remove();
+        const siblings = [...now.parentElement.childNodes];
+        const at = siblings.indexOf(now);
+        old.before(...siblings.slice(0, at));
+        old.after(...siblings.slice(at + 1));
+    }
 }
 
 function drawEpicPage(detailView) {
@@ -187,7 +212,16 @@ function drawEpicPage(detailView) {
     const foldKey = (d) => d.id || (d.closest('.epic-page-goal') ? 'goal' : null);
     const folds = () => [...content.querySelectorAll('details.epic-page-section, .epic-page-goal details')];
     const folded = same ? new Map(folds().map(d => [foldKey(d), d.open])) : null;
-    content.innerHTML = renderEpicPage(state);
+    // The focus stays on the epic's field it was on, across a live refresh.
+    const focused = same && content.contains(document.activeElement) ? document.activeElement : null;
+    const focusedField = focused?.closest('.property-row')?.dataset.field;
+    const focusedEdit = focused?.matches('.description-edit-btn');
+    const editing = same && content.querySelector('.description-inline-editor')?.closest('.issue-detail-description');
+
+    const fresh = document.createElement('div');
+    fresh.innerHTML = renderEpicPage(state);
+    if (editing) drawAround(content, fresh, editing, fresh.querySelector('.issue-detail-description'));
+    else content.replaceChildren(...fresh.childNodes);
     content.dataset.epicId = state.epic.id;
     if (folded) {
         for (const d of folds()) {
@@ -195,21 +229,59 @@ function drawEpicPage(detailView) {
             if (folded.has(key)) d.open = folded.get(key);
         }
     }
+    const refocus = focusedField ? `.property-row[data-field="${focusedField}"] .property-value` : focusedEdit ? '.description-edit-btn' : null;
+    if (refocus) content.querySelector(refocus)?.focus({ preventScroll: true });
     mountNeedsYou(state);
 }
 
+/** The epic's own row changed (CHT-1765): draw it, focus on the changed field. */
+function setEpic(detailView, state, epic) {
+    const was = state.epic;
+    // An answer computed before the row already shown (a slow change that
+    // lands after a newer one) would put old values back.
+    if (time(epic.updated_at) < time(was.updated_at)) return;
+    state.epic = epic;
+    // The menu had the focus and is gone: give it to the field it changed.
+    const free = document.activeElement === document.body;
+    const field = Object.keys(ROW_OF_FIELD).filter(f => was[f] !== epic[f]).map(f => ROW_OF_FIELD[f])[0];
+    drawEpicPage(detailView);
+    if (free && field) detailView.querySelector(`.property-row[data-field="${field}"] .property-value`)?.focus({ preventScroll: true });
+}
+const ROW_OF_FIELD = { status: 'status', assignee_id: 'assignee', priority: 'priority', estimate: 'estimate' };
+
+/** Where the epic page's description editor lives (see editDescription). */
+const epicPageHost = {
+    viewId: 'epic-detail-view',
+    action: 'edit-epic-description',
+    issue: () => document.getElementById('epic-detail-view')?._epicState?.epic,
+    // A refresh waits for the editor to close, then runs by itself.
+    missedRemoteChange: () => false,
+    remoteIssue: () => null,
+    redraw: (_epicId, updated) => {
+        const view = document.getElementById('epic-detail-view');
+        view.querySelector('.description-inline-editor')?.remove();
+        setEpic(view, view._epicState, withEditsInFlight(updated));
+    },
+};
+
 /**
  * Let /issues' inline edits (status, priority, assignee, estimate, sprint)
- * work on this page's rows (CHT-2097): an edit lands in this page's copy
- * of the issue, and the page draws again so the header and the chips
+ * work on this page's rows (CHT-2097) and on the epic itself (CHT-1765):
+ * an edit lands in this page's copy of the issue, and the page draws again so the header and the chips
  * follow it.
  */
 function holdSubIssues(detailView, state) {
-    const shown = () => detailView._epicState === state && !detailView.classList.contains('hidden')
-        && detailView.querySelector('#epic-subissues');
+    const shown = () => detailView._epicState === state && !detailView.classList.contains('hidden');
     setInlineEditHolder({
-        get: (id) => (shown() ? (state.overview.issues || []).find(i => i.id === id) : undefined),
+        get: (id) => {
+            if (!shown()) return undefined;
+            return id === state.epic.id ? state.epic : (state.overview.issues || []).find(i => i.id === id);
+        },
         set: (issue) => {
+            if (issue.id === state.epic.id) {
+                setEpic(detailView, state, issue);
+                return;
+            }
             state.overview.issues = (state.overview.issues || []).map(i => (i.id === issue.id ? issue : i));
             state.overview.tickets = state.overview.tickets.map(t => (t.id === issue.id
                 ? { ...t, status: issue.status, estimate: issue.estimate, updated_at: issue.updated_at || t.updated_at, completed_at: issue.completed_at ?? null }
@@ -337,8 +409,6 @@ function renderEpicPage(state) {
     const { epic, overview, progress } = state;
     const backView = getCurrentView() || 'epics';
     const project = getProjects().find(p => p.id === epic.project_id);
-    const owner = epic.assignee_id ? getAssigneeById(epic.assignee_id) : null;
-    const ownerName = owner ? formatAssigneeName(owner) : null;
 
     const epicRows = progress?.epics || [];
     const epicsById = new Map(epicRows.map(e => [e.id, e]));
@@ -361,12 +431,6 @@ function renderEpicPage(state) {
     const identifiers = new Map([[epic.id, epic.identifier], ...overview.tickets.map(t => [t.id, t.identifier])]);
     const asks = needsYouEntries(state);
 
-    const facts = [
-        `${getStatusIcon(epic.status)} ${escapeHtml(formatStatus(epic.status))}`,
-        ownerName ? escapeHtml(ownerName) : '<span class="text-muted">Unassigned</span>',
-        lastTouched ? `Updated ${escapeHtml(formatTimeAgo(new Date(lastTouched).toISOString()))}` : '',
-    ].filter(Boolean).join(' <span class="epic-page-dot">·</span> ');
-
     return `
         <div class="detail-layout epic-page">
             <div class="detail-main">
@@ -387,11 +451,14 @@ function renderEpicPage(state) {
                     </div>
                     ` : ''}
                     <span class="issue-detail-breadcrumb">${project ? escapeHtml(project.name) : 'Project'} › ${escapeHtml(epic.identifier)}</span>
-                    <button class="btn btn-secondary btn-small epic-page-open-ticket" data-action="epic-open-as-ticket" data-epic-id="${escapeAttr(epic.id)}">Edit issue</button>
+                    <button class="btn btn-secondary btn-small epic-page-open-ticket" data-action="epic-open-as-ticket" data-epic-id="${escapeAttr(epic.id)}">Open as ticket</button>
                 </div>
 
                 <h1 class="issue-detail-title">${escapeHtml(epic.title)}</h1>
-                <div class="epic-page-facts">${facts}</div>
+                <div class="issue-state" role="group" aria-label="Status, assignee and priority">
+                    ${renderStateRows(epic, 'epic-state')}
+                    ${lastTouched ? `<span class="epic-page-updated">Updated ${escapeHtml(formatTimeAgo(new Date(lastTouched).toISOString()))}</span>` : ''}
+                </div>
                 ${epic.status_pinned && !CLOSED.has(epic.status) ? `
                 <div class="epic-page-pinned text-muted">Status set by hand, so it no longer follows its sub-issues.
                     <button class="btn btn-secondary btn-small" data-action="epic-follow-children" data-epic-id="${escapeAttr(epic.id)}">Follow sub-issues</button>
@@ -435,30 +502,13 @@ function renderEpicPage(state) {
                 <div class="sidebar-section epic-page-goal">
                     <details open>
                         <summary><h4>Description</h4></summary>
-                        ${epic.description
-                            ? `<div class="description-content markdown-body">${renderDescriptionContent(epic.description)}</div>`
-                            : '<p class="text-muted">No description.</p>'}
+                        ${renderDescriptionSection(epic, 'edit-epic-description')}
                     </details>
                 </div>
                 <div class="sidebar-section">
                     <h4>Properties</h4>
-                    <div class="property-row">
-                        <span class="property-label">Priority</span>
-                        <span class="property-value-static">${getPriorityIcon(epic.priority)} ${formatPriority(epic.priority)}</span>
-                    </div>
-                    <div class="property-row">
-                        <span class="property-label">Estimate</span>
-                        <span class="property-value-static">${formatEstimate(epic.estimate, epic.project_id)}</span>
-                    </div>
-                    ${epic.labels && epic.labels.length > 0 ? `
-                    <div class="property-row">
-                        <span class="property-label">Labels</span>
-                        <span class="property-value-static property-labels-btn">
-                            ${epic.labels.map(label => `
-                                <span class="issue-label" style="background: ${sanitizeColor(label.color)}20; color: ${sanitizeColor(label.color)}">${escapeHtml(label.name)}</span>
-                            `).join('')}
-                        </span>
-                    </div>` : ''}
+                    ${renderEstimateRow(epic, 'epic-field')}
+                    ${renderLabelsRow(epic, 'epic-field')}
                     ${project ? `
                     <div class="property-row">
                         <span class="property-label">Project</span>
@@ -540,8 +590,11 @@ registerActions({
     'navigate-epic': (_event, data) => {
         viewEpic(data.epicId);
     },
-    // The plain ticket page, for editing the epic's own fields and
-    // commenting on it (CHT-2097).
+    'edit-epic-description': (event, data) => {
+        if (clickIsForReading(event)) return;
+        editDescription(data.issueId, epicPageHost);
+    },
+    // The plain ticket page, for comments and everything else (CHT-2097).
     'epic-open-as-ticket': (_event, data) => {
         viewIssue(data.epicId);
     },
@@ -549,9 +602,10 @@ registerActions({
     // again (CHT-1901).
     'epic-follow-children': async (_event, data) => {
         try {
-            await api.updateIssue(data.epicId, { status_follows_children: true });
+            const updated = await api.updateIssue(data.epicId, { status_follows_children: true });
             showToast('Status now follows its sub-issues');
-            await viewEpic(data.epicId, false);
+            const view = document.getElementById('epic-detail-view');
+            if (openEpicTree()?.epicId === data.epicId) setEpic(view, view._epicState, withEditsInFlight(updated));
         } catch (e) {
             showApiError('update epic', e);
         }
