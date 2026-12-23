@@ -312,6 +312,20 @@ class TestRefusalNamesProject:
         msg = self._fmt(detail, team="t-other", project="p-oth")
         assert msg == "Sprint in project OTH is in limbo. Run `chaotic ritual pending` to see what to do next."
 
+    @pytest.mark.parametrize("env,switch", [
+        ({}, "`chaotic team use t-other` then `chaotic project use OTH`"),
+        ({"CHAOTIC_TEAM": "CUR"}, "`export CHAOTIC_TEAM=t-other` then `chaotic project use OTH`"),
+        ({"CHAOTIC_PROJECT": "CUR"}, "`chaotic team use t-other` then `export CHAOTIC_PROJECT=OTH`"),
+        ({"CHAOTIC_TEAM": "CUR", "CHAOTIC_PROJECT": "CUR"},
+         "`export CHAOTIC_TEAM=t-other` then `export CHAOTIC_PROJECT=OTH`"),
+    ])
+    def test_the_advice_works_while_a_variable_is_set(self, monkeypatch, env, switch):
+        """CHT-2215: `team use` changes nothing while CHAOTIC_TEAM overrides it."""
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        msg = self._fmt(self.ARREARS)
+        assert f"{switch}, then `chaotic sprint close" in msg
+
     @pytest.mark.parametrize("failing", ["cli.scope.get_current_team", "cli.scope.get_current_project"])
     def test_a_failing_current_lookup_keeps_the_arrears_refusal(self, failing):
         """CHT-2144: with CHAOTIC_PROJECT set, reading the current project

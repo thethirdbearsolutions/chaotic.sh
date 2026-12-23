@@ -96,7 +96,9 @@ class Server:
             return httpx.Response(200, json=TEAMS[parts[1]])
         if path in ("/issues", "/documents") or parts[2:] == ["documents"]:
             project = request.url.params.get("project_id")
-            if project not in self.projects:
+            if not project and self.me.get("agent_project_id"):
+                return httpx.Response(403, json={"detail": "Not authorized to access this team"})
+            if project and project not in self.projects:
                 return httpx.Response(404, json={"detail": "Project not found"})
             self.listed.append(project)
             return httpx.Response(200, json=[])

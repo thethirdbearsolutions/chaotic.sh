@@ -77,9 +77,11 @@ def test_a_server_that_cant_answer_refuses_nothing(ask, monkeypatch):
 
 
 def test_a_variable_that_names_no_project_stops_only_what_reads_it(ask):
+    """CHT-2285."""
     row = [("CHAOTIC_PROJECT", (None, "p-run"))]
-    ask(row, "project", "list", caller="agent of APP")
-    assert ask.result.exit_code == 0, ask.result.output
+    for args in (["project", "list"], ["team", "show"], ["doc", "list", "--all"]):
+        ask(row, *args, caller="agent of APP")
+        assert ask.result.exit_code == 0, (args, ask.result.output)
     said = ask(row, "issue", "list", caller="agent of APP")
     assert said == {
         "error": "CHAOTIC_PROJECT='RUN': This API key is scoped to project 'App' (APP); 'RUN' is not accessible to it.",

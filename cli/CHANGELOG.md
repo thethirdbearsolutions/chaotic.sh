@@ -60,6 +60,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Changed
 
+- Every command, `chaotic await` and `chaotic mcp` now choose the team and project the same way, and `chaotic status` says where each came from. When every setting is right, the same one is used as before (CHT-2543).
 - Errors now always go to stderr. An error from the server used to go to stdout, so a script capturing a command's output took it for the answer. With `--json`, errors are still JSON on stdout (CHT-2470).
 - `chaotic status` and `chaotic auth whoami` now show which server is in use and what named it: `CHAOTIC_API_URL`, the saved setting or the default. `status --json` gains `api_url` and `api_url_source` (CHT-2237).
 - On your own server, removing an admin from a team, or making them a plain member, now cancels the admin and owner invitations they had sent and nobody had accepted. Before, accepting one from a second account gave them back what they had lost. An admin invitation whose sender is no longer an active admin is refused, so ones sent by people demoted before the upgrade stop working too. Invitations to join as a member stay (CHT-2374).
@@ -72,6 +73,12 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- A project saved for one team is no longer read from or written to while another team is chosen, as could happen after `team use`, or with a hand-written `.chaotic`. The command stops, names the project, the file and both teams, and says what to type (error code `stale_current_project`). A saved project that has been deleted is told the same way (CHT-2278, CHT-2343, CHT-2287).
+- When no team or project can be chosen, `--json` and `chaotic mcp` give a code for why: `several_teams`, `team_env_unmatched`, `project_env_unmatched`, `project_not_found` and so on, instead of `command_error` (CHT-2277).
+- `--project` with a project of another of your teams says which team it is in (CHT-2218). A `CHAOTIC_PROJECT` your key can't use says so, and no longer stops commands that need no project (CHT-2285). Advice to switch team or project names the variable when one is set, since `team use` changes nothing then (CHT-2215). Teams with more than 100 projects show them all (CHT-2292).
+- A long-running `chaotic mcp` notices within a minute when the project `CHAOTIC_PROJECT` names was deleted or made again (CHT-2288).
+- A mistyped `--profile` or `CHAOTIC_PROFILE` says the profile isn't there and lists yours, instead of "Not authenticated" (CHT-2336). With several profiles and none chosen, `profile list` calls none active and `profile current` says so (CHT-2335), and a mistyped command shows its usage rather than asking for a profile (CHT-2339).
+- `chaotic status --json` no longer says `authenticated: true` for a key the server refuses (CHT-2284).
 - Answering the last ritual a ticket or sprint waits on now says so when the ticket or sprint did not move: `chaotic ritual attest`, `approve` and `complete`, the MCP tools and the web app show why, such as a sprint over its budget, and what to do. Your answer is kept. It used to say only that it had worked. The ticket's activity records it too, so `chaotic await` stops waiting for a close that is not coming. (CHT-2425, CHT-2426)
 - `--json` as the value of another option, as in `chaotic issue create --title --json`, is no longer taken for the flag (CHT-2313).
 - `chaotic project clear-attachments` honors `chaotic --yes`, and under `--json` its refusal to go ahead without it has the `error_code` `confirmation_required`, like every other command that asks first. Also, closing a sprint that is waiting on its rituals names the commands to run (CHT-2470).
