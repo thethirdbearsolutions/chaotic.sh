@@ -5,6 +5,7 @@
     "response_shapes": {
       "compact_document_fields": [
         "id",
+        "url",
         "title",
         "icon",
         "project_id",
@@ -18,6 +19,7 @@
         "id",
         "kind",
         "title",
+        "url",
         "issue_identifier",
         "document_title",
         "source_user_name",
@@ -27,6 +29,7 @@
       ],
       "compact_issue_fields": [
         "identifier",
+        "url",
         "title",
         "status",
         "priority",
@@ -241,7 +244,7 @@
           },
           "detail": {
             "default": false,
-            "description": "Return every field of each document (including content) instead of the compact row. Compact rows carry: id, title, icon, project_id, sprint_id, author_name, author, labels (names), updated_at. Use doc_view for one document.",
+            "description": "Return every field of each document (including content) instead of the compact row. Compact rows carry: id, url, title, icon, project_id, sprint_id, author_name, author, labels (names), updated_at. Use doc_view for one document.",
             "title": "Detail",
             "type": "boolean"
           },
@@ -593,7 +596,7 @@
       }
     },
     "issue_comment": {
-      "description": "Add a comment to an issue, optionally assigning it in the same call.\n\nAn @handle that reached nobody (unknown, or ambiguous: it names\nseveral principals) is reported back in `warnings`, an ambiguous one\nwith the unique handles to use instead (absent otherwise).\n\nWith `attach`, the comment carries `attachments`. If a file is\nrefused, nothing is posted and the files already uploaded are\nremoved again; the error says so.\n\nWith `assign_to`, the issue is assigned just before the comment is\nposted: if the assignment is refused, nothing is posted (and any\nfiles are removed again), so the call can be retried without a\nduplicate comment.\n\nThis is also how to ask a person to decide something. When it gives\nthem the ticket, the web app shows them this comment at the top of\nit until they reply, with a button that answers and hands the ticket\nback. So make it stand alone: what you need, what you recommend, and\nwhat happens if they agree. Keep the background in the description.\nA ticket that was theirs already shows no question and notifies\nnobody: `warnings` says so, and an @mention reaches them.",
+      "description": "Add a comment to an issue, optionally assigning it in the same call.\n\n`url` is the issue's page, for telling a person where you replied.\n\nAn @handle that reached nobody (unknown, or ambiguous: it names\nseveral principals) is reported back in `warnings`, an ambiguous one\nwith the unique handles to use instead (absent otherwise).\n\nWith `attach`, the comment carries `attachments`. If a file is\nrefused, nothing is posted and the files already uploaded are\nremoved again; the error says so.\n\nWith `assign_to`, the issue is assigned just before the comment is\nposted: if the assignment is refused, nothing is posted (and any\nfiles are removed again), so the call can be retried without a\nduplicate comment.\n\nThis is also how to ask a person to decide something. When it gives\nthem the ticket, the web app shows them this comment at the top of\nit until they reply, with a button that answers and hands the ticket\nback. So make it stand alone: what you need, what you recommend, and\nwhat happens if they agree. Keep the background in the description.\nA ticket that was theirs already shows no question and notifies\nnobody: `warnings` says so, and an @mention reaches them.",
       "inputSchema": {
         "$defs": {
           "AttachmentInput": {
@@ -882,7 +885,7 @@
           },
           "detail": {
             "default": false,
-            "description": "Return every field of each issue (including description) instead of the compact row. Compact rows carry: identifier, title, status, priority, issue_type, estimate, assignee_name, assignee, sprint_name, parent_identifier, labels (names), updated_at. Use issue_view for one issue's full detail.",
+            "description": "Return every field of each issue (including description) instead of the compact row. Compact rows carry: identifier, url, title, status, priority, issue_type, estimate, assignee_name, assignee, sprint_name, parent_identifier, labels (names), updated_at. Use issue_view for one issue's full detail.",
             "title": "Detail",
             "type": "boolean"
           },
@@ -1095,7 +1098,7 @@
           },
           "detail": {
             "default": false,
-            "description": "Return every field of each issue (including description) instead of the compact row. Compact rows carry: identifier, title, status, priority, issue_type, estimate, assignee_name, assignee, sprint_name, parent_identifier, labels (names), updated_at. Use issue_view for one issue's full detail.",
+            "description": "Return every field of each issue (including description) instead of the compact row. Compact rows carry: identifier, url, title, status, priority, issue_type, estimate, assignee_name, assignee, sprint_name, parent_identifier, labels (names), updated_at. Use issue_view for one issue's full detail.",
             "title": "Detail",
             "type": "boolean"
           },
@@ -1987,7 +1990,7 @@
       }
     },
     "server_info": {
-      "description": "Which server this surface is talking to: git commit, app version,\nMCP toolset fingerprint and tool count, beside this client's own.\n\nCall it when a field looks stale or a tool is missing. The check\nthat needs no checkout: compare `mcp_tool_count` with\n`client_tool_count` (the tools this client was built with) and with\nthe number of Chaotic tools you were actually given; a mismatch\nmeans a client cached an older toolset and must reconnect\n(CHT-1364). With a checkout, compare `git_sha` against the branch\nyou deploy from (`git rev-parse origin/main` by default); `git_dirty`\ntrue means the deployed tree has uncommitted edits. The fingerprint\nchanges whenever the toolset's shape does, so it also catches\nsame-count schema changes. A null field means the server predates it\nor could not compute it (CHT-1401).\n\n`last_auto_upgrade` is how the server's own unattended upgrade last\nwent (null when it has none): `outcome` (waiting, running, upgraded,\nnothing_new, held, skipped or failed), `at` (UTC), `from_commit`,\n`to_commit` and, unless all went well, `reason`.",
+      "description": "Which server this surface is talking to: git commit, app version,\nMCP toolset fingerprint and tool count, beside this client's own.\n\nCall it when a field looks stale or a tool is missing. The check\nthat needs no checkout: compare `mcp_tool_count` with\n`client_tool_count` (the tools this client was built with) and with\nthe number of Chaotic tools you were actually given; a mismatch\nmeans a client cached an older toolset and must reconnect\n(CHT-1364). With a checkout, compare `git_sha` against the branch\nyou deploy from (`git rev-parse origin/main` by default); `git_dirty`\ntrue means the deployed tree has uncommitted edits. The fingerprint\nchanges whenever the toolset's shape does, so it also catches\nsame-count schema changes. A null field means the server predates it\nor could not compute it (CHT-1401).\n\n`web_base_url` is where people open the web app. Issues, documents\nand most rows about them already carry their own `url`. When\n`web_base_url_is_local` is true, nobody set the server's public\naddress: those links open only on its own machine, so don't send\nthem to people elsewhere.\n\n`last_auto_upgrade` is how the server's own unattended upgrade last\nwent (null when it has none): `outcome` (waiting, running, upgraded,\nnothing_new, held, skipped or failed), `at` (UTC), `from_commit`,\n`to_commit` and, unless all went well, `reason`.",
       "inputSchema": {
         "properties": {},
         "title": "server_infoArguments",

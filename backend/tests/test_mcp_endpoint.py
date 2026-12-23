@@ -972,6 +972,8 @@ class TestToolsCall:
         assert payload["git_sha"] == live["git_sha"]
         assert payload["mcp_toolset_fingerprint"] == live["mcp_toolset_fingerprint"]
         assert payload["mcp_tool_count"] == len(ALL_TOOLS)
+        assert payload["web_base_url"] == live["web_base_url"]
+        assert payload["web_base_url_is_local"] is live["web_base_url_is_local"]
         assert "bundle_hash" not in payload and "css_hash" not in payload
 
     async def test_multiple_teams_requires_disambiguation(self, client, bearer_headers, test_user, test_team):

@@ -12264,6 +12264,17 @@
             "type": "string",
             "title": "Issue Title"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "sprint_name": {
             "type": "string",
             "title": "Sprint Name"
@@ -13034,6 +13045,17 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "team_id": {
             "type": "string",
@@ -13919,6 +13941,17 @@
             ],
             "title": "Document Title"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "ritual_id": {
             "anyOf": [
               {
@@ -14392,6 +14425,17 @@
               }
             ],
             "title": "Document Icon"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "user_id": {
             "anyOf": [
@@ -15015,6 +15059,17 @@
           "identifier": {
             "type": "string",
             "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "number": {
             "type": "integer",
@@ -15729,6 +15784,17 @@
             ],
             "title": "Related Issue Title"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "related_issue_status": {
             "anyOf": [
               {
@@ -15785,6 +15851,17 @@
           "identifier": {
             "type": "string",
             "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "number": {
             "type": "integer",
@@ -16225,6 +16302,17 @@
           "identifier": {
             "type": "string",
             "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "number": {
             "type": "integer",
@@ -17272,6 +17360,17 @@
             "type": "string",
             "title": "Identifier"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -17327,6 +17426,17 @@
           "identifier": {
             "type": "string",
             "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "title": {
             "type": "string",
@@ -17482,6 +17592,17 @@
           "identifier": {
             "type": "string",
             "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "title": {
             "type": "string",
@@ -17720,6 +17841,17 @@
               }
             ],
             "title": "Issue Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "project_id": {
             "anyOf": [
@@ -19395,6 +19527,17 @@
               }
             ],
             "title": "Issue Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "attested_by_name": {
             "type": "string",
@@ -21075,6 +21218,17 @@
               }
             ],
             "title": "Document Icon"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "author_id": {
             "anyOf": [

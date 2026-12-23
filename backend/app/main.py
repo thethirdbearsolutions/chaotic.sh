@@ -20,6 +20,7 @@ from app.api import api_router
 from app.websocket import SocketOwner, manager
 from app.services import credential_events, email_service, push_sender
 from app.services.attachment_service import run_sweeper as run_attachment_sweeper, sqlite_path
+from app.schemas.web_link import web_base_url, web_base_url_is_local
 from app.services.email_verification_service import log_invitation_gate, warn_if_app_base_url_is_local
 from app.services.push_service import PushService
 from app.services.user_service import warn_if_accounts_share_an_address
@@ -415,6 +416,9 @@ async def version_info():
     return {
         **_version_info(),
         "app_version": app.version,
+        # Where the web app is, for a client that builds a link itself (CHT-1871).
+        "web_base_url": web_base_url(),
+        "web_base_url_is_local": web_base_url_is_local(),
         # The MCP surface this process serves (CHT-1364). MCP clients cache
         # the toolset at connect time and the stateless transport hides a
         # restart from them, so after an upgrade a connector may still

@@ -4,6 +4,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.enums import RitualTrigger, ApprovalMode, RitualArtifact, SelectionMode
 from app.schemas.principal import HasPrincipals, PrincipalSummary
+from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
 import re
 
@@ -489,7 +490,7 @@ class TicketRitualsStatusResponse(BaseModel):
     completed_rituals: list[CompletedRitualResponse]
 
 
-class RitualAttestationHistoryItem(HasPrincipals, BaseModel):
+class RitualAttestationHistoryItem(HasPrincipals, HasWebLink, BaseModel):
     """Schema for attestation history response."""
 
     principal_fields: ClassVar[dict[str, str]] = {
@@ -504,6 +505,7 @@ class RitualAttestationHistoryItem(HasPrincipals, BaseModel):
     sprint_name: str | None = None
     issue_id: str | None = None
     issue_identifier: str | None = None
+    url: str | None = None  # the ticket's page in the web app (CHT-1871)
     attested_by_name: str
     attested_at: DateTimeUTC
     note: str | None = None
@@ -537,11 +539,15 @@ class PendingGateRitualInfo(BaseModel):
     requested_at: str | None  # ISO timestamp of when they tried
 
 
-class PendingGateIssueResponse(BaseModel):
+class PendingGateIssueResponse(HasWebLink, BaseModel):
     """Schema for an issue in limbo waiting for GATE approval."""
+
+    web_link_issue: ClassVar[str | None] = "identifier"
+    web_link_document: ClassVar[str | None] = None
 
     issue_id: str
     identifier: str
+    url: str | None = None  # its page in the web app (CHT-1871)
     title: str
     status: str
     project_id: str
@@ -569,11 +575,15 @@ class PendingApprovalRitualInfo(BaseModel):
     rejection_note: str | None = None
 
 
-class PendingApprovalIssueResponse(BaseModel):
+class PendingApprovalIssueResponse(HasWebLink, BaseModel):
     """Schema for an issue with pending approvals (GATE and/or REVIEW)."""
+
+    web_link_issue: ClassVar[str | None] = "identifier"
+    web_link_document: ClassVar[str | None] = None
 
     issue_id: str
     identifier: str
+    url: str | None = None  # its page in the web app (CHT-1871)
     title: str
     status: str
     project_id: str

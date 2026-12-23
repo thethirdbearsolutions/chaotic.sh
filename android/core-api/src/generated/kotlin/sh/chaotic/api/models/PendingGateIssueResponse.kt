@@ -44,6 +44,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param projectId 
  * @param projectName 
  * @param pendingGates 
+ * @param url 
  */
 @Serializable
 
@@ -68,7 +69,10 @@ data class PendingGateIssueResponse (
     val projectName: kotlin.String,
 
     @SerialName(value = "pending_gates")
-    val pendingGates: kotlin.collections.List<PendingGateRitualInfo>
+    val pendingGates: kotlin.collections.List<PendingGateRitualInfo>,
+
+    @SerialName(value = "url")
+    val url: kotlin.String? = null
 
 ) {
 

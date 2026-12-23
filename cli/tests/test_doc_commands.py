@@ -287,6 +287,20 @@ class TestDocCreate:
         assert result.exit_code == 0, result.output
         assert 'ID:' not in result.output and '/document/' not in result.output
 
+    def test_doc_create_and_show_print_the_address(self, cli_runner, mock_document):
+        """CHT-1871."""
+        from cli.main import cli, client
+
+        there = {**mock_document, "url": "https://tracker.example.com/document/d1"}
+        client.create_document = MagicMock(return_value=there)
+        client.get_document = MagicMock(return_value=there)
+        client.get_documents = MagicMock(return_value=[there])
+        client.get_document_issues = MagicMock(return_value=[])
+        client.get_document_comments = MagicMock(return_value=[])
+        for args in (["create", "T"], ["show", mock_document["id"]]):
+            result = cli_runner.invoke(cli, ["doc", *args])
+            assert "https://tracker.example.com/document/d1" in result.output, result.output
+
     def test_doc_create_json_unchanged(self, cli_runner):
         """--json still prints only the document (CHT-2183)."""
         import json as _json
