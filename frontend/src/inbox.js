@@ -1151,7 +1151,18 @@ async function loadDecisionDetails(entry, { force = false, settledRefresh = fals
     }
     if (decisionDetails.get(entry.id)?.token !== token) return; // superseded or decided
     decisionDetails.set(entry.id, next);
+    // The panel grows now: a row that was in view keeps its buttons in view
+    // (CHT-1759). One the reader has scrolled past is left where it is.
+    const follow = expandedEntryId === entry.id && isWhollyInView(inboxRowById(entry.id));
     rerenderInboxRows([entry.id]);
+    if (follow) inboxRowById(entry.id)?.scrollIntoView?.({ block: 'nearest' });
+}
+
+/** True when no part of [row] is above or below the window. */
+function isWhollyInView(row) {
+    if (!row) return false;
+    const { top, bottom } = row.getBoundingClientRect();
+    return top >= 0 && bottom <= window.innerHeight + 1;
 }
 
 /**
