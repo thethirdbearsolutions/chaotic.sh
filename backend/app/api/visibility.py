@@ -9,7 +9,7 @@ project, and a human or agent of one team could probe another team's ids.
 
 The rule now: a row the caller cannot see answers exactly like a row that
 does not exist, with the same status, body and headers. The loaders below
-fetch a row and apply the access rule from ``app.api.deps`` in one step,
+fetch a row and apply the access rule from ``app.auth.reach`` in one step,
 raising the route's own not-found for both cases. A 403 stays for a caller
 who *can* see the row but may not do the action (a non-admin deleting a
 project, editing someone else's comment): to get one, check visibility
@@ -18,7 +18,7 @@ with a loader first and the permission second, never the other way round.
 A loader keyed by something guessable (an issue identifier) must also do
 the same database work for both cases, or the time it takes is the oracle
 (CHT-1805): it confines the lookup to the caller's scope in SQL
-(``app.api.deps.project_access_sql``) rather than checking access after
+(``app.auth.reach.project_access_sql``) rather than checking access after
 fetching the row. ``tests/test_lookup_cost_uniform.py`` pins the
 statements each lookup sends and, for a current issue identifier, the
 SQLite VM steps inside the statement; an old identifier left by a move
@@ -26,7 +26,7 @@ still costs a few steps more when it exists out of scope
 (``app.services.issue_service.identifier_lookup_sql``). An id is not
 guessable, so the id-keyed loaders fetch first and check second.
 
-What "see" means per row is the matching read rule in ``app.api.deps``:
+What "see" means per row is the matching read rule in ``app.auth.reach``:
 
 * issue, sprint, project, ritual, ritual group: ``check_user_project_access``
   on the row's project. An attachment is seen through its issue. It takes the project row and reads the team off
@@ -46,11 +46,12 @@ from __future__ import annotations
 from fastapi import HTTPException, status
 
 from app.services import label_service
-from app.api.deps import (
+from app.auth.reach import (
     can_access_document,
-    is_in_team_directory,
-    check_user_project_access,
     can_read_team_data,
+    can_see_label,
+    can_see_project,
+    is_in_team_directory,
     is_project_scoped_agent,
     project_access_sql,
 )
@@ -102,11 +103,6 @@ async def team_data_refused(user, team_id: str | None) -> HTTPException:
     if is_project_scoped_agent(user) and team_id and await is_in_team_directory(user, team_id):
         return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=PROJECT_SCOPED_TEAM_DATA_DETAIL)
     return team_hidden()
-
-
-async def can_see_project(user, project) -> bool:
-    """``project`` (a row or None) exists and ``user`` may read it."""
-    return project is not None and await check_user_project_access(user, project)
 
 
 async def visible_project(user, project_id: str | None, detail: str = "Project not found"):
@@ -282,11 +278,6 @@ async def visible_document(user, document_id: str | None, detail: str = "Documen
     if document is None or not await can_access_document(user, document):
         raise not_found(detail)
     return document
-
-
-async def can_see_label(user, label) -> bool:
-    """``label`` (a row or None) exists and is in a team ``user`` is in."""
-    return label is not None and await is_in_team_directory(user, label.team_id)
 
 
 async def visible_label(user, label_id: str, detail: str = "Label not found"):

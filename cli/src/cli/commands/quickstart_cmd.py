@@ -92,7 +92,7 @@ def _run_quickstart_wizard():
                     # CHT-1793: the address was emailed. A code in it
                     # takes the address; ask for it here, with the
                     # password already typed.
-                    from .commands.auth import signup_with_prompted_code
+                    from .auth import signup_with_prompted_code
                     console.print(f"  [yellow]{esc(detail.get('message') or str(e))}[/yellow]")
                     if not signup_with_prompted_code(
                         lambda code: m.client.signup(name, email, password, code), m.APIError,

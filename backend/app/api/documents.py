@@ -1,6 +1,7 @@
 """Document API routes."""
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
+from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.paging import LimitParam, SkipParam
 from app.api.deps import (
     CurrentUser, accessible_project_ids, can_read_team_data,
@@ -34,7 +35,8 @@ from app.services.team_service import TeamService
 from app.services.sprint_service import SprintService
 from app.services.project_service import ProjectService
 
-router = APIRouter()
+# Idempotency-Key (CHT-2548): the @idempotent route.
+router = APIRouter(route_class=IdempotentRoute)
 
 
 def get_author_name(doc, override: str | None = None) -> str | None:
@@ -536,6 +538,7 @@ def build_comment_response(comment, author_name: str | None = None) -> DocumentC
 
 @router.post("/{document_id}/comments", response_model=DocumentCommentCreated, status_code=status.HTTP_201_CREATED)
 @writes("doc.comment")
+@idempotent
 async def create_comment(
     document_id: str,
     comment_in: DocumentCommentCreate,

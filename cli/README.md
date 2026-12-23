@@ -124,9 +124,11 @@ Under `--json`:
   hanging on (or leaking) a prompt.
 - An error object is `{"error": "<message>", "error_code": "<code>"}`,
   and sometimes a `"hint"`: what to run next. The code is the server's
-  (e.g. `sprint_in_arrears`); for a refusal it gave none, one for its HTTP
-  status (`bad_request`, `unauthorized`, `forbidden`, `not_found`,
-  `conflict`, `validation_error`, `rate_limited`, `server_error`); or the
+  (e.g. `sprint_in_arrears`); for a refusal it gave none, the one its API gives:
+  `label_not_found` and so on for a missing row, else one for the HTTP
+  status (`bad_request`, `not_authenticated`, `forbidden`, `not_found`,
+  `conflict`, `validation_error`, `too_many_requests`, `unavailable`,
+  `unexpected`); or the
   CLI's own, such as `connect_error`, `timeout`, `network_error`, `usage_error`,
   `command_error`, `confirmation_required`, `aborted`, `internal_error`,
   `not_authenticated`, `no_team`, `several_teams` (say which), `no_project`,
@@ -163,8 +165,9 @@ timeout. If it got no answer after it was sent (a timeout, a dropped
 connection, a proxy's 502, 503 or 504), the CLI sends it again with the
 same key, up to 3 attempts,
 on the routes where the server does a keyed write at most once: creating
-an issue, updating one (status, assignee, parent, ...), commenting, and
-the inbox and ritual actions. Other writes are resent only when they
+an issue, updating one (status, assignee, parent, ...), commenting on an
+issue or a document, attaching a file, closing a sprint, and the inbox
+and ritual actions. Other writes are resent only when they
 never reached the server. A write still without an answer exits 1 with
 `write_outcome_unknown`: **it may have landed, so check before retrying**
 (`chaotic issue view`), rather than sending it again blind. A write

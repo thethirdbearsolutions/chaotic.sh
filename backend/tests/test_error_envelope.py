@@ -10,6 +10,7 @@ from httpx import ASGITransport, AsyncClient
 from chaotic_mcp_tools.errors import CODE_BY_DETAIL
 
 from app.api.errors import error_body
+from app.api.visibility import PROJECT_SCOPED_TEAM_DATA_DETAIL, TEAM_HIDDEN_DETAIL
 from app.db import write_queue
 from app.main import app
 
@@ -42,6 +43,8 @@ def test_the_texts_given_a_name_are_still_sent():
     source = _source()
     # A long text is written over two lines: its first words will do.
     assert [text for text in CODE_BY_DETAIL if text[:40] not in source] == []
+    # Whole sentences, for the two that are only copied there.
+    assert {TEAM_HIDDEN_DETAIL, PROJECT_SCOPED_TEAM_DATA_DETAIL} <= set(CODE_BY_DETAIL)
 
 
 @pytest.mark.parametrize("status, detail, expected", [

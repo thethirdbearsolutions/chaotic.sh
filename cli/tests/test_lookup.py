@@ -200,3 +200,20 @@ def test_a_noted_error_keeps_its_code():
 
     noted = _with_note(BackendError("Issue not found", 404, "Issue not found"), "", "nothing was posted")
     assert backend_error_payload(noted)["error_code"] == "issue_not_found"
+
+
+def test_comment_that_cant_look_up_the_issues_team_says_nothing_happened(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from click.testing import CliRunner
+
+    import cli.main as main
+
+    client = MagicMock()
+    client.get_issue_by_identifier.return_value = {"id": "i-1", "identifier": "APP-1", "project_id": "p-1"}
+    client.get_project.side_effect = main.APIError("Busy", 503, "Busy")
+    monkeypatch.setattr(main, "client", client)
+    monkeypatch.setattr(main, "get_token", lambda: "t")
+    result = CliRunner().invoke(main.cli, ["issue", "comment", "APP-1", "Hi", "--assign-to", "Ada"])
+    assert "Busy (nothing was assigned or posted)." in result.stderr
+    client.create_comment.assert_not_called()
