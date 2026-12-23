@@ -818,6 +818,15 @@ class TestGitCutShort:
         assert system.checkout_version(versions[0], force=True)[0]
         assert not left.exists() and own.exists()
 
+    def test_a_file_that_was_right_is_not_written_again(self, server, versions):
+        """uv builds the server again when its pyproject.toml is newer."""
+        kept = server / "backend" / "migrations" / "0001_old.py"
+        os.utime(kept, (1_000_000, 1_000_000))
+        (server / ".git" / "index").write_bytes(b"")
+        upgrade_journal.mend_index()
+        assert system.checkout_version(versions[0], force=True)[0]
+        assert kept.stat().st_mtime == 1_000_000
+
     def test_a_good_index_is_left_alone(self, server, versions):
         (server / "own").write_text("")
         subprocess.run(["git", "-C", str(server), "add", "own"], check=True)

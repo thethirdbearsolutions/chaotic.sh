@@ -431,10 +431,13 @@ def remove_stale_git_locks(killed: bool) -> None:
 def mend_index() -> None:
     """A power cut can leave git's index cut short, and then every git
     command refuses, a fetch too. Make it again from HEAD, so that git still
-    knows which files are its own to remove."""
+    knows which files are its own to remove. Then have it compare the files:
+    a reset rewrites those it is not sure of, and for a newer pyproject.toml
+    uv builds the server again as it starts, which needs a network."""
     listing = _system._git_query(["ls-files"])
     if listing is not None and listing.returncode != 0:
         _system._git_query(["read-tree", "HEAD"])
+        _system._git_query(["update-index", "-q", "--refresh"])
 
 
 # Last, as in auto_upgrade.py: system.py imports this module at its top.
