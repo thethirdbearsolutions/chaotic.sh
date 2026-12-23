@@ -20,7 +20,7 @@ async def patch(client, issue, headers, **body):
 async def nothing_written(issue):
     row = await OxydeIssue.objects.get(id=issue.id)
     return (
-        row.status == issue.status and row.assignee_id == issue.assignee_id
+        all(getattr(row, f) == getattr(issue, f) for f in ("status", "assignee_id", "claimed_at", "lease_expires_at"))
         and not await OxydeRitualAttestation.objects.filter(issue_id=issue.id).count()
         and not await OxydeTicketLimbo.objects.filter(issue_id=issue.id).count()
         and not await OxydeIssueActivity.objects.filter(issue_id=issue.id).count()
@@ -71,6 +71,7 @@ async def test_a_missing_estimate_records_nothing(client, agent_headers, test_is
 @pytest.mark.parametrize("refused_for", ["arrears", "estimate", "label", "backlog"])
 async def test_a_start_no_answer_can_allow_asks_nobody_to_approve_it(
     client, agent_headers, test_issue, test_project, test_sprint, test_team, review_claim_ritual, refused_for,
+    captured_broadcasts,
 ):
     """The answer to a review ritual asks the admins to approve the start,
     so one that is refused anyway must leave no such request (CHT-2481)."""
@@ -93,6 +94,7 @@ async def test_a_start_no_answer_can_allow_asks_nobody_to_approve_it(
         await OxydeIssue.objects.filter(id=test_issue.id).update(status=IssueStatus.BACKLOG)
         said = "hasn't been chosen yet"
     before = await OxydeIssue.objects.get(id=test_issue.id)
+    captured_broadcasts.clear()
 
     r = await patch(client, test_issue, agent_headers, status="in_progress", attest={review_claim_ritual.name: "plan"})
 
@@ -100,6 +102,7 @@ async def test_a_start_no_answer_can_allow_asks_nobody_to_approve_it(
     assert said in r.text
     assert await nothing_written(before)
     assert not await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).count()
+    assert captured_broadcasts == []
 
 
 async def activities(issue, *types):
