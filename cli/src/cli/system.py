@@ -1843,8 +1843,9 @@ def _blob_member(name: str) -> tuple[str, str] | None:
 
 
 def backup_attachments(backup_path: Path, store: Path | None = None) -> Path | None:
-    """Archive the blob store beside `backup_path` (attachments_backup_for);
-    None when there is no store. Only blobs go in, never the store's
+    """Archive the blob store for `backup_path`, under the _partial name of
+    its archive (attachments_backup_for): create_backup renames both when
+    both are complete. None when there is no store. Only blobs go in, never the store's
     `tmp/` uploads in progress.
 
     Taken after the database backup, so every row in that backup has its
@@ -1856,8 +1857,7 @@ def backup_attachments(backup_path: Path, store: Path | None = None) -> Path | N
     store = attachments_dir() if store is None else store
     if not store.is_dir():
         return None
-    target = attachments_backup_for(backup_path)
-    partial = target.with_name(target.name + ".partial")
+    partial = _partial(attachments_backup_for(backup_path))
     try:
         with tarfile.open(partial, "w") as tar:
             for shard in sorted(store.iterdir()):
@@ -1873,14 +1873,13 @@ def backup_attachments(backup_path: Path, store: Path | None = None) -> Path | N
                         continue  # swept since it was listed
         with open(partial, "rb") as f:
             os.fsync(f.fileno())
-        os.replace(partial, target)
     except (OSError, tarfile.TarError) as e:
         partial.unlink(missing_ok=True)
         raise BackupError(f"Backing up the attachments failed: {e}") from e
     except BaseException:
         partial.unlink(missing_ok=True)
         raise
-    return target
+    return partial
 
 
 def restore_attachments(archive: Path, store: Path | None = None) -> tuple[int, int]:
@@ -1937,16 +1936,53 @@ def restore_attachments(archive: Path, store: Path | None = None) -> tuple[int, 
     return restored, skipped
 
 
+def _partial(final: Path) -> Path:
+    """What a file of a backup is called until the backup is complete: not
+    a name list_backups takes, and with the process that writes it."""
+    return final.with_name(f"partial.{final.name}.{os.getpid()}")
+
+
+_PARTIAL_NAME = re.compile(
+    r"partial\.(?:(chaotic\.db\.backup-\d{8}-\d{6})|attachments\.backup-\d{8}-\d{6}\.tar)\.(\d+)(?:-journal|-wal|-shm)?"
+)
+
+
+def _clear_partial_backups() -> None:
+    """Delete what backups that were cut off halfway left behind (CHT-2397),
+    best effort. One whose process still runs may still be being made."""
+    for path in DATA_DIR.glob("partial.*"):
+        name = _PARTIAL_NAME.fullmatch(path.name)
+        if not name or (int(name[2]) != os.getpid() and _process_exists(int(name[2]))):
+            continue
+        try:
+            if name[1] and not path.with_name(name[1]).exists():
+                # Cut off between the two renames: the archive has its own
+                # name already, and no backup to go with.
+                attachments_backup_for(path.with_name(name[1])).unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _cut_off_backups() -> list[Path]:
+    """Backups an older CLI was killed in the middle of. It wrote straight
+    to the final name, and SQLite's journal is still beside the file; a
+    complete backup has none. Reported, never deleted: opening a good
+    backup by hand can leave a journal too."""
+    return [p for p in DATA_DIR.glob("chaotic.db.backup-*") if p.with_name(p.name + "-journal").exists()]
+
+
 def list_backups() -> list[Path]:
-    """List all backup files, sorted newest first."""
+    """List all complete backups, sorted newest first."""
     if not DATA_DIR.exists():
         return []
-    backups = sorted(
-        DATA_DIR.glob("chaotic.db.backup-*"),
+    cut_off = _cut_off_backups()
+    return sorted(
+        (p for p in DATA_DIR.glob("chaotic.db.backup-*")
+         if p not in cut_off and not p.name.endswith(("-journal", "-wal", "-shm"))),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
-    return backups
 
 
 def _sidecars(db_path: Path) -> list[Path]:
@@ -1980,6 +2016,10 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     running. The result is verified with `PRAGMA quick_check` before it
     is reported as a backup.
 
+    Both files are written under _partial names and renamed once both are
+    complete, the database last, so a kill never leaves half a backup among
+    the backups (CHT-2397). What an earlier kill left is deleted first.
+
     Raises BackupError (never a bare sqlite3 error) when the source cannot
     be read, the copy fails verification, or the backup does not finish
     within `timeout` seconds. The last case exists because the backup API
@@ -1989,7 +2029,9 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     if not DATABASE_PATH.exists():
         return None
 
+    _clear_partial_backups()
     backup_path = get_backup_path()
+    partial = _partial(backup_path)
     deadline = time.monotonic() + timeout
 
     def _check_deadline(_status, _remaining, _total):
@@ -2002,7 +2044,7 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     try:
         src = sqlite3.connect(f"file:{DATABASE_PATH}?mode=ro", uri=True)
         try:
-            dst = sqlite3.connect(backup_path)
+            dst = sqlite3.connect(partial)
             try:
                 src.backup(dst, pages=256, progress=_check_deadline, sleep=0.05)
                 # The copy inherits the WAL flag from the live file; flip the
@@ -2015,20 +2057,31 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
         finally:
             src.close()
     except (sqlite3.Error, TimeoutError, OSError) as e:
-        backup_path.unlink(missing_ok=True)  # never leave a half-written backup behind
+        partial.unlink(missing_ok=True)  # never leave a half-written backup behind
         raise BackupError(f"Backup failed: {e}") from e
     except BaseException:
-        backup_path.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
         raise
     if not ok:
-        backup_path.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
         raise BackupError("Backup failed verification (PRAGMA quick_check) and was discarded")
-    if attachments:
-        try:
-            backup_attachments(backup_path, store)
-        except BaseException:
-            backup_path.unlink(missing_ok=True)
-            raise
+    archive = attachments_backup_for(backup_path)
+    unfinished = [partial, _partial(archive)]
+    try:
+        archived = backup_attachments(backup_path, store) if attachments else None
+        with open(partial, "rb") as f:
+            os.fsync(f.fileno())
+        if archived:
+            os.replace(archived, archive)
+            unfinished.append(archive)
+        os.replace(partial, backup_path)
+    except BaseException as e:
+        for path in unfinished:
+            path.unlink(missing_ok=True)
+        if isinstance(e, OSError):
+            raise BackupError(f"Backup failed: {e}") from e
+        raise
+    _fsync_dir(backup_path.parent)
     return backup_path
 
 
@@ -5480,6 +5533,10 @@ def system_backup(list_mode, restore_timestamp):
 
     if list_mode:
         backups = list_backups()
+        for half in _cut_off_backups():
+            console.print(f"[yellow]Left out: {esc(half.name.removeprefix('chaotic.db.backup-'))} looks cut off "
+                          f"halfway (its -journal file is still there). If you do not need it, delete both: "
+                          f"{esc(half)}*[/yellow]")
         if not backups:
             console.print("[yellow]No backups found.[/yellow]")
             return
@@ -5514,7 +5571,7 @@ def system_backup(list_mode, restore_timestamp):
             backup_path = backups[0]
         else:
             backup_path = get_backup_path(restore_timestamp)
-            if not backup_path.exists():
+            if backup_path not in backups:
                 console.print(f"[red]Backup not found: {esc(restore_timestamp)}[/red]")
                 console.print("Run 'chaotic system backup --list' to see available backups.")
                 raise SystemExit(1)

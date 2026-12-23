@@ -8,7 +8,10 @@ copy next to a stale WAL would replay that WAL onto the restored file.
 import hashlib
 import io
 import os
+import signal
 import sqlite3
+import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -191,7 +194,7 @@ class TestAttachmentsBackup:
         assert archive.name == backup.name.replace("chaotic.db.backup-", "attachments.backup-") + ".tar"
         with tarfile.open(archive) as tar:
             assert tar.getnames() == [f"{sha[:2]}/{sha}"]
-        assert not archive.with_name(archive.name + ".partial").exists()
+        assert not list(archive.parent.glob("*partial*"))
 
     def test_no_store_no_archive(self, live_db):
         backup = system.create_backup()
@@ -370,6 +373,131 @@ class TestAttachmentsBackup:
         assert made.exit_code == 0, made.output
         assert "Attachments archived: attachments.backup-" in made.output
         assert "attachments" in listed.output
+
+
+# Makes a backup of <data dir>/chaotic.db and is killed at its nth call of
+# one function, for real: nothing it would have cleaned up is cleaned up.
+_KILLED = """
+import os, signal, sys
+from pathlib import Path
+from cli import system
+
+data, name, nth = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+system.DATA_DIR, system.DATABASE_PATH = data, data / "chaotic.db"
+owner, _, function = name.partition(".")
+owner = {"os": os, "time": system.time, "tarfile": system.tarfile.TarFile}[owner]
+real, calls = getattr(owner, function), 0
+
+def killed(*args, **kwargs):
+    global calls
+    calls += 1
+    if calls == nth:
+        os.kill(os.getpid(), signal.SIGKILL)
+    return real(*args, **kwargs)
+
+setattr(owner, function, killed)
+system.create_backup(store=data / "attachments")
+"""
+
+
+class TestCutOffHalfway:
+    """The CLI is killed while it makes a backup (CHT-2397)."""
+
+    @pytest.fixture
+    def data(self, live_db, tmp_path):
+        _, writer = live_db
+        writer.executemany("INSERT INTO issues (title) VALUES (?)", [("x" * 4000,)] * 2000)
+        writer.commit()
+        _blob(tmp_path / "attachments", b"a file")
+        return tmp_path
+
+    def _killed_at(self, data, function, nth):
+        ours = str(Path(system.__file__).parents[1])  # the checkout under test
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([ours, os.environ.get("PYTHONPATH", "")])}
+        ran = subprocess.run([sys.executable, "-c", _KILLED, str(data), function, str(nth)], env=env,
+                             capture_output=True, text=True, timeout=60)
+        assert ran.returncode == -signal.SIGKILL, ran.stderr
+
+    def _files(self, data):
+        return {p.name for p in data.iterdir()} - {
+            "chaotic.db", "chaotic.db-wal", "chaotic.db-shm", "attachments"}
+
+    # While the pages are copied; before each file is flushed; before each
+    # rename, the last of which makes it a backup.
+    @pytest.mark.parametrize("function, nth", [
+        ("time.monotonic", 2), ("time.monotonic", 5), ("tarfile.add", 1),
+        ("os.fsync", 1), ("os.fsync", 2), ("os.replace", 1), ("os.replace", 2),
+    ])
+    def test_it_is_not_a_backup_and_the_next_one_clears_it(self, data, function, nth):
+        self._killed_at(data, function, nth)
+        assert self._files(data), "precondition: it left something"
+        assert system.list_backups() == []
+
+        backup = system.create_backup()
+
+        assert system.list_backups() == [backup]
+        assert _count(backup) == 2050
+        assert self._files(data) == {backup.name, system.attachments_backup_for(backup).name}
+
+    def test_once_renamed_it_is_whole(self, data):
+        self._killed_at(data, "os.fsync", 3)  # the folder, after the renames
+        [backup] = system.list_backups()
+        assert _count(backup) == 2050
+        assert system.attachments_backup_for(backup).exists()
+
+    def test_one_still_being_made_is_left_alone(self, data):
+        other = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        try:
+            theirs = data / f"partial.chaotic.db.backup-20260101-000000.{other.pid}"
+            theirs.write_bytes(b"half")
+            system.create_backup()
+            assert theirs.exists()
+        finally:
+            other.communicate(b"\n")
+        system.create_backup()
+        assert not theirs.exists()
+
+    def test_a_rename_that_fails_leaves_nothing(self, data, monkeypatch):
+        real = os.replace
+
+        def replace(source, target):
+            if "chaotic.db" in str(target):
+                raise OSError("disk full")
+            real(source, target)
+
+        monkeypatch.setattr(system.os, "replace", replace)
+        with pytest.raises(system.BackupError, match="disk full"):
+            system.create_backup()
+        assert self._files(data) == set()
+
+    def test_only_its_own_leftovers_are_cleared(self, data):
+        """The archive of a backup whose database is elsewhere, and
+        anything that is not named as a leftover is."""
+        kept = {"attachments.backup-20260101-000000.tar", "partial.notes.1", "partial.chaotic.db.backup-old"}
+        for name in kept:
+            (data / name).write_bytes(b"mine")
+        system.create_backup()
+        assert kept <= self._files(data)
+
+    @pytest.mark.parametrize("timestamp", ["20260101-000000", "20260101-000000-journal", "latest"])
+    def test_one_an_older_cli_left_is_not_restored(self, data, monkeypatch, timestamp):
+        """It wrote straight to the backup's own name; SQLite's journal
+        is still beside it, and was listed as a backup too."""
+        from click.testing import CliRunner
+
+        monkeypatch.setattr(system, "is_server_installed", lambda: True)
+        half = data / "chaotic.db.backup-20260101-000000"
+        half.write_bytes(b"half")
+        half.with_name(half.name + "-journal").write_bytes(b"journal")
+        assert system.list_backups() == []
+
+        listed = CliRunner().invoke(system.system, ["backup", "--list"])
+        assert "No backups found" in listed.output
+        assert "Left out: 20260101-000000 looks cut off halfway" in " ".join(listed.output.split())
+
+        restored = CliRunner().invoke(system.system, ["backup", "--restore", timestamp])
+        assert restored.exit_code == 1
+        assert _count(data / "chaotic.db") == 2050
 
 
 class TestConfiguredAttachmentsDir:
