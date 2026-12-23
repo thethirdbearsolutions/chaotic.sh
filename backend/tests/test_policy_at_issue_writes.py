@@ -1,5 +1,6 @@
 """Issue, comment, relation and label writes ask the credential's policy
 about the row they land on (CHT-2463)."""
+from datetime import datetime, timezone
 import json
 
 import pytest
@@ -190,3 +191,31 @@ async def test_making_an_issue_an_epic_moves_its_status(send, test_issue):
     _refused(await send({"allow": {"*": {}}, "deny": ["issue.update_status"]}, "PATCH", f"/issues/{test_issue.id}",
                         {"issue_type": IssueType.EPIC.value}), "issue.update_status")
     assert (await OxydeIssue.objects.get(id=test_issue.id)).status == IssueStatus.BACKLOG
+
+
+async def test_naming_the_holder_of_a_lapsed_claim_again_is_assigning(send, test_user, test_issue):
+    await OxydeIssue.objects.filter(id=test_issue.id).update(
+        status=IssueStatus.TODO, assignee_id=test_user.id, claimed_at=datetime.now(timezone.utc))
+    deny = {"allow": {"*": {}}, "deny": ["issue.assign"]}
+    _refused(await send(deny, "PATCH", f"/issues/{test_issue.id}", {"assignee_id": test_user.id}), "issue.assign")
+
+
+async def test_canceling_again_is_closing(send, test_issue):
+    await OxydeIssue.objects.filter(id=test_issue.id).update(status=IssueStatus.CANCELED)
+    deny = {"allow": {"*": {}}, "deny": ["issue.close"]}
+    _refused(await send(deny, "PATCH", f"/issues/{test_issue.id}", {"status": "canceled"}), "issue.close")
+
+
+async def test_a_ticket_filed_in_progress_with_an_assignee_is_a_lease(send, test_user, test_project):
+    deny = {"allow": {"*": {}}, "deny": ["issue.lease"]}
+    body = {"title": "t", "status": "in_progress", "assignee_id": test_user.id}
+    _refused(await send(deny, "POST", f"/projects/{test_project.id}/issues", body), "issue.lease")
+
+
+async def test_a_refused_move_does_not_name_the_childs_project(send, there, test_project, test_issue):
+    await OxydeIssue.objects.filter(parent_id=there["issue"]).update(parent_id=test_issue.id)
+    response = await send(
+        {"allow": {"issue.move": {"projects_in": [test_project.id]}}}, "POST", f"/issues/{test_issue.id}/move",
+        {"project_id": there["project"], "with_children": True, "dry_run": True})
+    _refused(response, "issue.move", "projects_in")
+    assert there["project"] not in response.text

@@ -161,7 +161,7 @@ async def list_team_documents(
 
 
 @router.post("/projects/{project_id}/issues", response_model=IssueCreateResponse, status_code=status.HTTP_201_CREATED)
-@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "label.apply", "sprint.modify")
+@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "sprint.modify")
 @idempotent
 async def create_project_issue(
     project_id: str,

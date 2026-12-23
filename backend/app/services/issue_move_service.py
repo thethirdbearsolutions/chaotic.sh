@@ -32,6 +32,7 @@ transaction: a failed move changes nothing.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from oxyde import IntegrityError
@@ -85,7 +86,7 @@ class MovePlan:
         }
 
 
-async def subtree(root: OxydeIssue) -> list[OxydeIssue]:
+async def _subtree(root: OxydeIssue) -> list[OxydeIssue]:
     """``root`` and every descendant, root first, then breadth-first."""
     ordered = [root]
     seen = {root.id}
@@ -112,10 +113,12 @@ async def move_issue(
     *,
     with_children: bool = False,
     dry_run: bool = False,
+    ask: Callable[[OxydeIssue], Awaitable[None]],
 ) -> MovePlan:
     """Move ``issue`` (and, with ``with_children``, its descendants) from
     ``source`` to ``target``. The caller has already checked that the
-    user can see both projects."""
+    user can see both projects. ``ask`` is called with every issue that
+    will go, before anything is written, and raises when it may not."""
     from chaotic_mcp_tools.estimates import off_scale_warning
 
     if target.id == source.id:
@@ -124,7 +127,7 @@ async def move_issue(
         raise IssueMoveError("Issues can only move between projects of the same team.")
 
     if with_children:
-        issues = await subtree(issue)
+        issues = await _subtree(issue)
     else:
         has_children = await OxydeIssue.objects.filter(parent_id=issue.id).exists()
         if has_children:
@@ -133,6 +136,8 @@ async def move_issue(
                 "or re-parent them first."
             )
         issues = [issue]
+    for moving in issues:
+        await ask(moving)
 
     ids = {i.id for i in issues}
     default_epic_of = await OxydeProject.objects.filter(default_epic_id__in=list(ids)).first()
@@ -263,7 +268,7 @@ async def _unchanged_since_planned(issues, source, old_parent_id, *, with_childr
             f"Part of {root.identifier}'s tree became a project's default epic while it was being moved."
         )
     if with_children:
-        current = {i.id for i in await subtree(root)}
+        current = {i.id for i in await _subtree(root)}
         planned = {i.id for i in issues}
         if current != planned:
             raise IssueMoveError(

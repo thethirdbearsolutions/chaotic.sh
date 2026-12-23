@@ -62,7 +62,7 @@ from app.services import issue_comments
 from app.services import issue_history
 from app.services import claim_leases
 from app.services import ready_rules
-from app.services.issue_move_service import IssueMoveError, move_issue, subtree
+from app.services.issue_move_service import IssueMoveError, move_issue
 from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
 from app.oxyde_models.document import OxydeDocument
@@ -492,7 +492,7 @@ async def _ritual_refusal_detail(
     }
 
 
-@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "label.apply", "sprint.modify")
+@writes("issue.create", "issue.update_status", "issue.close", "issue.assign", "issue.lease", "label.apply", "sprint.modify")
 async def create_issue(
     project_id: str,
     issue_in: IssueCreate,
@@ -1697,11 +1697,10 @@ async def move_issue_to_project(
     # Taken out of one project and put into the other, each issue that goes.
     needs = [Need("issue.move"), Need("issue.move", moves_to_project=True, project_id=target.id)]
     try:
-        for moving in await subtree(issue) if body.with_children else [issue]:
-            await authorize(needs, moving)
         plan = await move_issue(
             issue, source, target, current_user.id,
             with_children=body.with_children, dry_run=body.dry_run,
+            ask=lambda moving: authorize(needs, moving),
         )
     except IssueMoveError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
