@@ -209,7 +209,7 @@ Please report this to https://github.com/markedjs/marked.`,e){const i="<p>An err
           ${!o.group_name&&o.approval_mode==="auto"?"Agent clears immediately":""}
           ${!o.group_name&&o.approval_mode==="review"?"Requires human approval":""}
           ${!o.group_name&&o.approval_mode==="gate"?"Human only":""}
-          ${o.claim_before_approval?'<span class="badge badge-claim-before">work can start before approval</span>':""}
+          ${o.claim_before_approval?'<span class="badge badge-claim-before">work can start before a person approves</span>':""}
           ${o.note_required===!1?'<span class="badge badge-no-note">no note</span>':""}
           ${o.artifact?`<span class="badge badge-artifact">${p(o.artifact)}</span>`:""}
         </div>
@@ -221,10 +221,10 @@ Please report this to https://github.com/markedjs/marked.`,e){const i="<p>An err
     </div>
   `}).join("")}function ey(e,t,n){return`<div class="form-group${e&&t==="review"?"":" hidden"}" id="ritual-claim-before-group">
         <label class="checkbox-label">
-          <input type="checkbox" id="ritual-claim-before"${n?" checked":""}>
+          <input type="checkbox" id="ritual-claim-before" aria-describedby="ritual-claim-before-help"${n?" checked":""}>
           Let work start before a person approves
         </label>
-        <p class="form-help">Unchecked, an agent waits for the approval before it starts. Checked, it can start once it has answered the prompt above, but the ticket can't be marked done until a person approves the answer. If they reject it, the ticket goes back to todo with nobody assigned.</p>
+        <p class="form-help" id="ritual-claim-before-help">Unchecked, an agent waits for the approval before it starts. Checked, it can start once it has answered the prompt above, unless another claim ritual is still holding the ticket. The ticket then can't be marked done until a person approves the answer. If they reject it, the work stops: the ticket goes back to todo with nobody assigned.</p>
       </div>`}async function gI(e){if(!Ee)return;let t=[];try{t=await g.getRitualGroups(Ee)}catch{}document.getElementById("modal-title").textContent="Create Ritual",document.getElementById("modal-content").innerHTML=`
     <form data-action="create-project-ritual">
       <div class="form-group">
