@@ -368,7 +368,7 @@ class TestCommands:
 
         life = {
             "me": {"name": "Search", "bio": "I look after search."}, "asleep_since": None, "inbox": [], "epics": [],
-            "tickets": [], "filed": [], "documents": [], "unread_parts": {},
+            "tickets": [], "filed": [], "blockers": [], "documents": [], "unread_parts": {},
         }
         monkeypatch.setattr(owner_life, "read", lambda client, since, name: life)
         monkeypatch.setattr(owner_life, "same_name", lambda client, me: self.namesakes)
