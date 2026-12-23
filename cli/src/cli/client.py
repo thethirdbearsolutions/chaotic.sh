@@ -120,6 +120,10 @@ IDEMPOTENT_ROUTES = (
     ("POST", "/rituals/{ritual_id}/complete-issue/{issue_id}"),
     ("POST", "/rituals/{ritual_id}/approve-issue/{issue_id}"),
     ("POST", "/rituals/{ritual_id}/reject-issue/{issue_id}"),
+    ("POST", "/rituals/{ritual_id}/attest"),
+    ("POST", "/rituals/{ritual_id}/attest-issue/{issue_id}"),
+    ("POST", "/sprints/{sprint_id}/close"),
+    ("POST", "/documents/{document_id}/comments"),
 )
 
 
@@ -129,9 +133,19 @@ def route_pattern(template: str) -> str:
     return "^" + re.sub(r"\\\{[^/{}]+\\\}", "[^/]+", re.escape(template)) + "$"
 
 
+REPLAYED_HEADER = "Idempotent-Replayed"
+# Routes that refuse (400) a write already done: that sprint is closed,
+# that limbo is over. A server that did not keep the first attempt's key
+# (older than CHT-2548, or it was when the first attempt came) answers a
+# resend so, and "closed already" read as "not closed" has the caller
+# close the next sprint too.
+_REFUSED_ONCE_DONE = ("/sprints/{sprint_id}/close", "/rituals/{ritual_id}/attest")
+
 _IDEMPOTENT_PATTERNS = tuple(
     (method, re.compile(route_pattern(template))) for method, template in IDEMPOTENT_ROUTES
 )
+
+_REFUSED_ONCE_DONE_PATTERNS = tuple(re.compile(route_pattern(template)) for template in _REFUSED_ONCE_DONE)
 
 # Failures where the request never reached the server: any write may be
 # sent again. (ConnectTimeout is a TimeoutException: test this first.)
@@ -337,9 +351,18 @@ class _WriteAttempts:
     def settle(self, response):
         """The final answer, or WriteOutcomeUnknown when an attempt may
         have landed and this answer does not say."""
-        if self.lost is not None and not _settles(response):
+        if self.lost is not None and not (_settles(response) and self._not_already_done(response)):
             raise self.unknown()
         return response
+
+    def _not_already_done(self, response) -> bool:
+        """False for a 400 that may only mean that the lost attempt did
+        the write (_REFUSED_ONCE_DONE); a replayed one is that attempt's
+        own answer."""
+        if response.status_code != 400 or _header(response, REPLAYED_HEADER):
+            return True
+        bare = self.path.split("?", 1)[0]
+        return not any(pattern.match(bare) for pattern in _REFUSED_ONCE_DONE_PATTERNS)
 
 
 def disposition_filename(header: str | None) -> str | None:

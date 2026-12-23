@@ -15,6 +15,8 @@ import sys
 import tarfile
 from pathlib import Path
 
+from unittest.mock import patch
+
 import pytest
 
 from cli.server_ops import ServerOps
@@ -166,6 +168,50 @@ class TestACutOffBackup:
 
         assert system.list_backups() == [backup] and _count(backup) == 4050
         assert not [p for p in big_db.parent.iterdir() if "unfinished" in p.name or p.name.endswith(".partial")]
+        assert list(big_db.parent.glob("attachments.backup-*")) == [system.attachments_backup_for(backup)]
+
+    @pytest.mark.parametrize("named, left", [("attachments", 0), ("chaotic", 1)])
+    def test_interrupted_just_after_a_name_was_given(self, big_db, named, left):
+        """The archive goes with its backup: neither is left, or both are."""
+        real = os.replace
+
+        def replace(src, dst):
+            real(src, dst)
+            if Path(dst).name.startswith(named):
+                raise KeyboardInterrupt
+
+        with patch("cli.system.os.replace", side_effect=replace), pytest.raises(KeyboardInterrupt):
+            system.create_backup()
+        assert len(system.list_backups()) == len(list(big_db.parent.glob("attachments.backup-*"))) == left
+        assert not list(big_db.parent.glob("*unfinished*"))
+
+    @pytest.mark.parametrize("clearing", ["after a kill", "after an error"])
+    def test_killed_while_clearing_the_archive_is_not_forgotten(self, big_db, clearing):
+        stamp, real = "20260101-000000", Path.unlink
+
+        def killed(path, **kwargs):
+            real(path, **kwargs)
+            raise SystemExit  # nothing after the first deletion
+
+        if clearing == "after a kill":
+            for name in ("chaotic.db.unfinished-backup-", "attachments.backup-"):
+                big_db.with_name(name + stamp + (".tar" if name.startswith("att") else "")).touch()
+            with patch.object(Path, "unlink", killed), pytest.raises(SystemExit):
+                system._clear_unfinished_backups()
+        else:
+            real_replace = os.replace
+            with patch("cli.system.os.replace", side_effect=lambda src, dst: real_replace(src, dst) if "attachments" in str(dst)
+                       else (_ for _ in ()).throw(OSError(5, "I/O error"))), \
+                    patch.object(Path, "unlink", killed), pytest.raises(SystemExit):
+                system.create_backup()
+        assert not list(big_db.parent.glob("attachments.backup-*"))
+        assert list(big_db.parent.glob("chaotic.db.unfinished-*"))
+
+    def test_the_archive_of_a_whole_backup_stays(self, big_db):
+        whole = system.create_backup()
+        big_db.with_name("chaotic.db.unfinished-backup-" + whole.name.removeprefix("chaotic.db.backup-")).touch()
+        system.create_backup()
+        assert system.attachments_backup_for(whole).exists()
 
     @pytest.fixture
     def from_an_older_cli(self, live_db):
@@ -518,7 +564,8 @@ class TestAttachmentsBackup:
                 unfinished = system.upgrade_journal.Unfinished("a" * 40, "b" * 40, backup, "changing", 0)
                 upgrade._leave_new_version(ServerOps.real(), unfinished, "it was used", None, "127.0.0.1")
             elif message == "rollback interrupted":
-                upgrade._start_after_interrupted_rollback(ServerOps.real(), None, "127.0.0.1", backup)
+                upgrade._start_after_interrupted_rollback(upgrade._Window(
+                    ServerOps.real(), None, "127.0.0.1", True, None, backup, [upgrade.MIGRATE]))
             else:
                 upgrade._roll_back(ServerOps.real(), "a" * 40, backup)
         [command] = re.findall(r"chaotic (system backup --restore [^'\n]*)", capsys.readouterr().out)

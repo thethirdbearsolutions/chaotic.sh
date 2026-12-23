@@ -4,8 +4,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.enums import ActivityType, ApprovalMode, IssueStatus, RitualTrigger, SelectionMode, SprintStatus
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
+from app.enums import ActivityType, ApprovalMode, IssueStatus, ReadyStatuses, RitualTrigger, SelectionMode, SprintStatus
+from app.oxyde_models.inbox import OxydeInboxEntry
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueLabel, OxydeTicketLimbo
+from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
@@ -18,7 +20,7 @@ async def patch(client, issue, headers, **body):
 async def nothing_written(issue):
     row = await OxydeIssue.objects.get(id=issue.id)
     return (
-        row.status == issue.status and row.assignee_id == issue.assignee_id
+        all(getattr(row, f) == getattr(issue, f) for f in ("status", "assignee_id", "claimed_at", "lease_expires_at"))
         and not await OxydeRitualAttestation.objects.filter(issue_id=issue.id).count()
         and not await OxydeTicketLimbo.objects.filter(issue_id=issue.id).count()
         and not await OxydeIssueActivity.objects.filter(issue_id=issue.id).count()
@@ -63,6 +65,44 @@ async def test_a_missing_estimate_records_nothing(client, agent_headers, test_is
     r = await patch(client, test_issue, agent_headers, status="in_progress", attest={auto_claim_ritual.name: "ok"})
     assert r.status_code == 400
     assert await nothing_written(test_issue)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refused_for", ["arrears", "estimate", "label", "backlog"])
+async def test_a_start_no_answer_can_allow_asks_nobody_to_approve_it(
+    client, agent_headers, test_issue, test_project, test_sprint, test_team, review_claim_ritual, refused_for,
+    captured_broadcasts,
+):
+    """The answer to a review ritual asks the admins to approve the start,
+    so one that is refused anyway must leave no such request (CHT-2481)."""
+    said = refused_for
+    if refused_for == "arrears":
+        await OxydeSprint.objects.filter(id=test_sprint.id).update(
+            status=SprintStatus.ACTIVE, budget=1, points_spent=5,
+        )
+    elif refused_for == "estimate":
+        await OxydeProject.objects.filter(id=test_project.id).update(require_estimate_on_claim=True)
+        await OxydeIssue.objects.filter(id=test_issue.id).update(estimate=None)
+        said = "Estimate is required"
+    elif refused_for == "label":
+        label = await OxydeLabel.objects.create(team_id=test_team.id, name="Someday")
+        await OxydeIssueLabel.objects.create(issue_id=test_issue.id, label_id=label.id)
+        await OxydeProject.objects.filter(id=test_project.id).update(never_ready_labels='["Someday"]')
+        said = "has the label 'Someday'"
+    else:
+        await OxydeProject.objects.filter(id=test_project.id).update(ready_statuses=ReadyStatuses.TODO)
+        await OxydeIssue.objects.filter(id=test_issue.id).update(status=IssueStatus.BACKLOG)
+        said = "hasn't been chosen yet"
+    before = await OxydeIssue.objects.get(id=test_issue.id)
+    captured_broadcasts.clear()
+
+    r = await patch(client, test_issue, agent_headers, status="in_progress", attest={review_claim_ritual.name: "plan"})
+
+    assert r.status_code == (409 if refused_for == "arrears" else 400), r.text
+    assert said in r.text
+    assert await nothing_written(before)
+    assert not await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).count()
+    assert captured_broadcasts == []
 
 
 async def activities(issue, *types):
@@ -189,6 +229,7 @@ async def test_a_request_for_review_is_kept(client, agent_headers, auth_headers,
     assert detail["awaiting_approval"] == [review_claim_ritual.name]
     assert "are recorded" in detail["message"]
     assert await OxydeRitualAttestation.objects.filter(issue_id=test_issue.id).count() == 1
+    assert await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).count()
     r = await client.post(
         f"/api/rituals/{review_claim_ritual.id}/approve-issue/{test_issue.id}", headers=auth_headers, json={},
     )

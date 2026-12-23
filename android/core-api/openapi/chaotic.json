@@ -21848,6 +21848,39 @@
             "type": "integer",
             "title": "Points Spent"
           },
+          "in_arrears": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Arrears"
+          },
+          "arrears_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrears By"
+          },
+          "points_remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points Remaining"
+          },
           "limbo": {
             "type": "boolean",
             "title": "Limbo"

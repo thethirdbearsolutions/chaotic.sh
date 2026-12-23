@@ -29,11 +29,13 @@ from app.api.idempotency import (
 )
 from app.db import write_queue
 from app.db.transactions import atomic, drain_detached
-from app.enums import InboxEntryKind, IssueStatus, TeamRole
+from app.enums import ApprovalMode, InboxEntryKind, IssueStatus, RitualTrigger, SprintStatus, TeamRole
+from app.oxyde_models.document import OxydeDocumentComment
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueComment
+from app.oxyde_models.issue import OxydeBudgetTransaction, OxydeIssue, OxydeIssueComment
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
+from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.issue import IssueUpdate
 from app.services.issue_service import IssueService, TicketRitualsError
@@ -59,7 +61,8 @@ async def _comments(issue) -> list:
 
 # The routes the Android write queue sends (CHT-1613): inbox actions'
 # paths (CHT-1607) and the issue routes; and creating an issue, which the
-# CLI resends after a lost answer (CHT-1957).
+# CLI resends after a lost answer (CHT-1957); and attesting, closing a
+# sprint and commenting on a document, which the CLI resends too (CHT-2548).
 EXPECTED_ROUTES = {
     ("POST", "/api/projects/{project_id}/issues"),
     ("POST", "/api/inbox/{entry_id}/read"),
@@ -73,6 +76,10 @@ EXPECTED_ROUTES = {
     ("POST", "/api/issues/{issue_id}/comments"),
     ("POST", "/api/issues/{issue_id}/attachments"),
     ("PATCH", "/api/issues/{issue_id}"),
+    ("POST", "/api/rituals/{ritual_id}/attest"),
+    ("POST", "/api/rituals/{ritual_id}/attest-issue/{issue_id}"),
+    ("POST", "/api/sprints/{sprint_id}/close"),
+    ("POST", "/api/documents/{document_id}/comments"),
 }
 
 
@@ -967,3 +974,200 @@ class TestInbox:
         assert again.json()["detail"] == "Inbox entry not found"
         record = await OxydeIdempotencyRecord.objects.get(idempotency_key="k-1")
         assert json.loads(record.response_body) == "Inbox entry not found"
+
+
+async def _open_sprint(project) -> OxydeSprint:
+    return await OxydeSprint.objects.create(
+        project_id=project.id, name="Sprint 1", status=SprintStatus.ACTIVE)
+
+
+class TestSprintClose:
+    @pytest.fixture
+    def sent(self):
+        """Each live event, with how many sprints were closed when it went."""
+        from app.websocket import manager
+
+        seen = []
+
+        async def send(team_id, message):
+            closed = await OxydeSprint.objects.filter(status=SprintStatus.COMPLETED).count()
+            seen.append((message["entity"], message["type"], closed))
+
+        with patch.object(manager, "_send_to_team", side_effect=send):
+            yield seen
+
+    async def test_a_resend_closes_one_sprint_and_announces_it_once(self, client, auth_headers, test_project, sent):
+        sprint = await _open_sprint(test_project)
+        url = f"/api/sprints/{sprint.id}/close"
+        first = await client.post(url, headers=_keyed(auth_headers, "k-1"))
+        again = await client.post(url, headers=_keyed(auth_headers, "k-1"))
+        unkeyed = await client.post(url, headers=auth_headers)
+
+        assert first.status_code == again.status_code == 200, first.text
+        assert again.headers[REPLAYED_HEADER] == "true"
+        assert again.json() == first.json()
+        assert first.json()["status"] == "completed"
+        assert unkeyed.status_code == 400  # a new request: that sprint is closed
+        by_status = [s.status for s in await OxydeSprint.objects.filter(project_id=test_project.id).all()]
+        assert sorted(s.name for s in by_status) == ["ACTIVE", "COMPLETED", "PLANNED"]
+        assert sent == [("sprint", "closed", 1)]  # after the commit, once
+
+    async def test_a_close_that_waits_on_a_ritual_asks_the_admin_once(
+        self, client, auth_headers, test_project, make_ritual,
+    ):
+        await make_ritual(trigger=RitualTrigger.EVERY_SPRINT, approval_mode=ApprovalMode.GATE)
+        sprint = await _open_sprint(test_project)
+        url = f"/api/sprints/{sprint.id}/close"
+        first = await client.post(url, headers=_keyed(auth_headers, "k-1"))
+        again = await client.post(url, headers=_keyed(auth_headers, "k-1"))
+
+        assert first.status_code == again.status_code == 200, first.text
+        assert first.json()["limbo"] is True
+        assert again.json() == first.json()
+        assert await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.SPRINT_RITUAL).count() == 1
+
+    async def test_a_close_that_fails_closes_nothing_and_tells_nobody(
+        self, client, auth_headers, test_project, sent,
+    ):
+        sprint = await _open_sprint(test_project)
+        url = f"/api/sprints/{sprint.id}/close"
+        with patch("app.api.sprints.broadcast_sprint_event", side_effect=HTTPException(status_code=503, detail="later")):
+            failed = await client.post(url, headers=_keyed(auth_headers, "k-1"))
+        assert failed.status_code == 503
+        assert (await OxydeSprint.objects.get(id=sprint.id)).status == SprintStatus.ACTIVE
+        assert sent == []
+
+        resent = await client.post(url, headers=_keyed(auth_headers, "k-1"))
+        assert resent.status_code == 200
+        assert sent == [("sprint", "closed", 1)]
+
+
+class TestAttest:
+    async def test_the_last_attest_resent_moves_the_sprint_on_once(
+        self, client, auth_headers, test_project, make_ritual,
+    ):
+        ritual = await make_ritual(trigger=RitualTrigger.EVERY_SPRINT, approval_mode=ApprovalMode.AUTO)
+        sprint = await _open_sprint(test_project)
+        closed = await client.post(f"/api/sprints/{sprint.id}/close", headers=auth_headers)
+        assert closed.json()["limbo"] is True
+
+        url = f"/api/rituals/{ritual.id}/attest"
+        first = await client.post(url, json={"note": "ok"}, headers=_keyed(auth_headers, "k-1"))
+        again = await client.post(url, json={"note": "ok"}, headers=_keyed(auth_headers, "k-1"))
+        unkeyed = await client.post(url, json={"note": "ok"}, headers=auth_headers)
+
+        assert first.status_code == again.status_code == 200, first.text
+        assert again.json() == first.json()
+        assert unkeyed.status_code == 400  # the project waits on nothing now
+        assert await OxydeRitualAttestation.objects.count() == 1
+        by_status = [s.status for s in await OxydeSprint.objects.filter(project_id=test_project.id).all()]
+        assert sorted(s.name for s in by_status) == ["ACTIVE", "COMPLETED", "PLANNED"]
+
+    async def test_an_answer_is_kept_when_the_sprint_cannot_move_on(
+        self, client, auth_headers, test_project, make_ritual,
+    ):
+        """The rotation's failure undoes the rotation, not the answer it
+        shares the request's transaction with."""
+        ritual = await make_ritual(trigger=RitualTrigger.EVERY_SPRINT, approval_mode=ApprovalMode.AUTO)
+        sprint = await _open_sprint(test_project)
+        await client.post(f"/api/sprints/{sprint.id}/close", headers=auth_headers)
+
+        url = f"/api/rituals/{ritual.id}/attest"
+        with patch("app.services.sprint_rotation._activate", side_effect=RuntimeError("no")):
+            first = await client.post(url, json={"note": "ok"}, headers=_keyed(auth_headers, "k-1"))
+        assert first.status_code == 200, first.text
+        assert len(first.json()["warnings"]) == 1
+        assert await OxydeRitualAttestation.objects.count() == 1
+        still = await OxydeSprint.objects.get(id=sprint.id)
+        assert (still.status, still.limbo) == (SprintStatus.ACTIVE, True)
+
+        again = await client.post(url, json={"note": "ok"}, headers=_keyed(auth_headers, "k-1"))
+        assert again.json() == first.json()
+
+    async def test_a_review_attest_resent_asks_the_admins_once(
+        self, client, auth_headers, test_project, make_ritual,
+    ):
+        ritual = await make_ritual(trigger=RitualTrigger.EVERY_SPRINT, approval_mode=ApprovalMode.REVIEW)
+        sprint = await _open_sprint(test_project)
+        await client.post(f"/api/sprints/{sprint.id}/close", headers=auth_headers)
+        url = f"/api/rituals/{ritual.id}/attest"
+        answers = [
+            await client.post(url, json={"note": "ok"}, headers=_keyed(auth_headers, "k-1")) for _ in range(2)
+        ]
+        assert [a.status_code for a in answers] == [200, 200], answers[0].text
+        assert answers[0].json() == answers[1].json()
+        assert await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.SPRINT_RITUAL).count() == 1
+
+    @pytest.mark.parametrize("spent, moved", [(0, True), (5, False)])
+    async def test_an_attest_that_closes_its_ticket_resent_closes_it_once(
+        self, client, auth_headers, test_project, test_issue, agent_user, auto_close_ritual, spent, moved,
+    ):
+        """Closed and charged once; or, over budget, not closed, with the
+        attestation kept and the same warning both times."""
+        sprint = await _open_sprint(test_project)
+        with pytest.raises(TicketRitualsError):
+            await IssueService().update(
+                await OxydeIssue.objects.get(id=test_issue.id), IssueUpdate(status=IssueStatus.DONE),
+                user_id=agent_user.id, is_human_request=False,
+            )
+        await OxydeSprint.objects.filter(id=sprint.id).update(budget=1, points_spent=spent)
+
+        url = f"/api/rituals/{auto_close_ritual.id}/attest-issue/{test_issue.id}"
+        first = await client.post(url, json={"note": "ok"}, headers=_keyed(auth_headers, "k-1"))
+        again = await client.post(url, json={"note": "ok"}, headers=_keyed(auth_headers, "k-1"))
+
+        assert first.status_code == again.status_code == 200, first.text
+        assert again.json() == first.json()
+        assert len(first.json()["warnings"]) == (0 if moved else 1)
+        assert await OxydeRitualAttestation.objects.count() == 1
+        issue = await OxydeIssue.objects.get(id=test_issue.id)
+        assert (issue.status == IssueStatus.DONE) is moved
+        assert await OxydeBudgetTransaction.objects.count() == (1 if moved else 0)
+
+    async def test_an_attest_on_a_ticket_resent_is_recorded_once(
+        self, client, auth_headers, test_issue, auto_close_ritual,
+    ):
+        url = f"/api/rituals/{auto_close_ritual.id}/attest-issue/{test_issue.id}"
+        first = await client.post(url, json={"note": "ok"}, headers=_keyed(auth_headers, "k-1"))
+        # Someone takes the attestation back: a resend must not redo it.
+        await OxydeRitualAttestation.objects.filter(issue_id=test_issue.id).delete()
+        again = await client.post(url, json={"note": "ok"}, headers=_keyed(auth_headers, "k-1"))
+
+        assert first.status_code == again.status_code == 200, first.text
+        assert again.json() == first.json()
+        assert await OxydeRitualAttestation.objects.count() == 0
+
+
+class TestDocumentComment:
+    async def test_a_resend_mentions_and_announces_once(
+        self, client, auth_headers, test_team, test_user2, test_document,
+    ):
+        from app.websocket import manager
+
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+        seen = []
+
+        async def send(team_id, message):
+            saved = await OxydeDocumentComment.objects.filter(document_id=test_document.id).count()
+            seen.append((message["entity"], saved))
+
+        url = f"/api/documents/{test_document.id}/comments"
+        body = {"content": "@test-user-2 look"}
+        with patch.object(manager, "_send_to_team", side_effect=send):
+            for _ in range(2):
+                assert (await client.post(url, json=body, headers=_keyed(auth_headers, "k-1"))).status_code == 201
+        assert [e for e in seen if e[0] == "comment"] == [("comment", 1)]
+        assert await OxydeInboxEntry.objects.filter(
+            recipient_user_id=test_user2.id, kind=InboxEntryKind.MENTION).count() == 1
+
+    async def test_a_resend_posts_one_comment(self, client, auth_headers, test_document):
+        url = f"/api/documents/{test_document.id}/comments"
+        first = await client.post(url, json={"content": "Hello"}, headers=_keyed(auth_headers, "k-1"))
+        again = await client.post(url, json={"content": "Hello"}, headers=_keyed(auth_headers, "k-1"))
+        assert first.status_code == again.status_code == 201, first.text
+        assert again.json() == first.json()
+        assert await OxydeDocumentComment.objects.filter(document_id=test_document.id).count() == 1
+
+        unkeyed = await client.post(url, json={"content": "Hello"}, headers=auth_headers)
+        assert unkeyed.status_code == 201
+        assert await OxydeDocumentComment.objects.filter(document_id=test_document.id).count() == 2
