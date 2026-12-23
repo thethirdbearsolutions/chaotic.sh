@@ -2,7 +2,19 @@
 import { Refusal } from './changes.ts';
 
 const KEY = 'chaotic_token';
-export const token = { get: () => localStorage.getItem(KEY) ?? '', set: (t: string) => localStorage.setItem(KEY, t) };
+/**
+ * Whose page this is. Every tab shares one token, today's app included, so
+ * somebody else may sign in beside a page that still has your words waiting.
+ * This page then sends nothing until `accept()`: whoever calls that has asked
+ * the server that it's still you.
+ */
+let ours: string | undefined;
+export const token = {
+    get: () => localStorage.getItem(KEY) ?? '',
+    set: (t: string) => { localStorage.setItem(KEY, t); ours = t; },
+    accept: () => { ours = token.get(); },
+    changed: () => ours !== undefined && ours !== token.get(),
+};
 
 /** A server that says nothing for this long is as good as gone. */
 const PATIENCE = 30_000;
@@ -12,9 +24,13 @@ const SMALL = 8_000;
 interface More {
     /** Sent as Idempotency-Key: however often this is sent, the server does it once. */
     key?: string;
+    /** Ask as whoever is signed in now, to find out who that is. */
+    whoever?: boolean;
 }
 
 export async function api<T>(method: string, path: string, body?: unknown, more: More = {}): Promise<T> {
+    ours ??= token.get();
+    if (token.changed() && !more.whoever) throw new Refusal('Somebody else has signed in.', 401, 'someone_else');
     const text = body === undefined ? undefined : JSON.stringify(body);
     let res: Response;
     try {

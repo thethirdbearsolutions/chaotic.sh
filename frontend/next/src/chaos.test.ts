@@ -1,12 +1,14 @@
 /**
  * Random days: quick changes, undo, slow and lost answers, refusals, late
- * pushes and page loads, somebody else on the same things, pages closing.
+ * pushes and page loads, somebody else on the same things, decisions that wait,
+ * replies that bring a change along, pages closing and the next one in a hurry.
  * Whatever happened, once it's quiet:
  *
  *   1  the screen shows what the server has
  *   2  everything written is on the server once, or kept, or was taken back
  *   3  with nobody else about and nothing refused, the last thing done stands
- *   4  what somebody else did is only ever gone if it was changed knowingly
+ *   4  a decision is on the server as the screen shows it, and once
+ *   5  what somebody else did is only ever gone if it was changed knowingly
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Refusal, createChanges, type Change, type Changes, type Fields, type Moved } from './changes.ts';
@@ -23,7 +25,10 @@ function dice(seed: number) {
 }
 
 async function day(seed: number, about: { others: boolean; refusals: boolean; pages: boolean }) {
-    const d = dice(seed), notes = new Map<string, Note>(), answers = new Map<string, Note | null>(), claimed = new Set<string>();
+    // Keys too: whether one is refused goes by the key.
+    const k = dice(seed + 0.5);
+    vi.spyOn(crypto, 'getRandomValues').mockImplementation((into: any) => { for (let i = 0; i < into.length; i++) into[i] = k.under(256); return into; });
+    const d = dice(seed), notes = new Map<string, Note>(), answers = new Map<string, Note | null>(), claimed = new Set<string>(), said = new Map<string, string>();
     let clock = 0, made = 0, calm = false, page = 0, disk = '[]', app!: Changes;
     const stamp = () => `2026-01-01T00:00:00.${String(++clock).padStart(6, '0')}Z`;
     const copy = <T,>(x: T): T => structuredClone(x);
@@ -39,7 +44,7 @@ async function day(seed: number, about: { others: boolean; refusals: boolean; pa
             if (claimed.has(c.key)) throw new Refusal('in flight', 409, 'idempotency_in_flight', null, 1);
             claimed.add(c.key); await pause(); claimed.delete(c.key);
             // One answer for each key, however often it's asked.
-            if (about.refusals && parseInt(c.key.slice(0, 6), 16) / 0xffffff < 0.12) throw new Refusal('No.', 409);
+            if (about.refusals && parseInt(c.key.slice(0, 6), 16) / 0xffffff < 0.12) throw new Refusal('No.', parseInt(c.key.slice(6, 8), 16) % 2 ? 409 : 500);
             const n = notes.get(c.ref);
             if (c.does === 'make') { const id = `n${++made}`; notes.set(id, { id, mood: 'm0', tags: [], text: '', ...body, updated_at: stamp() } as Note); answers.set(c.key, copy(notes.get(id)!)); push(notes.get(id)!); }
             else if (!n) throw new Refusal('not there', 404);
@@ -50,41 +55,55 @@ async function day(seed: number, about: { others: boolean; refusals: boolean; pa
         await pause(); line();
         return answer;
     }
+    /** A decision: the server takes it once, and can't take it back. */
+    async function decide(c: Change, body: Fields) {
+        line(); await pause();
+        if (!answers.has(c.key)) {
+            if (about.refusals && parseInt(c.key.slice(0, 6), 16) / 0xffffff < 0.12) throw new Refusal('No.', 409);
+            if (said.has(c.ref)) throw new Refusal('Somebody has decided', 409);
+            said.set(c.ref, body.say as string); answers.set(c.key, null);
+        }
+        await pause(); line();
+        return null;
+    }
     async function load() {
         const asked = app.ask(), at = page;
         await pause(); const all = [...notes.values()].map(copy); await pause();
-        if (at === page) app.takeAll('note', all, asked);
+        if (at === page) app.takeAll('note', all, asked, () => true);
     }
-    function open() {
+    function open(wait = false) {
         page++;
         const mine = page;
         // A page that has gone hears nothing and does nothing more, but what it sent still arrives.
         const here = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A) => { const r = await f(...a).catch((e) => { if (mine !== page) return new Promise<R>(() => {}); throw e; }); return mine === page ? r : new Promise<R>(() => {}); };
         app = createChanges({
             kinds: { note: {
-                send: here(send), words: ['text'],
+                send: here(send), words: ['text'], once: true, touched: null,
                 read: here(async (id: string) => { line(); await pause(); const n = copy(notes.get(id) ?? null); await pause(); return n; }),
                 draft: (id, body) => ({ id, mood: 'm0', text: '', tags: [], updated_at: '', ...body }), twin: (n: Note, body) => n.text === body.text,
-            } },
-            changed() {}, news() {}, save(log) { if (mine === page) disk = JSON.stringify(log); },
+            }, verdict: { send: here(decide), read: null, once: true, touched: null, hold: 1500 } },
+            changed() {}, news() {}, save(log) { if (mine === page) disk = JSON.stringify(log); }, wait, live: () => !about.others,
         });
     }
     open();
-    app.takeAll('note', [...notes.values()].map(copy), app.ask());
+    app.takeAll('note', [...notes.values()].map(copy), app.ask(), () => true);
 
     const history: string[] = [], last: Record<string, string> = { a: 'm0', b: 'm0' };
     const stack: { id: string; was: string }[] = [], again: { id: string; was: string }[] = [];
-    const wrote = new Set<string>();
+    const wrote = new Set<string>(), decided: string[] = [];
     const view = () => app.of<Note>('note').view;
     for (let n = 0; n < 30; n++) {
-        const what = d.under(12), id = d.one(['a', 'b']);
+        const what = d.under(14), id = d.one(['a', 'b']);
         if (what < 5) {
             const to = d.one(MOODS);
             if (view().get(id)?.mood !== to) { stack.push({ id, was: last[id] }); again.length = 0; last[id] = to; }
             history.push(`${id}=${to}`);
             app.act(to, [{ kind: 'note', ref: id, set: { mood: to } }]);
             expect(view().get(id)!.mood, 'a change shows at once').toBe(to);
-        } else if (what < 7 && !about.others && !about.refusals) {
+        } else if (what < 7 && (about.others || about.refusals)) {
+            history.push(what === 5 ? 'undo' : 'redo');
+            if (what === 5) app.undo(); else app.redo();
+        } else if (what < 7) {
             const s = what === 5 ? stack : again, t = what === 5 ? again : stack, x = s.pop();
             history.push(what === 5 ? 'undo' : 'redo');
             if (x) { t.push({ id: x.id, was: last[x.id] }); last[x.id] = x.was; }
@@ -102,8 +121,22 @@ async function day(seed: number, about: { others: boolean; refusals: boolean; pa
         else if (what === 11 && about.pages && d.chance(0.5)) {
             history.push('close'); app.leaving(); await vi.advanceTimersByTimeAsync(d.under(300));
             const left = JSON.parse(disk) as Change[];
-            open(); stack.length = again.length = 0;
-            app.takeAll('note', [...notes.values()].map(copy), app.ask()); app.adopt(left);
+            open(true); stack.length = again.length = 0;
+            app.takeAll('note', [...notes.values()].map(copy), app.ask(), () => true);
+            // The new page is up, and somebody is quicker than it is.
+            if (d.chance(0.5)) { const to = d.one(MOODS); if (app.act(to, [{ kind: 'note', ref: id, set: { mood: to } }], { forget: true })) { last[id] = to; history.push(`hurry ${id}=${to}`); } }
+            const first = JSON.parse(JSON.stringify(view().get(id)!.mood));
+            app.adopt(left);
+            if (history.at(-1)!.startsWith('hurry')) expect(view().get(id)!.mood, 'what an older page did doesn’t cover it').toBe(first);
+            app.begin();
+        } else if (what === 12) {
+            const ref = `v${n}`;
+            history.push(`decide ${ref}`); app.take('verdict', { id: ref }); decided.push(ref);
+            app.act('decide', [{ kind: 'verdict', ref, set: { say: 'yes' } }], { forget: about.others || about.refusals ? false : true });
+        } else if (what === 13 && (about.others || about.refusals)) {
+            const text = `words ${n}`, to = d.one(MOODS);
+            wrote.add(text); history.push(`${text}, and ${id}=${to}`);
+            app.act('reply', [{ kind: 'note', make: { text }, line: `note:${id}` }, { kind: 'note', ref: id, set: { mood: to }, line: `note:${id}` }], { forget: true });
         }
         await vi.advanceTimersByTimeAsync(d.chance(0.5) ? d.under(30) : d.under(1500));
     }
@@ -117,12 +150,14 @@ async function day(seed: number, about: { others: boolean; refusals: boolean; pa
     expect(tidy(view().values()), say).toEqual(tidy(notes.values()));
     const there = [...notes.values()].map((n) => n.text).filter(Boolean), kept = app.kept().map((c) => c.to.text as string);
     expect([...there, ...kept].sort(), say).toEqual([...wrote].sort());
+    if (!about.pages) for (const ref of decided) expect((app.of<any>('verdict').view.get(ref) as any).say, `${ref}, ${say}`).toBe(said.get(ref));
+    if (!about.others && !about.refusals) for (const ref of decided) expect(said.get(ref), `${ref}, ${say}`).toBe('yes');
     if (!about.others && !about.refusals) expect({ a: notes.get('a')!.mood, b: notes.get('b')!.mood }, say).toEqual(last);
     if (about.others) for (const h of history) { const m = /^Bo (\w) \S+ (.*)$/.exec(h); if (m) for (const t of m[2].split(',')) if (t.startsWith('theirs')) expect(notes.get(m[1])!.tags, say).toContain(t); }
 }
 
 beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-01-01T12:00:00Z') }); });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 /** For a long look: DAYS=20000 npx vitest run src/chaos.test.ts. One bad day: FROM=6 DAYS=1. */
 const env = (globalThis as any).process.env, DAYS = Number(env.DAYS ?? 400), FROM = Number(env.FROM ?? 1);
 for (const [name, about] of Object.entries({
