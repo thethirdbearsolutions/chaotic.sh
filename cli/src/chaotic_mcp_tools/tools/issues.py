@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..attachments import (
     OUTCOME_UNKNOWN,
     attachment_markdown,
+    lift_warnings,
     decode_base64,
     removal_note,
     with_attachment_lines,
@@ -377,7 +378,8 @@ async def issue_create(
     """Create a new issue (optionally as a sub-issue of `parent`).
 
     An `estimate` off the project's declared estimate_scale is stored as
-    given and reported back in `warnings` (absent otherwise).
+    given and reported back in `warnings` (absent otherwise), as is an
+    @handle in the description that reached nobody.
     """
     resolved_type = _resolve_issue_type(issue_type)
     parent_row = await backend.get_issue(parent) if parent else None
@@ -400,7 +402,7 @@ async def issue_create(
         parent_id=parent_row["id"] if parent_row else None,
         assignee_id=assignee_id,
     )
-    return await _with_estimate_warning(backend, created, project_id, estimate)
+    return await _with_estimate_warning(backend, _without_empty_warnings(created), project_id, estimate)
 
 
 async def _project_for_new_issue(
@@ -434,6 +436,13 @@ async def _project_for_new_issue(
             f"its parent's project. Omit `project`, or pass {parent_key}."
         )
     return project_id
+
+
+def _without_empty_warnings(row: dict) -> dict:
+    """`row`, saying nothing about warnings when there are none."""
+    if "warnings" in row and not row["warnings"]:
+        return {k: v for k, v in row.items() if k != "warnings"}
+    return row
 
 
 async def _with_estimate_warning(backend: Backend, result: dict, project_id: str | None, estimate: int | None) -> dict:
@@ -574,7 +583,8 @@ async def issue_update(
     and sprint membership through sprint_add/sprint_remove.
 
     An `estimate` off the project's declared estimate_scale is stored as
-    given and reported back in `warnings` (absent otherwise).
+    given and reported back in `warnings` (absent otherwise), as is an
+    @handle this adds to the description that reached nobody.
 
     Only fields explicitly passed are changed. Returns the updated issue.
     Pass `attest` to satisfy pending close/claim rituals in the same call.
@@ -650,7 +660,9 @@ async def issue_update(
     for key in ("parent_prompt", "open_children"):
         if key in updated and updated[key] is None:
             updated = {k: v for k, v in updated.items() if k != key}
-    return await _with_estimate_warning(backend, updated, iss.get("project_id"), estimate)
+    return await _with_estimate_warning(
+        backend, _without_empty_warnings(updated), iss.get("project_id"), estimate,
+    )
 
 
 async def _resolve_new_assignee(backend: Backend, iss: dict, value: str) -> str | None:
@@ -754,11 +766,16 @@ async def issue_attach(
     3 MiB (a larger request is refused with HTTP 413 before the tool
     runs). Returns the attachment; its
     `markdown` is the line that shows it in a comment. To attach files
-    with a comment, use issue_comment's `attach`."""
+    with a comment, use issue_comment's `attach`. `warnings`, when
+    there, says the project's attachment space is nearly full: tell a
+    person."""
     iss = await backend.get_issue(identifier)
     data, name = await _file_bytes(backend, path, content_base64, filename)
     attachment = await backend.upload_attachment(iss["id"], data, name)
-    return {**attachment, "markdown": attachment_markdown(attachment)}
+    warnings = lift_warnings([attachment])
+    return {
+        **attachment, "markdown": attachment_markdown(attachment), **({"warnings": warnings} if warnings else {}),
+    }
 
 
 ALREADY_ASSIGNED = (
@@ -885,10 +902,12 @@ async def issue_comment(
         removed, left = await _remove_uploaded(backend, uploaded)
         note = "; ".join(filter(None, [removal_note(removed, left), assigned]))
         raise _with_note(e, "The comment was not posted: ", note) from e
-    if "warnings" in comment and not comment["warnings"]:
-        comment = {k: v for k, v in comment.items() if k != "warnings"}
+    comment = _without_empty_warnings(comment)
     if uploaded:
+        nearly_full = lift_warnings(uploaded)
         comment = {**comment, "attachments": uploaded}
+        if nearly_full:
+            comment["warnings"] = [*(comment.get("warnings") or []), *nearly_full]
     if iss.get("url"):
         comment = {**comment, "url": iss["url"]}
     # Assigning it to whoever holds it changes nothing, so nobody is told

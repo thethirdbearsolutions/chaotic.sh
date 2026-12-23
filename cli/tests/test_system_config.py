@@ -63,8 +63,10 @@ class TestNames:
         for name, setting in ss.KNOWN.items():
             # A field read under another name declares it as an alias
             # (CHAOTIC_ATTACHMENTS_DIR is attachments_dir).
-            # ...on the field's own line, not anywhere in the file.
-            assert re.search(rf"^    ({name.lower()}: |\w+: .*AliasChoices\(\"{name}\")", config, re.M), name
+            # ...within that field's own declaration, not anywhere in the file.
+            assert re.search(
+                rf"^    ({name.lower()}: |\w+: (?:[^\n]|\n(?!    [\w#)]))*AliasChoices\(\"{name}\")", config, re.M,
+            ), name
 
     def test_secrets(self):
         assert ss.is_secret("SMTP_PASSWORD")
@@ -1003,6 +1005,18 @@ class TestVapidSetting:
     def test_signup_mail_caps_refuse_the_rest(self, value):
         problem = ss.normalize("SIGNUP_MAILS_MAX_PER_HOUR", value)[1]
         assert problem and "whole number (1-100000)" in problem
+
+    @pytest.mark.parametrize(("value", "stored"), [
+        ("5GiB", str(5 << 30)), ("5 gb", str(5 << 30)), ("500M", str(500 << 20)), (" 2147483648 ", "2147483648"),
+        ("1MiB", str(1 << 20)), ("1048576B", str(1 << 20)),
+    ])
+    def test_a_size_is_stored_in_bytes(self, value, stored):
+        """CHT-2409."""
+        assert ss.normalize("CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES", value) == (stored, None)
+
+    @pytest.mark.parametrize("value", ["", "0", "-1", "1.5GiB", "5XB", "lots", "9999TiB", "\u0667", "5", "1023KiB", "5\u212a"])
+    def test_a_size_refuses_the_rest(self, value):
+        assert "size in bytes" in ss.normalize("CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES", value)[1]
 
     def test_count_bound_matches_the_server(self):
         """PR #726 review, M5: a value the CLI accepts must not stop the

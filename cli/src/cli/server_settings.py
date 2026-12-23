@@ -33,7 +33,7 @@ SETTINGS_KEY = "settings"  # in server.json
 
 @dataclass(frozen=True)
 class Setting:
-    kind: str  # bool | url | proxies | origins | port | days | count | vapid | keyids | date | text
+    kind: str  # bool | url | proxies | origins | port | days | count | bytes | vapid | keyids | date | text
     default: str  # the server's default, for display only
     help: str
     secret: bool = False
@@ -91,6 +91,10 @@ KNOWN: dict[str, Setting] = {
         "Where the server keeps attachment files. Empty: attachments/ beside the database. "
         "`system backup` archives this directory and `system backup --restore` puts files back into it. "
         "Changing it does not move the files already stored: move them yourself before the restart."),
+    "CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES": Setting(
+        "bytes", "1073741824",
+        "Most space one project's attachments may take in all, in bytes or as e.g. 5GiB. Past it, new files are "
+        "refused; from 90% on, each upload warns. `chaotic project attachments` shows what takes the space."),
     "PUSH_ALLOW_PRIVATE_ENDPOINTS": Setting(
         "bool", "false",
         "Accept push endpoints on loopback, private and link-local hosts (an ntfy on this machine or LAN)."),
@@ -127,6 +131,22 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_DAYS = 3650  # the server's bound (app.config)
 MAX_COUNT = 100_000  # a whole-number cap such as SIGNUP_MAILS_MAX_PER_HOUR: the server's le= (CHT-2259)
+
+
+_BYTES = re.compile(r"([0-9]{1,18})\s*(?:([KMGT])(?:i?B)?|B)?", re.IGNORECASE | re.ASCII)
+_BYTE_UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+MIN_BYTES = 1 << 20  # less is a slip, such as 5 for 5GiB, and would refuse every file
+MAX_BYTES = 1 << 50  # more than any disk this runs on; the server itself sets no ceiling
+
+
+def _byte_count(text: str) -> int | None:
+    """"5GiB", "5G", "500 MB" or plain bytes, as bytes (units are
+    powers of 1024 however they are written); None when unusable."""
+    match = _BYTES.fullmatch(text.strip())
+    if not match:
+        return None
+    count = int(match[1]) * _BYTE_UNITS.get((match[2] or "").upper(), 1)
+    return count if MIN_BYTES <= count <= MAX_BYTES else None
 
 
 def _encodable(value: str) -> bool:
@@ -406,6 +426,11 @@ def normalize(name: str, value: str) -> tuple[str, str | None]:
         if not (digits.isascii() and digits.isdigit()) or not 1 <= int(digits) <= MAX_COUNT:
             return value, f"{name} must be a whole number (1-{MAX_COUNT}), not {shown}"
         value = str(int(digits))
+    elif kind == "bytes":
+        count = _byte_count(value)
+        if count is None:
+            return value, f"{name} must be a size in bytes, or one like 500MiB or 5GiB (1MiB to 1024TiB), not {shown}"
+        value = str(count)
     elif kind == "days":
         digits = value.strip()
         if not (digits.isascii() and digits.isdigit()) or not 0 <= int(digits) <= MAX_DAYS:

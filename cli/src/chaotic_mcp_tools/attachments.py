@@ -43,6 +43,16 @@ def attachment_markdown(attachment: dict) -> str:
     return f"{bang}[{name}]({attachment['url']})"
 
 
+def lift_warnings(uploaded: list[dict]) -> list[str]:
+    """Take each upload's ``warnings`` (the project's space is nearly
+    full, CHT-2409) out of its answer; the last one's, which is the one
+    still true. A server from before them sends none."""
+    warnings: list[str] = []
+    for attachment in uploaded:
+        warnings = attachment.pop("warnings", None) or warnings
+    return warnings
+
+
 def with_attachment_lines(content: str, attachments: list[dict]) -> str:
     """``content`` followed by one line per attachment, after a blank line."""
     if not attachments:

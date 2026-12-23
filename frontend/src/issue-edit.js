@@ -6,7 +6,7 @@
 
 import { handleCloseFollowups } from './epic-prompt.js';
 import { api } from './api.js';
-import { showModal, closeModal, showToast, showApiError, setModalDraftKeeps } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, showMentionWarnings, setModalDraftKeeps } from './ui.js';
 import { escapeHtml, escapeAttr } from './utils.js';
 import { getEstimateOptions, loadProjects, ZERO_ESTIMATE_HINT } from './projects.js';
 import { viewIssue, syncDescriptionDraftBadge } from './issue-detail-view.js';
@@ -197,6 +197,7 @@ export async function handleUpdateIssue(event, issueId) {
         closeModal();
         await viewIssue(issueId);
         showToast('Issue updated!', 'success');
+        showMentionWarnings(updated);
         handleCloseFollowups(updated);
     } catch (e) {
         showApiError('update issue', e);

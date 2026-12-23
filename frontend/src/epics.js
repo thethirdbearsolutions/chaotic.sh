@@ -6,7 +6,7 @@ import { api } from './api.js';
 import { escapeHtml, escapeAttr, formatTimeAgo, renderAvatar } from './utils.js';
 import { getAssigneeById, formatAssigneeName } from './assignees.js';
 import { navigateToEpicByIdentifier } from './router.js';
-import { showModal, closeModal, showToast, showApiError } from './ui.js';
+import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
 import { getProjects } from './projects.js';
 import { getCurrentTeam, getCurrentProject, getCurrentView, subscribe, setSelectedEpicIndex } from './state.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
@@ -557,6 +557,7 @@ async function handleCreateEpic(event) {
         });
         closeModal();
         showToast(`Created epic ${issue.identifier}`, 'success');
+        showMentionWarnings(issue);
         loadEpics();
     } catch (e) {
         showApiError('create epic', e);

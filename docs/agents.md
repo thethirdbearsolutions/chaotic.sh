@@ -642,7 +642,8 @@ move (CHT-1360). Both transports
 produce the identical envelope. Successful writes can carry advisory
 `warnings` (a list of sentences) next to the result: today `issue_create`
 and `issue_update` add one when the estimate is not on the project's
-declared `estimate_scale` (CHT-1365); the write still happened as given.
+declared `estimate_scale` (CHT-1365), or when an @handle in the
+description reached nobody (CHT-2270); the write still happened as given.
 On the HTTP transport a result can also carry a top-level `notice`
 string, success or error alike: the server adds it when your key belongs
 to a shared identity that is being retired (`MCP_LEGACY_SHARED_KEY_IDS`,
@@ -1301,9 +1302,16 @@ identity going idle or active again.
 The author is told when an @handle reached nobody: the comment create
 response (`POST /api/issues/{id}/comments`, `/api/documents/{id}/comments`,
 MCP `issue_comment`, `chaotic issue comment`) carries `warnings`, one per
-unknown or ambiguous handle. An ambiguous one lists the handles to use
+unknown or ambiguous handle, and so does creating a ticket or editing its
+description. An ambiguous one lists the handles to use
 instead, only for principals the author could mention from there. A word
 with an `@` inside it, such as an email address, is not a mention.
+
+An @handle in a ticket's description notifies as one in a comment does,
+when the ticket is created and when an edit adds it (CHT-2270). A
+description tells each person once: rewriting it, or taking a mention out
+and putting it back, notifies nobody again, and the response's `warnings`
+say so. To reach someone a second time, post a comment.
 
 ## Remote MCP (Streamable HTTP, `/mcp`)
 
