@@ -191,7 +191,7 @@ class TestACutOffBackup:
         system.create_backup()
         assert own.exists() and opened.exists() and len(system.list_backups()) == 3
 
-    @pytest.mark.parametrize("damage", ["no first page", "cut short", "empty with a journal"])
+    @pytest.mark.parametrize("damage", ["no first page", "cut short", "empty", "empty with a journal"])
     def test_a_damaged_backup_never_replaces_the_database(self, big_db, capsys, damage):
         backup = system.create_backup()
         whole = backup.read_bytes()
@@ -201,13 +201,41 @@ class TestACutOffBackup:
             backup.write_bytes(whole[:len(whole) // 2])
         else:
             backup.write_bytes(b"")
-            backup.with_name(backup.name + "-journal").write_bytes(b"\0" * 512)
+            assert system.list_backups() == [], "nor may it count as one of those to keep"
+            if damage == "empty with a journal":
+                backup.with_name(backup.name + "-journal").write_bytes(b"\0" * 512)
 
         assert system.restore_backup(backup) is False
 
         assert "Your database was not touched" in capsys.readouterr().out.replace("\n", " ")
         assert _count(big_db) == 4050, "with what is still in its WAL"
         assert not list(big_db.parent.glob("chaotic.db.restoring*"))
+
+
+class TestABackupIsOnDiskBeforeItHasItsName:
+    def test_first_the_file_then_the_name_then_the_directory(self, live_db, monkeypatch):
+        db, _ = live_db
+        did = []
+        fsync, replace = os.fsync, os.replace
+        monkeypatch.setattr(system.os, "fsync", lambda fd: did.append(
+            "directory" if os.path.isdir(f"/dev/fd/{fd}") else "file") or fsync(fd))
+        monkeypatch.setattr(system.os, "replace", lambda a, b: did.append("name") or replace(a, b))
+        system.create_backup(attachments=False)
+        assert did == ["file", "name", "directory"]
+
+    def test_without_its_name_it_leaves_no_archive_either(self, live_db, monkeypatch):
+        db, _ = live_db
+        (db.parent / "attachments").mkdir()
+        replace = os.replace
+
+        def no_name(a, b):
+            if "unfinished" in str(a):
+                raise OSError("disk")
+            replace(a, b)
+        monkeypatch.setattr(system.os, "replace", no_name)
+        with pytest.raises(system.BackupError, match="disk"):
+            system.create_backup()
+        assert not list(db.parent.glob("*backup*"))
 
 
 class TestBackupsInTheSameSecond:

@@ -366,23 +366,25 @@ class TestTheRepairDoesNotLookHung:
         return shows
 
     @pytest.mark.parametrize("said, seconds", [
-        ("SubState=auto-restart\nNRestarts=6\n", 0),
-        ("SubState=auto-restart\nNRestarts=1\n", 30),  # it may only have started too early
-        ("SubState=running\nNRestarts=6\n", 30),  # this start may be the good one
-        ("SubState=start-pre\nNRestarts=6\n", 30),
-        ("", 30), ("NRestarts=many\nSubState=failed\n", 30)])
+        (["SubState=auto-restart\nNRestarts=6\n", "SubState=auto-restart\nNRestarts=7\n"], 1),
+        (["SubState=auto-restart\nNRestarts=6\n"], 30),  # those may be from last week
+        (["SubState=auto-restart\nNRestarts=1\n", "SubState=auto-restart\nNRestarts=2\n"], 30),  # started too early
+        (["SubState=running\nNRestarts=6\n"], 30),  # this start may be the good one
+        (["SubState=start-pre\nNRestarts=6\n"], 30),
+        ([""], 30), (["NRestarts=many\nSubState=failed\n"], 30)])
     def test_it_does_not_wait_for_one_that_keeps_crashing(self, silent_server, capsys, said, seconds):
-        clock = silent_server(said)
+        clock = silent_server(*said)
         assert system.health_check(1, already_running=True) is False
         assert clock[0] - 1000 == pytest.approx(seconds, abs=0.5)
         out = capsys.readouterr().out
         assert out.count("The server does not answer. Giving it up to 30 seconds") == 1
-        assert ("keeps crashing" in out) == (seconds == 0)
+        assert ("keeps crashing" in out) == (seconds < 30)
 
     def test_it_gives_up_when_the_next_start_crashes_too(self, silent_server):
-        clock = silent_server("SubState=running\nNRestarts=3\n", "SubState=auto-restart\nNRestarts=3\n")
+        clock = silent_server("SubState=auto-restart\nNRestarts=2\n", "SubState=running\nNRestarts=3\n",
+                              "SubState=auto-restart\nNRestarts=3\n")
         assert system.health_check(1, already_running=True) is False
-        assert clock[0] - 1000 < 3
+        assert clock[0] - 1000 < 4
 
     def test_one_just_started_gets_its_full_time(self, silent_server, capsys):
         clock = silent_server("SubState=auto-restart\nNRestarts=6\n")
@@ -403,12 +405,28 @@ class TestWhatAFailedRollbackSays:
         assert f"Your data is safe: the database from before this upgrade is in {backup}." in out
         assert "Next, run 'chaotic system upgrade --yes'" in out
         steps = ["system stop", "git reset --hard", "just sync", "backup --restore 1", "system start"]
-        by_hand = out[out.index("Or by hand:"):]
+        by_hand = out[out.index("Or by hand, losing what was written since the backup:"):]
+        assert ("or keeps the new one if that works by then" in out) == (not checked_out)
         found = [by_hand.find(step) for step in steps]
         if checked_out:
             assert found[1] == found[2] == -1
             found = [i for i in found if i != -1]
         assert -1 not in found and found == sorted(found)
+
+
+    @pytest.mark.parametrize("older", [True, False])
+    def test_a_damaged_backup_is_not_called_safe(self, database, backup, older, monkeypatch):
+        database("0001", "0002")
+        monkeypatch.setattr(system, "DATA_DIR", backup.parent)
+        backup.write_bytes(b"SQLite format 3\0" + b"?" * 5000)
+        if older:
+            sqlite3.connect(backup.with_name("chaotic.db.backup-0")).executescript("CREATE TABLE t (x); PRAGMA user_version=1")
+        _killed(ROLLING_BACK, backup)
+        result, _ = _again(checkout_version=dict(return_value=(True, None)), restore_backup=dict(return_value=False))
+        out = _flat(result.output)
+        assert "is damaged" in out and "was not touched" in out
+        assert "Your data is safe" not in out and "system upgrade --yes" not in out
+        assert ("backup --restore 0'" in out) == older and ("There is no older backup" in out) == (not older)
 
 
 class TestNoWriteIsLost:
