@@ -48,8 +48,7 @@ async def owner_for(
     project: Annotated[str | None, Field(description=PROJECT)] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Say who looks after these files: whose part you are in, before or
-    after you change it.
+    """Say who looks after these files: whose part you are in.
 
     `builds` and `reviews` have a row for each owner with their files, and
     `always_review` for files whose changes always need that owner's review.
@@ -82,11 +81,10 @@ async def owner_tell(
     in their inbox about this ticket, which waits for them quietly; telling
     them again rewrites it. Pass every file of the change.
 
-    Set `review` when you need their review: the line says so, and is the
-    first thing they see. An owner can also always want one for some paths.
-    `owners` says who was told (`told` false: it is their own change) and
-    who has to review; `nobody` lists files no one looks after. With
-    `require_owners` the project wants an owner for each of those.
+    Set `review` when you need their review: they see it first. `owners`
+    says who was told (`told` false: their own change) and whose `review`
+    is needed; `nobody` lists files no one looks after, and with
+    `require_owners` the project wants an owner for each.
     """
     issue = await backend.get_issue(identifier)
     return await backend.tell_owners(issue["id"], paths, review)
