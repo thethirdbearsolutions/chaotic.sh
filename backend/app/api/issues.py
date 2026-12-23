@@ -51,7 +51,7 @@ from app.services import issue_lookup
 from app.services import epics
 from app.services import label_service
 from app.services import issue_relations
-from app.services.issue_responses import issue_response, issues_to_responses
+from app.services.issue_responses import issue_response, issue_to_response, issues_to_responses
 from app.services import issue_lists
 from app.services import issue_comments
 from app.services import issue_history
