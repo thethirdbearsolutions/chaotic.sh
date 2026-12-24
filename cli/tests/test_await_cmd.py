@@ -891,7 +891,7 @@ class TestCommandTree:
         await_cmd.register(root)
         await_group = root.commands["await"]
         assert sorted(await_group.commands) == [
-            "doc", "docs", "issue", "issues",
+            "doc", "docs", "issue", "issues", "me",
             "project", "ritual", "rituals", "sprint", "team",
         ]
 

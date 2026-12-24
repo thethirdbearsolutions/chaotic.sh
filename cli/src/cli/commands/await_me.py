@@ -1,0 +1,289 @@
+"""`chaotic await me`: one wait for everything that is yours (CHT-2634).
+
+The other waits watch one ticket, one document or a whole project's feed,
+so a session parked on its own ticket never hears a mention elsewhere, or
+that its project went into limbo. This one watches the caller's inbox and
+the state of a project's sprint.
+
+It says each thing once per session. What this session has been told is
+kept beside its keys (`sessions_dir`), so what happens between two waits
+is reported by the next one, and running it again never repeats an old
+answer. It is marked as told only after it has been printed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import sys
+import unicodedata
+from datetime import timedelta
+
+import click
+
+from . import await_cmd as a
+from .. import session_identity
+
+INTERVAL = 10.0
+"""Seconds between looks. Each is three small requests or so, and a whole
+crew waits at once, so slower than the 5 s of the one-ticket wait."""
+
+#: Notices that wait quietly until someone looks (the server's
+#: `services/notices.py`). A kind this CLI does not know wakes.
+QUIET = frozenset({"part_changed", "part_review", "agent_status", "push_device_added"})
+
+_LIMIT = 200
+_OVERLAP = timedelta(seconds=60)
+"""Entries this much older than the newest one told are compared by id, not
+by time: two written together can arrive out of order."""
+
+
+# -- what this session has been told ----------------------------------------
+
+def _told_path(me_id: str, api_url: str):
+    slot = "\n".join((session_identity.session_tag(), api_url, me_id))
+    return session_identity.sessions_dir() / f"{hashlib.sha256(slot.encode()).hexdigest()[:16]}.told.json"
+
+
+def _load(path) -> dict:
+    told = session_identity.read_cache(path) or {}
+    return {
+        "inbox": told["inbox"] if isinstance(told.get("inbox"), dict) else None,
+        "sprints": told["sprints"] if isinstance(told.get("sprints"), dict) else {},
+    }
+
+
+def _save(path, told: dict) -> None:
+    try:
+        session_identity._ensure_dir()
+        session_identity.write_cache(path, told)
+    except (OSError, session_identity.SessionIdentityError) as exc:
+        a._stderr(f"await: could not remember what you were told ({exc}), so the next wait may repeat it")
+
+
+def _entry_key(entry: dict) -> str:
+    # A notice that asks again keeps its id and gets a new created_at.
+    return f"{entry['id']} {entry['created_at']}"
+
+
+def _inbox_mark(entries: list[dict], before: dict | None = None) -> dict:
+    """How far the inbox has been told, given its unread `entries`."""
+    newest = max((e["created_at"] for e in entries), key=a._parse_event_dt, default=None)
+    if before and before.get("until") and (
+            newest is None or a._parse_event_dt(before["until"]) > a._parse_event_dt(newest)):
+        newest = before["until"]
+    if newest is None:
+        return {"until": None, "seen": []}
+    floor = a._parse_event_dt(newest) - _OVERLAP
+    seen = {_entry_key(e) for e in entries if a._parse_event_dt(e["created_at"]) >= floor}
+    kept = {k for k in (before or {}).get("seen", ())
+            if (at := a._parse_event_dt(k.rpartition(" ")[2])) and at >= floor}
+    return {"until": newest, "seen": sorted(seen | kept)}
+
+
+def _new_entries(entries: list[dict], mark: dict) -> list[dict]:
+    """Oldest first. With no `until`, nothing was unread then, so all of it is new."""
+    until = a._parse_event_dt(mark["until"]) if mark.get("until") else None
+    seen = set(mark.get("seen", ()))
+    new = [
+        e for e in entries
+        if e.get("kind") not in QUIET and _entry_key(e) not in seen
+        and (until is None or a._parse_event_dt(e["created_at"]) >= until - _OVERLAP)
+    ]
+    return sorted(new, key=lambda e: a._parse_event_dt(e["created_at"]))
+
+
+def remember_waking(me_id: str, api_url: str, inbox: list[dict]) -> None:
+    """`chaotic wake` just showed `inbox` (every unread entry), so the first
+    wait starts after it, and misses nothing that came in between."""
+    path = _told_path(me_id, api_url)
+    _save(path, {**_load(path), "inbox": _inbox_mark(inbox)})
+
+
+# -- looking ----------------------------------------------------------------
+
+def _sprint_news(project_id: str, told: dict) -> tuple[dict | None, dict]:
+    """What to say about a project's sprint, and what will have been told.
+    `told` is empty the first time, when only a limbo is news."""
+    sprint = a._client().get_current_sprint(project_id)
+    now = {"sprint": sprint["id"], "limbo": bool(sprint.get("limbo"))}
+    news = {"project_id": project_id, "sprint_id": sprint["id"], "sprint_name": sprint.get("name")}
+    if now["limbo"]:
+        if told == now:
+            return None, now
+        pending = a._client().get_limbo_status(project_id)
+        if not pending.get("in_limbo"):
+            # It ended between the two requests: the next look says what opened.
+            return None, told
+        rituals = pending.get("pending_rituals") or []
+        return {
+            **news, "event": "limbo",
+            "to_attest": [r["name"] for r in rituals if not r.get("attestation")],
+            "awaiting_approval": [r["name"] for r in rituals if r.get("attestation")],
+        }, now
+    if told and told.get("sprint") != sprint["id"]:
+        return {**news, "event": "sprint_opened"}, now
+    return None, now
+
+
+def _look(team_id: str, projects: list[str], listening_on: str | None, told: dict) -> tuple[dict, dict]:
+    """One look: the news, and what will have been told once it is said."""
+    client = a._client()
+    entries = client.get_inbox(team_id, unread=True, limit=_LIMIT)
+    if told["inbox"] is None:  # this session's first wait: from now on
+        new, mark = [], _inbox_mark(entries)
+    else:
+        new, mark = _new_entries(entries, told["inbox"]), _inbox_mark(entries, told["inbox"])
+    sprints, after = [], dict(told["sprints"])
+    for project_id in projects:
+        news, after[project_id] = _sprint_news(project_id, after.get(project_id) or {})
+        if news:
+            sprints.append(news)
+    # A poll of the feed is how the server knows who is listening (CHT-2252).
+    client.get_team_activities(
+        team_id=team_id, skip=0, limit=1, project_id=listening_on, since=a._now_utc().isoformat(), for_me=True)
+    return {"inbox": new, "sprints": sprints}, {"inbox": mark, "sprints": after}
+
+
+# -- saying -----------------------------------------------------------------
+
+def _plain(text) -> str:
+    """Someone else's words on one line, with nothing a terminal would obey."""
+    return "".join(c for c in " ".join(str(text or "").split()) if unicodedata.category(c) != "Cc")
+
+
+def _lines(news: dict) -> list[str]:
+    out = []
+    for e in news["inbox"]:
+        out.append(_plain(e.get("title")))
+        if e.get("body"):
+            body = _plain(e["body"])
+            out.append(f"  {body[:300]}{'…' if len(body) > 300 else ''}")
+    if news["inbox"]:
+        out.append("Your inbox: `chaotic inbox --unread`.")
+    for s in news["sprints"]:
+        name = _plain(s["sprint_name"]) or "The sprint"
+        if s["event"] == "sprint_opened":
+            out.append(f"{name} is open: tickets can be started and closed again.")
+            continue
+        out.append(f"{name} is in limbo: nothing can be started or closed until its rituals are done.")
+        if s["to_attest"]:
+            out.append(
+                f"  To attest, one answer for the team: {', '.join(map(_plain, s['to_attest']))}. "
+                "`chaotic ritual pending` has what they ask."
+            )
+        if s["awaiting_approval"]:
+            out.append(f"  Attested, waiting for approval: {', '.join(map(_plain, s['awaiting_approval']))}.")
+    return out
+
+
+# -- waiting ----------------------------------------------------------------
+
+def _still(owner: str | None) -> None:
+    """Stop if this session became someone else, rather than go on
+    listening under another name."""
+    now = session_identity.current_owner()
+    if now != owner:
+        a._stderr(
+            f"await: this session is now {now or 'nobody in particular'}, not "
+            f"{owner or 'who it was'}. Run `chaotic await me` again to listen as who you are now."
+        )
+        raise SystemExit(1)
+
+
+def _wait(team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | None:
+    """The news and what it makes told, or None at the deadline. Looks at
+    least once."""
+    deadline, backoff_idx, told = a._deadline(), 0, _load(path)
+    while True:
+        _still(owner)
+        try:
+            news, after = _look(team_id, projects, listening_on, told)
+        except Exception as exc:  # noqa: BLE001 - re-raised unless transient
+            if not a._is_transient(exc):
+                raise
+            wait = a._backoff_wait(backoff_idx, deadline)
+            backoff_idx += 1
+            a._stderr(f"await: transient error ({type(exc).__name__}); retrying in {wait:.0f}s")
+        else:
+            backoff_idx = max(0, backoff_idx - 1)
+            if news["inbox"] or news["sprints"]:
+                return news, after
+            if after != told:  # where this session started from
+                told = after
+                _save(path, told)
+            # Jittered, so a crew parked at once does not look at once.
+            wait = INTERVAL * random.uniform(0.75, 1.25)
+        if deadline is not None:
+            left = deadline - a.time.time()
+            if left <= 0:
+                return None
+            wait = min(wait, left)
+        a.time.sleep(wait)
+
+
+def _projects(named: tuple[str, ...]) -> list[str]:
+    """The projects whose sprint to watch: those named, else the one any
+    other command would use, else none."""
+    if named:
+        return list(dict.fromkeys(a._resolve_project_arg(p) for p in named))
+    m = a._main()
+    try:
+        return [a._retrying(lambda: m.need_project("No current project."), "choosing the project")]
+    except click.ClickException as exc:
+        if getattr(exc, "error_code", None) not in a._NOTHING_CHOSEN:
+            raise
+        a._stderr("await: no current project, so only your inbox is watched. Name one with --project to hear about its sprint.")
+        return []
+
+
+def register(await_):
+    @await_.command("me")
+    @click.option("--project", "named", multiple=True,
+                  help="Project whose sprint to watch (defaults to the current project). Repeat it for several.")
+    @a._json_option
+    @a._timeout_option
+    @a._starts_the_clock
+    def await_me(named, json_output, timeout_spec):
+        """Wait for anything that is yours, on any ticket.
+
+        Wakes when something reaches your inbox (an @mention, an
+        assignment, a review), when the project's sprint goes into limbo,
+        and when its next sprint opens. Changes to files you look after
+        wait quietly in the inbox.
+
+        Each thing is said once, and what happens between two waits is
+        said by the next one: run it again whenever it exits.
+
+        \b
+        Example:
+          chaotic await me --timeout 25m --json
+
+        A comment that @mentions nobody does not reach your inbox. To hear
+        those too on a ticket used as a channel, wait on that ticket with
+        `chaotic await issue ID --for-me`.
+        """
+        with a._clean_exits():
+            try:
+                owner = session_identity.current_owner()
+                team_id = a._require_current_team()
+                projects = _projects(named)
+                me = a._retrying(lambda: a._client().get_me(), "resolving the current user")
+                # Only a key confined to a project is refused the team's feed.
+                listening_on = me.get("agent_project_id") or (projects[0] if len(projects) == 1 else None)
+                path = _told_path(me["id"], a._main().get_api_url())
+                found = _wait(team_id, projects, listening_on, path, owner)
+            except (click.ClickException, session_identity.SessionIdentityError) as exc:
+                a._stderr(f"await: {exc.format_message() if isinstance(exc, click.ClickException) else exc}")
+                raise SystemExit(1) from exc
+            if found is None:
+                a._stderr("await: timeout")
+                raise SystemExit(124)
+            news, told = found
+            if json_output:
+                sys.stdout.write(json.dumps(news, default=str) + "\n")
+            else:
+                sys.stdout.write("\n".join(_lines(news)) + "\n")
+            sys.stdout.flush()
+            _save(path, told)
+        raise SystemExit(0)

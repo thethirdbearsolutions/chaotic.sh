@@ -1,0 +1,213 @@
+"""`chaotic await me` (CHT-2634)."""
+import json
+
+import click
+import httpx
+import pytest
+from click.testing import CliRunner
+
+import cli.main  # noqa: F401 - await looks its helpers up there
+from cli import config, session_identity
+from cli.client import APIError
+from cli.commands import await_cmd, await_me
+
+
+class Clock:
+    def __init__(self):
+        self.now, self.slept = 1000.0, []
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def entry(n, at, kind="mention", **more):
+    return {"id": f"e{n}", "kind": kind, "title": f"Ada mentioned you in ENG-{n}", "body": None,
+            "created_at": f"2026-01-01T{at}Z", **more}
+
+
+def sprint(n, limbo=False):
+    return {"id": f"s{n}", "name": f"Sprint {n}", "limbo": limbo}
+
+
+class Client:
+    """Each look answers with the next of `inboxes` and `sprints` (the last repeats)."""
+
+    def __init__(self, inboxes=((),), sprints=(sprint(1),), rituals=(), me=None):
+        self.inboxes, self.sprints, self.rituals = list(inboxes), list(sprints), list(rituals)
+        self.me, self.polls = me or {"id": "me"}, []
+
+    @staticmethod
+    def _next(items):
+        item = items.pop(0) if len(items) > 1 else items[0]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def get_me(self):
+        return self.me
+
+    def get_inbox(self, team_id, unread=False, limit=50):
+        assert unread and team_id == "t1"
+        return list(self._next(self.inboxes))
+
+    def get_current_sprint(self, project_id):
+        return self._next(self.sprints)
+
+    def get_limbo_status(self, project_id):
+        return {"in_limbo": True, "pending_rituals": self.rituals}
+
+    def get_team_activities(self, **kwargs):
+        self.polls.append(kwargs)
+        return []
+
+
+@pytest.fixture
+def run(monkeypatch, tmp_path):
+    clock = Clock()
+    monkeypatch.setattr(await_cmd, "time", clock)
+    monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path)
+    monkeypatch.setenv(session_identity.SESSION_ENV, "one")
+    monkeypatch.setattr(await_cmd, "_require_current_team", lambda: "t1")
+    monkeypatch.setattr(await_me, "_projects", lambda named: list(named) or ["p1"])
+
+    def _run(client, *extra):
+        monkeypatch.setattr(await_cmd, "_client", lambda: client)
+
+        @click.group()
+        def root():
+            pass
+
+        await_cmd.register(root)
+        return CliRunner().invoke(root, ["await", "me", "--timeout", "1m", *extra])
+
+    _run.clock = clock
+    return _run
+
+
+def news(result):
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)
+
+
+def ids(result):
+    return [e["id"] for e in news(result)["inbox"]]
+
+
+OLD, NEW, NEWER = entry(1, "10:00:00"), entry(2, "11:00:00"), entry(3, "12:00:00")
+
+
+def test_a_first_wait_starts_from_now(run):
+    result = run(Client([[OLD], [NEW, OLD]]), "--json")
+    assert ids(result) == ["e2"] and len(run.clock.slept) == 1
+
+
+def test_nothing_new_times_out(run):
+    result = run(Client([[OLD]]), "--json")
+    assert result.exit_code == 124 and result.stdout == "" and "timeout" in result.stderr
+
+
+def test_nothing_is_missed_or_repeated_between_two_waits(run):
+    assert ids(run(Client([[OLD], [NEW, OLD]]), "--json")) == ["e2"]
+    again = run(Client([[NEWER, NEW, OLD]]), "--json")
+    assert ids(again) == ["e3"]
+    assert run(Client([[NEWER, NEW, OLD]]), "--json").exit_code == 124
+
+
+def test_news_after_an_empty_inbox_is_heard(run):
+    assert run(Client([[]])).exit_code == 124
+    assert ids(run(Client([[OLD]]), "--json")) == ["e1"]
+
+
+def test_reading_everything_does_not_bring_old_news_back(run):
+    run(Client([[OLD], [NEW, OLD]]))
+    assert run(Client([[]])).exit_code == 124
+    assert ids(run(Client([[NEWER]]), "--json")) == ["e3"]
+
+
+def test_one_that_was_written_a_moment_earlier_but_arrives_later_is_heard(run):
+    run(Client([[], [NEW]]))
+    assert ids(run(Client([[NEW, entry(9, "10:59:59")]]), "--json")) == ["e9"]
+
+
+def test_a_notice_that_asks_again_is_said_again(run):
+    run(Client([[], [NEW]]))
+    assert ids(run(Client([[{**NEW, "created_at": "2026-01-01T11:00:30Z"}]]), "--json")) == ["e2"]
+
+
+def test_quiet_kinds_do_not_wake_and_unknown_ones_do(run):
+    quiet = [entry(i, "11:00:00", kind=k) for i, k in enumerate(sorted(await_me.QUIET))]
+    assert run(Client([[], quiet])).exit_code == 124
+    assert ids(run(Client([[entry(8, "12:00:00", kind="from_the_future")]]), "--json")) == ["e8"]
+
+
+def test_limbo_is_said_once_even_when_it_began_before_the_first_wait(run):
+    rituals = [{"name": "retro", "attestation": None}, {"name": "sign-off", "attestation": {"id": "a"}}]
+    limbo = lambda: Client(sprints=[sprint(1, limbo=True)], rituals=rituals)  # noqa: E731
+    [said] = news(run(limbo(), "--json"))["sprints"]
+    assert (said["event"], said["to_attest"], said["awaiting_approval"]) == ("limbo", ["retro"], ["sign-off"])
+    assert run(limbo()).exit_code == 124
+
+
+def test_the_next_sprint_opening_is_said_once(run):
+    result = run(Client(sprints=[sprint(1), sprint(2)]), "--json")
+    assert [(s["event"], s["sprint_name"]) for s in news(result)["sprints"]] == [("sprint_opened", "Sprint 2")]
+    assert run(Client(sprints=[sprint(2)])).exit_code == 124
+
+
+def test_limbo_then_the_next_sprint_across_two_waits(run):
+    assert "is in limbo" in run(Client(sprints=[sprint(1), sprint(1, limbo=True)])).stdout
+    assert "Sprint 2 is open" in run(Client(sprints=[sprint(1, limbo=True), sprint(2)])).stdout
+
+
+def test_everything_new_comes_in_one_answer(run):
+    out = news(run(Client([[], [NEWER, NEW]], sprints=[sprint(1), sprint(1, limbo=True)]), "--json"))
+    assert [e["id"] for e in out["inbox"]] == ["e2", "e3"] and out["sprints"][0]["event"] == "limbo"
+
+
+def test_text_from_others_cannot_drive_the_terminal(run):
+    result = run(Client([[], [entry(2, "11:00:00", body="look\x1b[2J\nhere")]]))
+    assert "\x1b" not in result.stdout and "  look[2J here" in result.stdout
+
+
+def test_it_shows_as_listening(run):
+    client = Client()
+    run(client)
+    assert client.polls[0]["since"] and client.polls[0]["project_id"] == "p1"
+
+
+def test_a_dropped_connection_is_ridden_out_and_a_refusal_is_not(run):
+    assert ids(run(Client([[], httpx.ConnectError("down"), [NEW]]), "--json")) == ["e2"]
+    refused = run(Client([APIError("No.", status_code=403)]))
+    assert refused.exit_code == 1 and "No." in refused.stderr
+
+
+def test_it_stops_when_the_session_becomes_someone_else(run, monkeypatch):
+    who = iter(["app:search", "app:search", None])
+    monkeypatch.setattr(session_identity, "current_owner", lambda: next(who, None))
+    result = run(Client())
+    assert result.exit_code == 1 and "nobody in particular, not app:search" in result.stderr
+
+
+def test_sessions_and_people_are_told_apart(run, monkeypatch):
+    run(Client([[], [NEW]]))
+    monkeypatch.setenv(session_identity.SESSION_ENV, "two")
+    assert run(Client([[NEW]])).exit_code == 124  # its own first wait: from now
+    monkeypatch.setenv(session_identity.SESSION_ENV, "one")
+    assert run(Client([[NEWER]], me={"id": "other"})).exit_code == 124
+
+
+def test_after_waking_it_starts_from_what_wake_showed(run):
+    await_me.remember_waking("me", await_cmd._main().get_api_url(), [OLD])
+    assert ids(run(Client([[NEW, OLD]]), "--json")) == ["e2"]
+
+
+def test_it_works_when_it_cannot_remember(run, monkeypatch):
+    def full(*_):
+        raise OSError("disk full")
+    monkeypatch.setattr(session_identity, "write_cache", full)
+    result = run(Client([[], [NEW]]), "--json")
+    assert ids(result) == ["e2"] and "disk full" in result.stderr

@@ -466,6 +466,30 @@ done
   addressed to others are seen at the next wake. `handle` decides what
   to act on.
 
+## Listening for everything that is yours
+
+A session that waits on one ticket does not hear a mention on another, or
+that the sprint went into limbo. This does:
+
+```bash
+chaotic await me --timeout 25m --json
+```
+
+- Exit **0**: someone @mentioned you, assigned you a ticket or needs your
+  review, on any ticket; or the project's sprint went into limbo; or its
+  next sprint opened, so work can start again. All that is new comes in
+  one answer.
+- Exit **124**: nothing new. Run it again.
+
+It remembers what it told this session, so nothing is said twice, and what
+happens while you handle one wake is said by the next. A session that ran
+`chaotic wake` starts from what `wake` showed; any other starts from now.
+If the session wakes as another owner, or goes to sleep, the wait stops.
+
+`--project` picks whose sprint to watch, and can be repeated. A comment that
+@mentions nobody is not in your inbox: on a channel ticket, wait with
+`await issue ENG-40 --for-me` as well.
+
 ## Waiting for another ticket to land
 
 When your ticket needs someone else's to land first, link them and go

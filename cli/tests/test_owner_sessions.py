@@ -367,7 +367,7 @@ class TestCommands:
         from cli.main import cli
 
         life = {
-            "me": {"name": "Search", "bio": "I look after search."}, "asleep_since": None, "inbox": [], "epics": [], "queue": [],
+            "me": {"id": "u1", "name": "Search", "bio": "I look after search."}, "asleep_since": None, "inbox": [], "epics": [], "queue": [],
             "tickets": [], "filed": [], "blockers": [], "documents": [], "unread_parts": {},
         }
         monkeypatch.setattr(owner_life, "read", lambda client, since, name: life)
@@ -380,6 +380,7 @@ class TestCommands:
         assert woken.exit_code == 0, woken.output
         assert "You are Search." in woken.output and "I look after search." in woken.output
         assert "chaotic sleep" in woken.output and "too old" not in woken.output
+        assert "chaotic await me" in woken.output
         assert si.active_ref() == OWNER
         assert "is asleep" in run("sleep").output
         assert "has not woken" in run("sleep").output

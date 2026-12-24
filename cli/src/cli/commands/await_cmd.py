@@ -724,11 +724,9 @@ _TYPE_OPTION_HELP = (
 )
 
 
-def _common_options(f):
-    """Shared flags across every await subcommand. Also starts the
-    --timeout clock before the subcommand's own lookups (_retrying)."""
-    command = f
-
+def _starts_the_clock(command):
+    """Start the --timeout clock before the subcommand's own lookups
+    (_retrying)."""
     @functools.wraps(command)
     def f(*args, **kwargs):
         try:
@@ -741,22 +739,32 @@ def _common_options(f):
         )
         return command(*args, **kwargs)
 
+    return f
+
+
+_timeout_option = click.option(
+    "--timeout", "timeout_spec", default=None,
+    help="Give up after DURATION (30, 30s, 5m, 1h30m). "
+         "Exits 124 on expiry: run it again to keep waiting. "
+         "Keep it under your harness's limit for background "
+         "commands.",
+)
+_json_option = click.option(
+    "--json", "json_output", is_flag=True,
+    help="Emit what woke it (with --until-unblocked, the answer) as a single JSON object.",
+)
+
+
+def _common_options(f):
+    """Shared flags of every await subcommand that waits on activity."""
+    f = _starts_the_clock(f)
     f = click.option(
         "--until", "until_cmd", default=None,
         help="Shell predicate run via `sh -c` with the candidate event "
              "JSON on stdin. Exit 0 wakes; non-zero keeps polling.",
     )(f)
-    f = click.option(
-        "--json", "json_output", is_flag=True,
-        help="Emit the matching event (with --until-unblocked, the answer) as a single JSON object.",
-    )(f)
-    f = click.option(
-        "--timeout", "timeout_spec", default=None,
-        help="Give up after DURATION (30, 30s, 5m, 1h30m). "
-             "Exits 124 on expiry: run it again to keep waiting. "
-             "Keep it under your harness's limit for background "
-             "commands.",
-    )(f)
+    f = _json_option(f)
+    f = _timeout_option(f)
     f = click.option(
         "--include-self", "include_self", is_flag=True,
         help="Wake on activity authored by the current principal. "
@@ -1138,6 +1146,8 @@ def register(cli):
         matching event on stdout; 124 on --timeout; 130 on SIGINT.
 
         \b
+        Everything that is yours, on any ticket, and the sprint's turns:
+          await me
         Singular subcommands target one entity:
           await issue ID         await doc ID         await ritual NAME
         Plural subcommands take collection filters:
@@ -1154,6 +1164,9 @@ def register(cli):
 
         Run `chaotic await SUBCOMMAND --help` for scope-specific options.
         """
+
+    from . import await_me
+    await_me.register(await_)
 
     @await_.command("issue")
     @click.argument("identifier")
