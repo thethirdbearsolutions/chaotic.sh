@@ -490,6 +490,17 @@ def test_all_that_was_said_since_it_was_empty(run):
     assert len(room["comments"]) == 450 and room["earlier"] == 0
 
 
+@pytest.mark.parametrize("opened", [True, False])
+def test_all_that_was_said_since_one_spoke_first(run, opened):
+    import cli.main as main
+    room = {"id": "r1", "team_id": "t1", "ended_at": None, "said": 0, "last_said_at": None}
+    if opened:
+        await_me.remember_room("me", main.get_api_url(), room, [])
+    await_me.remember_room("me", main.get_api_url(), room, None)
+    [heard] = news(run(Rooms({"comments": many(450)}), "--json"))["rooms"]
+    assert len(heard["comments"]) == 450 and heard["earlier"] == 0
+
+
 def test_a_room_that_goes_as_it_is_read_hides_nothing(run):
     class Going(Rooms):
         def get_document_comments(self, *args, **kwargs):

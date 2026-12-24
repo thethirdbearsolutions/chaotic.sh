@@ -137,10 +137,13 @@ def remember_waking(me_id: str, api_url: str, team_id: str | None, inbox: list[d
 def remember_room(me_id: str, api_url: str, room: dict, comments: list[dict] | None) -> None:
     """This session came into `room` and was shown `comments`, so a wait
     goes on from there. None: it was shown nothing, only came in."""
-    now = _room_mark(room, comments or [])
+    path, now = _told_path(me_id, api_url, room["team_id"]), _room_mark(room, comments or [])
     if comments is None:
-        now.update(said=None, last=None)  # so the next wait looks
-    _save(_told_path(me_id, api_url, room["team_id"]), {"inbox": None, "sprints": {}, "rooms": {room["id"]: now}})
+        if (_load(path)["rooms"].get(room["id"]) or {}).get("in"):
+            return
+        if room["said"]:
+            now.update(said=None, last=None)  # so the next wait looks
+    _save(path, {"inbox": None, "sprints": {}, "rooms": {room["id"]: now}})
 
 
 # -- looking ----------------------------------------------------------------
