@@ -949,7 +949,7 @@ class Routes:
     def create_crew(self, team_id: str, name: str, people: list[str] = (), page_id: str | None = None) -> dict:
         return self._request("POST", f"/teams/{team_id}/crews", {"name": name, "people": list(people), "page_id": page_id})
 
-    def update_crew(self, team_id: str, crew: str, /, **change) -> dict:
+    def update_crew(self, team_id: str, crew: str, **change) -> dict:
         """Only what is passed changes: name, add, remove, page_id (None: no page)."""
         return self._request("PATCH", _crew(team_id, crew), change)
 
