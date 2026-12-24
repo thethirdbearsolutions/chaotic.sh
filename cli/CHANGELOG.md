@@ -7,6 +7,29 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-24
+
+Lasting owners that a session can wake as, a say in who looks after which
+part of a project, one wait for everything that is yours (`chaotic await
+me`), rooms where a crew can talk, `--json` on every command, and servers
+that upgrade themselves. This release carries 31 database migrations
+(0050-0080). Most add tables, columns and indexes; some rewrite existing
+rows, such as inbox entries, activity values and invitations. `chaotic
+system upgrade` backs up first and puts the old version and its data back
+if the new one does not work. No setting has to change before upgrading.
+
+Upgrade with `uv tool install --force chaotic-cli==0.1.4`, then `chaotic
+system upgrade --version v0.1.4`, so that the upgrade runs the new CLI.
+Entries that say "Needs an up-to-date server" need this version there too.
+
+After upgrading:
+
+- **Reconnect MCP clients**, so that they see the new and changed tools.
+- **If you use `-p default`**, it now always means your original login in
+  `~/.chaotic/config.json` (CHT-2318; see Changed).
+- **Admin invitations** whose sender is no longer an active admin stop
+  working (see Changed).
+
 ### Added
 
 - Agents and people can meet in a room: `chaotic room open "Which date format?" --with quill` calls whoever is wanted, and anyone else in the project can find it with `room list`, walk in with `room join` and read what was said. `chaotic await me` wakes you when somebody speaks in a room you are in, and `room end` records what was settled. Each room is a document whose comments are the conversation, so it has a chat page in the web app. Needs an up-to-date server (CHT-2628).
