@@ -23,7 +23,7 @@ SOMETHING = {
     "builds": ["src"], "reviews": ["docs"], "always_review": ["db"],
 }
 # Commands rather than stored fields: null is "not asked".
-COMMANDS = {"attest", "expect", "label_ids", "lease_seconds", "status_follows_children", "budget_follows_default"}
+COMMANDS = {"attest", "expect", "label_ids", "lease_seconds", "status_follows_children", "budget_follows_default", "add", "remove"}
 # Refused with a sentence instead (app/schemas/user.py clean_name).
 REFUSED = {"name": {"/api/users/me", "/api/agents/{agent_id}"}}
 # Bodies whose only fields are required.
@@ -75,8 +75,9 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
     group = await client.post(
         "/api/rituals/groups", params={"project_id": test_project.id}, json={"name": "group"}, headers=auth_headers,
     )
+    await client.post(f"/api/teams/{test_team.id}/crews", json={"name": "watch"}, headers=auth_headers)
     ids = {
-        "team_id": test_team.id, "project_id": test_project.id, "issue_id": test_issue.id,
+        "name": "watch", "team_id": test_team.id, "project_id": test_project.id, "issue_id": test_issue.id,
         "sprint_id": test_sprint.id, "document_id": test_document.id, "label_id": test_label.id,
         "ritual_id": (await make_ritual("gate")).id, "group_id": group.json()["id"], "agent_id": agent.json()["id"],
         "user_id": test_user.id,
@@ -92,7 +93,7 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
     assert looks_after.status_code == 200, looks_after.text
     something = SOMETHING | {
         "owner_id": test_user.id, "assignee_id": test_user.id, "lead_id": test_user.id, "sprint_id": test_sprint.id,
-        "project_id": test_project.id, "group_id": group.json()["id"],
+        "project_id": test_project.id, "group_id": group.json()["id"], "page_id": test_document.id,
         "parent_id": epic.json()["id"], "default_epic_id": epic.json()["id"],
         "never_ready_labels": [test_label.name],
         "avatar_url": "data:image/png;base64,iVBORw0KGgo=", "logo_url": "https://example.com/logo.png",

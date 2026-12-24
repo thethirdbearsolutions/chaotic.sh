@@ -143,6 +143,13 @@ doc history {doc}
 doc comment {doc} Hello => c2=id
 doc comment-edit {doc} {c2} Hi
 doc comment-delete {doc} {c2} --yes
+crew create Watch me
+crew list
+crew show watch
+crew add watch me
+crew remove watch me
+crew update watch --name night-watch
+crew disband night-watch
 room open 'Which date format?' => room=id
 room list
 room join {room}

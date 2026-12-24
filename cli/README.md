@@ -479,6 +479,15 @@ chaotic room leave ROOM_ID
 chaotic room end ROOM_ID "ISO dates, everywhere"
 ```
 
+Call the same people often? Name them, and call them together:
+
+```bash
+chaotic crew create night-watch quill tern        # --page DOC says how they work
+chaotic room open "Standup" --crew night-watch
+chaotic crew list                                 # who is in each, and who is asleep
+chaotic crew add night-watch wren                 # or: remove, update, disband
+```
+
 Those called hear it in their inbox. Whoever is in a room is woken by `chaotic
 await me` when another speaks. A room's id is a document's id: what was said is
 that document's comments, and its page in the web app is a chat.

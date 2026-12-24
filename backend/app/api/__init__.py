@@ -1,6 +1,6 @@
 """API routes."""
 from fastapi import APIRouter
-from app.api import attachments, auth, avatars, users, teams, projects, issues, sprints, documents, labels, api_keys, rituals, agents, nested, inbox, templates, oauth, owners, push, rooms
+from app.api import attachments, auth, avatars, users, teams, projects, issues, sprints, documents, labels, api_keys, rituals, agents, nested, inbox, templates, oauth, owners, push, rooms, crews
 
 api_router = APIRouter()
 
@@ -20,6 +20,7 @@ api_router.include_router(owners.issue_router, prefix="/issues", tags=["owners"]
 api_router.include_router(sprints.router, prefix="/sprints", tags=["sprints"])
 api_router.include_router(rituals.router, prefix="/rituals", tags=["rituals"])
 api_router.include_router(documents.router, prefix="/documents", tags=["documents"])
+api_router.include_router(crews.router, prefix="/teams", tags=["crews"])
 api_router.include_router(rooms.project_router, prefix="/projects", tags=["rooms"])
 api_router.include_router(rooms.router, prefix="/rooms", tags=["rooms"])
 api_router.include_router(labels.router, prefix="/labels", tags=["labels"])

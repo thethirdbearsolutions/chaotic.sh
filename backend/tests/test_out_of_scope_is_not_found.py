@@ -39,6 +39,7 @@ from app.enums import ApprovalMode, RitualArtifact, RitualTrigger, TeamActivityA
 from app.mcp_server import tools
 from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.document import OxydeDocument, OxydeDocumentComment
+from app.oxyde_models.crew import OxydeCrew
 from app.oxyde_models.room import OxydeRoom
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueComment, OxydeIssueRelation
@@ -131,6 +132,7 @@ async def _team_rows(team, author, agent_name):
     team_doc = await OxydeDocument.objects.create(
         team_id=team.id, author_id=author.id, title=f"{team.key} team doc", content="secret",
     )
+    await OxydeCrew.objects.create(team_id=team.id, name="watch")
     agent, key, key_id = await AgentService().create(AgentCreate(name=agent_name), author, team.id)
     invitation = await OxydeTeamInvitation.objects.create(
         team_id=team.id, email=f"invitee-{team.key}@example.com", token=f"token-{team.key}",
@@ -294,6 +296,14 @@ ROUTES = [
     ("POST", "/api/rooms/{document}/join", None, "document"),
     ("POST", "/api/rooms/{document}/leave", None, "document"),
     ("POST", "/api/rooms/{document}/end", {"outcome": "x"}, "document"),
+    # Crews, by their name in a team (CHT-2625), and the document that is one's page.
+    ("GET", "/api/teams/{team}/crews", None, "team"),
+    ("POST", "/api/teams/{team}/crews", {"name": "x"}, "team"),
+    ("GET", "/api/teams/{team}/crews/watch", None, "team"),
+    ("PATCH", "/api/teams/{team}/crews/watch", {"name": "x"}, "team"),
+    ("DELETE", "/api/teams/{team}/crews/watch", None, "team"),
+    ("POST", "/api/teams/{own_team}/crews", {"name": "x", "page_id": "{document}"}, "document"),
+    ("PATCH", "/api/teams/{own_team}/crews/watch", {"page_id": "{document}"}, "document"),
     # Comments.
     ("GET", "/api/issues/{issue}/comments", None, "issue"),
     ("POST", "/api/issues/{issue}/comments", {"content": "x"}, "issue"),
@@ -796,6 +806,9 @@ NOT_ROW_KEYED = {
         "a profile picture by its content hash, served without a credential (an <img> sends none): the hash is "
         "the capability, known only from an avatar_url the caller was shown (CHT-1992)"
     ),
+    **{(method, "/api/teams/{team_id}/crews/{name}", "name"): (
+        "a crew's name in the team, whose own scope is probed; everyone in the team sees its crews (CHT-2625)"
+    ) for method in ("GET", "PATCH", "DELETE")},
     ("GET", "/api/teams/invitations/{token}", "token"): _INVITE_TOKEN,
     ("POST", "/api/teams/invitations/{token}/accept", "token"): _INVITE_TOKEN,
     ("POST", "/api/inbox/{entry_id}/read", "entry_id"): _OWN_INBOX,

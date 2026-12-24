@@ -406,6 +406,9 @@ class Client(Routes):
         `timeout` replaces the default one, for a read that only refines
         an error (CHT-1986).
         """
+        if {".", ".."} & set(re.split("[?#]", path)[0].split("/")):
+            # httpx would fold it, and /teams/T/crews/.. is /teams/T (CHT-2625).
+            raise APIError("Nothing here is named '.' or '..'.", error_code="not_found")
         ref = credential = None
         if not as_configured:
             try:

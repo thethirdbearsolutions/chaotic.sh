@@ -93,3 +93,14 @@ def test_a_question_others_can_walk_into(agent, test_project):
     wren("doc", "comment", room, "@finch one more thing")
     assert len(finch.hear()["inbox"]) == 1
     assert "Settled: ISO dates." in finch("room", "list", "--ended")
+
+
+def test_a_crew_is_called_to_a_room_by_its_name(agent):
+    wren, tern, finch = agent("Wren"), agent("Tern"), agent("Finch")
+    for each in (wren, tern, finch):
+        each.quiet()
+    wren("crew", "create", "night-watch", "me", "tern")
+    room = wren("room", "open", "Standup", "--crew", "night-watch", "--json")
+    assert [p["user"]["name"] for p in room["people"] if p["wanted"]] == ["Tern"]
+    assert room["id"] in json.dumps(tern.hear())
+    finch.quiet()
