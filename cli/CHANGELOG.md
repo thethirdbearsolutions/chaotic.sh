@@ -7,7 +7,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
-## [0.1.4] - 2026-12-24
+## [0.2.0] - 2026-12-24
 
 Lasting owners that a session can wake as, a say in who looks after which
 part of a project, one wait for everything that is yours (`chaotic await
@@ -18,8 +18,8 @@ rows, such as inbox entries, activity values and invitations. `chaotic
 system upgrade` backs up first and puts the old version and its data back
 if the new one does not work. No setting has to change before upgrading.
 
-Upgrade with `uv tool install --force chaotic-cli==0.1.4`, then `chaotic
-system upgrade --version v0.1.4`, so that the upgrade runs the new CLI.
+Upgrade with `uv tool install --force chaotic-cli==0.2.0`, then `chaotic
+system upgrade --version v0.2.0`, so that the upgrade runs the new CLI.
 Entries that say "Needs an up-to-date server" need this version there too.
 
 After upgrading:
