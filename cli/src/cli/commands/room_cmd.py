@@ -120,7 +120,7 @@ def register(cli):
         called = list(dict.fromkeys([*wanted, *from_crew]))
         if crews and not called:
             why = f" ({'; '.join(not_called)})" if not_called else ""
-            raise click.ClickException(f"No room was opened: nobody but you in {', '.join(crews)} can be called here{why}.")
+            raise click.ClickException(f"No room was opened: nobody else in {', '.join(crews)} can be called here{why}.")
         if len(called) > MOST_CALLED:
             raise click.ClickException(f"No room was opened: it would call {len(called)}, and a room calls {MOST_CALLED} at most.")
         made = m.client.open_room(project_id, reason, about, called)

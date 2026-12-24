@@ -14054,6 +14054,17 @@
             "type": "string",
             "title": "Name"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
           "page": {
             "anyOf": [
               {
@@ -14096,24 +14107,36 @@
             "title": "Name"
           },
           "add": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 25,
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 25
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Add",
-            "description": "Ids to add; one that is in it already stays.",
-            "default": []
+            "description": "Ids to add; one that is in it already stays."
           },
           "remove": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 25,
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 25
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Remove",
-            "description": "Ids to take out; one that is not in it is no error.",
-            "default": []
+            "description": "Ids to take out; one that is not in it is no error."
           },
           "page_id": {
             "anyOf": [

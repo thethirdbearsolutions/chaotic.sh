@@ -41,6 +41,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param id 
  * @param teamId 
  * @param name 
+ * @param pageId 
  * @param page 
  * @param people 
  */
@@ -56,6 +57,9 @@ data class CrewResponse (
 
     @SerialName(value = "name")
     val name: kotlin.String,
+
+    @SerialName(value = "page_id")
+    val pageId: kotlin.String? = null,
 
     @SerialName(value = "page")
     val page: CrewPage? = null,

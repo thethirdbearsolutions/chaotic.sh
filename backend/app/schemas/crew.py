@@ -35,8 +35,8 @@ class CrewUpdate(PartialUpdate):
     never_empty: ClassVar[frozenset[str]] = frozenset({"name"})
 
     name: CrewName | None = None
-    add: People = Field(default=[], description="Ids to add; one that is in it already stays.")
-    remove: People = Field(default=[], description="Ids to take out; one that is not in it is no error.")
+    add: People | None = Field(default=None, description="Ids to add; one that is in it already stays.")
+    remove: People | None = Field(default=None, description="Ids to take out; one that is not in it is no error.")
     page_id: str | None = Field(default=None, description="The document that says how they work; null for none.")
 
 
@@ -70,6 +70,7 @@ class CrewResponse(BaseModel):
     id: str
     team_id: str
     name: str
-    # None when there is none, or it is one you cannot see.
+    # Both None when there is none, or it is one you cannot see.
+    page_id: str | None = None
     page: CrewPage | None = None
     people: list[CrewMember] = []

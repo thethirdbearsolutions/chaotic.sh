@@ -87,7 +87,8 @@ async def test_its_page_is_named_only_to_those_who_can_see_it(call, birds, test_
     made = await call("POST", body={"name": "watch", "page_id": page.id}, status=201)
     assert made["page"]["title"] == "How we work" and made["page"]["url"].endswith(f"/document/{page.id}")
     # Finch is confined to a project, and the page is the team's.
-    assert (await call("GET", "/watch", headers=birds["Finch"][1]))["page"] is None
+    hidden = await call("GET", "/watch", headers=birds["Finch"][1])
+    assert (hidden["page"], hidden["page_id"], made["page_id"]) == (None, None, page.id)
     await call("PATCH", "/watch", {"page_id": page.id}, headers=birds["Finch"][1], status=403)
     await call("PATCH", "/watch", {"page_id": None}, headers=birds["Finch"][1], status=403)
     # Untouched unless it is given, and null is none.
@@ -98,13 +99,16 @@ async def test_its_page_is_named_only_to_those_who_can_see_it(call, birds, test_
     assert (await call("GET", "/watch"))["page"] is None
 
 
-async def test_who_left_shows_as_gone(call, birds):
+async def test_who_left_shows_as_gone(call, birds, user2_in_team):
     wren = birds["Wren"][0].id
     await call("POST", body={"name": "watch", "people": [wren, birds["Tern"][0].id]}, status=201)
     await OxydeUser.objects.filter(id=wren).update(is_active=False)
     assert {p["user"]["name"]: p["handle"] for p in (await call("GET", "/watch"))["people"]} == {"Tern": "tern", "Wren": None}
     assert _names(await call("PATCH", "/watch", {"remove": [wren]})) == ["Tern"]
-    await call("PATCH", "/watch", {"add": [wren]}, status=400)
+    # A deactivated person stays a member; a deactivated agent is off the team.
+    await OxydeUser.objects.filter(id=user2_in_team.id).update(is_active=False)
+    for gone in (wren, user2_in_team.id):
+        await call("PATCH", "/watch", {"add": [gone]}, status=400)
 
 
 async def test_only_a_person_disbands_one_and_everyone_stays(call, birds):

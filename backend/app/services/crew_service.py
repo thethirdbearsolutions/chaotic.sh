@@ -62,6 +62,7 @@ async def show_all(crews: list[OxydeCrew], seen: list[OxydeDocument]) -> list[Cr
     return [
         CrewResponse(
             id=c.id, team_id=c.team_id, name=c.name, page=page.get(c.page_id),
+            page_id=c.page_id if c.page_id in page else None,
             people=sorted(people.get(c.id, []), key=lambda m: (m.user.name.lower() if m.user else "", m.user_id)),
         )
         for c in crews
@@ -91,7 +92,7 @@ async def change(crew: OxydeCrew, change_in: CrewUpdate) -> OxydeCrew | None:
             await OxydeCrew.objects.filter(id=crew.id).update(**fields)
         if change_in.remove:
             await OxydeCrewMember.objects.filter(crew_id=crew.id, user_id__in=change_in.remove).delete()
-        await _add(crew, change_in.add)
+        await _add(crew, change_in.add or [])
         return await OxydeCrew.objects.get(id=crew.id)
 
 

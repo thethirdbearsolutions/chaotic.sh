@@ -119,7 +119,7 @@ def sent(monkeypatch):
     return sent
 
 
-@pytest.mark.parametrize("name", ["..", ".", "", "a/b", "a/../..", "%2e%2e", "two words"])
+@pytest.mark.parametrize("name", ["..", ".", "", "a/b", "a/../..", "%2e%2e", "..#x", "two words"])
 def test_no_name_reaches_another_route(sent, name):
     for ask in (lambda c: c.get_crew("t1", name), lambda c: c.update_crew("t1", name, name="x"), lambda c: c.disband_crew("t1", name)):
         with pytest.raises(APIError, match="Crew not found"):
@@ -130,7 +130,7 @@ def test_no_name_reaches_another_route(sent, name):
 
 
 def test_no_command_can_climb_out_of_its_route(sent):
-    for path in ("/rooms/..", "/teams/t1/labels/..?x=1", "/documents/./comments"):
+    for path in ("/rooms/..", "/teams/t1/labels/..?x=1", "/teams/t1/labels/..#x", "/teams/t1/labels/..#", "/documents/./comments"):
         with pytest.raises(APIError):
             Client()._request("DELETE", path)
     assert sent == []
