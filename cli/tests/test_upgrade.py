@@ -118,11 +118,12 @@ class TestUpgradeCommand:
         with patch("cli.commands.upgrade_cmd._detect_installer", return_value="uv"), \
              patch("cli.main.check_profile_ambiguity"), \
              patch("cli.commands.upgrade_cmd.subprocess.run") as mock_run, \
-             patch("cli.commands.upgrade_cmd._get_installed_version", return_value="0.2.0"):
+             patch("cli.commands.upgrade_cmd.__version__", "1.2.3"), \
+             patch("cli.commands.upgrade_cmd._get_installed_version", return_value="1.2.4"):
             mock_run.return_value = MagicMock(returncode=0, stdout="Installed chaotic-cli\n", stderr="")
             result = runner.invoke(cli, ["upgrade"])
         assert result.exit_code == 0
-        assert "Upgraded" in result.output
+        assert "Upgraded" in result.output and "1.2.3" in result.output and "1.2.4" in result.output
 
     def test_upgrade_failure_shows_error(self):
         """Failed upgrade shows error message and stderr."""
