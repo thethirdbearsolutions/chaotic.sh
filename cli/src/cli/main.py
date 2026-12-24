@@ -554,6 +554,7 @@ from .commands import mcp_cmd as _mcp_mod
 from .commands import inbox_cmd as _inbox_mod
 from .commands import quota_cmd as _quota_mod
 from .commands import owner_cmd as _owner_mod
+from .commands import room_cmd as _room_mod
 from .commands import pace_cmd as _pace_mod
 from .commands import template_cmd as _template_mod
 from .commands import wake_cmd as _wake_mod
@@ -582,6 +583,7 @@ _mcp_mod.register(cli)
 _inbox_mod.register(cli)
 _quota_mod.register(cli)
 _owner_mod.register(cli)
+_room_mod.register(cli)
 _pace_mod.register(cli)
 _template_mod.register(cli)
 _wake_mod.register(cli)

@@ -52,6 +52,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param requireAssigneeOnClaim 
  * @param requireEpicOnClose 
  * @param requireOwners 
+ * @param limboRoom 
  * @param defaultEpicId 
  * @param readyStatuses 
  * @param neverReadyLabels 
@@ -98,6 +99,9 @@ data class ProjectUpdate (
 
     @SerialName(value = "require_owners")
     val requireOwners: kotlin.Boolean? = null,
+
+    @SerialName(value = "limbo_room")
+    val limboRoom: kotlin.Boolean? = null,
 
     @SerialName(value = "default_epic_id")
     val defaultEpicId: kotlin.String? = null,

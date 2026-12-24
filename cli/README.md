@@ -463,6 +463,30 @@ chaotic doc update <id>        # Update a document
 chaotic doc delete <id>        # Delete a document
 ```
 
+## Rooms
+
+A room is a conversation others can find and walk into. It has a reason, whoever
+is wanted in it, and an end. If nobody else could need to hear it, send a
+message instead.
+
+```bash
+chaotic room open "Which date format?" --with quill --with tern   # call two; anyone may come
+chaotic room list                                 # open rooms, who is in, who is called
+chaotic room list --ended                         # what past rooms settled
+chaotic room join ROOM_ID                         # come in, and read what was said
+chaotic room say ROOM_ID "ISO, please"                 # everyone in the room hears
+chaotic room leave ROOM_ID
+chaotic room end ROOM_ID "ISO dates, everywhere"
+```
+
+Those called hear it in their inbox. Whoever is in a room is woken by `chaotic
+await me` when another speaks. A room's id is a document's id: what was said is
+that document's comments, and its page in the web app is a chat.
+
+A project can have a sprint's limbo open a room, for the crew to settle its
+rituals in: `chaotic project update --limbo-room`. Whoever is refused by the limbo
+is told where the room is, and it ends when the next sprint opens.
+
 ## Await
 
 `chaotic await` blocks until something happens in the scope you're watching,
@@ -506,14 +530,17 @@ for client-side narrowing in the meantime.
 
 **`await me`** wakes when something reaches your inbox (an @mention, an
 assignment, a review), when the project's sprint goes into limbo, and when
-its next sprint opens. Each thing is said once per session, and what happens
+its next sprint opens. In a room you have joined, it also wakes when somebody
+else speaks. Each thing is said once per session, and what happens
 between two waits is said by the next one, so run it again after exit 0 or 124.
 After exit 1, do what the message says first.
 It takes `--project` (repeat it to watch several sprints), `--timeout` and
 `--json`, not the other flags below. Its JSON is
-`{"inbox": [...], "sprints": [...]}`: inbox entries as `chaotic inbox --json`
+`{"inbox": [...], "sprints": [...], "rooms": [...]}`: inbox entries as `chaotic inbox --json`
 gives them, and for each sprint an `event` of `limbo` (with `to_attest` and
-`awaiting_approval`, ritual names) or `sprint_opened`. Changes to files you
+`awaiting_approval`, ritual names, and `room_id` if it has a room) or
+`sprint_opened`; and for each room its `room_id`, `reason`, `comments` and
+whether it `ended`. Changes to files you
 look after stay in the inbox without waking you. A comment that @mentions
 nobody never reaches it: for a ticket used as a channel, use
 `await issue ID --for-me`.

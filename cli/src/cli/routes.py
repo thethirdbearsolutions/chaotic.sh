@@ -930,6 +930,30 @@ class Routes:
         return self._request("GET", f"/agents/{agent_id}/keys")
 
     # Inbox (CHT-1250)
+    # Rooms (CHT-2628). What is said in one is its document's comments.
+    def get_rooms(self, project_id: str, ended: bool = False, skip: int = 0, limit: int = 50) -> list:
+        return self._request("GET", self._with_query(
+            f"/projects/{project_id}/rooms", ended=str(ended).lower(), skip=skip, limit=limit))
+
+    def open_room(self, project_id: str, reason: str, about: str | None = None, wanted: list[str] = ()) -> dict:
+        return self._request(
+            "POST", f"/projects/{project_id}/rooms", {"reason": reason, "about": about, "wanted": list(wanted)})
+
+    def get_my_rooms(self) -> list:
+        return self._request("GET", "/rooms")
+
+    def get_room(self, room_id: str) -> dict:
+        return self._request("GET", f"/rooms/{room_id}")
+
+    def join_room(self, room_id: str) -> dict:
+        return self._request("POST", f"/rooms/{room_id}/join", {})
+
+    def leave_room(self, room_id: str) -> dict:
+        return self._request("POST", f"/rooms/{room_id}/leave", {})
+
+    def end_room(self, room_id: str, outcome: str) -> dict:
+        return self._request("POST", f"/rooms/{room_id}/end", {"outcome": outcome})
+
     def get_inbox(
         self, team_id: str | None, unread: bool = False, skip: int = 0, limit: int = 50,
         kind: list[str] | None = None, include_archived: bool = False, before: str | None = None,

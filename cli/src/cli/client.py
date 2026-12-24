@@ -67,6 +67,7 @@ IDEMPOTENT_ROUTES = (
     ("POST", "/rituals/{ritual_id}/attest-issue/{issue_id}"),
     ("POST", "/sprints/{sprint_id}/close"),
     ("POST", "/documents/{document_id}/comments"),
+    ("POST", "/projects/{project_id}/rooms"),
 )
 
 
@@ -670,7 +671,14 @@ class Client(Routes):
     @classmethod
     def _format_limbo_error(cls, detail: dict) -> str:
         """Name the project whose sprint is in limbo (CHT-1270): `ritual
-        pending` reads the current project, which may be another one."""
+        pending` reads the current project, which may be another one. Where
+        the crew is settling it in a room, say where (CHT-2629)."""
+        said = cls._limbo_words(detail)
+        room = detail.get("room_id")
+        return f"{said} The crew is settling it in a room: `chaotic room join {room}`." if room else said
+
+    @classmethod
+    def _limbo_words(cls, detail: dict) -> str:
         key = detail.get("project_key")
         if not key:
             return "Sprint is in limbo. Run `chaotic ritual pending` to see what to do next."

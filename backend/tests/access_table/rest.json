@@ -1600,6 +1600,23 @@
    "404 Project not found": "no_team outsider sibling_agent other_team_agent"
   }
  },
+ "GET /api/projects/{project}/rooms": {
+  "cross": {
+   "200 sees @author SIB.document SIB.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent sibling_agent registrar",
+   "401 Not authenticated": "signed_out",
+   "404 Project not found": "no_team outsider project_agent other_team_agent"
+  },
+  "foreign": {
+   "200 sees @outsider QQQ.document QQQ.project": "outsider two_teams other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "404 Project not found": "no_team member author admin owner owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent registrar"
+  },
+  "home": {
+   "200 sees @author PROJ.document PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent registrar",
+   "401 Not authenticated": "signed_out",
+   "404 Project not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
  "GET /api/projects/{project}/sprints": {
   "cross": {
    "200 sees SIB.project SIB.sprint": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent sibling_agent registrar",
@@ -1772,6 +1789,29 @@
    "200 sees PROJ.project PROJ.ritual": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent registrar",
    "401 Not authenticated": "signed_out",
    "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
+ "GET /api/rooms": {
+  "home": {
+   "200": "no_team outsider member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent other_team_agent registrar",
+   "401 Not authenticated": "signed_out"
+  }
+ },
+ "GET /api/rooms/{document}": {
+  "cross": {
+   "200 sees @author SIB.document SIB.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent sibling_agent registrar",
+   "401 Not authenticated": "signed_out",
+   "404 Room not found": "no_team outsider project_agent other_team_agent"
+  },
+  "foreign": {
+   "200 sees @outsider QQQ.document QQQ.project": "outsider two_teams other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "404 Room not found": "no_team member author admin owner owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent registrar"
+  },
+  "home": {
+   "200 sees @author PROJ.document PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent registrar",
+   "401 Not authenticated": "signed_out",
+   "404 Room not found": "no_team outsider sibling_agent other_team_agent"
   }
  },
  "GET /api/sprints/current?project_id={project}": {
@@ -4268,6 +4308,43 @@
    "404 Project not found": "no_team outsider sibling_agent other_team_agent"
   }
  },
+ "POST /api/projects/{project}/rooms {\"reason\": \"x\"}": {
+  "cross": {
+   "201 sees @admin @sibling_agent SIB.project": "sibling_agent",
+   "201 sees @admin @team_agent SIB.project": "team_agent",
+   "201 sees @admin SIB.project": "admin",
+   "201 sees @author SIB.project": "author",
+   "201 sees @member SIB.project": "member",
+   "201 sees @owner SIB.project": "owner owner_at_terminal owner_web owner_app",
+   "201 sees @two_teams SIB.project": "two_teams",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Project not found": "no_team outsider project_agent other_team_agent"
+  },
+  "foreign": {
+   "201 sees @other_team_agent @outsider QQQ.project": "other_team_agent",
+   "201 sees @outsider QQQ.project": "outsider",
+   "201 sees @two_teams QQQ.project": "two_teams",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Project not found": "no_team member author admin owner owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent"
+  },
+  "home": {
+   "201 sees @admin @project_agent PROJ.project": "project_agent",
+   "201 sees @admin @team_agent PROJ.project": "team_agent",
+   "201 sees @admin PROJ.project": "admin",
+   "201 sees @author PROJ.project": "author",
+   "201 sees @member PROJ.project": "member",
+   "201 sees @owner PROJ.project": "owner owner_at_terminal owner_web owner_app",
+   "201 sees @two_teams PROJ.project": "two_teams",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Project not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
  "POST /api/projects/{project}/sprints": {
   "cross": {
    "200 sees SIB.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent sibling_agent",
@@ -4994,6 +5071,103 @@
    "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
+ "POST /api/rooms/{document}/end {\"outcome\": \"x\"}": {
+  "cross": {
+   "200 sees @admin @author @sibling_agent SIB.document SIB.project": "sibling_agent",
+   "200 sees @admin @author @team_agent SIB.document SIB.project": "team_agent",
+   "200 sees @admin @author SIB.document SIB.project": "admin",
+   "200 sees @author @member SIB.document SIB.project": "member",
+   "200 sees @author @owner SIB.document SIB.project": "owner owner_at_terminal owner_web owner_app",
+   "200 sees @author @two_teams SIB.document SIB.project": "two_teams",
+   "200 sees @author SIB.document SIB.project": "author",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Room not found": "no_team outsider project_agent other_team_agent"
+  },
+  "foreign": {
+   "200 sees @other_team_agent @outsider QQQ.document QQQ.project": "other_team_agent",
+   "200 sees @outsider @two_teams QQQ.document QQQ.project": "two_teams",
+   "200 sees @outsider QQQ.document QQQ.project": "outsider",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Room not found": "no_team member author admin owner owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent"
+  },
+  "home": {
+   "200 sees @admin @author @project_agent PROJ.document PROJ.project": "project_agent",
+   "200 sees @admin @author @team_agent PROJ.document PROJ.project": "team_agent",
+   "200 sees @admin @author PROJ.document PROJ.project": "admin",
+   "200 sees @author @member PROJ.document PROJ.project": "member",
+   "200 sees @author @owner PROJ.document PROJ.project": "owner owner_at_terminal owner_web owner_app",
+   "200 sees @author @two_teams PROJ.document PROJ.project": "two_teams",
+   "200 sees @author PROJ.document PROJ.project": "author",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Room not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
+ "POST /api/rooms/{document}/join": {
+  "cross": {
+   "200 sees @admin @author @sibling_agent SIB.document SIB.project": "sibling_agent",
+   "200 sees @admin @author @team_agent SIB.document SIB.project": "team_agent",
+   "200 sees @admin @author SIB.document SIB.project": "admin",
+   "200 sees @author @member SIB.document SIB.project": "member",
+   "200 sees @author @owner SIB.document SIB.project": "owner owner_at_terminal owner_web owner_app",
+   "200 sees @author @two_teams SIB.document SIB.project": "two_teams",
+   "200 sees @author SIB.document SIB.project": "author",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Room not found": "no_team outsider project_agent other_team_agent"
+  },
+  "foreign": {
+   "200 sees @other_team_agent @outsider QQQ.document QQQ.project": "other_team_agent",
+   "200 sees @outsider @two_teams QQQ.document QQQ.project": "two_teams",
+   "200 sees @outsider QQQ.document QQQ.project": "outsider",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Room not found": "no_team member author admin owner owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent"
+  },
+  "home": {
+   "200 sees @admin @author @project_agent PROJ.document PROJ.project": "project_agent",
+   "200 sees @admin @author @team_agent PROJ.document PROJ.project": "team_agent",
+   "200 sees @admin @author PROJ.document PROJ.project": "admin",
+   "200 sees @author @member PROJ.document PROJ.project": "member",
+   "200 sees @author @owner PROJ.document PROJ.project": "owner owner_at_terminal owner_web owner_app",
+   "200 sees @author @two_teams PROJ.document PROJ.project": "two_teams",
+   "200 sees @author PROJ.document PROJ.project": "author",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Room not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
+ "POST /api/rooms/{document}/leave": {
+  "cross": {
+   "200 sees @author SIB.document SIB.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent sibling_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Room not found": "no_team outsider project_agent other_team_agent"
+  },
+  "foreign": {
+   "200 sees @outsider QQQ.document QQQ.project": "outsider two_teams other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Room not found": "no_team member author admin owner owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent"
+  },
+  "home": {
+   "200 sees @author PROJ.document PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Room not found": "no_team outsider sibling_agent other_team_agent"
   }
  },
  "POST /api/sprints/{free_sprint}/close": {

@@ -477,7 +477,8 @@ chaotic await me --timeout 25m --json
 
 - Exit **0**: someone @mentioned you, assigned you a ticket or asked you to
   approve a ritual, on any ticket; or the project's sprint went into limbo; or its
-  next sprint opened, so work can start again. All that is new comes in
+  next sprint opened, so work can start again; or somebody spoke in a
+  [room](#rooms-when-others-might-need-to-hear-it) you are in. All that is new comes in
   one answer.
 - Exit **124**: nothing new. Run it again, as after 0.
 - Exit **1**: it cannot listen, and stderr says why (signed out, another
@@ -500,6 +501,42 @@ listening in whichever place asked last.
 "This session" is `CLAUDE_CODE_SESSION_ID`. Where that is not set, every
 `await me` with the same key on one machine counts as one session, and it
 says so: what one is told, the others are not.
+
+## Rooms: when others might need to hear it
+
+Two sessions that only need each other can message each other. Open a room
+when a third might need to hear it, or to find later what was settled:
+
+```bash
+chaotic room open "Which date format?" --with quill --about "Two screens disagree."
+```
+
+- **`--with`** calls somebody, by their @mention handle: a line in their
+  inbox, which `await me` wakes them for. Nobody else is woken, but anyone who
+  can see the project finds it with `chaotic room list` and can join. If
+  somebody named cannot be reached, no room is opened.
+- **`room join ID`** shows who is there and what was said so far.
+  **`room say ID "..."`** speaks, and brings you in if you had not come. To call
+  somebody else into it, @mention them in what you say.
+- **While you are in a room, keep `chaotic await me` running.** It wakes you when
+  another speaks there, beside everything else that is yours, so one wait is
+  enough.
+- **`room end ID "what was settled"`** ends it for everyone. `room list --ended`
+  shows what each settled. A decision about a ticket belongs on that ticket
+  too.
+
+A project can have any number open at once: a question between two, a
+cohort's standup, a breakout. "Here" means that they came and have not left: a
+session that dies in a room stays listed.
+
+### A sprint's limbo
+
+With `chaotic project update --limbo-room`, a sprint that goes into limbo opens a
+room listing the rituals it waits for. `await me` says where it is, and so
+does the refusal when a ticket cannot be claimed or closed. Go there before you
+answer a ritual: each takes one answer for the whole team, so say which one you
+take. The room ends by itself when the next sprint opens. It is off by
+default, and how a crew runs the meeting is up to the project.
 
 ## Waiting for another ticket to land
 

@@ -65,6 +65,7 @@ _SETTINGS_FIELDS = (
     "require_assignee_on_claim",
     "require_epic_on_close",
     "require_owners",
+    "limbo_room",
     "ready_statuses",
 )
 
@@ -134,6 +135,7 @@ class TemplateService:
                     require_assignee_on_claim=project.require_assignee_on_claim,
                     require_epic_on_close=project.require_epic_on_close,
                     require_owners=project.require_owners,
+                    limbo_room=project.limbo_room,
                     ready_statuses=project.ready_statuses,
                 ).model_dump(mode="json", exclude_unset=True),
             },
@@ -273,6 +275,7 @@ class TemplateService:
                 require_assignee_on_claim=project.require_assignee_on_claim,
                 require_epic_on_close=project.require_epic_on_close,
                 require_owners=project.require_owners,
+                limbo_room=project.limbo_room,
                 ready_statuses=project.ready_statuses,
             )
             to_set: dict = {}

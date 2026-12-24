@@ -82,7 +82,7 @@ from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
 from app.services import presence
 from app.services.ritual_service import RitualService
-from app.services import waiting_move
+from app.services import room_service, waiting_move
 from app.services.waiting_move import (
     ClaimRitualsError,
     ClaimUnreviewedError,
@@ -224,6 +224,9 @@ async def _limbo_detail(e: SprintInLimboError) -> dict:
             else f"Sprint is in limbo{where}. Complete pending rituals to continue."
         ),
         "sprint_id": e.sprint_id,
+        # Where the crew is settling it, if the project has a room for that
+        # (CHT-2629).
+        "room_id": await room_service.of_limbo(e.sprint_id),
         "pending_rituals": pending,
         # True when nothing was left to attest but clearing the limbo
         # failed: retry, or force-clear (CHT-2196).

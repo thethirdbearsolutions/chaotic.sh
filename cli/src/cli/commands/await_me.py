@@ -2,8 +2,8 @@
 
 The other waits watch one ticket, one document or a whole project's feed,
 so a session parked on its own ticket never hears a mention elsewhere, or
-that its project went into limbo. This one watches the caller's inbox and
-the state of a project's sprint.
+that its project went into limbo. This one watches the caller's inbox, the
+state of a project's sprint, and the rooms the caller is in (CHT-2628).
 
 It says each thing once per session. What this session has been told is
 kept beside its keys (`sessions_dir`), so what happens between two waits
@@ -36,6 +36,8 @@ crew waits at once, so slower than the 5 s of the one-ticket wait."""
 QUIET = frozenset({"part_changed", "part_review", "agent_status", "push_device_added"})
 
 _LIMIT = 200
+_SAID = 2000
+"""Characters shown of what somebody said in a room; --json has it all."""
 _OVERLAP = timedelta(seconds=60)
 """Entries this much older than the newest one told are compared by id, not
 by time: two written together can arrive out of order."""
@@ -53,6 +55,7 @@ def _load(path) -> dict:
     return {
         "inbox": told["inbox"] if isinstance(told.get("inbox"), dict) else None,
         "sprints": told["sprints"] if isinstance(told.get("sprints"), dict) else {},
+        "rooms": told["rooms"] if isinstance(told.get("rooms"), dict) else {},
     }
 
 
@@ -62,6 +65,10 @@ def _joined(file: dict, told: dict, projects) -> dict:
     return {
         "inbox": _merged(file["inbox"], told["inbox"]),
         "sprints": {**file["sprints"], **{p: told["sprints"][p] for p in projects if p in told["sprints"]}},
+        "rooms": {**file["rooms"], **{
+            r: {**now, "mark": _merged((file["rooms"].get(r) or {}).get("mark"), now["mark"])}
+            for r, now in told.get("rooms", {}).items()
+        }},
     }
 
 
@@ -124,7 +131,13 @@ def _new_entries(entries: list[dict], mark: dict) -> list[dict]:
 def remember_waking(me_id: str, api_url: str, team_id: str | None, inbox: list[dict]) -> None:
     """`chaotic wake` just showed `inbox` (every unread entry), so the first
     wait starts after it, and misses nothing that came in between."""
-    _save(_told_path(me_id, api_url, team_id), {"inbox": _inbox_mark(inbox), "sprints": {}})
+    _save(_told_path(me_id, api_url, team_id), {"inbox": _inbox_mark(inbox), "sprints": {}, "rooms": {}})
+
+
+def remember_room(me_id: str, api_url: str, team_id: str | None, room: dict, comments: list[dict]) -> None:
+    """`chaotic room join` just showed `comments`, so a wait goes on from there."""
+    _save(_told_path(me_id, api_url, team_id), {
+        "inbox": None, "sprints": {}, "rooms": {room["id"]: _room_mark(room, comments)}})
 
 
 # -- looking ----------------------------------------------------------------
@@ -147,10 +160,62 @@ def _sprint_news(project_id: str, told: dict) -> tuple[dict | None, dict]:
             **news, "event": "limbo",
             "to_attest": [r["name"] for r in rituals if not r.get("attestation")],
             "awaiting_approval": [r["name"] for r in rituals if r.get("attestation")],
+            "room_id": pending.get("room_id"),
         }, now
     if told and told.get("sprint") != sprint["id"]:
         return {**news, "event": "sprint_opened"}, now
     return None, now
+
+
+def _room_mark(room: dict, comments: list[dict], before: dict | None = None) -> dict:
+    return {
+        "in": room["ended_at"] is None, "said": room["said"], "last": room["last_said_at"],
+        "mark": _inbox_mark(comments, before),
+    }
+
+
+def _newest_comments(room: dict) -> list[dict]:
+    return a._client().get_document_comments(room["id"], skip=max(0, room["said"] - _LIMIT), limit=_LIMIT)
+
+
+def _room_news(me_id: str, told: dict) -> tuple[list[dict], dict]:
+    """What others said in the rooms the caller is in, and in those that
+    ended since the last look; and what will have been told."""
+    try:
+        rooms = a._client().get_my_rooms()
+    except APIError as exc:
+        if exc.status_code == 404:  # a server from before there were rooms
+            return [], {}
+        raise
+    listed = {r["id"] for r in rooms}
+    after, news = {}, []
+    for room_id, was in told.items():
+        if was.get("in") and room_id not in listed:
+            try:
+                room = a._client().get_room(room_id)
+            except APIError as exc:
+                if exc.status_code != 404:
+                    raise
+                room = None
+            if room and room["ended_at"]:
+                rooms.append(room)
+            else:  # they left, or it is gone
+                after[room_id] = {**was, "in": False}
+    for room in rooms:
+        was = told.get(room["id"]) or {}
+        if was.get("in") and (was.get("said"), was.get("last")) == (room["said"], room["last_said_at"]):
+            if room["ended_at"] is None:
+                continue
+        comments = _newest_comments(room)
+        mark = was.get("mark") or {"until": None, "seen": []}
+        new = [c for c in _new_entries(comments, mark) if c.get("author_id") != me_id]
+        after[room["id"]] = _room_mark(room, comments, mark)
+        if new:
+            news.append({
+                "room_id": room["id"], "reason": room["reason"], "ended": room["ended_at"] is not None,
+                "comments": [{k: c.get(k) for k in ("id", "author_name", "content", "created_at")} for c in new],
+            })
+    return news, after
 
 
 def _unread(team_id: str) -> list[dict]:
@@ -158,13 +223,14 @@ def _unread(team_id: str) -> list[dict]:
 
 
 def _look(
-    entries: list[dict], team_id: str, projects: list[str], listening_on: str | None, told: dict,
+    entries: list[dict], me_id: str, team_id: str, projects: list[str], listening_on: str | None, told: dict,
 ) -> tuple[dict, dict]:
     """The news, given the unread `entries`, and what will have been told
     once it is said."""
     new, mark = _new_entries(entries, told["inbox"]), _inbox_mark(entries, told["inbox"])
-    sprints, after = [], dict(told["sprints"])
+    sprints, after, rooms, rooms_after = [], dict(told["sprints"]), [], {}
     try:
+        rooms, rooms_after = _room_news(me_id, told["rooms"])
         for project_id in projects:
             news, now = _sprint_news(project_id, after.get(project_id) or {})
             after[project_id] = now
@@ -172,7 +238,7 @@ def _look(
                 sprints.append(news)
     except (APIError, httpx.HTTPError):
         # What is already known is said first; the next wait fails on this.
-        if not new and not sprints:
+        if not new and not sprints and not rooms:
             raise
     # A poll of the feed is how the server knows who is listening
     # (CHT-2252). News doesn't wait on that, nor does a wait end because the
@@ -182,9 +248,12 @@ def _look(
         a._client().get_team_activities(
             team_id=team_id, skip=0, limit=1, project_id=listening_on, since=a._now_utc().isoformat(), for_me=True)
     except (APIError, httpx.HTTPError) as exc:
-        if not (new or sprints or a._is_transient(exc)):
+        if not (new or sprints or rooms or a._is_transient(exc)):
             raise
-    return {"inbox": new, "sprints": sprints}, {"inbox": mark, "sprints": after}
+    return (
+        {"inbox": new, "sprints": sprints, "rooms": rooms},
+        {"inbox": mark, "sprints": after, "rooms": {**told["rooms"], **rooms_after}},
+    )
 
 
 # -- saying -----------------------------------------------------------------
@@ -216,6 +285,15 @@ def _lines(news: dict) -> list[str]:
             )
         if s["awaiting_approval"]:
             out.append(f"  Attested, waiting for approval: {', '.join(map(_plain, s['awaiting_approval']))}.")
+        if s.get("room_id"):
+            out.append(f"  The crew is settling it in a room: `chaotic room join {s['room_id']}`.")
+    for room in news["rooms"]:
+        out.append(f"In the room \"{_plain(room['reason'])}\" ({room['room_id']}):")
+        for c in room["comments"]:
+            said = _plain(c["content"])
+            out.append(f"  {_plain(c['author_name']) or 'Chaotic'}: {said[:_SAID]}{'…' if len(said) > _SAID else ''}")
+        if not room["ended"]:
+            out.append(f"  Answer with `chaotic room say {room['room_id']} \"...\"`.")
     return out
 
 
@@ -233,7 +311,7 @@ def _still(owner: str | None) -> None:
         raise SystemExit(1)
 
 
-def _wait(team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | None:
+def _wait(me_id, team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | None:
     """The news and what it makes told, or None at the deadline. Looks at
     least once."""
     deadline, backoff_idx = a._deadline(), 0
@@ -256,7 +334,7 @@ def _wait(team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | N
                 told["inbox"] = _inbox_mark(entries)
                 _still(owner)
                 remember(told)
-            news, after = _look(entries, team_id, projects, listening_on, told)
+            news, after = _look(entries, me_id, team_id, projects, listening_on, told)
         except Exception as exc:  # noqa: BLE001 - re-raised unless transient
             if not a._is_transient(exc):
                 raise
@@ -266,7 +344,7 @@ def _wait(team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | N
         else:
             _still(owner)  # else this may be another owner's inbox
             backoff_idx = max(0, backoff_idx - 1)
-            if news["inbox"] or news["sprints"]:
+            if any(news.values()):
                 return news, after
             if after != told:
                 remember(after)
@@ -307,7 +385,8 @@ def register(await_):
 
         Wakes when something reaches your inbox (an @mention, an
         assignment, a review), when the project's sprint goes into limbo,
-        and when its next sprint opens. Changes to files you look after
+        and when its next sprint opens. In a room you have joined
+        (`chaotic room`), it wakes on whatever the others say. Changes to files you look after
         wait quietly in the inbox.
 
         Each thing is said once, and what happens between two waits is
@@ -342,7 +421,7 @@ def register(await_):
                 # Only a key confined to a project is refused the team's feed.
                 listening_on = me.get("agent_project_id") or (projects[0] if len(projects) == 1 else None)
                 path = _told_path(me["id"], a._main().get_api_url(), team_id)
-                found = _wait(team_id, projects, listening_on, path, owner)
+                found = _wait(me["id"], team_id, projects, listening_on, path, owner)
             except (click.ClickException, session_identity.SessionIdentityError) as exc:
                 a._stderr(f"await: {exc.format_message() if isinstance(exc, click.ClickException) else exc}")
                 raise SystemExit(1) from exc

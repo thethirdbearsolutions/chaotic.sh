@@ -45,7 +45,7 @@ from app.services.ritual_service import (
     RitualNotApplicableError,
     RitualService,
 )
-from app.services import waiting_move
+from app.services import room_service, waiting_move
 from app.services.team_service import TeamService
 from app.services.sprint_service import SprintService
 from app.enums import ApprovalMode, RitualTrigger
@@ -318,6 +318,7 @@ async def get_limbo_status(
     return LimboStatusResponse(
         in_limbo=in_limbo,
         sprint_id=limbo_sprint.id if limbo_sprint else None,
+        room_id=await room_service.of_limbo(limbo_sprint.id if limbo_sprint else None),
         pending_rituals=pending_responses,
         completed_rituals=completed_responses,
     )
