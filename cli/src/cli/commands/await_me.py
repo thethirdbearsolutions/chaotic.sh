@@ -41,8 +41,6 @@ _SAID = 2000
 _OVERLAP = timedelta(seconds=60)
 """Entries this much older than the newest one told are compared by id, not
 by time: two written together can arrive out of order."""
-_WRITTEN_TOGETHER = timedelta(seconds=5)
-"""At most this long between a comment and the notice of an @mention in it."""
 
 
 # -- what this session has been told ----------------------------------------
@@ -179,9 +177,10 @@ def _room_mark(room: dict, comments: list[dict], before: dict | None = None) -> 
     }
 
 
-def _comments_since(room: dict, mark: dict) -> tuple[list[dict], int]:
+def _comments_since(room: dict, mark: dict, whole: bool) -> tuple[list[dict], int]:
     """The room's comments back to where `mark` stops, and how many older
-    ones were left out: with nothing told yet, one page is enough."""
+    ones were left out: with nothing told yet, one page is enough, unless
+    they want the `whole` of it."""
     floor = a._parse_event_dt(mark["until"]) - _OVERLAP if mark.get("until") else None
     found, end = {}, room["said"]
     while end > 0:
@@ -190,22 +189,21 @@ def _comments_since(room: dict, mark: dict) -> tuple[list[dict], int]:
         page = a._client().get_document_comments(room["id"], skip=start, limit=_LIMIT if end == room["said"] else end - start)
         found.update((c["id"], c) for c in page)
         end = start
-        if floor is None or any(a._parse_event_dt(c["created_at"]) < floor for c in page):
+        if any(a._parse_event_dt(c["created_at"]) < floor for c in page) if floor else not whole:
             break
     return list(found.values()), end if floor is None else 0
 
 
 def _said_in_rooms(entry: dict, rooms: list[dict], told: dict) -> bool:
-    """Whether an inbox entry is the @mention in a comment that is told as
-    said in a room. It carries no comment id, only the room, and is written
-    with the comment. (An @mention edited in later is news of its own.)"""
-    room_id = entry.get("document_id")
-    if entry.get("kind") != "mention" or not room_id:
+    """Whether an inbox entry is the @mention in a comment that this answer,
+    or one before it, tells as said in a room. A server that does not say
+    which comment has it told twice: better than not at all."""
+    comment_id = entry.get("comment_id")
+    if entry.get("kind") != "mention" or not comment_id:
         return False
-    times = [c["created_at"] for r in rooms if r["room_id"] == room_id for c in r["comments"]]
-    times += [k.rpartition(" ")[2] for k in ((told.get(room_id) or {}).get("mark") or {}).get("seen", ())]
-    at = a._parse_event_dt(entry["created_at"])
-    return any(t <= at <= t + _WRITTEN_TOGETHER for t in map(a._parse_event_dt, times) if t)
+    said = {c["id"] for r in rooms for c in r["comments"]}
+    seen = ((told.get(entry.get("document_id")) or {}).get("mark") or {}).get("seen", ())
+    return comment_id in said or comment_id in {k.partition(" ")[0] for k in seen}
 
 
 def _room_news(me_id: str, team_id: str, told: dict) -> tuple[list[dict], dict]:
@@ -240,7 +238,9 @@ def _room_news(me_id: str, team_id: str, told: dict) -> tuple[list[dict], dict]:
                 continue
         mark = was.get("mark") or {"until": None, "seen": []}
         try:
-            comments, earlier = _comments_since(room, mark)
+            # They were in it while it was empty: all of it is new to them.
+            whole = bool(was.get("in")) and was.get("said") == 0
+            comments, earlier = _comments_since(room, mark, whole)
         except APIError as exc:
             if exc.status_code != 404:
                 raise

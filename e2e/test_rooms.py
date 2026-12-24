@@ -89,4 +89,7 @@ def test_a_question_others_can_walk_into(agent, test_project):
     assert after["inbox"] == [] and [c["content"] for c in after["rooms"][0]["comments"]] == [
         "@finch can you change it?", "**This room has ended.** ISO dates."]
     finch.quiet()
+    # Called in a room that has ended: only the inbox can tell it.
+    wren("doc", "comment", room, "@finch one more thing")
+    assert len(finch.hear()["inbox"]) == 1
     assert "Settled: ISO dates." in finch("room", "list", "--ended")

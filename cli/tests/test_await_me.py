@@ -471,16 +471,23 @@ def test_another_teams_room_is_for_the_wait_on_that_team(run):
 
 
 def test_a_mention_in_a_room_is_said_once(run):
-    of_two = entry(9, "10:00:20", document_id="r1")
+    of_two = entry(9, "10:00:20", document_id="r1", comment_id="c3")
     start = Rooms({"comments": [ONE]})
     run(start, "--json")
     both = news(run(Rooms({"comments": [ONE, TWO]}, inboxes=[[of_two]]), "--json"))
     assert both["inbox"] == [] and both["rooms"][0]["comments"][0]["id"] == "c3"
     # The room was read after the inbox: the entry is seen only by the next look.
     assert run(Rooms({"comments": [ONE, TWO]}, inboxes=[[of_two]]), "--json").exit_code == 124
-    # One edited in later, or in a document that is no room, is news.
-    late, note = entry(10, "10:05:00", document_id="r1"), entry(11, "10:05:00", document_id="d1")
-    assert ids(run(Rooms({"comments": [ONE, TWO]}, inboxes=[[of_two, late, note]]), "--json")) == ["e10", "e11"]
+    # A moment later, by a comment the room does not tell: it ended, or they
+    # have left, or the server is older and does not say which comment.
+    after = [entry(10, "10:00:21", document_id="r1", comment_id="c9"), entry(11, "10:00:22", document_id="r1")]
+    assert ids(run(Rooms({"comments": [ONE, TWO], "gone": "left"}, inboxes=[[of_two, *after]]), "--json")) == ["e10", "e11"]
+
+
+def test_all_that_was_said_since_it_was_empty(run):
+    run(Rooms({"comments": []}), "--json")
+    [room] = news(run(Rooms({"comments": many(450)}), "--json"))["rooms"]
+    assert len(room["comments"]) == 450 and room["earlier"] == 0
 
 
 def test_a_room_that_goes_as_it_is_read_hides_nothing(run):

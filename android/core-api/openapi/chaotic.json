@@ -14815,6 +14815,17 @@
             ],
             "title": "Document Title"
           },
+          "comment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment Id"
+          },
           "url": {
             "anyOf": [
               {

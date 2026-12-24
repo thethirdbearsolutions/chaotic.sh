@@ -148,7 +148,7 @@ def register(cli):
         if m.is_json_output():
             m.output_json({**joined, "comments": comments})
             return
-        _say(joined["reason"])
+        _say(_line(joined["reason"]))
         _say(f"  {joined['url']}")
         if joined["about"]:
             _say()
@@ -196,7 +196,7 @@ def register(cli):
         if m.is_json_output():
             m.output_json(left)
             return
-        _say(f"You left: {left['reason']}")
+        _say(f"You left: {_line(left['reason'])}")
 
     @room.command("end")
     @click.argument("room_id")
@@ -214,4 +214,4 @@ def register(cli):
         if m.is_json_output():
             m.output_json(ended)
             return
-        _say(f"Ended: {ended['reason']}")
+        _say(f"Ended: {_line(ended['reason'])}")

@@ -99,13 +99,15 @@ class TestARoom:
         left = await call("POST", f"{path}/leave", headers=crew["Wren"][1])
         assert "Wren" not in [p["user"]["name"] for p in left["people"]]
 
-    async def test_the_rooms_i_am_in(self, call, open_room, crew):
+    async def test_the_rooms_i_am_in(self, call, open_room, crew, test_team):
         wren, tern = crew["Wren"][1], crew["Tern"][1]
         room = await open_room(wanted=["tern"], headers=wren)
         await open_room("Not Wren's")
         [mine] = await call("GET", "/rooms", headers=wren)
         assert mine["id"] == room["id"] and await call("GET", "/rooms", headers=tern) == []  # called, not come
-        comment = await call("POST", f"/documents/{room['id']}/comments", {"content": "Me"}, headers=tern, status=201)
+        comment = await call("POST", f"/documents/{room['id']}/comments", {"content": "@wren me"}, headers=tern, status=201)
+        [line] = await _inbox(call, crew["Wren"], test_team)
+        assert line["comment_id"] == comment["id"]  # so that `await me` tells it once
         [mine] = await call("GET", "/rooms", headers=wren)
         assert (mine["said"], mine["last_said_at"]) == (1, comment["created_at"])
         await call("POST", f"/rooms/{room['id']}/end", {"outcome": "Tern"}, headers=wren)
@@ -217,6 +219,12 @@ class TestALimbosRoom:
             _, limbo = await self._limbo(call, test_project)
         assert limbo["in_limbo"] and limbo["room_id"] is None
         assert not await OxydeDocument.objects.all() and not await OxydeRoom.objects.all()
+        # A refusal is one, too, when the room cannot be looked up.
+        issue = await call("POST", f"/projects/{test_project.id}/issues", {"title": "Next"}, status=201)
+        with monkeypatch.context() as patched:
+            patched.setattr(room_service, "_of_limbo", broken)
+            refused = await call("PATCH", f"/issues/{issue['id']}", {"status": "in_progress"}, status=409)
+        assert refused["detail"]["error_code"] == "sprint_in_limbo"
         attest = ("POST", f"/rituals/{retro['id']}/attest?project_id={test_project.id}", {"note": "x"})
         await call(*attest)
 

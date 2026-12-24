@@ -61,6 +61,7 @@ class InboxEntryResponse(HasPrincipals, HasWebLink, BaseModel):
     issue_title: str | None = None  # its title now, so a row can say what it is about (CHT-2394)
     document_id: str | None = None
     document_title: str | None = None
+    comment_id: str | None = None  # the comment it is about, on that issue or document
     url: str | None = None  # that issue's or document's page in the web app (CHT-1871)
     ritual_id: str | None = None
     ritual_name: str | None = None  # its name now, None once deleted (CHT-2394)

@@ -87,7 +87,16 @@ async def where(user_id: str) -> list[OxydeDocument]:
 
 
 async def of_limbo(sprint_id: str | None) -> str | None:
-    """The id of the open room where the sprint's limbo is being settled."""
+    """The id of the open room where the sprint's limbo is being settled.
+    Never raises: a refusal is one with or without it."""
+    try:
+        return await _of_limbo(sprint_id)
+    except Exception:
+        logger.exception("could not look for the room of the limbo of sprint %s", sprint_id)
+        return None
+
+
+async def _of_limbo(sprint_id: str | None) -> str | None:
     room = await OxydeRoom.objects.get_or_none(sprint_id=sprint_id, ended_at=None) if sprint_id else None
     if room is None:
         return None
