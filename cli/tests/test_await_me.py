@@ -210,6 +210,16 @@ def test_it_works_when_it_cannot_remember(run, monkeypatch):
     assert ids(result) == ["e2"] and "disk full" in result.stderr
 
 
+def test_a_sprint_opening_is_heard_when_it_cannot_remember_and_it_warns_once(run, monkeypatch):
+    def full(*_):
+        raise OSError("disk full")
+    monkeypatch.setattr(session_identity, "write_cache", full)
+    result = run(Client([[]], sprints=[sprint(1), sprint(1), sprint(1)]))
+    assert result.exit_code == 124 and result.stderr.count("disk full") == 1
+    opened = news(run(Client([[]], sprints=[sprint(1), sprint(1), sprint(2)]), "--json"))
+    assert [s["event"] for s in opened["sprints"]] == ["sprint_opened"]
+
+
 class During(Client):
     """Runs `then` in the middle of its second look: something else this
     session does while it waits."""
@@ -260,11 +270,44 @@ def test_a_sprint_that_cannot_be_read_is_an_error_when_there_is_nothing_to_say(r
     assert run(Client(sprints=[APIError("Gone", status_code=404)])).exit_code == 1
 
 
-def test_not_being_seen_to_listen_does_not_end_the_wait(run, monkeypatch):
-    def refuse(self, **_):
-        raise APIError("No", status_code=403)
-    monkeypatch.setattr(Client, "get_team_activities", refuse)
-    assert ids(run(Client([[], [NEW]]), "--json")) == ["e2"]
+def failing_feed(monkeypatch, error):
+    def fail(self, **_):
+        raise error
+    monkeypatch.setattr(Client, "get_team_activities", fail)
+
+
+def test_a_busy_feed_does_not_end_the_wait(run, monkeypatch):
+    failing_feed(monkeypatch, httpx.ReadTimeout("slow"))
+    result = run(Client([[], [], [NEW]]), "--json")
+    assert ids(result) == ["e2"]
+
+
+def test_a_refused_feed_ends_the_wait_after_the_news(run, monkeypatch):
+    run(Client([[]]))
+    failing_feed(monkeypatch, APIError("No", status_code=403))
+    assert ids(run(Client([[NEW]]), "--json")) == ["e2"]
+    assert run(Client([[NEW]])).exit_code == 1
+
+
+def test_a_key_of_another_team_is_told_so(run):
+    result = run(Client([[]], me={"id": "me", "agent_team_id": "t2"}))
+    assert result.exit_code == 1 and "chaotic team use" in result.stderr
+
+
+def test_a_mention_during_a_first_look_that_fails_is_heard(run):
+    busy = APIError("busy", status_code=503)
+    assert ids(run(Client([[], [NEW]], sprints=[busy, sprint(1)]), "--json")) == ["e2"]
+
+
+def test_a_mention_after_a_first_wait_that_never_read_the_sprint_is_heard(run):
+    assert run(Client([[]], sprints=[APIError("busy", status_code=503)])).exit_code == 124
+    assert ids(run(Client([[NEW]]), "--json")) == ["e2"]
+
+
+def test_an_entry_another_wait_said_meanwhile_is_not_said_next_time(run):
+    said = {"inbox": await_me._inbox_mark([entry(4, "10:59:30")]), "sprints": {}}
+    assert ids(run(During(other_wait(said), [[], [], [NEW]]), "--json")) == ["e2"]
+    assert run(Client([[NEW, entry(4, "10:59:30")]])).exit_code == 124
 
 
 def test_another_owners_inbox_is_never_told_as_this_ones(run, monkeypatch):
