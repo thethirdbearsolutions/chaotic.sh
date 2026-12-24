@@ -22473,7 +22473,7 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 50,
+            "maxItems": 25,
             "title": "Wanted",
             "description": "Whom to call, by their @mention handles. Everyone else can join too, but is not called.",
             "default": []
@@ -22548,6 +22548,10 @@
               }
             ],
             "title": "Url"
+          },
+          "team_id": {
+            "type": "string",
+            "title": "Team Id"
           },
           "project_id": {
             "anyOf": [
@@ -22685,6 +22689,7 @@
         "type": "object",
         "required": [
           "id",
+          "team_id",
           "project_id",
           "reason",
           "opened_at"

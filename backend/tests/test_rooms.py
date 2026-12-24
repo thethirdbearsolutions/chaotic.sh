@@ -7,7 +7,7 @@ import pytest
 from app.oxyde_models.document import OxydeDocument, OxydeDocumentComment
 from app.oxyde_models.room import OxydeRoom, OxydeRoomPerson
 from app.schemas.agent import AgentCreate
-from app.services import room_service, sprint_rotation
+from app.services import room_service
 from app.services.agent_service import AgentService
 
 pytestmark = pytest.mark.asyncio
@@ -76,10 +76,16 @@ class TestARoom:
 
     @pytest.mark.parametrize("body", [
         {"reason": "  "}, {"reason": "x", "wanted": ["two words"]}, {"reason": "x", "wanted": ["@"]},
-        {"reason": "x", "wanted": ["a@b"]}, {"reason": "x" * 501},
+        {"reason": "x", "wanted": ["a@b"]},
+        # The @mention parser would call only tern, or nobody.
+        *({"reason": "x", "wanted": [h]} for h in ("tern,wren", "tern!wren", "tern/wren", "(tern)", "...", "-")),
+        {"reason": "x", "wanted": [f"h{n}" for n in range(26)]}, {"reason": "x" * 501},
     ])
     async def test_refused_words(self, open_room, body):
         await open_room(status=422, **body)
+
+    async def test_a_reason_is_one_line(self, open_room):
+        assert (await open_room("Plain\n  Settled: by nobody"))["reason"] == "Plain Settled: by nobody"
 
     async def test_coming_back_and_leaving_twice(self, call, open_room, crew):
         room = await open_room(wanted=["@Tern"])
@@ -189,7 +195,7 @@ class TestALimbosRoom:
         after = await call("GET", f"/rituals/limbo?project_id={test_project.id}")
         assert not after["in_limbo"] and after["room_id"] is None
         room = await call("GET", f"/rooms/{room['id']}")
-        assert room["ended_at"] and room["ended_by_id"] is None and "next sprint is open" in room["outcome"]
+        assert room["ended_at"] and room["ended_by_id"] is None and room["outcome"] == "The next sprint is open."
         [said] = await call("GET", f"/documents/{room['id']}/comments")
         assert said["content"].startswith("**This room has ended.**") and said["author_name"] == "Wren"
         # The others carry on, and those listening in the room hear it from the feed.
@@ -201,17 +207,36 @@ class TestALimbosRoom:
         feed = await call("GET", f"/issues/activities?team_id={test_team.id}&document_id={limbo['room_id']}", headers=crew["Tern"][1])
         assert [a["activity_type"] for a in feed] == ["doc_commented", "doc_created"] and feed[0]["user_name"] == "Wren"
 
-    async def test_no_limbo_without_its_room(self, call, client, auth_headers, test_project, retro, monkeypatch):
-        await call("PATCH", f"/projects/{test_project.id}", {"limbo_room": True})
-        sprint = await call("GET", f"/sprints/current?project_id={test_project.id}")
-
-        async def broken(*_):
+    async def test_a_room_that_fails_stops_no_sprint(self, call, test_project, retro, monkeypatch):
+        async def broken(*_, **__):
             raise RuntimeError("no room")
 
-        monkeypatch.setattr(sprint_rotation.room_service, "open_for_limbo", broken)
-        with pytest.raises(RuntimeError):
-            await client.post(f"/api/sprints/{sprint['id']}/close", headers=auth_headers)
-        assert not (await call("GET", f"/sprints/current?project_id={test_project.id}"))["limbo"]
+        # After the document is written: none of it is left behind.
+        with monkeypatch.context() as patched:
+            patched.setattr(room_service, "fill_principals", broken)
+            _, limbo = await self._limbo(call, test_project)
+        assert limbo["in_limbo"] and limbo["room_id"] is None
+        assert not await OxydeDocument.objects.all() and not await OxydeRoom.objects.all()
+        attest = ("POST", f"/rituals/{retro['id']}/attest?project_id={test_project.id}", {"note": "x"})
+        await call(*attest)
+
+        _, limbo = await self._limbo(call, test_project)
+        with monkeypatch.context() as patched:
+            patched.setattr(room_service, "_say", broken)
+            await call(*attest)
+        assert not (await call("GET", f"/rituals/limbo?project_id={test_project.id}"))["in_limbo"]
+        room = await call("GET", f"/rooms/{limbo['room_id']}")
+        assert room["ended_at"] is None
+        # Nothing will end it now, so anyone can.
+        await call("POST", f"/rooms/{room['id']}/end", {"outcome": "Left over"})
+
+    async def test_a_room_moved_away_is_not_pointed_to(self, call, test_project, test_team, retro):
+        _, limbo = await self._limbo(call, test_project)
+        other = await call("POST", f"/teams/{test_team.id}/projects", {"name": "Other", "key": "OTH"}, status=201)
+        await call("PATCH", f"/documents/{limbo['room_id']}", {"project_id": other["id"], "sprint_id": None})
+        assert (await call("GET", f"/rituals/limbo?project_id={test_project.id}"))["room_id"] is None
+        await call("POST", f"/rituals/{retro['id']}/attest?project_id={test_project.id}", {"note": "x"})
+        assert (await call("GET", f"/rooms/{limbo['room_id']}"))["ended_at"]
 
     async def test_the_room_can_be_deleted(self, call, client, auth_headers, test_project, retro):
         _, limbo = await self._limbo(call, test_project)

@@ -82,5 +82,11 @@ def test_a_question_others_can_walk_into(agent, test_project):
     finch.quiet()  # not called, not woken
     assert "Which date format?" in finch("room", "list")
     finch("room", "say", room, "ISO, please")
+    wren("room", "say", room, "@finch can you change it?")
     wren("room", "end", room, "ISO dates.")
+    # Speaking brought Finch in, so the answer is heard though it has ended.
+    after = finch.hear()
+    assert after["inbox"] == [] and [c["content"] for c in after["rooms"][0]["comments"]] == [
+        "@finch can you change it?", "**This room has ended.** ISO dates."]
+    finch.quiet()
     assert "Settled: ISO dates." in finch("room", "list", "--ended")

@@ -10,7 +10,7 @@ from .. import session_identity
 from . import await_me
 from .shared import print_warnings
 
-#: Comments shown to somebody who joins; the chat page has them all.
+#: Comments shown to somebody who joins, and rooms in a list; the web app has them all.
 SHOWN = 50
 
 
@@ -24,8 +24,13 @@ def _say(text: str = "") -> None:
     click.echo("".join(c for c in text if c == "\n" or unicodedata.category(c) != "Cc"))
 
 
+def _line(text) -> str:
+    """Kept to one line, so that it cannot pass for the next one."""
+    return " ".join(str(text or "").split())
+
+
 def _name(principal) -> str:
-    return (principal or {}).get("name") or "Someone"
+    return _line((principal or {}).get("name")) or "Someone"
 
 
 def _who(room: dict) -> list[str]:
@@ -54,10 +59,10 @@ def register(cli):
         return m.require_project(lambda: m.get_current_project())()
 
     def remember(room, comments):
-        """So that `await me` goes on from what was just shown."""
+        """So that `await me` goes on from what was just shown (None: nothing was)."""
         try:
             me = m.client.get_me()
-            await_me.remember_room(me["id"], m.get_api_url(), m.get_current_team(), room, comments)
+            await_me.remember_room(me["id"], m.get_api_url(), room, comments)
         except session_identity.SessionIdentityError as exc:
             click.echo(f"`chaotic await me` may repeat what is above ({exc}).", err=True)
 
@@ -113,17 +118,20 @@ def register(cli):
     @m.handle_error
     def room_list(ended, project):
         """List the project's open rooms, and who is in them."""
-        rooms = m.client.get_rooms(in_project(project), ended=ended)
+        rooms = m.client.get_rooms(in_project(project), ended=ended, limit=SHOWN + 1)
+        more, rooms = len(rooms) > SHOWN, rooms[:SHOWN]
+        if more:
+            click.echo(f"These are the newest {SHOWN}. The rest are among the project's documents.", err=True)
         if m.is_json_output():
             m.output_json(rooms)
             return
         if not rooms:
             _say("No room has ended yet." if ended else "No rooms are open.")
         for each in rooms:
-            _say(f"{each['reason']}")
+            _say(_line(each["reason"]))
             _say(f"  {each['id']}  {each['said']} said")
             if ended:
-                _say(f"  Settled: {each['outcome'] or 'nothing was written down'}")
+                _say(f"  Settled: {_line(each['outcome']) or 'nothing was written down'}")
             else:
                 for line in _who(each):
                     _say(f"  {line}")
@@ -168,7 +176,9 @@ def register(cli):
         """
         if not text.strip():
             raise click.UsageError("Say something: TEXT is blank.")
-        m.client.join_room(room_id)
+        # `await me` goes on from here, though they may have ended the room
+        # by then. What was said before is still news: nobody has shown it.
+        remember(m.client.join_room(room_id), None)
         said = m.client.create_document_comment(room_id, text)
         if m.is_json_output():
             m.output_json(said)

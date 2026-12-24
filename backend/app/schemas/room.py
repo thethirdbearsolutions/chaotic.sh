@@ -1,4 +1,5 @@
 """Rooms (CHT-2628)."""
+import re
 from typing import ClassVar
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -14,24 +15,33 @@ def _some_text(v: str) -> str:
     return v.strip()
 
 
+def _one_line(v: str) -> str:
+    return " ".join(_some_text(v).split())
+
+
+# As the @mention parser reads one, and something of it left once it has
+# dropped punctuation: it would call only part of "a,b", and nobody for "...".
+_HANDLE = re.compile(r"(?=.*[A-Za-z0-9])[A-Za-z0-9._-]+")
+
+
 class RoomOpen(BaseModel):
     """What somebody opens a room with."""
 
     reason: str = Field(max_length=500, description="What it is about, in a line.")
     about: str | None = Field(default=None, description="More, in Markdown, for whoever walks in.")
     wanted: list[str] = Field(
-        default=[], max_length=50,
+        default=[], max_length=25,  # as many as one comment can call
         description="Whom to call, by their @mention handles. Everyone else can join too, but is not called.",
     )
 
-    _reason = field_validator("reason")(_some_text)
+    _reason = field_validator("reason")(_one_line)
 
     @field_validator("wanted")
     @classmethod
     def _handles(cls, v: list[str]) -> list[str]:
         handles = [h.strip().removeprefix("@") for h in v]
-        if not all(handles) or any(c.isspace() or c in "@`" for h in handles for c in h):
-            raise ValueError("each must be one @mention handle")
+        if wrong := [h for h in handles if not _HANDLE.fullmatch(h)]:
+            raise ValueError(f"each must be one @mention handle, not {wrong[0]!r}")
         return list(dict.fromkeys(handles))
 
 
@@ -63,6 +73,7 @@ class RoomResponse(HasPrincipals, BaseModel):
 
     id: str
     url: str | None = None  # its chat page in the web app
+    team_id: str
     project_id: str | None
     reason: str
     about: str | None = None

@@ -39,6 +39,7 @@ import kotlinx.serialization.encoding.Encoder
  * A room. Its id is its document's id, and what is said in it is that document's comments.
  *
  * @param id 
+ * @param teamId 
  * @param projectId 
  * @param reason 
  * @param openedAt 
@@ -61,6 +62,9 @@ data class RoomResponse (
 
     @SerialName(value = "id")
     val id: kotlin.String,
+
+    @SerialName(value = "team_id")
+    val teamId: kotlin.String,
 
     @SerialName(value = "project_id")
     val projectId: kotlin.String?,

@@ -41,6 +41,8 @@ _SAID = 2000
 _OVERLAP = timedelta(seconds=60)
 """Entries this much older than the newest one told are compared by id, not
 by time: two written together can arrive out of order."""
+_WRITTEN_TOGETHER = timedelta(seconds=5)
+"""At most this long between a comment and the notice of an @mention in it."""
 
 
 # -- what this session has been told ----------------------------------------
@@ -134,10 +136,13 @@ def remember_waking(me_id: str, api_url: str, team_id: str | None, inbox: list[d
     _save(_told_path(me_id, api_url, team_id), {"inbox": _inbox_mark(inbox), "sprints": {}, "rooms": {}})
 
 
-def remember_room(me_id: str, api_url: str, team_id: str | None, room: dict, comments: list[dict]) -> None:
-    """`chaotic room join` just showed `comments`, so a wait goes on from there."""
-    _save(_told_path(me_id, api_url, team_id), {
-        "inbox": None, "sprints": {}, "rooms": {room["id"]: _room_mark(room, comments)}})
+def remember_room(me_id: str, api_url: str, room: dict, comments: list[dict] | None) -> None:
+    """This session came into `room` and was shown `comments`, so a wait
+    goes on from there. None: it was shown nothing, only came in."""
+    now = _room_mark(room, comments or [])
+    if comments is None:
+        now.update(said=None, last=None)  # so the next wait looks
+    _save(_told_path(me_id, api_url, room["team_id"]), {"inbox": None, "sprints": {}, "rooms": {room["id"]: now}})
 
 
 # -- looking ----------------------------------------------------------------
@@ -174,17 +179,44 @@ def _room_mark(room: dict, comments: list[dict], before: dict | None = None) -> 
     }
 
 
-def _newest_comments(room: dict) -> list[dict]:
-    return a._client().get_document_comments(room["id"], skip=max(0, room["said"] - _LIMIT), limit=_LIMIT)
+def _comments_since(room: dict, mark: dict) -> tuple[list[dict], int]:
+    """The room's comments back to where `mark` stops, and how many older
+    ones were left out: with nothing told yet, one page is enough."""
+    floor = a._parse_event_dt(mark["until"]) - _OVERLAP if mark.get("until") else None
+    found, end = {}, room["said"]
+    while end > 0:
+        start = max(0, end - _LIMIT)
+        # The newest page asks for a full one: more may have been said by now.
+        page = a._client().get_document_comments(room["id"], skip=start, limit=_LIMIT if end == room["said"] else end - start)
+        found.update((c["id"], c) for c in page)
+        end = start
+        if floor is None or any(a._parse_event_dt(c["created_at"]) < floor for c in page):
+            break
+    return list(found.values()), end if floor is None else 0
 
 
-def _room_news(me_id: str, told: dict) -> tuple[list[dict], dict]:
+def _said_in_rooms(entry: dict, rooms: list[dict], told: dict) -> bool:
+    """Whether an inbox entry is the @mention in a comment that is told as
+    said in a room. It carries no comment id, only the room, and is written
+    with the comment. (An @mention edited in later is news of its own.)"""
+    room_id = entry.get("document_id")
+    if entry.get("kind") != "mention" or not room_id:
+        return False
+    times = [c["created_at"] for r in rooms if r["room_id"] == room_id for c in r["comments"]]
+    times += [k.rpartition(" ")[2] for k in ((told.get(room_id) or {}).get("mark") or {}).get("seen", ())]
+    at = a._parse_event_dt(entry["created_at"])
+    return any(t <= at <= t + _WRITTEN_TOGETHER for t in map(a._parse_event_dt, times) if t)
+
+
+def _room_news(me_id: str, team_id: str, told: dict) -> tuple[list[dict], dict]:
     """What others said in the rooms the caller is in, and in those that
     ended since the last look; and what will have been told."""
     try:
-        rooms = a._client().get_my_rooms()
+        # Another team's are for the wait on that team, which keeps its own file.
+        rooms = [r for r in a._client().get_my_rooms() if r["team_id"] == team_id]
     except APIError as exc:
-        if exc.status_code == 404:  # a server from before there were rooms
+        # A server from before there were rooms, or a key that may not ask.
+        if exc.status_code in (403, 404):
             return [], {}
         raise
     listed = {r["id"] for r in rooms}
@@ -206,13 +238,18 @@ def _room_news(me_id: str, told: dict) -> tuple[list[dict], dict]:
         if was.get("in") and (was.get("said"), was.get("last")) == (room["said"], room["last_said_at"]):
             if room["ended_at"] is None:
                 continue
-        comments = _newest_comments(room)
         mark = was.get("mark") or {"until": None, "seen": []}
+        try:
+            comments, earlier = _comments_since(room, mark)
+        except APIError as exc:
+            if exc.status_code != 404:
+                raise
+            continue  # it went since it was listed: the next look finds it gone
         new = [c for c in _new_entries(comments, mark) if c.get("author_id") != me_id]
         after[room["id"]] = _room_mark(room, comments, mark)
         if new:
             news.append({
-                "room_id": room["id"], "reason": room["reason"], "ended": room["ended_at"] is not None,
+                "room_id": room["id"], "reason": room["reason"], "ended": room["ended_at"] is not None, "earlier": earlier,
                 "comments": [{k: c.get(k) for k in ("id", "author_name", "content", "created_at")} for c in new],
             })
     return news, after
@@ -230,12 +267,14 @@ def _look(
     new, mark = _new_entries(entries, told["inbox"]), _inbox_mark(entries, told["inbox"])
     sprints, after, rooms, rooms_after = [], dict(told["sprints"]), [], {}
     try:
-        rooms, rooms_after = _room_news(me_id, told["rooms"])
         for project_id in projects:
             news, now = _sprint_news(project_id, after.get(project_id) or {})
             after[project_id] = now
             if news:
                 sprints.append(news)
+        # Last: a room is no reason to miss a limbo.
+        rooms, rooms_after = _room_news(me_id, team_id, told["rooms"])
+        new = [e for e in new if not _said_in_rooms(e, rooms, {**told["rooms"], **rooms_after})]
     except (APIError, httpx.HTTPError):
         # What is already known is said first; the next wait fails on this.
         if not new and not sprints and not rooms:
@@ -289,6 +328,8 @@ def _lines(news: dict) -> list[str]:
             out.append(f"  The crew is settling it in a room: `chaotic room join {s['room_id']}`.")
     for room in news["rooms"]:
         out.append(f"In the room \"{_plain(room['reason'])}\" ({room['room_id']}):")
+        if room["earlier"]:
+            out.append(f"  ({room['earlier']} earlier comments are on its page.)")
         for c in room["comments"]:
             said = _plain(c["content"])
             out.append(f"  {_plain(c['author_name']) or 'Chaotic'}: {said[:_SAID]}{'…' if len(said) > _SAID else ''}")

@@ -14,7 +14,7 @@ def person(name, wanted=False, joined=True, here=True):
 
 
 ROOM = {
-    "id": "r1", "url": "http://x/document/r1/chat", "reason": "Which format?", "about": "Two screens.", "ended_at": None,
+    "id": "r1", "team_id": "t1", "url": "http://x/document/r1/chat", "reason": "Which format?", "about": "Two screens.", "ended_at": None,
     "outcome": None, "said": 0, "last_said_at": None,
     "people": [person("Wren"), person("Tern", wanted=True, joined=False), person("Finch", here=False)],
 }
@@ -69,7 +69,7 @@ def test_join_shows_what_was_said(run, server):
 def test_say_comes_in_first(run, server):
     server.create_document_comment.return_value = {"id": "c1", "warnings": []}
     run("say", "r1", "ISO, please")
-    assert [c[0] for c in server.method_calls] == ["join_room", "create_document_comment"]
+    assert [c[0] for c in server.method_calls if c[0] != "get_me"] == ["join_room", "create_document_comment"]
     run("say", "r1", "  ", code=2)
     server.join_room.side_effect = APIError("This room has ended.", status_code=409)
     server.create_document_comment.reset_mock()
@@ -82,7 +82,9 @@ def test_list(run, server):
     assert "Which format?\n  r1  0 said\n  Here: Wren\n  Called, not here yet: Tern\n" in run("list")
     server.get_rooms.return_value = [{**ROOM, "outcome": "ISO dates."}]
     assert "Settled: ISO dates." in run("list", "--ended")
-    server.get_rooms.assert_called_with("p1", ended=True)
+    server.get_rooms.assert_called_with("p1", ended=True, limit=51)
+    server.get_rooms.return_value = [{**ROOM, "reason": "Plain\n  Settled: by nobody"}] * 51
+    assert run("list").count("Plain Settled: by nobody\n") == 50
     server.get_rooms.return_value = []
     assert "No rooms are open." in run("list")
 

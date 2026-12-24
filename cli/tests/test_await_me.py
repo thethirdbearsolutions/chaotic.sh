@@ -358,7 +358,7 @@ class Rooms(Client):
         self.looks, self.fetched = list(looks), 0
 
     def _room(self, comments, ended=False, gone=False):
-        return {"id": "r1", "reason": "Which format?", "ended_at": "2026-01-01T23:00:00Z" if ended else None,
+        return {"id": "r1", "team_id": "t1", "reason": "Which format?", "ended_at": "2026-01-01T23:00:00Z" if ended else None,
                 "said": len(comments), "last_said_at": comments[-1]["created_at"] if comments else None}
 
     def get_my_rooms(self):
@@ -417,9 +417,9 @@ def test_a_room_i_left_says_nothing(run, gone):
 
 
 def test_joining_showed_what_was_said(run):
-    room = {"id": "r1", "ended_at": None, "said": 1, "last_said_at": ONE["created_at"]}
+    room = {"id": "r1", "team_id": "t1", "ended_at": None, "said": 1, "last_said_at": ONE["created_at"]}
     import cli.main as main
-    await_me.remember_room("me", main.get_api_url(), "t1", room, [ONE])
+    await_me.remember_room("me", main.get_api_url(), room, [ONE])
     assert words(run(Rooms({"comments": [ONE, TWO]}), "--json")) == ["c3"]
 
 
@@ -440,3 +440,59 @@ def test_a_limbo_says_where_its_room_is(run):
         def get_limbo_status(self, project_id):
             return {**super().get_limbo_status(project_id), "room_id": "r9"}
     assert "chaotic room join r9" in run(InARoom(sprints=[sprint(1), sprint(1, limbo=True)])).stdout
+
+
+def many(n):
+    return [said(i, f"10:{i // 60:02}:{i % 60:02}") for i in range(n)]
+
+
+def test_however_much_was_said_between_two_waits(run):
+    run(Rooms({"comments": many(1)}), "--json")
+    assert words(run(Rooms({"comments": many(650)}), "--json")) == [f"c{i}" for i in range(1, 650)]
+
+
+def test_a_long_room_one_has_just_come_into(run):
+    [room] = news(run(Rooms({"comments": many(230)}), "--json"))["rooms"]
+    assert [c["id"] for c in room["comments"]] == [f"c{i}" for i in range(30, 230)] and room["earlier"] == 30
+
+
+def test_coming_in_by_speaking_hears_the_answer_and_the_end(run):
+    import cli.main as main
+    room = {"id": "r1", "team_id": "t1", "ended_at": None, "said": 1, "last_said_at": ONE["created_at"]}
+    await_me.remember_room("me", main.get_api_url(), room, None)
+    assert words(run(Rooms({"comments": [ONE, MINE, TWO], "ended": True}), "--json")) == ["c1", "c3"]
+
+
+def test_another_teams_room_is_for_the_wait_on_that_team(run):
+    class Elsewhere(Rooms):
+        def get_my_rooms(self):
+            return [{**r, "team_id": "t2"} for r in super().get_my_rooms()]
+    assert run(Elsewhere({"comments": [ONE]}), "--json").exit_code == 124
+
+
+def test_a_mention_in_a_room_is_said_once(run):
+    of_two = entry(9, "10:00:20", document_id="r1")
+    start = Rooms({"comments": [ONE]})
+    run(start, "--json")
+    both = news(run(Rooms({"comments": [ONE, TWO]}, inboxes=[[of_two]]), "--json"))
+    assert both["inbox"] == [] and both["rooms"][0]["comments"][0]["id"] == "c3"
+    # The room was read after the inbox: the entry is seen only by the next look.
+    assert run(Rooms({"comments": [ONE, TWO]}, inboxes=[[of_two]]), "--json").exit_code == 124
+    # One edited in later, or in a document that is no room, is news.
+    late, note = entry(10, "10:05:00", document_id="r1"), entry(11, "10:05:00", document_id="d1")
+    assert ids(run(Rooms({"comments": [ONE, TWO]}, inboxes=[[of_two, late, note]]), "--json")) == ["e10", "e11"]
+
+
+def test_a_room_that_goes_as_it_is_read_hides_nothing(run):
+    class Going(Rooms):
+        def get_document_comments(self, *args, **kwargs):
+            raise APIError("Document not found", status_code=404)
+    limbo = news(run(Going({"comments": [ONE]}, sprints=[sprint(1), sprint(1, limbo=True)]), "--json"))
+    assert limbo["sprints"][0]["event"] == "limbo" and limbo["rooms"] == []
+
+
+def test_a_limbo_is_said_though_the_rooms_cannot_be_read(run):
+    class Broken(Client):
+        def get_my_rooms(self):
+            raise APIError("no", status_code=400)
+    assert news(run(Broken(sprints=[sprint(1, limbo=True)]), "--json"))["sprints"][0]["event"] == "limbo"

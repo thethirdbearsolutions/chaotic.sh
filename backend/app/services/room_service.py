@@ -13,6 +13,7 @@ A project may have a sprint's limbo open one (``limbo_room``, CHT-2629).
 The sprint opens it and ends it (``app.services.sprint_rotation``), so
 nobody ends that one by hand. How a room is run is for those in it.
 """
+import logging
 from datetime import datetime, timezone
 
 from oxyde import execute_raw
@@ -29,6 +30,8 @@ from app.services.document_service import DocumentService, comment_response
 from app.services.notices import CalledToRoom, tell
 from app.services.principals import fill_principals
 from app.utils import ensure_utc
+
+logger = logging.getLogger(__name__)
 
 ICON = "🚪"
 
@@ -86,7 +89,12 @@ async def where(user_id: str) -> list[OxydeDocument]:
 async def of_limbo(sprint_id: str | None) -> str | None:
     """The id of the open room where the sprint's limbo is being settled."""
     room = await OxydeRoom.objects.get_or_none(sprint_id=sprint_id, ended_at=None) if sprint_id else None
-    return room.document_id if room else None
+    if room is None:
+        return None
+    # Moved to another project, it is out of reach of some whom it is for.
+    sprint = await OxydeSprint.objects.get(id=sprint_id)
+    here = await OxydeDocument.objects.filter(id=room.document_id, project_id=sprint.project_id).exists()
+    return room.document_id if here else None
 
 
 async def show_all(documents: list[OxydeDocument]) -> list[RoomResponse]:
@@ -110,7 +118,7 @@ async def show_all(documents: list[OxydeDocument]) -> list[RoomResponse]:
     said = {r["document_id"]: r for r in counted}
     found = [
         RoomResponse(
-            id=d.id, project_id=d.project_id, reason=d.title, about=d.content, sprint_id=room.sprint_id,
+            id=d.id, team_id=d.team_id, project_id=d.project_id, reason=d.title, about=d.content, sprint_id=room.sprint_id,
             opened_by_id=d.author_id, opened_at=ensure_utc(d.created_at), ended_at=room.ended_at,
             ended_by_id=room.ended_by_id, outcome=room.outcome, people=people.get(d.id, []),
             said=said[d.id]["n"] if d.id in said else 0, last_said_at=said[d.id]["last"] if d.id in said else None,
@@ -181,7 +189,9 @@ async def end(document: OxydeDocument, user, outcome: str) -> None:
     is how those listening hear of it."""
     async with atomic():
         room = await OxydeRoom.objects.get(document_id=document.id)
-        if room.ended_at is None and room.sprint_id is not None:
+        if room.ended_at is None and room.sprint_id is not None and await OxydeSprint.objects.filter(
+            id=room.sprint_id, limbo=True,
+        ).exists():
             raise RoomEndsWithLimbo("This room settles a sprint's limbo. It ends by itself when the next sprint opens.")
         if not await _end(document, user.id, outcome):
             raise RoomEnded("This room has ended already.")
@@ -224,7 +234,20 @@ def _whose_request() -> str | None:
 async def open_for_limbo(sprint: OxydeSprint, project: OxydeProject, rituals: list) -> None:
     """In the transaction that puts the sprint in limbo. It calls nobody:
     `chaotic await me` tells those who are awake of the limbo and its room,
-    and so does the refusal they meet at a claim or a close."""
+    and so does the refusal they meet at a claim or a close.
+
+    A limbo works without its room, so a failure here is logged and the
+    sprint closes all the same."""
+    try:
+        async with atomic():
+            await _open_for_limbo(sprint, project, rituals)
+    except Exception:
+        logger.exception("no room was opened for the limbo of sprint %s", sprint.id)
+
+
+async def _open_for_limbo(sprint: OxydeSprint, project: OxydeProject, rituals: list) -> None:
+    from app.api.documents import build_document_response
+
     owed = "\n".join(f"- **{r.name}**: {' '.join(r.prompt.split())}" for r in rituals)
     document = await DocumentService().create(
         DocumentCreate(
@@ -238,11 +261,25 @@ async def open_for_limbo(sprint: OxydeSprint, project: OxydeProject, rituals: li
         project.team_id, _whose_request(),
     )
     await OxydeRoom.objects.create(document_id=document.id, sprint_id=sprint.id)
+    shown = await fill_principals(build_document_response(document))
+
+    async def show_it():
+        await websocket.broadcast_document_event(
+            document.team_id, "created", shown.model_dump(mode="json"), project_id=document.project_id)
+
+    await on_commit(show_it)
 
 
 async def end_for_limbo(sprint: OxydeSprint) -> None:
-    """In the transaction that ends the sprint's limbo."""
-    room_id = await of_limbo(sprint.id)
-    document = await DocumentService().get_by_id(room_id) if room_id else None
-    if document is not None:
-        await _end(document, None, "The rituals are done and the next sprint is open.", says=_whose_request())
+    """In the transaction that ends the sprint's limbo. The next sprint
+    opens whether or not this works: a room left open can then be ended by
+    hand (`end`)."""
+    try:
+        async with atomic():
+            room = await OxydeRoom.objects.get_or_none(sprint_id=sprint.id, ended_at=None)
+            document = await DocumentService().get_by_id(room.document_id) if room else None
+            if document is not None:
+                # Not "the rituals are done": an admin may have cleared or removed them.
+                await _end(document, None, "The next sprint is open.", says=_whose_request())
+    except Exception:
+        logger.exception("the room of the limbo of sprint %s was not ended", sprint.id)

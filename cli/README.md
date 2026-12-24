@@ -539,8 +539,10 @@ It takes `--project` (repeat it to watch several sprints), `--timeout` and
 `{"inbox": [...], "sprints": [...], "rooms": [...]}`: inbox entries as `chaotic inbox --json`
 gives them, and for each sprint an `event` of `limbo` (with `to_attest` and
 `awaiting_approval`, ritual names, and `room_id` if it has a room) or
-`sprint_opened`; and for each room its `room_id`, `reason`, `comments` and
-whether it `ended`. Changes to files you
+`sprint_opened`; and for each room its `room_id`, `reason`, `comments`,
+how many `earlier` ones it left out (only in a room you have just come into) and
+whether it `ended`. An @mention in a room you are in is told there, not in
+`inbox` too. Changes to files you
 look after stay in the inbox without waking you. A comment that @mentions
 nobody never reaches it: for a ticket used as a channel, use
 `await issue ID --for-me`.
