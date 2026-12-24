@@ -39,6 +39,7 @@ from app.enums import ApprovalMode, RitualArtifact, RitualTrigger, TeamActivityA
 from app.mcp_server import tools
 from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.document import OxydeDocument, OxydeDocumentComment
+from app.oxyde_models.room import OxydeRoom
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueComment, OxydeIssueRelation
 from app.oxyde_models.label import OxydeLabel
@@ -81,6 +82,8 @@ async def _project_rows(project, team, author):
     document = await OxydeDocument.objects.create(
         team_id=team.id, project_id=project.id, author_id=author.id, title=f"{project.key} doc", content="secret",
     )
+    # It is a room too (CHT-2628): that is a row beside the document.
+    await OxydeRoom.objects.create(document_id=document.id)
     doc_comment = await OxydeDocumentComment.objects.create(document_id=document.id, author_id=author.id, content="c")
     # A row only: no probe gets as far as its blob (CHT-1996).
     attachment = await OxydeAttachment.objects.create(
@@ -284,6 +287,13 @@ ROUTES = [
     ("PATCH", "/api/projects/{own_project}/owners/{user}", {"rule": "x"}, "user"),
     ("DELETE", "/api/projects/{own_project}/owners/{user}", None, "user"),
     ("POST", "/api/issues/batch-update", {"issue_ids": ["{own_issue}"], "add_label_ids": ["{label}"]}, "label"),
+    # Rooms, by their document's id (CHT-2628).
+    ("GET", "/api/projects/{project}/rooms", None, "project"),
+    ("POST", "/api/projects/{project}/rooms", {"reason": "x"}, "project"),
+    ("GET", "/api/rooms/{document}", None, "document"),
+    ("POST", "/api/rooms/{document}/join", None, "document"),
+    ("POST", "/api/rooms/{document}/leave", None, "document"),
+    ("POST", "/api/rooms/{document}/end", {"outcome": "x"}, "document"),
     # Comments.
     ("GET", "/api/issues/{issue}/comments", None, "issue"),
     ("POST", "/api/issues/{issue}/comments", {"content": "x"}, "issue"),

@@ -7185,6 +7185,385 @@
         }
       }
     },
+    "/api/projects/{project_id}/rooms": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "List Rooms",
+        "description": "The project's open rooms, newest first; with `ended`, those that\nhave ended instead.",
+        "operationId": "list_rooms_api_projects__project_id__rooms_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "ended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Ended"
+            }
+          },
+          {
+            "name": "skip",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "How many rows to skip before the page.",
+              "default": 0,
+              "title": "Skip"
+            },
+            "description": "How many rows to skip before the page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "description": "The most rows to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "The most rows to return."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RoomResponse"
+                  },
+                  "title": "Response List Rooms Api Projects  Project Id  Rooms Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Open Room",
+        "description": "Open a room in the project, and call whoever is wanted: a line in\neach one's inbox. If one of them cannot be reached, no room is opened.",
+        "operationId": "open_room_api_projects__project_id__rooms_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomOpen"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "My Rooms",
+        "description": "The open rooms the caller is in now, in every project.",
+        "operationId": "my_rooms_api_rooms_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RoomResponse"
+                  },
+                  "type": "array",
+                  "title": "Response My Rooms Api Rooms Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/rooms/{room_id}": {
+      "get": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Get Room",
+        "description": "A room and who is in it. What was said in it is\n`GET /documents/{room_id}/comments`.",
+        "operationId": "get_room_api_rooms__room_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Room Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/{room_id}/join": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Join Room",
+        "description": "Come into the room, called or not. Joining again changes nothing;\na room that has ended answers 409.",
+        "operationId": "join_room_api_rooms__room_id__join_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Room Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/{room_id}/leave": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "Leave Room",
+        "description": "Leave the room. It stays open for the others.",
+        "operationId": "leave_room_api_rooms__room_id__leave_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Room Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rooms/{room_id}/end": {
+      "post": {
+        "tags": [
+          "rooms"
+        ],
+        "summary": "End Room",
+        "description": "End the room for everyone, saying what was settled. Anyone who can\ntalk in it can end it, except the room of a sprint's limbo, which ends\nwhen the next sprint opens (409, as for one that has ended).",
+        "operationId": "end_room_api_rooms__room_id__end_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Room Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomEnd"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/labels/{label_id}": {
       "get": {
         "tags": [
@@ -14436,6 +14815,17 @@
             ],
             "title": "Document Title"
           },
+          "comment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment Id"
+          },
           "url": {
             "anyOf": [
               {
@@ -17713,6 +18103,17 @@
             ],
             "title": "Sprint Id"
           },
+          "room_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Id"
+          },
           "pending_rituals": {
             "items": {
               "$ref": "#/components/schemas/PendingRitualResponse"
@@ -19431,6 +19832,11 @@
             "title": "Require Owners",
             "default": false
           },
+          "limbo_room": {
+            "type": "boolean",
+            "title": "Limbo Room",
+            "default": false
+          },
           "ready_statuses": {
             "$ref": "#/components/schemas/ReadyStatuses",
             "default": "backlog_and_todo"
@@ -19731,6 +20137,11 @@
             "title": "Require Owners",
             "default": false
           },
+          "limbo_room": {
+            "type": "boolean",
+            "title": "Limbo Room",
+            "default": false
+          },
           "default_epic_id": {
             "anyOf": [
               {
@@ -19932,6 +20343,17 @@
               }
             ],
             "title": "Require Owners"
+          },
+          "limbo_room": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limbo Room"
           },
           "default_epic_id": {
             "anyOf": [
@@ -22021,6 +22443,270 @@
         "type": "object",
         "title": "RitualUpdate",
         "description": "Schema for updating a ritual."
+      },
+      "RoomEnd": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "maxLength": 5000,
+            "title": "Outcome",
+            "description": "What was settled, for whoever looks for it later."
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome"
+        ],
+        "title": "RoomEnd"
+      },
+      "RoomOpen": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Reason",
+            "description": "What it is about, in a line."
+          },
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "About",
+            "description": "More, in Markdown, for whoever walks in."
+          },
+          "wanted": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 25,
+            "title": "Wanted",
+            "description": "Whom to call, by their @mention handles. Everyone else can join too, but is not called.",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "RoomOpen",
+        "description": "What somebody opens a room with."
+      },
+      "RoomPerson": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wanted": {
+            "type": "boolean",
+            "title": "Wanted"
+          },
+          "joined_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joined At"
+          },
+          "here": {
+            "type": "boolean",
+            "title": "Here"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "wanted",
+          "here"
+        ],
+        "title": "RoomPerson",
+        "description": "Somebody who was called to the room, or came."
+      },
+      "RoomResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "team_id": {
+            "type": "string",
+            "title": "Team Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "About"
+          },
+          "sprint_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sprint Id"
+          },
+          "opened_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened By Id"
+          },
+          "opened_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "ended_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended By Id"
+          },
+          "ended_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "said": {
+            "type": "integer",
+            "title": "Said",
+            "default": 0
+          },
+          "last_said_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Said At"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/RoomPerson"
+            },
+            "type": "array",
+            "title": "People",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "team_id",
+          "project_id",
+          "reason",
+          "opened_at"
+        ],
+        "title": "RoomResponse",
+        "description": "A room. Its id is its document's id, and what is said in it is that\ndocument's comments."
       },
       "RosterEntry": {
         "properties": {

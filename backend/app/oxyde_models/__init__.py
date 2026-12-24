@@ -54,6 +54,7 @@ from app.oxyde_models.access_policy import OxydeAccessPolicy
 from app.oxyde_models.quota import OxydeQuotaReading
 from app.oxyde_models.pace import OxydePace
 from app.oxyde_models.project_owner import OxydeProjectOwner
+from app.oxyde_models.room import OxydeRoom, OxydeRoomPerson
 
 __all__ = [
     "OxydeAccessPolicy",
@@ -63,6 +64,8 @@ __all__ = [
     "OxydeIdempotencyRecord",
     "OxydePace",
     "OxydeProjectOwner",
+    "OxydeRoom",
+    "OxydeRoomPerson",
     "OxydePushDevice",
     "OxydePushPreference",
     "OxydeQuotaReading",

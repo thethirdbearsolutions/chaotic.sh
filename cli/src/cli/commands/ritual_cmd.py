@@ -445,6 +445,8 @@ def register(cli):
             if not pending_rituals:
                 console.print("[green]No pending sprint rituals.[/green]")
                 return
+            if status.get("room_id"):
+                console.print(f"The crew is settling these in a room: `chaotic room join {esc(status['room_id'])}`", soft_wrap=True)
             # Find first un-attested ritual
             next_r = None
             for r in pending_rituals:

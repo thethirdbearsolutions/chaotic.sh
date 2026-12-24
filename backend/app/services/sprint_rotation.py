@@ -32,6 +32,7 @@ from app.enums import ApprovalMode, IssueStatus, RitualTrigger, SprintStatus
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
+from app.services import room_service
 from app.services.notices import SprintRitualsDecided, SprintWaitsOn, tell, try_to_tell
 from app.services.ritual_selection import Selection, is_pending, select
 
@@ -362,6 +363,7 @@ async def request_close(sprint: OxydeSprint) -> OxydeSprint:
 
         if has_rituals:
             await _ask_admins(sprint)
+            await _open_room(sprint)
         else:
             await _rotate(sprint, next_sprint)
 
@@ -414,6 +416,7 @@ async def finish_limbo(sprint: OxydeSprint) -> OxydeSprint:
         )
         if result:
             await sprint.refresh()
+            await room_service.end_for_limbo(sprint)
             await _rotate(sprint, await _planned_or_new(sprint.project_id, carry_budget=sprint.budget))
     if result:
         # Out of limbo: none of its sprint rituals waits on anyone now,
@@ -630,6 +633,14 @@ async def _ask_admins(sprint: OxydeSprint) -> None:
         return
     for ritual in await pending_rituals(sprint.project_id, sprint.id):
         await ask_admins_about(ritual, sprint, project)
+
+
+async def _open_room(sprint: OxydeSprint) -> None:
+    """The sprint just entered limbo: a room to settle it in, where the
+    project wants one (CHT-2629)."""
+    project = await OxydeProject.objects.get_or_none(id=sprint.project_id)
+    if project is not None and project.limbo_room:
+        await room_service.open_for_limbo(sprint, project, await pending_rituals(sprint.project_id, sprint.id))
 
 
 async def ask_admins_about(ritual: OxydeRitual, sprint: OxydeSprint, project) -> None:

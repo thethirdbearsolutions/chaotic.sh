@@ -87,6 +87,7 @@ PNG = base64.b64decode(
 # Routes ROUTES has no entry for: they name no row, or one by a secret.
 MORE_ROUTES = [
     ("GET", "/api/auth/me", None),
+    ("GET", "/api/rooms", None),
     ("POST", "/api/auth/email-verification", None),
     ("POST", "/api/auth/email", {"email": "new@example.com", "password": "secret-pass-1"}),
     ("POST", "/api/auth/password", {"current_password": "secret-pass-1", "new_password": "secret-pass-2"}),

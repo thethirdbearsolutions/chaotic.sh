@@ -79,6 +79,7 @@ class ProjectService:
                 require_assignee_on_claim=project_in.require_assignee_on_claim,
                 require_epic_on_close=project_in.require_epic_on_close,
                 require_owners=project_in.require_owners,
+                limbo_room=project_in.limbo_room,
                 ready_statuses=project_in.ready_statuses,
                 never_ready_labels=never_ready,
             )

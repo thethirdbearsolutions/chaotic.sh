@@ -35,6 +35,9 @@ class OxydeProject(Model):
     # CHT-2455: `owner tell` reports failure for a change with a file that
     # nobody looks after. Off: it only says so.
     require_owners: bool = Field(default=False)
+    # CHT-2629: a sprint that goes into limbo opens a room for the crew to
+    # settle it in, and says where it is.
+    limbo_room: bool = Field(default=False)
     # An open epic in this project. New non-epic issues created with no
     # parent are filed under it, and under require_epic_on_close a close
     # with no parent files the issue under it instead of refusing. No

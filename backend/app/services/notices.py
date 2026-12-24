@@ -383,6 +383,28 @@ class Mentioned(Event):
 
 
 @dataclass(frozen=True, kw_only=True)
+class CalledToRoom(Event):
+    """``by`` opened a room (``document``) and wants ``to`` in it
+    (CHT-2628). To an inbox it is a mention in that document."""
+
+    document: object
+    to: Sequence[str]
+    by: object
+
+    async def notices(self) -> Sequence[Notice]:
+        to = [i for i in self.to if i != self.by.id]
+        if not to:
+            return ()
+        return [Notice(
+            kind=InboxEntryKind.MENTION, to=to,
+            title=f"{self.by.name} wants you in a room: {self.document.title}",
+            body=f"Come in with `chaotic room join {self.document.id}`.",
+            team_id=self.document.team_id, project_id=self.document.project_id, document_id=self.document.id,
+            source_id=self.by.id,
+        )]
+
+
+@dataclass(frozen=True, kw_only=True)
 class SubIssuesDone(Event):
     """``parent`` is open and has no open sub-issues left, and the change
     that did it (``how``) had nobody to ask "close it, or add more?"

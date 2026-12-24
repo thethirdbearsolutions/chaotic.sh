@@ -42,6 +42,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param sprintId 
  * @param pendingRituals 
  * @param completedRituals 
+ * @param roomId 
  */
 @Serializable
 
@@ -57,7 +58,10 @@ data class LimboStatusResponse (
     val pendingRituals: kotlin.collections.List<PendingRitualResponse>,
 
     @SerialName(value = "completed_rituals")
-    val completedRituals: kotlin.collections.List<CompletedRitualResponse>
+    val completedRituals: kotlin.collections.List<CompletedRitualResponse>,
+
+    @SerialName(value = "room_id")
+    val roomId: kotlin.String? = null
 
 ) {
 

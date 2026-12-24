@@ -203,6 +203,8 @@ USER_FKS_ALLOWED_TO_CASCADE = {
     ("oauth_authorization_requests", "bound_user_id"),
     ("team_members", "user_id"),
     ("ticket_limbo", "requested_by_id"),
+    # That they were in a room; what they said there stays (CHT-2628).
+    ("room_people", "user_id"),
     # A person's push registrations and notification choices are theirs
     # alone, and nothing else refers to them (CHT-1604, 0026).
     ("push_devices", "user_id"),

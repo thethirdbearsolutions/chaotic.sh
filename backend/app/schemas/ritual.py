@@ -520,6 +520,8 @@ class LimboStatusResponse(BaseModel):
 
     in_limbo: bool
     sprint_id: str | None
+    # The open room where it is being settled (CHT-2629), where the project has one.
+    room_id: str | None = None
     pending_rituals: list[PendingRitualResponse]
     completed_rituals: list[CompletedRitualResponse]
 

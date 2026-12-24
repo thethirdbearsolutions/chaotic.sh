@@ -268,6 +268,7 @@ def register(cli):
             f"Require Assignee on Claim: {esc(_yes_no(p.get('require_assignee_on_claim')))}\n"
             f"Require Epic on Close: {esc(_yes_no(p.get('require_epic_on_close')))}\n"
             f"Require Owners: {esc(_yes_no(p.get('require_owners')))}\n"
+            f"Limbo Room: {esc(_yes_no(p.get('limbo_room')))}\n"
             f"Ready Statuses: {esc(READY_LABELS.get(p.get('ready_statuses'), 'Backlog and todo'))}\n"
             f"Labels Never Ready: {esc(', '.join(p.get('never_ready_labels') or []) or 'None')}\n"
             f"Default Epic: {esc(_default_epic_label(p))}",
@@ -377,6 +378,8 @@ def register(cli):
                        "(the default epic is used when one is set)")
     @click.option("--require-owners/--no-require-owners", default=None,
                   help="Make 'owner tell' fail for a change with a file nobody looks after")
+    @click.option("--limbo-room/--no-limbo-room", default=None,
+                  help="Open a room when a sprint goes into limbo, for the crew to settle its rituals in")
     @click.option("--ready-statuses", type=click.Choice(list(READY_LABELS), case_sensitive=False),
                   help="What 'issue ready' lists and what can be started: todo leaves the backlog "
                        "out until someone moves a ticket to todo (default: backlog_and_todo)")
@@ -391,7 +394,7 @@ def register(cli):
     @_main().handle_error
     def project_update(name, description, color, estimate_scale, default_sprint_budget, no_default_sprint_budget,
                        unestimated_handling, require_estimate_on_claim, require_assignee_on_claim,
-                       require_epic_on_close, require_owners, ready_statuses, never_ready_labels, no_never_ready_labels,
+                       require_epic_on_close, require_owners, limbo_room, ready_statuses, never_ready_labels, no_never_ready_labels,
                        default_epic, no_default_epic):
         """Update the current project."""
         m = _main()
@@ -419,6 +422,7 @@ def register(cli):
             ("require_assignee_on_claim", require_assignee_on_claim),
             ("require_epic_on_close", require_epic_on_close),
             ("require_owners", require_owners),
+            ("limbo_room", limbo_room),
         ):
             if value is not None:
                 data[field] = value

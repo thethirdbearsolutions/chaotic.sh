@@ -143,6 +143,12 @@ doc history {doc}
 doc comment {doc} Hello => c2=id
 doc comment-edit {doc} {c2} Hi
 doc comment-delete {doc} {c2} --yes
+room open 'Which date format?' => room=id
+room list
+room join {room}
+room say {room} 'I will'
+room leave {room}
+room end {room} 'ISO dates'
 doc link {doc} {one}
 doc unlink {doc} {one}
 doc delete {doc} --yes

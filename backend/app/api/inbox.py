@@ -215,6 +215,7 @@ async def _build_responses(
             issue_title=issue.title if issue else None,
             document_id=entry.document_id,
             document_title=document.title if document else None,
+            comment_id=entry.comment_id,
             ritual_id=entry.ritual_id,
             ritual_name=ritual.name if ritual else None,
             # An id that names no one (its account deleted before CHT-1540

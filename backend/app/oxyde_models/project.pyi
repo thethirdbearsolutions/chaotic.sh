@@ -37,6 +37,7 @@ class OxydeProject(Model):
     require_assignee_on_claim: bool
     require_epic_on_close: bool
     require_owners: bool
+    limbo_room: bool
     default_epic_id: str | None
     ready_statuses: ReadyStatuses
     never_ready_labels: str | None
@@ -159,6 +160,9 @@ class OxydeProjectQuery(Query[OxydeProject]):
         lead_id__iexact: str | None = None,
         lead_id__in: list[str] | None = None,
         lead_id__isnull: bool | None = None,
+        limbo_room: bool | None = None,
+        limbo_room__in: list[bool] | None = None,
+        limbo_room__isnull: bool | None = None,
         name: str | None = None,
         name__contains: str | None = None,
         name__icontains: str | None = None,
@@ -332,6 +336,9 @@ class OxydeProjectQuery(Query[OxydeProject]):
         lead_id__iexact: str | None = None,
         lead_id__in: list[str] | None = None,
         lead_id__isnull: bool | None = None,
+        limbo_room: bool | None = None,
+        limbo_room__in: list[bool] | None = None,
+        limbo_room__isnull: bool | None = None,
         name: str | None = None,
         name__contains: str | None = None,
         name__icontains: str | None = None,
@@ -396,7 +403,7 @@ class OxydeProjectQuery(Query[OxydeProject]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["color", "-color", "created_at", "-created_at", "default_epic_id", "-default_epic_id", "default_sprint_budget", "-default_sprint_budget", "description", "-description", "estimate_scale", "-estimate_scale", "human_rituals_required", "-human_rituals_required", "icon", "-icon", "id", "-id", "issue_count", "-issue_count", "key", "-key", "lead_id", "-lead_id", "name", "-name", "never_ready_labels", "-never_ready_labels", "ready_statuses", "-ready_statuses", "require_assignee_on_claim", "-require_assignee_on_claim", "require_epic_on_close", "-require_epic_on_close", "require_estimate_on_claim", "-require_estimate_on_claim", "require_owners", "-require_owners", "team_id", "-team_id", "unestimated_handling", "-unestimated_handling", "updated_at", "-updated_at"]) -> "OxydeProjectQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["color", "-color", "created_at", "-created_at", "default_epic_id", "-default_epic_id", "default_sprint_budget", "-default_sprint_budget", "description", "-description", "estimate_scale", "-estimate_scale", "human_rituals_required", "-human_rituals_required", "icon", "-icon", "id", "-id", "issue_count", "-issue_count", "key", "-key", "lead_id", "-lead_id", "limbo_room", "-limbo_room", "name", "-name", "never_ready_labels", "-never_ready_labels", "ready_statuses", "-ready_statuses", "require_assignee_on_claim", "-require_assignee_on_claim", "require_epic_on_close", "-require_epic_on_close", "require_estimate_on_claim", "-require_estimate_on_claim", "require_owners", "-require_owners", "team_id", "-team_id", "unestimated_handling", "-unestimated_handling", "updated_at", "-updated_at"]) -> "OxydeProjectQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -412,7 +419,7 @@ class OxydeProjectQuery(Query[OxydeProject]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"]) -> "OxydeProjectQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "limbo_room", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"]) -> "OxydeProjectQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -436,7 +443,7 @@ class OxydeProjectQuery(Query[OxydeProject]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"]) -> "OxydeProjectQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "limbo_room", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"]) -> "OxydeProjectQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -444,11 +451,11 @@ class OxydeProjectQuery(Query[OxydeProject]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"]) -> "OxydeProjectQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "limbo_room", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"]) -> "OxydeProjectQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"], flat: bool = False) -> "OxydeProjectQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "limbo_room", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"], flat: bool = False) -> "OxydeProjectQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -678,6 +685,9 @@ class OxydeProjectManager(QueryManager[OxydeProject]):
         lead_id__iexact: str | None = None,
         lead_id__in: list[str] | None = None,
         lead_id__isnull: bool | None = None,
+        limbo_room: bool | None = None,
+        limbo_room__in: list[bool] | None = None,
+        limbo_room__isnull: bool | None = None,
         name: str | None = None,
         name__contains: str | None = None,
         name__icontains: str | None = None,
@@ -851,6 +861,9 @@ class OxydeProjectManager(QueryManager[OxydeProject]):
         lead_id__iexact: str | None = None,
         lead_id__in: list[str] | None = None,
         lead_id__isnull: bool | None = None,
+        limbo_room: bool | None = None,
+        limbo_room__in: list[bool] | None = None,
+        limbo_room__isnull: bool | None = None,
         name: str | None = None,
         name__contains: str | None = None,
         name__icontains: str | None = None,
@@ -915,11 +928,11 @@ class OxydeProjectManager(QueryManager[OxydeProject]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"]) -> OxydeProjectQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "limbo_room", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"]) -> OxydeProjectQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"], flat: bool = False) -> OxydeProjectQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["color", "created_at", "default_epic_id", "default_sprint_budget", "description", "estimate_scale", "human_rituals_required", "icon", "id", "issue_count", "key", "lead_id", "limbo_room", "name", "never_ready_labels", "ready_statuses", "require_assignee_on_claim", "require_epic_on_close", "require_estimate_on_claim", "require_owners", "team_id", "unestimated_handling", "updated_at"], flat: bool = False) -> OxydeProjectQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -1082,6 +1095,7 @@ class OxydeProjectManager(QueryManager[OxydeProject]):
         issue_count: int | None = None,
         key: str | None = None,
         lead_id: str | None = None,
+        limbo_room: bool | None = None,
         name: str | None = None,
         never_ready_labels: str | None = None,
         ready_statuses: ReadyStatuses | None = None,
