@@ -381,6 +381,8 @@ class TestCommands:
         assert "You are Search." in woken.output and "I look after search." in woken.output
         assert "chaotic sleep" in woken.output and "too old" not in woken.output
         assert "chaotic await me" in woken.output
+        [told] = si.sessions_dir().glob("*.told.json")
+        assert json.loads(told.read_text())["inbox"] == {"until": None, "seen": []}  # so whatever comes next is new
         assert si.active_ref() == OWNER
         assert "is asleep" in run("sleep").output
         assert "has not woken" in run("sleep").output

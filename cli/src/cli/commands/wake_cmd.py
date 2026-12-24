@@ -40,7 +40,7 @@ def register(cli):
         life = owner_life.read(m.client, record.get("asleep_since"), record.get("agent_name"))
         namesakes = owner_life.same_name(m.client, life["me"]) if record.get("created") else []
         if not {"profile", "inbox"} & set(life["unread_parts"]):
-            await_me.remember_waking(life["me"]["id"], m.get_api_url(), life["inbox"])
+            await_me.remember_waking(life["me"]["id"], m.get_api_url(), life["me"].get("agent_team_id"), life["inbox"])
         if m.is_json_output():
             m.output_json({
                 "external_ref": ref.strip(), "created": record.get("created", False),
@@ -63,7 +63,8 @@ def register(cli):
             click.echo(f"\nCould not put {', '.join(record['still_awake'])} to sleep yet: `chaotic sleep` tries again.")
         click.echo(
             "\nTo hear when someone wants you or the sprint turns over, keep "
-            "`chaotic await me --timeout 25m` running in the background, and run it again whenever it exits."
+            "`chaotic await me --timeout 25m` running in the background. "
+            "After exit 0 or 124, run it again."
         )
         click.echo("\nRun `chaotic sleep` when you stop, so the next session can wake at once.")
 

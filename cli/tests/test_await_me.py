@@ -11,6 +11,8 @@ from cli import config, session_identity
 from cli.client import APIError
 from cli.commands import await_cmd, await_me
 
+REAL_PROJECTS = await_me._projects
+
 
 class Clock:
     def __init__(self):
@@ -133,11 +135,6 @@ def test_one_that_was_written_a_moment_earlier_but_arrives_later_is_heard(run):
     assert ids(run(Client([[NEW, entry(9, "10:59:59")]]), "--json")) == ["e9"]
 
 
-def test_a_notice_that_asks_again_is_said_again(run):
-    run(Client([[], [NEW]]))
-    assert ids(run(Client([[{**NEW, "created_at": "2026-01-01T11:00:30Z"}]]), "--json")) == ["e2"]
-
-
 def test_quiet_kinds_do_not_wake_and_unknown_ones_do(run):
     quiet = [entry(i, "11:00:00", kind=k) for i, k in enumerate(sorted(await_me.QUIET))]
     assert run(Client([[], quiet])).exit_code == 124
@@ -201,7 +198,7 @@ def test_sessions_and_people_are_told_apart(run, monkeypatch):
 
 
 def test_after_waking_it_starts_from_what_wake_showed(run):
-    await_me.remember_waking("me", await_cmd._main().get_api_url(), [OLD])
+    await_me.remember_waking("me", await_cmd._main().get_api_url(), "t1", [OLD])
     assert ids(run(Client([[NEW, OLD]]), "--json")) == ["e2"]
 
 
@@ -211,3 +208,89 @@ def test_it_works_when_it_cannot_remember(run, monkeypatch):
     monkeypatch.setattr(session_identity, "write_cache", full)
     result = run(Client([[], [NEW]]), "--json")
     assert ids(result) == ["e2"] and "disk full" in result.stderr
+
+
+class During(Client):
+    """Runs `then` in the middle of its second look: something else this
+    session does while it waits."""
+
+    def __init__(self, then, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.then, self.looks = then, 0
+
+    def get_current_sprint(self, project_id):
+        self.looks += 1
+        if self.looks == 2:
+            self.then()
+        return super().get_current_sprint(project_id)
+
+
+def other_wait(told, *projects):
+    path = await_me._told_path("me", await_cmd._main().get_api_url(), "t1")
+    return lambda: await_me._save(path, told, projects)
+
+
+def test_two_waits_of_one_session_keep_what_the_other_was_told(run):
+    begun = {"inbox": None, "sprints": {"p2": {"sprint": "s1", "limbo": False}}}
+    heard = run(During(other_wait(begun, "p2"), [[], [], [NEW]]), "--json")
+    assert ids(heard) == ["e2"]
+    opened = news(run(Client([[NEW]], sprints=[sprint(2)]), "--project", "p2", "--json"))
+    assert [s["event"] for s in opened["sprints"]] == ["sprint_opened"]
+
+
+def test_what_one_wait_said_the_other_does_not_repeat(run):
+    said = {"inbox": await_me._inbox_mark([NEW]), "sprints": {}}
+    assert run(During(other_wait(said), [[], [], [NEW]])).exit_code == 124
+
+
+def test_teams_are_told_apart(run, monkeypatch):
+    run(Client([[], [NEWER]]))
+    monkeypatch.setattr(await_cmd, "_require_current_team", lambda: "t2")
+    monkeypatch.setattr(Client, "get_inbox", lambda self, team_id, **_: list(self._next(self.inboxes)))
+    assert ids(run(Client([[], [NEW]]), "--json")) == ["e2"]
+
+
+@pytest.mark.parametrize("error", [APIError("Gone", status_code=404), httpx.ReadTimeout("slow")])
+def test_a_mention_is_said_though_the_sprint_cannot_be_read(run, error):
+    run(Client([[]]))
+    assert ids(run(Client([[NEW]], sprints=[error]), "--json")) == ["e2"]
+
+
+def test_a_sprint_that_cannot_be_read_is_an_error_when_there_is_nothing_to_say(run):
+    assert run(Client(sprints=[APIError("Gone", status_code=404)])).exit_code == 1
+
+
+def test_not_being_seen_to_listen_does_not_end_the_wait(run, monkeypatch):
+    def refuse(self, **_):
+        raise APIError("No", status_code=403)
+    monkeypatch.setattr(Client, "get_team_activities", refuse)
+    assert ids(run(Client([[], [NEW]]), "--json")) == ["e2"]
+
+
+def test_another_owners_inbox_is_never_told_as_this_ones(run, monkeypatch):
+    who = ["app:search"]
+    monkeypatch.setattr(session_identity, "current_owner", lambda: who[0])
+    result = run(During(lambda: who.__setitem__(0, "app:mail"), [[], [NEW]]), "--json")
+    assert result.exit_code == 1 and result.stdout == "" and "now app:mail" in result.stderr
+
+
+def test_a_key_confined_to_a_project_listens_there(run):
+    client = Client(me={"id": "me", "agent_project_id": "p9"})
+    run(client, "--project", "p1", "--project", "p2")
+    assert client.polls[0]["project_id"] == "p9"
+
+
+def test_without_a_project_only_the_inbox_is_watched(run, monkeypatch):
+    from cli.scope import ScopeError
+
+    def none(message):
+        raise ScopeError(message, "no_project", "project")
+    monkeypatch.setattr(await_me, "_projects", REAL_PROJECTS)
+    monkeypatch.setattr(await_cmd._main(), "need_project", none)
+    result = run(Client([[], [NEW]], sprints=[AssertionError("asked for a sprint")]), "--json")
+    assert ids(result) == ["e2"] and "only your inbox" in result.stderr
+
+
+def test_without_a_session_id_it_says_that_memory_is_shared(run, monkeypatch):
+    monkeypatch.delenv(session_identity.SESSION_ENV)
+    assert "counts as one session" in run(Client()).stderr

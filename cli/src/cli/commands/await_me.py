@@ -12,17 +12,21 @@ answer. It is marked as told only after it has been printed.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import random
 import sys
 import unicodedata
 from datetime import timedelta
 
 import click
+import httpx
 
 from . import await_cmd as a
 from .. import session_identity
+from ..client import APIError
 
 INTERVAL = 10.0
 """Seconds between looks. Each is three small requests or so, and a whole
@@ -40,8 +44,8 @@ by time: two written together can arrive out of order."""
 
 # -- what this session has been told ----------------------------------------
 
-def _told_path(me_id: str, api_url: str):
-    slot = "\n".join((session_identity.session_tag(), api_url, me_id))
+def _told_path(me_id: str, api_url: str, team_id: str | None):
+    slot = "\n".join((session_identity.session_tag(), api_url, me_id, team_id or ""))
     return session_identity.sessions_dir() / f"{hashlib.sha256(slot.encode()).hexdigest()[:16]}.told.json"
 
 
@@ -53,32 +57,45 @@ def _load(path) -> dict:
     }
 
 
-def _save(path, told: dict) -> None:
+def _save(path, told: dict, projects: list[str] = ()) -> None:
+    """Add what was just told to what the file says now: another wait of
+    this session may have written since it was read. Only `projects`, the
+    ones this wait watches, have their sprint changed."""
     try:
         session_identity._ensure_dir()
-        session_identity.write_cache(path, told)
+        with session_identity._locked(path):
+            now = _load(path)
+            mark = _merged(now["inbox"], told["inbox"])
+            sprints = {**now["sprints"], **{p: told["sprints"][p] for p in projects if p in told["sprints"]}}
+            session_identity.write_cache(path, {"inbox": mark, "sprints": sprints})
     except (OSError, session_identity.SessionIdentityError) as exc:
         a._stderr(f"await: could not remember what you were told ({exc}), so the next wait may repeat it")
 
 
 def _entry_key(entry: dict) -> str:
-    # A notice that asks again keeps its id and gets a new created_at.
+    # With its time, so that old ones can be forgotten.
     return f"{entry['id']} {entry['created_at']}"
 
 
-def _inbox_mark(entries: list[dict], before: dict | None = None) -> dict:
-    """How far the inbox has been told, given its unread `entries`."""
-    newest = max((e["created_at"] for e in entries), key=a._parse_event_dt, default=None)
-    if before and before.get("until") and (
-            newest is None or a._parse_event_dt(before["until"]) > a._parse_event_dt(newest)):
-        newest = before["until"]
-    if newest is None:
+def _merged(one: dict | None, other: dict | None) -> dict | None:
+    """Everything either mark says was told."""
+    if not one or not other:
+        return one or other
+    until = max((m["until"] for m in (one, other) if m.get("until")), key=a._parse_event_dt, default=None)
+    if until is None:
         return {"until": None, "seen": []}
-    floor = a._parse_event_dt(newest) - _OVERLAP
-    seen = {_entry_key(e) for e in entries if a._parse_event_dt(e["created_at"]) >= floor}
-    kept = {k for k in (before or {}).get("seen", ())
-            if (at := a._parse_event_dt(k.rpartition(" ")[2])) and at >= floor}
-    return {"until": newest, "seen": sorted(seen | kept)}
+    floor = a._parse_event_dt(until) - _OVERLAP
+    return {"until": until, "seen": sorted(
+        k for k in {*one.get("seen", ()), *other.get("seen", ())}
+        if (at := a._parse_event_dt(k.rpartition(" ")[2])) and at >= floor
+    )}
+
+
+def _inbox_mark(entries: list[dict], before: dict | None = None) -> dict:
+    """How far the inbox has been told once its unread `entries` are."""
+    until = max((e["created_at"] for e in entries), key=a._parse_event_dt, default=None)
+    here = {"until": until, "seen": [_entry_key(e) for e in entries]}
+    return _merged(here, before or {"until": None, "seen": []})
 
 
 def _new_entries(entries: list[dict], mark: dict) -> list[dict]:
@@ -93,11 +110,10 @@ def _new_entries(entries: list[dict], mark: dict) -> list[dict]:
     return sorted(new, key=lambda e: a._parse_event_dt(e["created_at"]))
 
 
-def remember_waking(me_id: str, api_url: str, inbox: list[dict]) -> None:
+def remember_waking(me_id: str, api_url: str, team_id: str | None, inbox: list[dict]) -> None:
     """`chaotic wake` just showed `inbox` (every unread entry), so the first
     wait starts after it, and misses nothing that came in between."""
-    path = _told_path(me_id, api_url)
-    _save(path, {**_load(path), "inbox": _inbox_mark(inbox)})
+    _save(_told_path(me_id, api_url, team_id), {"inbox": _inbox_mark(inbox), "sprints": {}})
 
 
 # -- looking ----------------------------------------------------------------
@@ -135,13 +151,21 @@ def _look(team_id: str, projects: list[str], listening_on: str | None, told: dic
     else:
         new, mark = _new_entries(entries, told["inbox"]), _inbox_mark(entries, told["inbox"])
     sprints, after = [], dict(told["sprints"])
-    for project_id in projects:
-        news, after[project_id] = _sprint_news(project_id, after.get(project_id) or {})
-        if news:
-            sprints.append(news)
-    # A poll of the feed is how the server knows who is listening (CHT-2252).
-    client.get_team_activities(
-        team_id=team_id, skip=0, limit=1, project_id=listening_on, since=a._now_utc().isoformat(), for_me=True)
+    try:
+        for project_id in projects:
+            news, now = _sprint_news(project_id, after.get(project_id) or {})
+            after[project_id] = now
+            if news:
+                sprints.append(news)
+    except (APIError, httpx.HTTPError):
+        # What is already known is said first; the next wait fails on this.
+        if not new and not sprints:
+            raise
+    # A poll of the feed is how the server knows who is listening
+    # (CHT-2252). Nobody's news waits on that.
+    with contextlib.suppress(APIError, httpx.HTTPError):
+        client.get_team_activities(
+            team_id=team_id, skip=0, limit=1, project_id=listening_on, since=a._now_utc().isoformat(), for_me=True)
     return {"inbox": new, "sprints": sprints}, {"inbox": mark, "sprints": after}
 
 
@@ -194,9 +218,12 @@ def _still(owner: str | None) -> None:
 def _wait(team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | None:
     """The news and what it makes told, or None at the deadline. Looks at
     least once."""
-    deadline, backoff_idx, told = a._deadline(), 0, _load(path)
+    deadline, backoff_idx, start = a._deadline(), 0, None
     while True:
         _still(owner)
+        told = _load(path)  # each time: another wait of this session may have said something
+        if told["inbox"] is None:
+            told["inbox"] = start  # it could not be saved
         try:
             news, after = _look(team_id, projects, listening_on, told)
         except Exception as exc:  # noqa: BLE001 - re-raised unless transient
@@ -206,12 +233,13 @@ def _wait(team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | N
             backoff_idx += 1
             a._stderr(f"await: transient error ({type(exc).__name__}); retrying in {wait:.0f}s")
         else:
+            _still(owner)  # else this may be another owner's inbox
             backoff_idx = max(0, backoff_idx - 1)
             if news["inbox"] or news["sprints"]:
                 return news, after
-            if after != told:  # where this session started from
-                told = after
-                _save(path, told)
+            start = after["inbox"]
+            if after != told:
+                _save(path, after, projects)
             # Jittered, so a crew parked at once does not look at once.
             wait = INTERVAL * random.uniform(0.75, 1.25)
         if deadline is not None:
@@ -253,7 +281,8 @@ def register(await_):
         wait quietly in the inbox.
 
         Each thing is said once, and what happens between two waits is
-        said by the next one: run it again whenever it exits.
+        said by the next one: run it again after exit 0 or 124. Exit 1
+        says why it cannot listen, and would again.
 
         \b
         Example:
@@ -268,10 +297,15 @@ def register(await_):
                 owner = session_identity.current_owner()
                 team_id = a._require_current_team()
                 projects = _projects(named)
+                if not os.environ.get(session_identity.SESSION_ENV, "").strip():
+                    a._stderr(
+                        f"await: {session_identity.SESSION_ENV} is not set, so every `await me` with this key on this "
+                        "machine counts as one session: what one of them is told, the others are not."
+                    )
                 me = a._retrying(lambda: a._client().get_me(), "resolving the current user")
                 # Only a key confined to a project is refused the team's feed.
                 listening_on = me.get("agent_project_id") or (projects[0] if len(projects) == 1 else None)
-                path = _told_path(me["id"], a._main().get_api_url())
+                path = _told_path(me["id"], a._main().get_api_url(), team_id)
                 found = _wait(team_id, projects, listening_on, path, owner)
             except (click.ClickException, session_identity.SessionIdentityError) as exc:
                 a._stderr(f"await: {exc.format_message() if isinstance(exc, click.ClickException) else exc}")
@@ -285,5 +319,5 @@ def register(await_):
             else:
                 sys.stdout.write("\n".join(_lines(news)) + "\n")
             sys.stdout.flush()
-            _save(path, told)
+            _save(path, told, projects)
         raise SystemExit(0)
