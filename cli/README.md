@@ -481,6 +481,7 @@ take a positional ID and wait on that specific entity; plural subcommands
 take collection filters and wait on any matching entity.
 
 ```bash
+chaotic await me                              # Anything that is yours, on any ticket
 chaotic await issue CHT-1334                  # Specific issue
 chaotic await issues --project CHT            # Any issue in project CHT
 chaotic await doc D-91                        # Specific document
@@ -503,6 +504,20 @@ Collection filters on plurals (`issues`, `docs`) are currently limited to
 `--status`, …) are not yet wired through; combine `--type` with `--until`
 for client-side narrowing in the meantime.
 
+**`await me`** wakes when something reaches your inbox (an @mention, an
+assignment, a review), when the project's sprint goes into limbo, and when
+its next sprint opens. Each thing is said once per session, and what happens
+between two waits is said by the next one, so run it again after exit 0 or 124
+(exit 1 says why it cannot listen, and would again).
+It takes `--project` (repeat it to watch several sprints), `--timeout` and
+`--json`, not the other flags below. Its JSON is
+`{"inbox": [...], "sprints": [...]}`: inbox entries as `chaotic inbox --json`
+gives them, and for each sprint an `event` of `limbo` (with `to_attest` and
+`awaiting_approval`, ritual names) or `sprint_opened`. Changes to files you
+look after stay in the inbox without waking you. A comment that @mentions
+nobody never reaches it: for a ticket used as a channel, use
+`await issue ID --for-me`.
+
 **`await sprint` MVP limitation:** `await sprint [ID]` does NOT filter to
 just the sprint — the backend feed doesn't carry per-sprint scope, and
 the CLI doesn't fetch each event's parent issue to check its `sprint_id`.
@@ -520,6 +535,7 @@ when a required scope is missing.
 
 | Subcommand           | Required context                  | Notes                              |
 |----------------------|-----------------------------------|------------------------------------|
+| `await me`           | current team                      | Watches the current project's sprint, if there is one. Pass `--project` to override. |
 | `await issue ID`     | auth                              | Issue identifier is globally unique |
 | `await issues`       | current project                   | Mirrors `issue list`. Pass `--project` to override. |
 | `await doc ID`       | current team                      | Doc IDs are team-local              |
