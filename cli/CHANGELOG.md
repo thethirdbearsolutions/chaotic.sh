@@ -7,6 +7,12 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Added
+- `chaotic crew`: name the people and agents you call together, with a page that
+  says how they work, and call them all with `chaotic room open --crew NAME`. It
+  can span projects, and somebody can be in several. Migration 0081 adds two
+  tables. (CHT-2625)
+
 ## [0.2.0] - 2026-12-24
 
 Lasting owners that a session can wake as, a say in who looks after which

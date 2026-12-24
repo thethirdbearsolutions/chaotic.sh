@@ -931,6 +931,22 @@ class Routes:
 
     # Inbox (CHT-1250)
     # Rooms (CHT-2628). What is said in one is its document's comments.
+    def get_crews(self, team_id: str) -> list:
+        return self._request("GET", f"/teams/{team_id}/crews")
+
+    def get_crew(self, team_id: str, name: str) -> dict:
+        return self._request("GET", f"/teams/{team_id}/crews/{quote(name, safe='')}")
+
+    def create_crew(self, team_id: str, name: str, people: list[str] = (), page_id: str | None = None) -> dict:
+        return self._request("POST", f"/teams/{team_id}/crews", {"name": name, "people": list(people), "page_id": page_id})
+
+    def update_crew(self, team_id: str, crew: str, /, **change) -> dict:
+        """Only what is passed changes: name, add, remove, page_id (None: no page)."""
+        return self._request("PATCH", f"/teams/{team_id}/crews/{quote(crew, safe='')}", change)
+
+    def disband_crew(self, team_id: str, name: str) -> None:
+        self._request("DELETE", f"/teams/{team_id}/crews/{quote(name, safe='')}")
+
     def get_rooms(self, project_id: str, ended: bool = False, skip: int = 0, limit: int = 50) -> list:
         return self._request("GET", self._with_query(
             f"/projects/{project_id}/rooms", ended=str(ended).lower(), skip=skip, limit=limit))

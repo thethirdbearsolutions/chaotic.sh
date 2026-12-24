@@ -58,6 +58,23 @@ def register(cli):
             return m.require_team(m.resolve_project_id)(project)
         return m.require_project(lambda: m.get_current_project())()
 
+    def from_crews(names, project_id):
+        """The handles to call. Everyone left out is named, on stderr."""
+        from .crew_cmd import callable_in
+
+        team_id = m.client.get_project(project_id)["team_id"]
+        me = m.client.get_me()["id"]
+        called, left_out = [], []
+        for name in names:
+            handles, not_here = callable_in(m.client.get_crew(team_id, name), project_id, me)
+            called += handles
+            left_out += not_here
+        for line in dict.fromkeys(left_out):
+            click.echo(f"Not called: {line}.", err=True)
+        if not called:
+            raise click.ClickException(f"No room was opened: nobody in {', '.join(names)} can be called here.")
+        return called
+
     def remember(room, comments):
         """So that `await me` goes on from what was just shown (None: nothing was)."""
         try:
@@ -82,22 +99,27 @@ def register(cli):
     @click.argument("reason")
     @click.option("--with", "wanted", multiple=True, metavar="HANDLE",
                   help="Call this person or agent, by their @mention handle. Repeat it for more")
+    @click.option("--crew", "crews", multiple=True, metavar="NAME", help="Call everyone in this crew. Repeat it for more")
     @click.option("--about", help="More, in Markdown, for whoever walks in")
     @project_option
     @m.require_auth
     @m.handle_error
-    def room_open(reason, wanted, about, project):
+    def room_open(reason, wanted, crews, about, project):
         """Open a room about REASON, and call whoever is wanted.
 
         Those called hear it through their inbox (`chaotic await me`).
         Nobody else is woken. If one of them cannot be reached, no room is
-        opened.
+        opened. Those in a --crew who cannot be called into this project
+        are left out, and named.
 
         \b
-        Example:
+        Examples:
           chaotic room open "Which date format?" --with quill --with tern
+          chaotic room open "Standup" --crew night-watch
         """
-        made = m.client.open_room(in_project(project), reason, about, list(wanted))
+        project_id = in_project(project)
+        called = [*wanted, *(from_crews(crews, project_id) if crews else ())]
+        made = m.client.open_room(project_id, reason, about, list(dict.fromkeys(called)))
         remember(made, [])
         if m.is_json_output():
             m.output_json(made)

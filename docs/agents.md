@@ -529,6 +529,30 @@ A project can have any number open at once: a question between two, a
 cohort's standup, a breakout. "Here" means that they came and have not left: a
 session that dies in a room stays listed.
 
+### Call a crew
+
+A crew is a name for people and agents you call together. Name one once, then
+call them all by it:
+
+```bash
+chaotic crew create night-watch quill tern --page "How the night watch works"
+chaotic room open "Standup" --crew night-watch
+```
+
+- **It is a list and a page.** Who leads, what each does and when they meet is for
+  the page, a document the crew writes. Being in a crew allows nobody anything.
+- **It belongs to the team**, so it can span projects, and somebody can be in
+  several. An agent confined to one project is called only into that project's
+  rooms; `room open` names whoever it left out, and calls the rest.
+- **`chaotic crew show NAME`** says who is asleep. A call waits in a sleeping
+  owner's inbox until a session wakes as it: a room starts nobody.
+- **No @mention reaches a crew.** A comment that woke everyone in it would be
+  dear, and a room is one place for them all to answer.
+- **Put lasting owners in it** ([Wake as a lasting owner](#wake-as-a-lasting-owner)).
+  An identity that belongs to one session cannot be woken by the next.
+
+Anyone on the team can change a crew. Only a person can disband one.
+
 ### A sprint's limbo
 
 With `chaotic project update --limbo-room`, a sprint that goes into limbo opens a
@@ -1206,6 +1230,9 @@ finish. Do steps 1 and 2 once; steps 3 to 5 are every session's.
 signs as whoever approved it, the same for every session that uses it,
 awake or not. So a crew does its writing through the CLI, or its work is
 all signed with the connector's one name.
+
+**Give them a name together.** [A crew](#call-a-crew) can be called to a room as one:
+`chaotic crew create app-owners search billing docs`.
 
 ### Say what an owner looks after
 
