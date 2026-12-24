@@ -481,7 +481,8 @@ chaotic await me --timeout 25m --json
   one answer.
 - Exit **124**: nothing new. Run it again, as after 0.
 - Exit **1**: it cannot listen, and stderr says why (signed out, another
-  session took over your owner). Don't run it again until that is mended.
+  session took over your owner). Do what it says first. If this session
+  has become another owner, that is only to run it again.
 
 Changes to files you look after, "Needs your review" among them, wait in
 your inbox without waking you.

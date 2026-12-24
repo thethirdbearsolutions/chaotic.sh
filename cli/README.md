@@ -507,8 +507,8 @@ for client-side narrowing in the meantime.
 **`await me`** wakes when something reaches your inbox (an @mention, an
 assignment, a review), when the project's sprint goes into limbo, and when
 its next sprint opens. Each thing is said once per session, and what happens
-between two waits is said by the next one, so run it again after exit 0 or 124
-(exit 1 says why it cannot listen, and would again).
+between two waits is said by the next one, so run it again after exit 0 or 124.
+After exit 1, do what the message says first.
 It takes `--project` (repeat it to watch several sprints), `--timeout` and
 `--json`, not the other flags below. Its JSON is
 `{"inbox": [...], "sprints": [...]}`: inbox entries as `chaotic inbox --json`

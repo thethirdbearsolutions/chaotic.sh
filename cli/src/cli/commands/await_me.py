@@ -12,7 +12,6 @@ answer. It is marked as told only after it has been printed.
 """
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -57,19 +56,31 @@ def _load(path) -> dict:
     }
 
 
-def _save(path, told: dict, projects: list[str] = ()) -> None:
+def _joined(file: dict, told: dict, projects) -> dict:
+    """`told` added to what the file says. Only `projects`, the ones this
+    wait watches, have their sprint changed."""
+    return {
+        "inbox": _merged(file["inbox"], told["inbox"]),
+        "sprints": {**file["sprints"], **{p: told["sprints"][p] for p in projects if p in told["sprints"]}},
+    }
+
+
+def _save(path, told: dict, projects: list[str] = (), warn: bool = True) -> bool:
     """Add what was just told to what the file says now: another wait of
-    this session may have written since it was read. Only `projects`, the
-    ones this wait watches, have their sprint changed."""
+    this session may have written since it was read. False when it could
+    not be written."""
     try:
         session_identity._ensure_dir()
         with session_identity._locked(path):
-            now = _load(path)
-            mark = _merged(now["inbox"], told["inbox"])
-            sprints = {**now["sprints"], **{p: told["sprints"][p] for p in projects if p in told["sprints"]}}
-            session_identity.write_cache(path, {"inbox": mark, "sprints": sprints})
+            session_identity.write_cache(path, _joined(_load(path), told, projects))
     except (OSError, session_identity.SessionIdentityError) as exc:
-        a._stderr(f"await: could not remember what you were told ({exc}), so the next wait may repeat it")
+        if warn:
+            a._stderr(
+                f"await: could not remember what you were told ({exc}), so the next wait may repeat it, "
+                "or miss what comes in between"
+            )
+        return False
+    return True
 
 
 def _entry_key(entry: dict) -> str:
@@ -142,14 +153,16 @@ def _sprint_news(project_id: str, told: dict) -> tuple[dict | None, dict]:
     return None, now
 
 
-def _look(team_id: str, projects: list[str], listening_on: str | None, told: dict) -> tuple[dict, dict]:
-    """One look: the news, and what will have been told once it is said."""
-    client = a._client()
-    entries = client.get_inbox(team_id, unread=True, limit=_LIMIT)
-    if told["inbox"] is None:  # this session's first wait: from now on
-        new, mark = [], _inbox_mark(entries)
-    else:
-        new, mark = _new_entries(entries, told["inbox"]), _inbox_mark(entries, told["inbox"])
+def _unread(team_id: str) -> list[dict]:
+    return a._client().get_inbox(team_id, unread=True, limit=_LIMIT)
+
+
+def _look(
+    entries: list[dict], team_id: str, projects: list[str], listening_on: str | None, told: dict,
+) -> tuple[dict, dict]:
+    """The news, given the unread `entries`, and what will have been told
+    once it is said."""
+    new, mark = _new_entries(entries, told["inbox"]), _inbox_mark(entries, told["inbox"])
     sprints, after = [], dict(told["sprints"])
     try:
         for project_id in projects:
@@ -162,10 +175,15 @@ def _look(team_id: str, projects: list[str], listening_on: str | None, told: dic
         if not new and not sprints:
             raise
     # A poll of the feed is how the server knows who is listening
-    # (CHT-2252). Nobody's news waits on that.
-    with contextlib.suppress(APIError, httpx.HTTPError):
-        client.get_team_activities(
+    # (CHT-2252). News doesn't wait on that, nor does a wait end because the
+    # server was busy; but a refusal does end it: the inbox of a team that
+    # is not the caller's is just empty, and this is what says so.
+    try:
+        a._client().get_team_activities(
             team_id=team_id, skip=0, limit=1, project_id=listening_on, since=a._now_utc().isoformat(), for_me=True)
+    except (APIError, httpx.HTTPError) as exc:
+        if not (new or sprints or a._is_transient(exc)):
+            raise
     return {"inbox": new, "sprints": sprints}, {"inbox": mark, "sprints": after}
 
 
@@ -218,14 +236,27 @@ def _still(owner: str | None) -> None:
 def _wait(team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | None:
     """The news and what it makes told, or None at the deadline. Looks at
     least once."""
-    deadline, backoff_idx, start = a._deadline(), 0, None
+    deadline, backoff_idx = a._deadline(), 0
+    unsaved = None  # what the file should say, while it cannot be written
+
+    def remember(told):
+        nonlocal unsaved
+        unsaved = None if _save(path, told, projects, warn=unsaved is None) else told
+
     while True:
         _still(owner)
         told = _load(path)  # each time: another wait of this session may have said something
-        if told["inbox"] is None:
-            told["inbox"] = start  # it could not be saved
+        if unsaved:
+            told = _joined(told, unsaved, projects)
         try:
-            news, after = _look(team_id, projects, listening_on, told)
+            entries = _unread(team_id)
+            if told["inbox"] is None:
+                # This session's first wait: from now on. Kept before the
+                # rest is asked, which can fail while a mention arrives.
+                told["inbox"] = _inbox_mark(entries)
+                _still(owner)
+                remember(told)
+            news, after = _look(entries, team_id, projects, listening_on, told)
         except Exception as exc:  # noqa: BLE001 - re-raised unless transient
             if not a._is_transient(exc):
                 raise
@@ -237,9 +268,8 @@ def _wait(team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | N
             backoff_idx = max(0, backoff_idx - 1)
             if news["inbox"] or news["sprints"]:
                 return news, after
-            start = after["inbox"]
             if after != told:
-                _save(path, after, projects)
+                remember(after)
             # Jittered, so a crew parked at once does not look at once.
             wait = INTERVAL * random.uniform(0.75, 1.25)
         if deadline is not None:
@@ -281,8 +311,8 @@ def register(await_):
         wait quietly in the inbox.
 
         Each thing is said once, and what happens between two waits is
-        said by the next one: run it again after exit 0 or 124. Exit 1
-        says why it cannot listen, and would again.
+        said by the next one: run it again after exit 0 or 124. After
+        exit 1, do what the message says first.
 
         \b
         Example:
@@ -303,6 +333,12 @@ def register(await_):
                         "machine counts as one session: what one of them is told, the others are not."
                     )
                 me = a._retrying(lambda: a._client().get_me(), "resolving the current user")
+                if (its_team := me.get("agent_team_id")) and its_team != team_id:
+                    a._stderr(
+                        "await: the current team is not the one this key belongs to, so nothing would ever reach you. "
+                        "Choose it with `chaotic team use`."
+                    )
+                    raise SystemExit(1)
                 # Only a key confined to a project is refused the team's feed.
                 listening_on = me.get("agent_project_id") or (projects[0] if len(projects) == 1 else None)
                 path = _told_path(me["id"], a._main().get_api_url(), team_id)
