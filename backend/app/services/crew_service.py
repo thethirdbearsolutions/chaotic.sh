@@ -77,10 +77,14 @@ async def create(team_id: str, crew_in: CrewCreate) -> OxydeCrew:
     return crew
 
 
-async def change(crew: OxydeCrew, change_in: CrewUpdate) -> None:
+async def change(crew: OxydeCrew, change_in: CrewUpdate) -> OxydeCrew | None:
+    """The crew after the change, or None if it was disbanded meanwhile."""
     fields = change_in.model_dump(include={"name", "page_id"}, exclude_unset=True)
     async with atomic():
         await take_writer_lock()
+        crew = await OxydeCrew.objects.get_or_none(id=crew.id)
+        if crew is None:
+            return None
         if fields.get("name", crew.name) != crew.name:
             await _check_free(crew.team_id, fields["name"])
         if fields:
@@ -88,6 +92,7 @@ async def change(crew: OxydeCrew, change_in: CrewUpdate) -> None:
         if change_in.remove:
             await OxydeCrewMember.objects.filter(crew_id=crew.id, user_id__in=change_in.remove).delete()
         await _add(crew, change_in.add)
+        return await OxydeCrew.objects.get(id=crew.id)
 
 
 async def disband(crew: OxydeCrew) -> None:

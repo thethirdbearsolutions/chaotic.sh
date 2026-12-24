@@ -7354,7 +7354,7 @@
           "crews"
         ],
         "summary": "Update Crew",
-        "description": "Change who is in a crew, its page or its name. Anyone on the team\ncan, in it or not.",
+        "description": "Change who is in a crew, its page or its name. Anyone on the team\ncan, in it or not; only its page takes someone who can see the page.",
         "operationId": "update_crew_api_teams__team_id__crews__name__patch",
         "security": [
           {

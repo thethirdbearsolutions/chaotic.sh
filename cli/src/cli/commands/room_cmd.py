@@ -12,6 +12,8 @@ from .shared import print_warnings
 
 #: Comments shown to somebody who joins, and rooms in a list; the web app has them all.
 SHOWN = 50
+#: The server's limit on how many one room calls.
+MOST_CALLED = 25
 
 
 def _main():
@@ -59,7 +61,7 @@ def register(cli):
         return m.require_project(lambda: m.get_current_project())()
 
     def from_crews(names, project_id):
-        """The handles to call. Everyone left out is named, on stderr."""
+        """The handles to call, and a line about each who cannot be."""
         from .crew_cmd import callable_in
 
         team_id = m.client.get_project(project_id)["team_id"]
@@ -69,11 +71,7 @@ def register(cli):
             handles, not_here = callable_in(m.client.get_crew(team_id, name), project_id, me)
             called += handles
             left_out += not_here
-        for line in dict.fromkeys(left_out):
-            click.echo(f"Not called: {line}.", err=True)
-        if not called:
-            raise click.ClickException(f"No room was opened: nobody in {', '.join(names)} can be called here.")
-        return called
+        return called, list(dict.fromkeys(left_out))
 
     def remember(room, comments):
         """So that `await me` goes on from what was just shown (None: nothing was)."""
@@ -118,11 +116,19 @@ def register(cli):
           chaotic room open "Standup" --crew night-watch
         """
         project_id = in_project(project)
-        called = [*wanted, *(from_crews(crews, project_id) if crews else ())]
-        made = m.client.open_room(project_id, reason, about, list(dict.fromkeys(called)))
+        from_crew, not_called = from_crews(crews, project_id) if crews else ([], [])
+        called = list(dict.fromkeys([*wanted, *from_crew]))
+        if crews and not called:
+            why = f" ({'; '.join(not_called)})" if not_called else ""
+            raise click.ClickException(f"No room was opened: nobody but you in {', '.join(crews)} can be called here{why}.")
+        if len(called) > MOST_CALLED:
+            raise click.ClickException(f"No room was opened: it would call {len(called)}, and a room calls {MOST_CALLED} at most.")
+        made = m.client.open_room(project_id, reason, about, called)
+        for line in not_called:
+            click.echo(f"Not called: {line}.", err=True)
         remember(made, [])
         if m.is_json_output():
-            m.output_json(made)
+            m.output_json({**made, "not_called": not_called} if crews else made)
             return
         _say(f"Opened: {made['reason']}")
         _say(f"  {made['url']}")

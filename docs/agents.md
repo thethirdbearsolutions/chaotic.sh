@@ -551,7 +551,8 @@ chaotic room open "Standup" --crew night-watch
 - **Put lasting owners in it** ([Wake as a lasting owner](#wake-as-a-lasting-owner)).
   An identity that belongs to one session cannot be woken by the next.
 
-Anyone on the team can change a crew. Only a person can disband one.
+Anyone on the team can change a crew, though not a page they cannot see. Only a
+person can disband one.
 
 ### A sprint's limbo
 

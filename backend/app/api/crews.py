@@ -68,15 +68,21 @@ async def get_crew(team_id: str, name: str, current_user: CurrentUser) -> CrewRe
 @writes("crew.set")
 async def update_crew(team_id: str, name: str, change: CrewUpdate, current_user: CurrentUser) -> CrewResponse:
     """Change who is in a crew, its page or its name. Anyone on the team
-    can, in it or not."""
+    can, in it or not; only its page takes someone who can see the page."""
     crew = await _visible_crew(current_user, team_id, name)
     await authorize("crew.set")
+    if "page_id" in change.model_fields_set and any(
+        [not await can_access_document(current_user, d) for d in await crew_service.pages([crew])]
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This crew's page is one you cannot see, so you cannot change it.")
     await _check_page(current_user, team_id, change.page_id)
     try:
-        await crew_service.change(crew, change)
+        changed = await crew_service.change(crew, change)
     except crew_service.CrewRefused as e:
         raise _refused(e) from e
-    return (await _shown(current_user, [await crew_service.named(team_id, change.name or crew.name)]))[0]
+    if changed is None:
+        raise not_found("Crew not found")
+    return (await _shown(current_user, [changed]))[0]
 
 
 @router.delete("/{team_id}/crews/{name}", status_code=status.HTTP_204_NO_CONTENT)

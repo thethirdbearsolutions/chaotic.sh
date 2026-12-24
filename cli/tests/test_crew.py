@@ -2,8 +2,10 @@
 import json
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
+from cli.client import APIError, Client
 from cli.main import cli
 
 ROOM = {"id": "r1", "team_id": "t1", "url": "http://x/r1", "reason": "Standup", "about": None, "ended_at": None,
@@ -78,16 +80,59 @@ def test_a_room_calls_a_crew_and_says_who_it_left_out(run, server):
     assert "Finch" not in said.stdout
 
 
-def test_a_crew_with_nobody_to_call_opens_no_room(run, server):
+def test_a_crew_with_nobody_to_call(run, server):
     server.get_crew.return_value = {**CREW, "people": [member("Me"), member("Gull", handle=None)]}
-    assert "No room was opened" in run("room", "open", "Standup", "--crew", "night-watch", code=1).output
+    failed = run("room", "open", "Standup", "--crew", "night-watch", "--json", code=1)
+    assert "Gull is no longer here" in json.loads(failed.output)["error"]
+    server.open_room.assert_not_called()
+    # Somebody else is called all the same.
+    opened = json.loads(run("room", "open", "Standup", "--crew", "night-watch", "--with", "robin", "--json").stdout)
+    assert server.open_room.call_args.args[3] == ["robin"] and opened["not_called"] == ["Gull is no longer here"]
+
+
+def test_more_than_a_room_calls(run, server):
+    server.get_crew.side_effect = lambda team, name: {**CREW, "people": [member(f"{name}{n}") for n in range(15)]}
+    assert "would call 30" in run("room", "open", "Standup", "--crew", "a", "--crew", "b", code=1).output
     server.open_room.assert_not_called()
 
 
-def test_the_client_escapes_a_name(monkeypatch):
-    from cli.client import Client
+def test_remove_does_not_guess_between_two_of_one_name(run, server):
+    server.get_crew.return_value = {**CREW, "people": [
+        member("Wren"), {**member("Wren", handle=None), "user_id": "u-old"}]}
+    assert "u-Wren, u-old" in run("crew", "remove", "night-watch", "wren", code=1).output
+    server.update_crew.assert_not_called()
+    run("crew", "remove", "night-watch", "u-old")
+    server.update_crew.assert_called_once_with("t1", "night-watch", remove=["u-old"])
 
-    sent = []
-    monkeypatch.setattr(Client, "_request", lambda self, *a, **k: sent.append(a))
-    Client().update_crew("t1", "a/b", name="c")
-    assert sent == [("PATCH", "/teams/t1/crews/a%2Fb", {"name": "c"})]
+
+@pytest.fixture
+def sent(monkeypatch):
+    """What reaches the wire."""
+    sent, real = [], httpx.Client
+
+    def answer(request):
+        sent.append((request.method, request.url.path))
+        return httpx.Response(200, json=CREW)
+    monkeypatch.setattr(httpx, "Client", lambda *a, **kw: real(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr("cli.client.get_api_url", lambda: "http://x/api")
+    monkeypatch.setattr("cli.client.get_token", lambda: "t")
+    return sent
+
+
+@pytest.mark.parametrize("name", ["..", ".", "", "a/b", "a/../..", "%2e%2e", "two words"])
+def test_no_name_reaches_another_route(sent, name):
+    for ask in (lambda c: c.get_crew("t1", name), lambda c: c.update_crew("t1", name, name="x"), lambda c: c.disband_crew("t1", name)):
+        with pytest.raises(APIError, match="Crew not found"):
+            ask(Client())
+    assert sent == []
+    Client().get_crew("t1", " Night-Watch ")
+    assert sent == [("GET", "/api/teams/t1/crews/night-watch")]
+
+
+def test_no_command_can_climb_out_of_its_route(sent):
+    for path in ("/rooms/..", "/teams/t1/labels/..?x=1", "/documents/./comments"):
+        with pytest.raises(APIError):
+            Client()._request("DELETE", path)
+    assert sent == []
+    Client()._request("GET", "/issues?q=../..")
+    assert sent == [("GET", "/api/issues")]

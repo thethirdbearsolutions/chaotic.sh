@@ -1,11 +1,16 @@
 """Crews: people and agents called together by one name (CHT-2625)."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
+from app.oxyde_models.api_key import OxydeAPIKey
 from app.oxyde_models.crew import OxydeCrew, OxydeCrewMember
 from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.user import OxydeUser
 from app.schemas.agent import AgentCreate
 from app.schemas.crew import MOST
+from app.services import crew_service
 from app.services.agent_service import AgentService
 
 pytestmark = pytest.mark.asyncio
@@ -83,7 +88,8 @@ async def test_its_page_is_named_only_to_those_who_can_see_it(call, birds, test_
     assert made["page"]["title"] == "How we work" and made["page"]["url"].endswith(f"/document/{page.id}")
     # Finch is confined to a project, and the page is the team's.
     assert (await call("GET", "/watch", headers=birds["Finch"][1]))["page"] is None
-    await call("PATCH", "/watch", {"page_id": page.id}, headers=birds["Finch"][1], status=404)
+    await call("PATCH", "/watch", {"page_id": page.id}, headers=birds["Finch"][1], status=403)
+    await call("PATCH", "/watch", {"page_id": None}, headers=birds["Finch"][1], status=403)
     # Untouched unless it is given, and null is none.
     assert (await call("PATCH", "/watch", {"add": [test_user.id]}))["page"]["id"] == page.id
     assert (await call("PATCH", "/watch", {"page_id": None}))["page"] is None
@@ -98,6 +104,7 @@ async def test_who_left_shows_as_gone(call, birds):
     await OxydeUser.objects.filter(id=wren).update(is_active=False)
     assert {p["user"]["name"]: p["handle"] for p in (await call("GET", "/watch"))["people"]} == {"Tern": "tern", "Wren": None}
     assert _names(await call("PATCH", "/watch", {"remove": [wren]})) == ["Tern"]
+    await call("PATCH", "/watch", {"add": [wren]}, status=400)
 
 
 async def test_only_a_person_disbands_one_and_everyone_stays(call, birds):
@@ -107,3 +114,49 @@ async def test_only_a_person_disbands_one_and_everyone_stays(call, birds):
     await call("DELETE", "/watch", status=204)
     assert not await OxydeCrew.objects.all() and not await OxydeCrewMember.objects.all()
     assert await OxydeUser.objects.get_or_none(id=tern)
+
+
+async def test_it_says_who_is_asleep_and_who_is_idle(client, call, test_user, test_team):
+    _, key, _ = await AgentService().create(AgentCreate(name="Registrar", can_register=True), test_user, test_team.id)
+    ids = {}
+    for ref, session in (("app:search", "a"), ("claude-code:session:1", None)):
+        r = await client.post("/api/agents/register", json={"external_ref": ref, **({"session": session} if session else {})},
+                              headers={"Authorization": f"Bearer {key}"})
+        assert r.status_code == 201, r.text
+        ids[ref] = r.json()["agent"]["id"]
+    await call("POST", body={"name": "watch", "people": list(ids.values())}, status=201)
+
+    async def states():
+        by_id = {p["user_id"]: (p["asleep"], p["idle"]) for p in (await call("GET", "/watch"))["people"]}
+        return [by_id[i] for i in ids.values()]
+    assert await states() == [(False, False), (False, False)]
+    then = datetime.now(timezone.utc) - timedelta(days=30)
+    await OxydeAPIKey.objects.filter(principal_user_id__in=list(ids.values())).update(created_at=then, last_used_at=then)
+    assert await states() == [(True, False), (False, True)]
+
+
+async def test_two_at_once_make_one_crew(client, auth_headers, test_team):
+    made = await asyncio.gather(*(
+        client.post(f"/api/teams/{test_team.id}/crews", json={"name": "watch"}, headers=auth_headers) for _ in range(4)))
+    assert sorted(r.status_code for r in made) == [201, 409, 409, 409]
+    assert len(await OxydeCrew.objects.all()) == 1
+
+
+@pytest.mark.parametrize("meanwhile", ["disbanded", "renamed"])
+async def test_a_change_that_meets_another(call, birds, monkeypatch, meanwhile):
+    await call("POST", body={"name": "watch"}, status=201)
+    real = crew_service.change
+
+    async def late(crew, change_in):
+        if meanwhile == "disbanded":
+            await crew_service.disband(crew)
+        else:
+            await OxydeCrew.objects.filter(id=crew.id).update(name="dawn")
+        return await real(crew, change_in)
+    monkeypatch.setattr(crew_service, "change", late)
+    add = {"add": [birds["Tern"][0].id]}
+    if meanwhile == "disbanded":
+        await call("PATCH", "/watch", add, status=404)
+    else:
+        changed = await call("PATCH", "/watch", add)
+        assert changed["name"] == "dawn" and _names(changed) == ["Tern"]

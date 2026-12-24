@@ -184,7 +184,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * PATCH /api/teams/{team_id}/crews/{name}
         * Update Crew
-        * Change who is in a crew, its page or its name. Anyone on the team can, in it or not.
+        * Change who is in a crew, its page or its name. Anyone on the team can, in it or not; only its page takes someone who can see the page.
          * @param teamId  
          * @param name  
          * @param crewUpdate  

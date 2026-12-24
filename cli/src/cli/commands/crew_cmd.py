@@ -135,7 +135,9 @@ def register(cli):
             said = each.lower().removeprefix("@")
             found = [p["user_id"] for p in there
                      if said in (p["user_id"], (p["handle"] or "").lower(), _name(p["user"]).lower())]
-            return found[0] if len(found) == 1 else m.resolve_assignee_id(each)
+            if len(found) > 1:
+                raise click.ClickException(f"{each} is {len(found)} of those in {name}. Say which by ID: {', '.join(found)}")
+            return found[0] if found else m.resolve_assignee_id(each)
 
         answer(m.client.update_crew(team_id, name, remove=[member(each) for each in who]))
 
