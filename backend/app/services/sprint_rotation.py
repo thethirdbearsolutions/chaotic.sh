@@ -454,24 +454,23 @@ async def rituals_changed(project_id: str) -> None:
     """A sprint ritual, or a group that chooses among them, was added,
     changed or removed, so the project's waiting sprint may wait on others
     now: the admins are asked about each it starts to wait on, and no more
-    about any it stopped waiting on (CHT-2690). One they have already been
-    asked about is left alone, read or put away as it is. Call it in the
-    write's own transaction, as `authorize_moving_on`, which it does too."""
+    about any it stopped waiting on (CHT-2690). Telling an admin again
+    what they were already asked leaves that entry as it is, read or put
+    away; one who came later is told now. Call it in the write's own
+    transaction, as `authorize_moving_on`, which it does too."""
     sprint = await limbo_sprint(project_id)
     if sprint is None:
         return
     await authorize_moving_on(project_id)
-    waits_on = {r.id: r for r in await pending_rituals(project_id, sprint.id)}
+    waits_on = await pending_rituals(project_id, sprint.id)
     entries = await OxydeInboxEntry.objects.filter(
         project_id=project_id, kind=InboxEntryKind.SPRINT_RITUAL, resolved_at=None,
     ).values("ritual_id").all()
-    asked = {e["ritual_id"] for e in entries}
-    for ritual_id in asked - set(waits_on):
+    for ritual_id in {e["ritual_id"] for e in entries} - {r.id for r in waits_on}:
         await tell(SprintRitualsDecided(project_id=project_id, ritual_id=ritual_id))
     project = await OxydeProject.objects.get(id=project_id)
-    for ritual_id, ritual in waits_on.items():
-        if ritual_id not in asked:
-            await ask_admins_about(ritual, sprint, project)
+    for ritual in waits_on:
+        await ask_admins_about(ritual, sprint, project)
 
 
 async def finish_after_answer(sprint_id: str) -> str | None:

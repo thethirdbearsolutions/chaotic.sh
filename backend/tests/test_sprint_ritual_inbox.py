@@ -539,3 +539,12 @@ class TestWhatLimboStartsToWaitOn:
             demo = await rituals.get_by_id(demo.id, include_inactive=True)
             await rituals.update(demo, RitualUpdate(is_active=on))
         assert await _open_titles() == ["Review requested: demo for Sprint 12", "Sign-off needed: plan for Sprint 12"]
+
+    async def test_an_admin_who_came_later_is_asked_about_all_of_it(
+        self, test_project, test_user, test_user2, active_sprint, turns,
+    ):
+        await OxydeTeamMember.objects.create(team_id=test_project.team_id, user_id=test_user2.id, role=TeamRole.ADMIN)
+        await RitualService().delete(turns[1])
+        for user in (test_user, test_user2):
+            titles = sorted(e.title for e in await _entries(recipient_user_id=user.id, resolved_at=None))
+            assert titles == ["Sign-off needed: plan for Sprint 12", "Sign-off needed: two for Sprint 12"]
