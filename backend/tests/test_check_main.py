@@ -294,7 +294,9 @@ def test_a_hold_ends_by_itself_and_can_be_made_longer(repo, ready, mine):
     for odd in ("Merge branch 'x'", "held until tomorrow", "held until 2099-13-45T99:99:99Z"):  # no hold, and no end to one
         main_state.add(main_state.HOLDS, odd)
     main_state.hold("the release", hours=-1)
-    assert ready()[0] == 1
+    code, said = ready()
+    assert code == 1 and "main is held until" in said
+    assert repo.script("hold-main", "--lift")[0] == 0 and ready()[0] == 0
 
 
 def test_a_hold_is_not_made_shorter_by_holding_again(repo, mine):
