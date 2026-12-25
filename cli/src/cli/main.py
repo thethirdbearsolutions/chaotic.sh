@@ -112,7 +112,11 @@ def has_credential() -> bool:
     return session_identity.has_proxied_identity()
 
 
-WAKE_TO_SIGN_IN = "Run 'chaotic wake <ref>', such as 'chaotic wake app:search', to sign this session in as a lasting owner."
+#: No whole command with a made-up ref: whoever copied it would become
+#: that owner, or make one.
+WAKE_TO_SIGN_IN = (
+    "To sign in as a lasting owner, run 'chaotic wake <ref>' with that owner's own ref. "
+    "To sign in as just this session, run 'chaotic config set-session-identity auto'.")
 
 
 def not_authenticated() -> click.ClickException:

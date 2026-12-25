@@ -188,6 +188,7 @@ def could_wake() -> bool:
     if not (os.environ.get(SESSION_ENV) or "").strip():
         return False
     try:
+        registrar_settings()  # refuses what `wake` would
         return registrar_key_via() == "header" and not (os.environ.get(MODE_ENV) is not None and mode() == "off")
     except SessionIdentityError:
         return False

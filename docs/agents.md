@@ -1176,10 +1176,13 @@ chaotic issue assign ENG-12 me                   # take a ticket
 chaotic sleep                                    # when you stop
 ```
 
-- **If `wake` finds no key**, run `chaotic config set-registrar-key-via
-  header` once, or set `CHAOTIC_REGISTRAR_KEY_VIA=header` for the whole
-  environment. That is for a registrar's key kept as a
+- **If `wake` finds no key**, set `CHAOTIC_REGISTRAR_KEY_VIA=header` for
+  the environment. `chaotic config set-registrar-key-via header` does the
+  same for one machine only, so a new cloud session needs it again. Both
+  are for a registrar's key kept as a
   [network secret](#in-a-cloud-environment-the-registrar-key-as-a-network-secret).
+  If it says that no usable key reached the server, check the secret's
+  host and header name, and that the key is not revoked.
 - **`owner set` is about one project.** With several, say which:
   `CHAOTIC_PROJECT=APP` in the environment, or `--project APP`.
 - **The bio is for the next waking**, which reads it first and remembers
