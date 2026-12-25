@@ -136,6 +136,8 @@ async def test_a_close_that_files_the_ticket_and_empties_its_epic(world):
         "lock",
         "UPDATE issues SET",
         "commit",
+        "send issue updated",
+        "send activity created",
     ]
 
 
@@ -171,12 +173,14 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
+        "send activity created",
         "begin",
         "lock",
         "UPDATE issues SET",
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
+        "send activity created",
         "begin",
         "lock",
         "read users",
@@ -186,6 +190,8 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         "read inbox_entries",
         "commit",
         "send inbox created",
+        "send issue updated",
+        "send activity created",
     ]
 
 
@@ -210,6 +216,8 @@ async def test_a_claim_ahead_of_its_review(world):
         "commit",
         "update inbox_entries",
         "send activity intent_cleared",
+        "send issue updated",
+        "send activity created",
     ]
 
 
@@ -244,6 +252,9 @@ async def test_canceling_what_somebody_was_asked_about(world):
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
+        "send activity created",
+        "send issue updated",
+        "send activity created",
     ]
 
 
@@ -263,6 +274,7 @@ async def test_moving_the_last_open_ticket_to_another_parent(world):
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
+        "send activity created",
         "begin",
         "lock",
         "UPDATE issues SET",
@@ -276,6 +288,8 @@ async def test_moving_the_last_open_ticket_to_another_parent(world):
         "read inbox_entries",
         "commit",
         "send inbox created",
+        "send issue updated",
+        "send activity created",
     ]
 
 

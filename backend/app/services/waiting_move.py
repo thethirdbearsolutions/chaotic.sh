@@ -90,7 +90,7 @@ from app.oxyde_models.issue import (
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
 from app.schemas.issue import IssueUpdate
-from app.services import epics, issue_responses
+from app.services import epics, issue_lookup, ticket_changed
 from app.services.issue_errors import StartHeldError
 from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, NothingToDecide, RejectionAnswered, tell
@@ -1342,7 +1342,7 @@ async def after_claim_undone(undone: UndoneClaim, actor_id: str) -> None:
         await epics.rederive_parents([issue.id, issue.parent_id], actor_id)
     except Exception:
         logger.exception("Failed to re-derive parents after undoing the claim of issue=%s", issue.id)
-    await issue_responses.show(issue.id, issue)
+    await ticket_changed.follow(await issue_lookup.get_by_id(issue.id) or issue, reviewers=True)
     for intent in undone.intents:
         await announce(
             issue, actor_id, intent.limbo_type, ActivityType.INTENT_CANCELED,

@@ -160,7 +160,7 @@ async def test_one_that_fails_saves_nothing_of_itself_and_can_be_sent_again(clie
     changes = [(a["id"], {"title": "New"}), (b["id"], {"title": "Fails"}, *key), (c["id"], {"title": "New"})]
     with (
         mock_patch.object(manager, "_send_to_team", side_effect=lambda _t, m: sent.append(m["data"].get("title"))),
-        mock_patch("app.api.issues.broadcast_activity_event", side_effect=[None, RuntimeError("no"), None]),
+        mock_patch("app.api.issues._close_followups", side_effect=[{}, RuntimeError("no"), {}]),
     ):
         results = (await send(client, auth_headers, *changes)).json()["results"]
     assert [(x["saved"], x["status"]) for x in results] == [(True, 200), (False, 500), (True, 200)]
