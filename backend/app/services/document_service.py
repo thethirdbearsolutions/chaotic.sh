@@ -304,7 +304,9 @@ class DocumentService:
         if sprint_id:
             qs = qs.filter(sprint_id=sprint_id)
         if search:
-            qs = qs.filter(title__icontains=search)
+            # Every word, in any order: a title is seldom remembered exactly.
+            for word in search.split():
+                qs = qs.filter(title__icontains=word)
         return await qs.join("author").prefetch("labels").order_by("-updated_at").offset(skip).limit(limit).all()
 
     async def get_linked_issues(self, document_id: str) -> list[OxydeIssue]:

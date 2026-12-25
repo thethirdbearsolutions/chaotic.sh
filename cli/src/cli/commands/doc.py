@@ -41,7 +41,7 @@ def register(cli):
         pass
 
     @doc.command("list")
-    @click.option("--search", help="Search documents by title")
+    @click.option("--search", help="Only documents whose title has these words, in any order")
     @click.option("--project", help="Filter by project (ID, key, or name)")
     @click.option("--sprint", help="Filter by sprint (name, 'current', 'next', or ID)")
     @click.option("--all", "show_all", is_flag=True, help="Show all docs (not just current project); --sprint then needs --project")

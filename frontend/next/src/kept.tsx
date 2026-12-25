@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Change } from './changes.ts';
 import { stillMe } from './server.ts';
-import { about, api, changed, changes, data, drafts, reconnect, reply, sendAgain, strays, toast, token } from './data.ts';
+import { about, api, changed, changes, data, drafts, reconnect, remark, reply, sendAgain, strays, toast, token } from './data.ts';
 import { draft } from './commands.tsx';
-import { midSentence, openIssue, screen } from './screen.ts';
+import { midSentence, openIssue, openPaper, screen } from './screen.ts';
 import type { Issue } from './types.ts';
 import { ago } from './words.ts';
 
@@ -40,7 +40,7 @@ export function Unsaved() {
 const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => toast('Copied'), () => toast('The browser would not copy', { bad: true }));
 
 function Kept({ change: c }: { change: Change }) {
-    const { what, issue, text } = about(c), clash = c.code === 'overtaken';
+    const { what, issue, paper, text } = about(c), clash = c.code === 'overtaken';
     const edit = () => {
         let down = false;
         if (c.kind === 'issue' && c.does === 'make') {
@@ -52,6 +52,11 @@ function Kept({ change: c }: { change: Change }) {
             down = reply.set(changes.real(issue), !begun ? text : begun === text || begun.startsWith(`${text}\n\n`) ? begun : `${text}\n\n${begun}`);
             screen.redraw++;
             openIssue(changes.real(issue)); changed();
+        } else if (paper) {
+            const begun = remark.get(paper);
+            down = remark.set(paper, !begun ? text : begun === text || begun.startsWith(`${text}\n\n`) ? begun : `${text}\n\n${begun}`);
+            screen.redraw++;
+            openPaper(paper); changed();
         }
         // Only when the words are written down somewhere else.
         if (down) changes.discard(c.id);

@@ -16,7 +16,7 @@ import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, orNull, stillMe, token } from './server.ts';
 import { count } from './words.ts';
-import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint, Said, FileOn } from './types.ts';
+import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint, Said, FileOn, Paper } from './types.ts';
 
 export { Refusal, api, token };
 
@@ -130,9 +130,9 @@ const comment: Kind<Comment> = {
     // The server has no way to ask for one comment, and nobody else can work on yours.
     once: true, read: null, touched: null, words: ['content'],
     draft: (ref, body) => ({ id: ref, issue_id: '', content: '', ...body, author_id: data.me, author_name: null, created_at: now(), unsent: true }),
-    twin: (c, body) => c.author_id === data.me && c.issue_id === body.issue_id && c.content.trim() === (body.content as string).trim(),
-    async send(c, { issue_id, content }) {
-        const at = `/issues/${issue_id}/comments`;
+    twin: (c, body) => c.author_id === data.me && (body.document_id ? c.document_id === body.document_id : c.issue_id === body.issue_id) && c.content.trim() === (body.content as string).trim(),
+    async send(c, { issue_id, document_id, content }) {
+        const at = document_id ? `/documents/${document_id}/comments` : `/issues/${issue_id}/comments`;
         if (c.does === 'drop') return api('DELETE', `${at}/${c.ref}`);
         const sent = await api<Comment & { warnings?: string[] }>('POST', at, { content }, { key: c.key });
         if (sent.warnings?.length) toast('Your comment is posted, but not everybody was told', { detail: sent.warnings.join(' ') });
@@ -209,6 +209,9 @@ export const data = {
     issues: views.issue.view,
     /** Everybody to show by name, those no longer on the roster too. */
     get known() { return derive('known', () => met.of(data.team.id, (before) => everybody(data.people, { issues: views.issue.view.values(), comments: views.comment.view.values(), activity: data.activity.values(), entries: views.entry.view.values() }, before))); },
+    /** Those opened since the page loaded; null when it isn't there, or isn't yours to see. */ papers: new Map<string, Paper | null>(), /** The tickets a document is linked to. */ linked: new Map<string, string[]>(),
+    /** What was said on a document, oldest first. */
+    get remarks() { return derive('remarks', () => groupBy([...views.comment.view.values()].sort((a, b) => a.created_at.localeCompare(b.created_at)), (c) => c.document_id ?? null)); },
     get byKey() { return derive('byKey', () => new Map([...views.issue.view.values()].map((i) => [i.identifier, i.id]))); },
     get sprints() { return derive('sprints', () => [...views.sprint.view.values()]); },
     get comments() { return derive('comments', () => groupBy(views.comment.view.values(), (c) => c.issue_id)); },
@@ -327,6 +330,22 @@ async function threadOf(id: string) {
     const n = (listed.get(id) ?? 0) + 1;
     listed.set(id, n);
     api<FileOn[]>('GET', `/issues/${id}/attachments`).catch(() => data.files.get(id) ?? null).then((f) => { if (listed.get(id) !== n) return; data.files.set(id, f); learned(); });
+}
+
+/** A document, what was said on it, and its tickets. */
+export async function loadPaper(id: string) {
+    const asked = changes.ask(), at = `/documents/${id}`;
+    try {
+        const paper = await api<Paper>('GET', at).catch(orNull);
+        if (paper) {
+            const [said, tickets] = await Promise.all([api<Comment[]>('GET', `${at}/comments?limit=1000000`), api<Issue[]>('GET', `${at}/issues`)]);
+            changes.takeAll('comment', said, asked, (c: Comment) => c.document_id === id);
+            data.linked.set(id, tickets.map((i) => i.id));
+        }
+        data.papers.set(id, paper);
+        data.unread.delete(id);
+        learned();
+    } catch (e) { data.unread.add(id); unheard(e); changed(); throw e; }
 }
 
 const LAST = 'chaotic_next_me';
@@ -500,6 +519,10 @@ function hear(m: { type: string; entity: string; data: any }) {
         if (type === 'updated') refresh('sprints', 'needs');
     } else if (entity === 'comment' && d.issue_id) {
         later(`thread${d.issue_id}`, () => loadThread(d.issue_id));
+    } else if (['document', 'comment', 'document_link'].includes(entity)) {
+        // Only those you've had open: the rest are asked for when you do.
+        const id = entity === 'document' ? d.id : d.document_id;
+        if (data.papers.has(id)) later(`paper${id}`, () => loadPaper(id));
     } else if (entity === 'activity' && d.issue_id) {
         if (data.activity.has(d.issue_id)) later(`thread${d.issue_id}`, () => loadThread(d.issue_id));
         refresh('needs');
@@ -550,6 +573,10 @@ export let drafts: Drafts;
 const onTicket = (id: string) => ({ team: data.team.id, name: nameOf(id) });
 export const write = (slot: string, id: string, text: string) => drafts.set(slot, text, onTicket(id));
 export const reply = { get: (id: string) => (drafts.get(`reply:${id}`) as string | null) ?? '', set: (id: string, text: string) => write(`reply:${id}`, id, text) };
+/** The same, on a document. */
+export const remark = { get: (id: string) => (drafts.get(`remark:${id}`) as string | null) ?? '', set: (id: string, text: string) => drafts.set(`remark:${id}`, text, { team: data.papers.get(id)?.team_id ?? data.team.id, name: titled(id) }) };
+/** Documents we asked for only to know whether they're still there. */
+const looked = new Set<string>();
 /** A ticket got its number, and what was being written on it goes along. */
 export function renamed(from: string, to: string) { for (const d of drafts.all()) if (d.slot.endsWith(`:${from}`)) drafts.move(d.slot, d.slot.replace(from, to)); }
 /** Words that nothing else on the page would show: their ticket has gone, say. `open` is the slot being written in now. */
@@ -557,10 +584,15 @@ export function strays(open?: string) {
     if (!data.caught) return [];
     return drafts.all().flatMap((d) => {
         const at = d.slot.indexOf(':'), what = d.slot.slice(0, at), id = d.slot.slice(at + 1).split('/')[0];
-        if (!['reply', 'back', 'ask'].includes(what) || !d.about || d.slot === open) return [];
-        const title = `${what === 'reply' ? 'Your reply on' : 'What you wrote about'} ${d.about.name}`;
+        if (!['reply', 'back', 'ask', 'remark'].includes(what) || !d.about || d.slot === open) return [];
+        const title = `${what === 'reply' ? 'Your reply on' : what === 'remark' ? 'Your comment on' : 'What you wrote about'} ${d.about.name}`;
         const lone = (why: string) => [{ slot: d.slot, what: title, why, text: String(d.value), at: d.at }];
         if (d.about.team !== data.team.id) return !data.teams.length || data.teams.some((t) => t.id === d.about!.team) ? [] : lone('You are not in that team any more.');
+        if (what === 'remark') {
+            if (data.papers.get(id) === null) return lone('The document isn’t here any more.');
+            if (!data.papers.has(id) && !looked.has(id)) { looked.add(id); loadPaper(id).catch(() => looked.delete(id)); }
+            return [];
+        }
         const now = changes.real(id);
         if (now !== id) renamed(id, now);
         const i = data.issues.get(now), rite = d.slot.split('/')[1];
@@ -591,18 +623,21 @@ const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` :
 /** What a deleted ticket was called. */
 const gone = new Map<string, string>();
 export const nameOf = (id: string) => { const i = data.issues.get(changes.real(id)) ?? views.issue.truth.get(changes.real(id)); return !i ? gone.get(id) ?? 'an issue' : isNew(i.id) ? `“${short(i.title)}”` : i.identifier; };
+/** A document, by its title. */
+export const titled = (id: string) => { const p = data.papers.get(id); return p ? `“${short(p.title)}”` : 'a document'; };
 export const named = (ids: string[]) => (ids.length === 1 ? nameOf(ids[0]) : `${ids.length} issues`);
 /** The server names people by their ids. */
 const readable = (s: string) => s.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => data.known.get(id)?.name ?? 'someone');
 const FIELD: Record<string, string> = { assignee_id: 'assignee', sprint_id: 'sprint', parent_id: 'epic', issue_type: 'type', label_ids: 'labels' };
 /** What a change was about, in a few words. */
-export function about(c: Change): { what: string; issue: string | null; text: string } {
+export function about(c: Change): { what: string; issue: string | null; paper?: string; text: string } {
     const of = c.kind === 'issue' ? c.ref : c.kind === 'decision' ? c.ref.split('/')[0] : (c.to.issue_id as string | undefined) ?? null;
     const on = of ? nameOf(of) : '', s = (f: string) => (typeof c.to[f] === 'string' ? c.to[f] as string : '');
     switch (c.kind) {
         case 'issue': return c.does === 'make' ? { what: `New issue “${short(s('title'))}”`, issue: null, text: s('description') }
             : { what: c.does === 'drop' ? `Deleting ${on}` : `The ${Object.keys(c.to).map((f) => FIELD[f] ?? f).join(' and ')} of ${on}`, issue: of, text: s('description') || s('title') };
-        case 'comment': return { what: c.does === 'drop' ? `Taking back your comment on ${on}` : `Your comment on ${on}`, issue: of, text: s('content') };
+        case 'comment': if (c.to.document_id) { const paper = c.to.document_id as string; return { what: `Your comment on ${titled(paper)}`, issue: null, paper, text: s('content') }; }
+            return { what: c.does === 'drop' ? `Taking back your comment on ${on}` : `Your comment on ${on}`, issue: of, text: s('content') };
         case 'decision': return { what: `Your decision on ${on}`, issue: of, text: s('note') };
         case 'answer': return { what: `Your answer on ${on} for ${s('ritual')}`, issue: of, text: s('note') };
         case 'entry': case 'aside': return { what: 'Putting it away', issue: null, text: '' };
@@ -708,6 +743,13 @@ export function answerOn(id: string, content: string, back: string | null, asked
         { kind: 'comment', make: { issue_id: id, content }, line },
         ...(back ? [{ kind: 'issue', ref: id, set: { assignee_id: back } }] : []),
         ...asked.map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() }, line })),
+    ]);
+}
+/** Say something on a document. What you were told about it has been dealt with then. */
+export function remarkOn(id: string, content: string) {
+    return act(`Commented on ${titled(id)}`, [
+        { kind: 'comment', make: { document_id: id, content }, line: `paper:${id}` },
+        ...data.inbox.filter((e) => e.document_id === id && e.kind === 'mention').map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() }, line: `paper:${id}` })),
     ]);
 }
 export function decide(id: string, a: Approval, yes: boolean, note: string) {

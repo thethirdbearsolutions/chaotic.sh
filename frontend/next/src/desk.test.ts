@@ -56,6 +56,14 @@ describe('what needs you', () => {
         expect(at(w, 'told')!.said!.map((x) => x.issue.id).sort()).toEqual(all.map((i) => i.id).sort());
         expect(at(w, 'told')!.entries).toHaveLength(3);
     });
+    it('has one line for a document, by its title, with the words', () => {
+        const on = { document_id: 'd', document_title: 'Release plan' }, w = world([], { inbox: [entry('mention', null, '@ada is a week enough?', { ...on, created_at: h(1) }), entry('mention', null, 'done, cc @ada', on), entry('mention', null, '@ada and this?', { document_id: 'x', document_title: null, title: 'Mentioned' })] });
+        expect(desk(w)).toHaveLength(2);
+        expect(at(w, 'd')).toMatchObject({ part: 'needs', title: 'Release plan', paper: 'd', words: { text: '@ada is a week enough?', asks: true } });
+        expect(at(w, 'd')!.entries).toHaveLength(2);
+        // One that's outside what you may see has no title, and no page to go to.
+        expect(desk(w).find((l) => l.title === 'Mentioned')!.paper).toBeUndefined();
+    });
     it('skips what was handed over and is closed, answered, or settled', () => {
         const [a, b, c] = [issue({ status: 'done', assignee_id: 'ada', completed_at: h(99) }), issue(), issue()];
         const w = world([a, b, c], { inbox: [entry('assignment', a), entry('mention', b, 'which?'), entry('review_requested', c)], comments: [said(b, 'ada', 'The first.')] });

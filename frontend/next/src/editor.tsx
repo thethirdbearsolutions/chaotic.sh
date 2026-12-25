@@ -8,7 +8,7 @@ import { data, issueOf } from './data.ts';
 import { again, fileOf, mark, open, show } from './files.ts';
 import { safeHtml } from './prose.ts';
 import { RICH, editable } from './rich.ts';
-import { openIssue } from './screen.ts';
+import { follow, inside } from './links.ts';
 import { Face } from './ui.tsx';
 
 interface Props { value: string; hint: string; label: string; focus?: boolean; /** `before`: the text this editor started from, which may not be what the server has by now. */ onChange: (md: string, before: string) => void; onSend?: (how: 'send' | 'send+') => void; onLeave?: () => void; onEscape?: () => void; /** Hands over how to go there, and how to empty it. */ into?: (h: Hand) => void }
@@ -78,7 +78,7 @@ function Rich(props: Props) {
         editorProps: {
             attributes: { class: 'prose', 'aria-label': props.label, role: 'textbox' },
             // A file's address needs the token, which another tab wouldn't send.
-            handleClick: (_v, _at, e) => { const a = (e.target as HTMLElement).closest('a'), id = a && fileOf(a.getAttribute('href')); if (id) void open(id, a); return !!id; },
+            handleClick: (_v, _at, e) => { const a = (e.target as HTMLElement).closest('a'), id = a && fileOf(a.getAttribute('href')); if (id) { void open(id, a); return true; } return !!a && follow(a, e); },
             handleKeyDown: (_v, e) => {
                 const { folk: f, at: n, ask: a } = live.current;
                 if (!a || !f.length) return false;
@@ -132,15 +132,20 @@ export function Prose({ md }: { md: string }) {
             if (parts.length < 2) continue;
             t.replaceWith(...parts.map((p) => {
                 if (p[0] === '@' && handles.has(p.slice(1).toLowerCase())) { const s = box.ownerDocument.createElement('span'); s.className = 'at'; s.textContent = p; return s; }
-                if (/^[A-Z]/.test(p) && issueOf(p)) { const a = box.ownerDocument.createElement('a'); a.href = `/next/issue/${p}`; a.dataset.issue = p; a.textContent = p; return a; }
+                if (/^[A-Z]/.test(p) && issueOf(p)) { const a = box.ownerDocument.createElement('a'); a.href = `/next/issue/${p}`; a.textContent = p; return a; }
                 return p;
             }));
         }
+        for (const a of box.querySelectorAll<HTMLAnchorElement>('a[href]')) { const to = inside(a.getAttribute('href')); if (to) a.setAttribute('href', to.path); }
         mark(box);
         return box.innerHTML;
     }, [md]);
     return <Shown html={html} />;
 }
+export const headings = (el: Element) => [...el.querySelectorAll<HTMLElement>('h1, h2, h3')].filter((h) => h.textContent?.trim());
+/** What a heading is called in a link to it, as GitHub does it. */
+const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 /** Safe HTML on the page, with its files. */
 export function Shown({ html, className = 'prose' }: { html: string; className?: string }) {
     const box = useRef<HTMLDivElement>(null);
@@ -151,9 +156,13 @@ export function Shown({ html, className = 'prose' }: { html: string; className?:
     return <div ref={box} className={className} dangerouslySetInnerHTML={{ __html: html }} onAuxClick={(e) => { if (e.button === 1) press(e); }} onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('img[data-file]')) press(e); }} onClick={(e) => {
         if (press(e)) return;
         const a = (e.target as HTMLElement).closest('a');
-        if (!a || e.metaKey || e.ctrlKey) return;
-        const i = a.dataset.issue && issueOf(a.dataset.issue);
+        if (!a) return;
+        const to = a.getAttribute('href') ?? '';
+        // To another part of the same text.
+        if (to[0] === '#') { e.preventDefault(); headings(box.current!).find((h) => slug(h.textContent ?? '') === decode(to.slice(1)).toLowerCase())?.scrollIntoView({ block: 'start' }); return; }
+        if (follow(a, e)) return;
+        if (e.metaKey || e.ctrlKey) return;
         e.preventDefault();
-        if (i) openIssue(i.id); else window.open(a.href, '_blank', 'noopener');
+        window.open(a.href, '_blank', 'noopener');
     }} />;
 }

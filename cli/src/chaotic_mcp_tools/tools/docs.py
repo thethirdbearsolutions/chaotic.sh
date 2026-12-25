@@ -13,7 +13,7 @@ from ..shapes import COMPACT_DOCUMENT_FIELDS, DETAIL_DOC_DESC, listing
 
 async def doc_list(
     backend: Backend,
-    search: Annotated[str | None, Field(description="Search documents by title.")] = None,
+    search: Annotated[str | None, Field(description="Only documents whose title has these words, in any order.")] = None,
     project: Annotated[
         str | None,
         Field(description="Project id, key, or name to scope to. Defaults to the current project.")
