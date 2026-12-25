@@ -21,7 +21,7 @@ const film = process.argv[2], base = process.env.BASE ?? 'http://127.0.0.1:24500
     await job('What needs me', async () => {}, async () => (await p.locator('.letter').count()) > 3);
     await job('Approve one', async () => { await press('ArrowDown', 'y'); }, async () => !(await waits('SHOP-386')));
     await job('Send one back, saying why', async () => { await press('ArrowDown', 'n'); await type('Show the tax rate as well, please.'); await press('Control+Enter'); }, async () => !(await waits('SHOP-385')));
-    await job('Answer a question and hand it back', async () => { await press('ArrowUp', 'r'); await type('The one the customer paid in.'); await press('Control+Shift+Enter'); }, async () => (await of('SHOP-387')).who === 'Heron' || of('SHOP-387'));
+    await job('Answer a question and hand it back', async () => { await press('r'); await type('The one the customer paid in.'); await press('Control+Shift+Enter'); }, async () => (await of('SHOP-387')).who === 'Heron' || of('SHOP-387'));
     await job('Find one you half remember', async () => { await press('/'); await type('payments ireland'); await press('Enter'); }, async () => (await front()) === 'Card payments fail for some customers in Ireland' || front());
     await job('File one, with everything', async () => { await press('c'); await type('Refund emails show the wrong total'); await press('Control+k'); await type('high bug finch in receipts'); await press('Control+Enter'); }, async () => { const i = await of('Refund emails show the wrong total'); return (i?.priority === 'high' && i.kind === 'bug' && i.who === 'Finch' && i.epic === 'Receipts people can use') || i; });
     let ten;

@@ -84,6 +84,7 @@
       : 'Ticket has pending rituals: 1 unattested (look-it-over). Attest the unattested ones before closing.';
     return [409, { detail: { error_code: 'ticket_rituals_pending', message, issue_id: i.identifier, pending_rituals: [rite], unattested: a ? [] : ['look-it-over'], awaiting_approval: a ? ['look-it-over'] : [] } }];
   };
+  const said = (i, verdict, r, b) => { i.last_decision = { verdict, ritual_id: r, ritual_name: 'look-it-over', by_id: me.id, by_name: me.name, at: now(), note: b?.note || null }; send('updated', 'issue', full(i)); };
   const settle = (issue) => { D.inbox = D.inbox.filter((e) => !(e.issue_id === issue && e.kind === 'review_requested')); send('updated', 'inbox', {}); send('updated', 'attestation', { issue_id: issue }); };
   const entry = (e) => {
     const i = find(e.issue_id), p = i.project_id, base = `/api/rituals/${review[p]}`;
@@ -107,6 +108,7 @@
     }
     if (i.status === 'done' && was !== 'done') close(i);
     if (was === 'done' && i.status !== 'done') { i.completed_at = null; const s = active(i.project_id); if (s) spend(s, -(i.estimate ?? 1)); }
+    if (i.status !== was) i.last_decision = null;
     i.updated_at = now();
     send('updated', 'issue', full(i));
     return [200, full(i)];
@@ -184,6 +186,7 @@
     }],
     ['GET', '/rituals/pending-approvals', (q) => pending(q.get('project_id'))], ['GET', '/rituals/pending-gates', () => []],
     ['POST', `/rituals/${U}/attest-issue/${U}`, (q, b, r, id) => {
+      find(id).last_decision = null;
       const i = find(id), a = { id: uid(), issue_id: id, by: me.id, at: now(), note: b.note }; D.asks = D.asks.filter((x) => x.issue_id !== id || x.approved); D.asks.push(a);
       note(id, 'ritual_attested', 'look-it-over', null, b.note);
       D.inbox.unshift({ id: uid(), kind: 'review_requested', issue_id: id, ritual_id: r, ritual_name: 'look-it-over', source_user_id: me.id, title: `Review requested: look-it-over on ${i.identifier}`, body: b.note, created_at: now(), read_at: null });
@@ -191,12 +194,12 @@
     }],
     ['POST', `/rituals/${U}/approve-issue/${U}`, (q, b, r, id) => {
       const i = find(id), a = ask(i); if (!a) return [404, { detail: 'Nothing is waiting for approval on this ticket' }];
-      a.approved = true; note(id, 'ritual_approved', b?.note || null, null, 'look-it-over'); settle(id);
+      a.approved = true; said(i, 'approved', r, b); note(id, 'ritual_approved', b?.note || null, null, 'look-it-over'); settle(id);
       if (intent.has(id)) patch(i, { status: 'done' }); return a;
     }],
     ['POST', `/rituals/${U}/reject-issue/${U}`, (q, b, r, id) => {
       const a = ask(find(id)); if (!a) return [404, { detail: 'Nothing is waiting for approval on this ticket' }];
-      a.rejected = true; note(id, 'ritual_rejected', 'look-it-over', null, b?.note ?? null); settle(id); return a;
+      a.rejected = true; said(find(id), 'sent_back', r, b); note(id, 'ritual_rejected', 'look-it-over', null, b?.note ?? null); settle(id); return a;
     }],
   ].map(([m, p, run]) => [m, new RegExp(`^${p}$`), run]);
 

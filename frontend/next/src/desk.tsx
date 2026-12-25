@@ -18,7 +18,8 @@ const ICON: Partial<Record<Line['kind'], Parameters<typeof Icon>[0]['is']>> = { 
  */
 function useLine() {
     const all = data.desk, p = place('desk/'), ids = all.map((l) => l.id), mine = data.acts !== p.acts;
-    const next = () => ids[Math.min(p.at, ids.length - 1)] ?? null;
+    // What needs you comes before the news, also when it's further up.
+    const next = () => { const l = all[Math.min(p.at, all.length - 1)]; return (l && l.part !== 'needs' && p.last?.part === 'needs' && all.findLast((x) => x.part === 'needs')?.id) || l?.id || null; };
     let now = all.find((l) => l.id === p.focus), gone: Line | undefined;
     if (p.focus && !now && p.last?.id === p.focus && (p.hold === p.focus || (!mine && data.caught > 0))) gone = p.last;
     else if (!now || (mine && p.hold !== p.focus && p.last?.id === p.focus && p.last.part === 'needs' && now.part !== 'needs')) {

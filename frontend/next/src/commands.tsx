@@ -37,7 +37,7 @@ export function targets(): string[] {
     return p.focus && data.issues.has(p.focus) ? [p.focus] : [];
 }
 /** As they are now, not as they were when a menu opened: several labels can be picked from one. */
-const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
+export const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
     const p = at();
     if (where().view === 'triage') { if (ids.length === 1) p.stay.add(ids[0]); }
     p.whole = undefined;
@@ -302,7 +302,7 @@ export const COMMANDS: Command[] = [
     { id: 'first', title: 'Approve or accept', keys: ['y'], section: 'Decide', line: () => plainer(wording('first')), icon: <Icon is="check" />, when: () => !!decision() || triaging() || stopped(), run: () => first() },
     { id: 'second', title: 'Send back or cancel', keys: ['n'], section: 'Decide', line: () => plainer(wording('second')), icon: <Icon is="x" />, when: () => !!decision() || triaging(), run: () => second() },
     { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', line: () => { const l = line(); return l?.words?.asks && l.words.by ? `answer ${data.known.get(l.words.by)?.name.split(' ')[0] ?? 'them'}` : 'reply'; }, icon: <Icon is="reply" />, when: () => (!!only() || (onPaper() && !!document.querySelector('.issue .reply'))) && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
-    { id: 'archive', title: 'Put away', keys: ['d', 'backspace'], section: 'Desk', line: () => (line() && ['approve', 'stopped'].includes(line()!.kind) ? null : 'put away'), icon: <Icon is="trash" />, when: () => where().view === 'desk' && !!at().focus, run: () => putAway() },
+    { id: 'archive', title: 'Put away', keys: ['backspace'], section: 'Desk', line: () => (line() && ['approve', 'stopped'].includes(line()!.kind) ? null : 'put away'), icon: <Icon is="trash" />, when: () => where().view === 'desk' && !!at().focus, run: () => putAway() },
     { id: 'done', title: 'Mark done', keys: ['d'], section: 'Issue', line: () => (decision()?.kind === 'approval' ? null : 'done'), icon: <StatusIcon is="done" />, when: () => some() && !current.draft && !['triage', 'desk'].includes(where().view) && !all(subject(), (i) => i.status === 'done'), run: () => { if (startled()) return; decided = Date.now(); subject().apply({ status: 'done' }, 'moved to Done'); } },
     prop('status', 'Change status…', ['s'], <StatusIcon is="in_progress" />, pickStatus, inPlay('status')),
     prop('assign', 'Assign to…', ['a'], <Icon is="person" />, pickAssignee, inPlay('assign')),
@@ -322,7 +322,7 @@ export const COMMANDS: Command[] = [
     { id: 'sub', title: 'New issue under this one', keys: ['mod+shift+o'], section: 'Issue', icon: <Icon is="plus" />, when: () => !!only() && !screen.draft, run: () => { draft({ parent_id: only()!.id }, `new:under:${only()!.id}`); } },
 
     { id: 'create', title: 'New issue', keys: ['c'], line: 'new', section: 'Issues', icon: <Icon is="plus" />, run: () => { draft(); } },
-    { id: 'search', title: 'Search issues…', keys: ['/'], line: 'find', section: 'Issues', icon: <Icon is="search" />, run: search },
+    { id: 'search', title: 'Search issues…', keys: ['/'], section: 'Issues', icon: <Icon is="search" />, run: search },
     { id: 'filter', title: 'Filter…', keys: ['f'], section: 'Issues', icon: <Icon is="filter" />, when: inList, run: filter },
     { id: 'unfilter', title: 'Clear filters', keys: ['shift+f'], section: 'Issues', icon: <Icon is="x" />, when: () => inList() && !!at().filters.length, run: () => { at().filters = []; changed(); } },
     { id: 'display', title: 'Group and order…', keys: ['shift+v'], section: 'Issues', icon: <Icon is="sliders" />, when: () => inList() && where().view !== 'triage', run: display },

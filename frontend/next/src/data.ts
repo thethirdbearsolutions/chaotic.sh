@@ -612,7 +612,7 @@ export function strays(open?: string) {
 }
 
 // ---- saying what happened ----------------------------------------------------
-export interface Toast { id: string; text: string; detail?: string; bad?: boolean; undo?: boolean; /** Tickets it's about, to go on with. */ these?: string[] }
+export interface Toast { id: string; text: string; detail?: string; bad?: boolean; undo?: boolean | 'before'; /** Tickets it's about, to go on with. */ these?: string[] }
 export const toasts: Toast[] = [];
 /** Whether the last thing you did was with a key or with the mouse. News is said where you're looking: on the bottom line, or in the corner. */
 export const hands = { keys: false };
@@ -697,7 +697,7 @@ function news(step: Step) {
         const none = !step.changes.length;
         const part = left.length > 0;
         // What it was comes first: “Undone: moved to Canceled” reads as if it had just been canceled.
-        toast(`${ofOnly(label, step.changes.filter((c) => c.kind === 'issue').map((c) => c.ref))}: ${none ? (turn === 'undid' ? 'could not undo' : 'could not do again') : turn === 'undid' ? (part ? 'only partly undone' : 'undone') : part ? 'only partly done again' : 'done again'}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
+        toast(`${ofOnly(label, step.changes.filter((c) => c.kind === 'issue').map((c) => c.ref))}: ${none ? (turn === 'undid' ? 'could not undo' : 'could not do again') : turn === 'undid' ? (part ? 'only partly undone' : 'undone') : part ? 'only partly done again' : 'done again'}`, { id: step.id, detail, undo: turn === 'undid' && changes.more() ? 'before' : undefined, bad: none || left.some((l) => l.reason === 'refused') });
         return;
     }
     // The list of what isn't saved says it already, and stays.
@@ -773,7 +773,8 @@ export function remarkOn(id: string, content: string) {
 }
 export function decide(id: string, a: Approval, yes: boolean, note: string) {
     const verdict = !yes ? 'reject-issue' : a.approval_mode === 'gate' ? 'complete-issue' : 'approve-issue';
-    act(`${nameOf(id)} ${yes ? 'approved' : 'sent back'}`, [{ kind: 'decision', ref: `${id}/${a.ritual_id}`, set: { verdict, note: note || null, asks: asksFor(a) } }]);
+    const by = data.issues.get(id)?.assignee_id, whose = by && by !== data.me ? data.known.get(by)?.name : null, rest = (data.waiting.get(id)?.length ?? 0) > 1;
+    act(`${nameOf(id)} ${yes ? 'approved' : 'sent back'}`, [{ kind: 'decision', ref: `${id}/${a.ritual_id}`, set: { verdict, note: note || null, asks: asksFor(a) } }], true, whose && (yes ? (rest ? 'Another answer is still waited for.' : `${whose} can finish it now.`) : `Back with ${whose}.`) || undefined);
 }
 /** What somebody asks approval for, down to the words. */
 export const asksFor = (a?: Approval) => a && JSON.stringify([a.ritual_id, a.requested_at, a.attestation_note]);

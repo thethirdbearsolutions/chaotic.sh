@@ -211,7 +211,7 @@ export function Toasts() {
         <div key={t.id} className="toast float" data-bad={t.bad || undefined}>
             <div><b>{t.text}</b>{t.detail && <p>{t.detail}</p>}</div>
             {t.these && gate.pick?.(t.these, true) && <button className="quiet" onClick={() => { dismiss(t.id); gate.pick!(t.these!); }}>Select them</button>}
-            {t.undo && <button className="quiet" onClick={() => { dismiss(t.id); undo(); }}>Undo <Keys of="undo" /></button>}
+            {t.undo && <button className="quiet" onClick={() => { dismiss(t.id); undo(); }}>{t.undo === 'before' ? 'Undo the one before' : 'Undo'} <Keys of="undo" /></button>}
             <button className="quiet" aria-label="Dismiss" onClick={() => dismiss(t.id)}><Icon is="x" /></button>
         </div>
     ))}</div>;

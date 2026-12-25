@@ -4,7 +4,7 @@ import { COMMANDS, MODES, keyOf } from './commands.tsx';
 
 it('has one meaning for a key, wherever two of them could be meant at once', () => {
     // These share a key and say themselves when each is meant. Any other pair is a mistake.
-    const shared: Record<string, string[]> = { r: ['reply'], d: ['archive', 'done'], down: ['line', 'down'], up: ['lineup', 'up'], 'mod+shift+c': ['copyurl', 'copypaper'] };
+    const shared: Record<string, string[]> = { r: ['reply'], down: ['line', 'down'], up: ['lineup', 'up'], 'mod+shift+c': ['copyurl', 'copypaper'] };
     const by = new Map<string, string[]>();
     for (const c of COMMANDS) for (const k of c.keys ?? []) by.set(k, [...(by.get(k) ?? []), c.id]);
     for (const [k, ids] of by) if (ids.length > 1) expect(ids, k).toEqual(shared[k]);
