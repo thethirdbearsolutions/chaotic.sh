@@ -6,7 +6,9 @@
     "dev": "vite",
     "check": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sketch": "vite build -c vite.sketch.ts",
+    "sketch:open": "npm run sketch && python3 -m http.server 24500 -d sketch/out"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

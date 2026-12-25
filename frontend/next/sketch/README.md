@@ -1,0 +1,27 @@
+# Sketches of the new web app
+
+The app with no server, on a made-up shop. This branch is never merged.
+
+```bash
+npm ci
+npm run sketch:open     # then http://127.0.0.1:24500
+npm run sketch          # only builds it, into sketch/out: open that from any static host
+```
+
+`server.js` stands in for the server and answers in its real shapes. `shop.js`
+is the shop: tickets, people, the inbox. `story.js` is what the Web shop's
+sprints went on, their pauses and their rooms, and `pause.js` is the part of the
+server that serves those. Everything is in memory: load the page again and it's
+as it was. `window.__missed` lists what was asked for and isn't answered yet.
+
+To add to the server, make a file, list it in `SHOP` in `vite.sketch.ts` and in
+`index.html` before `server.js`, and push a function to `window.SHOP_MORE`. It's
+handed the shop and answers with routes, which come before the ones here:
+
+```js
+(window.SHOP_MORE ??= []).push(({ D, find, who, send }) => [
+  ['GET', '/crews', () => D.crews],
+]);
+```
+
+Made-up names and words only.
