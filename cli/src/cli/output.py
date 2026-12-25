@@ -97,6 +97,21 @@ class _Tee:
         return getattr(self._stream, name)
 
 
+def _let_go(stream) -> None:
+    """What `stream` could not write stays in its buffer, and Python tries
+    it again as it shuts down: failing there turns the exit code into 120.
+    Point it at nowhere, so that the code stays the command's own."""
+    if not stream:
+        return
+    try:
+        stream.flush()
+    except (OSError, ValueError):
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, stream.fileno())
+            os.close(devnull)
+
+
 def _isatty(stream) -> bool:
     return bool(stream) and stream.isatty()
 
@@ -178,6 +193,7 @@ def json_run(invoke, error_fields) -> int:
             return code
     finally:
         _run = before
+        _let_go(sys.stderr)
 
 
 def own_contract_run(invoke, error_fields) -> int:
