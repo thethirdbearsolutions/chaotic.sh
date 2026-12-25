@@ -25,7 +25,6 @@ from app.oxyde_models.ritual import OxydeRitual, OxydeRitualClaim
 from app.oxyde_models.user import OxydeUser
 from app.services import room_service, sprint_rotation
 from app.services.mention_handles import MentionDirectory
-from app.services.team_service import TeamService
 
 # Shorter than a ticket's: the whole project is stopped meanwhile.
 LEASE = timedelta(minutes=30)
@@ -99,9 +98,9 @@ async def _waiting_sprint(ritual: OxydeRitual) -> str:
 
 
 async def _could_answer(ritual: OxydeRitual, project: OxydeProject, user) -> bool:
-    if ritual.approval_mode != ApprovalMode.GATE:
-        return True
-    return not user.is_agent and await TeamService().is_team_admin(project.team_id, user.id)
+    from app.auth.reach import is_person_admin  # it imports the services
+
+    return ritual.approval_mode != ApprovalMode.GATE or await is_person_admin(user, project.team_id)
 
 
 async def _teammate(ritual: OxydeRitual, project: OxydeProject, user_id: str):
