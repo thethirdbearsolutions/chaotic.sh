@@ -150,6 +150,8 @@ def test_limbo_is_said_once_even_when_it_began_before_the_first_wait(run):
     [said] = news(run(limbo(), "--json"))["sprints"]
     assert (said["event"], said["to_attest"], said["awaiting_approval"]) == ("limbo", ["retro"], ["sign-off"])
     assert list(said["who_may_answer"]) == ["retro"]
+    gate = Client(sprints=[sprint(1), sprint(1, limbo=True)], rituals=[{"name": "sign-off", "approval_mode": "gate", "attestation": None}])
+    assert "  sign-off: only a person can answer: a team admin." in run(gate).stdout
     assert run(limbo()).exit_code == 124
 
 

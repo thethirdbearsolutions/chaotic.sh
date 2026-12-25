@@ -17,14 +17,13 @@ import json
 import os
 import random
 import sys
-import unicodedata
 from datetime import timedelta
 
 import click
 import httpx
 
 from . import await_cmd as a
-from chaotic_mcp_tools.limbo import ONE_ANSWER, who_may_answer
+from chaotic_mcp_tools.limbo import ONE_ANSWER, one_line as _plain, who_may_answer
 
 from .. import session_identity
 from ..client import APIError
@@ -303,11 +302,6 @@ def _look(
 
 
 # -- saying -----------------------------------------------------------------
-
-def _plain(text) -> str:
-    """Someone else's words on one line, with nothing a terminal would obey."""
-    return "".join(c for c in " ".join(str(text or "").split()) if unicodedata.category(c) != "Cc")
-
 
 def _lines(news: dict) -> list[str]:
     out = []

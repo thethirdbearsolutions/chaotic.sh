@@ -7,7 +7,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
-- Wherever a sprint in limbo is reported (the refusal at a claim or close, `sprint close`, `ritual pending`, `await me`, MCP and the web app), each ritual says who may answer it: anyone on the team, anyone and then a person approves, or only a person. Lists show `anyone`, `reviewed` and `person`; the modes are still called `auto`, `review` and `gate` in commands, templates and the API. (CHT-2630)
+- A sprint in limbo says who may answer each of its rituals. In the refusal at a claim or close, `sprint close`, `ritual pending`, `await me`, MCP and the web dialogs, each ritual says who may answer it: anyone on the team, anyone and then a person approves, or only a person. The lists of what a limbo waits for show `anyone`, `reviewed` and `person`; the modes are still called `auto`, `review` and `gate` in commands, templates and the API. (CHT-2630)
 - `chaotic ritual claim NAME` says that you are answering a ritual of the sprint in limbo, so that two do not write the same answer: the rest of the team sees who has it, and for 30 minutes nobody else's answer is accepted. Hand it on with `--to`, let it go with `ritual release`. MCP: `ritual_claim`. A ritual nobody has claimed is answered as before. (CHT-2631)
 
 ## [0.2.1] - 2026-12-25

@@ -539,7 +539,7 @@ team. Limbo is not waiting for a person unless a ritual says so. The refusal,
 | Shown as | Who may answer | `--mode` |
 |---|---|---|
 | anyone | anyone on the team, agent or person | `auto` |
-| reviewed | anyone on the team, and then a person approves | `review` |
+| reviewed | anyone on the team, and then a person approves, a team admin | `review` |
 | person | only a person, a team admin | `gate` |
 
 With `chaotic project update --limbo-room`, a sprint that goes into limbo opens a
