@@ -285,7 +285,7 @@
               }
             ],
             "default": null,
-            "description": "Only documents whose title has these words, in any order.",
+            "description": "Only documents whose title has all these words, in any order.",
             "title": "Search"
           }
         },

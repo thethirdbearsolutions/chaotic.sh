@@ -615,7 +615,7 @@ async def test_epic_overview_leaves_out_documents_the_caller_cannot_open(
 ):
     """A link does not grant access (CHT-1780): a document the caller could
     not open by id is not listed, though it is linked into the tree."""
-    import app.api.issues as issues_api
+    from app.services import epic_overview
     h = interactive_headers
     goal = await _create(client, h, test_project.id, title="Goal", issue_type="epic")
     ids = []
@@ -624,10 +624,10 @@ async def test_epic_overview_leaves_out_documents_the_caller_cannot_open(
                                json={"title": title, "content": "x"})).json()
         await client.post(f"/api/documents/{d['id']}/issues/{goal['id']}", headers=h)
         ids.append(d["id"])
-    real = issues_api.can_access_document
+    real = epic_overview.can_access_document
 
     async def deny_hidden(user, doc):
         return doc.id != ids[1] and await real(user, doc)
-    monkeypatch.setattr(issues_api, "can_access_document", deny_hidden)
+    monkeypatch.setattr(epic_overview, "can_access_document", deny_hidden)
     data = (await client.get(f"/api/issues/{goal['id']}/epic-overview", headers=h)).json()
     assert [d["title"] for d in data["documents"]] == ["Open"]

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from app.auth.access import reads, registers, writes
 from app.auth.authorize import authorize
 from app.auth.field_actions import Need, agent_picture_actions, agent_update_actions
+from app.auth.reach import is_person_admin, sees_external_ref, sees_inheritance
 from app.api.deps import (
     CurrentPrincipal, CurrentUser, NotAppSession, agent_refusal, body_of, can_manage_agent, check_not_app_session,
     get_api_key_record,
@@ -16,7 +17,6 @@ from app.schemas.user import IDENTITY_FIELDS
 from app.schemas.agent import (
     AgentCreate, AgentRegister, AgentRegistered, AgentUpdate, AgentUpdated, AgentResponse, AgentCreated,
 )
-from app.enums import TeamRole
 from app.services.registration_service import (
     RegistrationRefused, RegistrationService, member_named, name_matches_agent_detail, name_matches_member_detail,
     normalize_name,
@@ -32,34 +32,6 @@ from app.services.team_service import TeamService
 from app.services.user_service import UserService
 
 router = APIRouter()
-
-
-async def _is_team_admin(user, team_id: str | None) -> bool:
-    if user.is_agent or not team_id:
-        return False
-    member = await TeamService().get_member(team_id, user.id)
-    return member is not None and member.role in (TeamRole.OWNER, TeamRole.ADMIN)
-
-
-async def sees_external_ref(viewer, agent, *, admin: bool | None = None) -> bool:
-    """`external_ref` (a harness session address) is shown only to the
-    identity itself, the human who owns and holds it, and admins of its
-    team (CHT-1498 review). Other teammates see null."""
-    if not agent.external_ref:
-        return True
-    if viewer.id in (agent.id, agent.parent_user_id):
-        return True
-    return admin if admin is not None else await _is_team_admin(viewer, agent.agent_team_id)
-
-
-async def sees_inheritance(viewer, agent, *, admin: bool | None = None) -> bool:
-    """`parent_inherited_at` says a member left and that the listed owner
-    didn't create the agent. Shown only to that owner and the team's
-    admins, who see the team's activity anyway; other members see null
-    (CHT-2200, PR #731 re-review N3)."""
-    if agent.parent_inherited_at is None or viewer.id == agent.parent_user_id:
-        return True
-    return admin if admin is not None else await _is_team_admin(viewer, agent.agent_team_id)
 
 
 async def _refuse_member_name(team_id: str, name: str) -> None:
@@ -266,7 +238,7 @@ async def list_team_agents(
     agents = await agent_service.list_by_team(team_id)
     uses = await agent_service.session_use(agents)
 
-    admin = await _is_team_admin(current_user, team_id)
+    admin = await is_person_admin(current_user, team_id)
     directory = await MentionDirectory.for_team(team_id)
     responses = [
         agent_response(
