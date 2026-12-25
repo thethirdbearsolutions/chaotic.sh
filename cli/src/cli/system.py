@@ -27,8 +27,10 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import uuid
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -291,6 +293,52 @@ def _kill_group(proc: subprocess.Popen) -> bool:
     return False
 
 
+@contextlib.contextmanager
+def _signals_held() -> Iterator[Callable[[], None]]:
+    """Ctrl-C, a hangup or a stop that arrives in here waits until the
+    function this yields is called, or the block ends.
+
+    A signal raises wherever Python happens to be. Between a child's start
+    and the `try` that stops it, that left the child running with nobody to
+    stop it (CHT-2667): a moment, but a long one on a busy machine.
+
+    The handlers are changed and put back with the signals blocked, all or
+    none: one that raised halfway would leave the others swallowed for good."""
+    signals = (signal.SIGINT, *_upgrade_lock_signals())
+    held: list[int] = []
+    previous = {}
+
+    @contextlib.contextmanager
+    def blocked() -> Iterator[None]:
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+    def release() -> None:
+        if previous:
+            with blocked():
+                while previous:
+                    signal.signal(*previous.popitem())
+        while held:
+            signal.raise_signal(held.pop(0))
+
+    try:
+        # Only the main thread may set handlers, and only it runs them.
+        if threading.current_thread() is threading.main_thread() and hasattr(signal, "pthread_sigmask"):
+            with blocked():
+                for signum in signals:
+                    handler = signal.getsignal(signum)
+                    # One left to its default ends the CLI at once, as it always did.
+                    if callable(handler):
+                        previous[signum] = handler
+                        signal.signal(signum, lambda n, _frame: held.append(n))
+        yield release
+    finally:
+        release()
+
+
 def _run_in_own_group(cmd: list[str], cwd: Path | None, check: bool, timeout: int | None,
                       env: dict | None) -> subprocess.CompletedProcess:
     """subprocess.run, but the command leads a new session, and a timeout or
@@ -303,28 +351,30 @@ def _run_in_own_group(cmd: list[str], cwd: Path | None, check: bool, timeout: in
     a session of its own also keeps the terminal's Ctrl-C from reaching
     the migration mid-write; the CLI stops it here instead, then rolls back.
     """
-    proc = subprocess.Popen(
-        cmd, cwd=cwd, env=env, text=True, errors="replace", start_new_session=True,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        # CHT-1977: work done for a lock holder holds the lock as long as
-        # it runs, even if the CLI is killed outright.
-        pass_fds=upgrade_lock_pass_fds(),
-    )
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        gone = _kill_group(proc)
-        stdout, stderr = _drain(proc)
-        if not gone:
-            # Also seen when only unreaped zombies are left (a container
-            # whose PID 1 does not reap), so this is a note, not an alarm.
-            console.print(f"[yellow]Could not confirm that every process started by "
-                          f"{escape(' '.join(cmd))} has exited (process group {esc(proc.pid)}).[/yellow]")
-        raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr) from None
-    except BaseException:  # KeyboardInterrupt above all
-        _kill_group(proc)
-        _drain(proc)
-        raise
+    with _signals_held() as release:
+        proc = subprocess.Popen(
+            cmd, cwd=cwd, env=env, text=True, errors="replace", start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            # CHT-1977: work done for a lock holder holds the lock as long as
+            # it runs, even if the CLI is killed outright.
+            pass_fds=upgrade_lock_pass_fds(),
+        )
+        try:
+            release()
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            gone = _kill_group(proc)
+            stdout, stderr = _drain(proc)
+            if not gone:
+                # Also seen when only unreaped zombies are left (a container
+                # whose PID 1 does not reap), so this is a note, not an alarm.
+                console.print(f"[yellow]Could not confirm that every process started by "
+                              f"{escape(' '.join(cmd))} has exited (process group {esc(proc.pid)}).[/yellow]")
+            raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr) from None
+        except BaseException:  # KeyboardInterrupt above all
+            _kill_group(proc)
+            _drain(proc)
+            raise
     if check and proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, cmd, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
