@@ -9,6 +9,7 @@ import { go, openIssue, project, screen, where } from '../screen.ts';
 import type { Issue } from '../types.ts';
 import { Face, Icon, Keys, PriorityIcon } from '../ui.tsx';
 import { count, lasting, points, when } from '../words.ts';
+import { live } from '../sprint/live.ts';
 import { SPANS, around, gaps, left, lookAt, sum, worth, type Look, type Piece, type Span } from './look.ts';
 
 const state = { span: 'week' as Span, focus: null as string | null, /** Found by agents, and you said to carry on. The server has no word for it yet. */ adopted: new Set<string>() };
@@ -47,7 +48,7 @@ export function GoingPage() {
     current.move = (d) => { const side = pieces.filter((x) => x.asked === (pieces.find((y) => y.id === state.focus)?.asked ?? true)), n = side.findIndex((x) => x.id === state.focus); state.focus = side[Math.max(0, Math.min(side.length - 1, n + d))]?.id ?? null; changed(); };
     current.stride = (d) => { const to = pieces.find((x) => x.asked === d < 0); if (to) { state.focus = to.id; changed(); } };
     if (!p || !l) return <main className="panel"><Bar title="How it’s going" /></main>;
-    const here = [...everyone().values()].filter((s) => s.issue?.project_id === p.id), eye = wanting().filter((s) => s.issue?.project_id === p.id), idle = !here.some((s) => s.is === 'works'), words = say(told!, p.name, idle, l, eye.filter((s) => s.is === 'asks').map((s) => s.name));
+    const here = [...everyone().values()].filter((s) => s.issue?.project_id === p.id), eye = wanting().filter((s) => (s.issue?.project_id ?? live.rooms.get(s.ask?.paper ?? '')?.project_id) === p.id), idle = !here.some((s) => s.is === 'works'), words = say(told!, p.name, idle, l, eye.filter((s) => s.is === 'asks').map((s) => s.name));
     const side = (asked: boolean) => pieces.filter((x) => x.asked === asked);
     return (
         <main className="panel">
