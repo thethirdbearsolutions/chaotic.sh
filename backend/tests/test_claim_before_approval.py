@@ -594,7 +594,7 @@ class TestRitualChangesUnderAClaim:
 
     @pytest.mark.parametrize("change", ["auto", "ticket_close", "inactive", "deleted"])
     @pytest.mark.parametrize("canceled", [False, True])
-    @pytest.mark.asks_by_hand("the ritual is put back by hand")
+    @pytest.mark.asks_by_hand("the ritual is put back by hand; put back by request it asks nobody either, CHT-2717")
     async def test_letting_claims_go_takes_a_person(
         self, client, claimed, design, test_team, agent, web, test_issue, change, canceled,
     ):

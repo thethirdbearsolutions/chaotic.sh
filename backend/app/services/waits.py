@@ -16,6 +16,9 @@ is said in one place: ``wait.notices()``. What waits on somebody is:
   to start or close it, after all. Canceling it once more ends it again,
   which its history doesn't show, so this can't say so;
 - a start or a close, on each gate that nobody has signed off.
+
+A review nobody answered goes on waiting when the ticket is done: whoever was
+asked still is. (The list of tickets with pending approvals leaves it out.)
 """
 from __future__ import annotations
 

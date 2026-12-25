@@ -144,10 +144,13 @@ async def _assert_whoever_is_waited_on_was_told() -> None:
 
 
 @pytest_asyncio.fixture
-async def db(request, tmp_path, schema_template):
+async def db(request, monkeypatch, tmp_path, schema_template):
     """Initialize Oxyde with a fresh temp database for each test: a copy of
     the migrated template, so the schema under test IS the production
     schema (CHT-1208).
+
+    It takes ``monkeypatch`` so that it ends first: what a test patched (which
+    ritual a group draws, say) still stands for the checks after it.
 
     Yields None (kept as a fixture param for test signatures that
     reference 'db' even though Oxyde manages connections globally).
