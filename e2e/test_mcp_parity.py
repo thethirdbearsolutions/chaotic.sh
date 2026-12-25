@@ -116,6 +116,7 @@ def build(monkeypatch, one_project=False):
     c.create_issue(ops["id"], "Rotate the keys")
     c.create_comment(first["id"], "Which cards?")
     client_for(monkeypatch, bob).create_comment(first["id"], "@ada-example all of them?")
+    c.open_room(app["id"], "Which format?")
     c.create_document(team["id"], "Runbook", content="How to run it", project_id=app["id"])
     c.create_document(team["id"], "Twin", content="One", project_id=app["id"])
     c.create_document(team["id"], "Twin", content="Two", project_id=app["id"])
@@ -317,6 +318,15 @@ SCENARIOS = {
         ("doc_view", {"document_id": "Runbook"}),
         ("doc_unlink", {"document_id": "Runbook", "identifier": CARD}),
         ("doc_unlink", {"document_id": "Runbook", "identifier": CARD}),
+    ]),
+    "a room": ("person", [
+        ("room", APP),
+        ("room", {"room": Last("room", "rooms", 0, "id"), "say": "ISO? @nobody-here"}),
+        ("room", {"room": Last("room", "id"), "say": "Then ISO.", "after": Last("room", "after")}),
+        ("room", {"room": Last("room", "id"), "leave": True}),
+        ("room", {"room": Last("room", "id")}),
+        ("room", {"room": "no-such-room"}, NO),
+        ("room", {"say": "to whom?"}, NO),
     ]),
     "which project a name means": ("person", [
         ("project_list", {}),
