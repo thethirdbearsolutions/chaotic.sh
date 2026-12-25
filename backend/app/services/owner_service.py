@@ -46,7 +46,8 @@ def _built(row) -> set[str]:
 
 
 def _cut(before: set[str], after: set[str]) -> bool:
-    """Whether something in ``before`` is outside every path in ``after``."""
+    """Whether a path in ``before`` is outside every one in ``after``. A
+    ``**`` cut to ``*`` is not seen; it meets the same parts."""
     return any(not any(matches(new, old) for new in after) for old in before)
 
 
@@ -133,7 +134,11 @@ class OwnerService:
         wait in these projects, and where ``of`` look after something. Once
         the change is committed: it stands, whether or not they hear."""
         async def ask():
-            rows = await OxydeProjectOwner.objects.filter(user_id__in=list(of)).all() if of else []
+            try:
+                rows = await OxydeProjectOwner.objects.filter(user_id__in=list(of)).all() if of else []
+            except Exception:
+                logger.exception("Failed to look up where %s look after something", of)
+                rows = []
             for project_id in {*project_ids, *(row.project_id for row in rows)}:
                 try:
                     async with atomic():

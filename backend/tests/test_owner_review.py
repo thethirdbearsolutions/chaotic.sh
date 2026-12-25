@@ -639,6 +639,26 @@ async def test_an_owner_before_this_one_was_there(
     assert not (await attest(crew["Post"]))["approved_at"]
 
 
+async def test_an_owner_named_at_the_same_moment_was_there(part, crew, ticket, passing, attest, mine, test_user):
+    """Both read the ticket while it had no owner."""
+    for name in ("Bea", "Post"):
+        await OxydeIssueActivity.objects.create(
+            issue_id=ticket.id, user_id=test_user.id, activity_type=ActivityType.UPDATED,
+            field_name="owner_id", new_value=crew[name].id)
+    await mine()
+    assert not (await attest(crew["Post"]))["approved_at"]
+
+
+async def test_an_owner_who_builds_nothing(part, crew, passing, attest, mine, test_project):
+    from app.oxyde_models.project import OxydeProject
+
+    await mine()
+    await part("Bea", reviews=["**"])
+    await part("Post", builds=[], reviews=["docs"])
+    await OxydeProject.objects.filter(id=test_project.id).update(reviewers_left_at=None)  # not what this is about
+    assert not (await attest(crew["Post"]))["approved_at"]
+
+
 @pytest.mark.parametrize("owned", [True, False])
 async def test_a_ticket_from_another_project_waits(part, crew, ticket, passing, attest, mine, owned):
     await mine()
@@ -818,3 +838,17 @@ async def test_nobody_is_asked_before_the_change_is_saved(monkeypatch, db):
         await OwnerService().ask_anew(["p1"])
         assert not asked
     assert asked == ["p1"]
+
+
+async def test_looking_up_their_projects_may_fail(crew, client, auth_headers, monkeypatch):
+    from app.services import owner_service
+
+    real = OxydeProjectOwner.objects.filter
+
+    def broken(*a, **k):
+        if "user_id__in" in k:
+            raise RuntimeError("no")
+        return real(*a, **k)
+    monkeypatch.setattr(owner_service.OxydeProjectOwner.objects, "filter", broken)
+    r = await client.post(f"/api/agents/{crew['Bea'].id}/deactivate", headers=auth_headers)
+    assert r.status_code == 200, r.text

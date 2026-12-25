@@ -128,6 +128,8 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
     if not issue.owner_id:
         had_one = had_another or any(row.new_value for row in named)
         why = "the ticket has no owner any more" if had_one else "the ticket has no owner"
+        if moved and not had_one:
+            why = "the ticket has no owner, and came from another project"
         return Answers(why_nobody=why, never_anybody=not had_one and not moved)
     project = await OxydeProject.objects.get(id=issue.project_id)
     owners = everyone if everyone is not None else await OwnerService().in_project(project)
@@ -168,7 +170,7 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
         for theirs in (*o.reviews, *o.always_review) for part in owner.builds
     )
     somebody_left = (
-        moved or any(row.old_value and row.old_value != owner.user_id for row in named)
+        moved or any(v and v != owner.user_id for row in named for v in (row.old_value, row.new_value))
         or project.reviewers_left_at is not None and issue.created_at <= project.reviewers_left_at)
     if owner.user_id in worked:
         did = f"{name} did the work"
@@ -178,8 +180,10 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
         did = f"{name} is no longer here"
     return Answers(
         why_nobody=f"{did}, and nobody else who can answer reviews that part",
-        # In ``run``, the owner may be whoever did the work, attesting as
+        # Who reviews a part that nobody has described is not known. In
+        # ``run``, the owner may be whoever did the work, attesting as
         # an agent they created.
         never_anybody=(
-            attested_by == owner.user_id and owner.user_id not in run and not has_a_piece and not somebody_left),
+            attested_by == owner.user_id and owner.user_id not in run
+            and bool(owner.builds) and not has_a_piece and not somebody_left),
     )
