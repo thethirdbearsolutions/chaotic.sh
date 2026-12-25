@@ -31,7 +31,7 @@ export const screen = {
 };
 /** What placing a ticket is about. */
 export const how = (i: Issue) => JSON.stringify([i.status, i.priority, i.assignee_id]);
-/** It's as you left it, now or before an undo: nobody else has placed it since. */
+/** It's as you left it, now or before an undo. Somebody else may have put it back that way: no harm, it's what you wanted. */
 export const isMine = (p: Place, i: Issue) => !!p.mine.get(i.id)?.has(how(i));
 const places = new Map<string, Place>();
 export function place(key: string): Place {
