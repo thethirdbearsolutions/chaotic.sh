@@ -249,7 +249,7 @@ class TestRelations:
         assert refused.exit_code == 1
         assert " ".join(refused.output.split()) == (
             f"Error: {a} is already a duplicate of {b}, so {b} can't be a duplicate of {a}. "
-            f"Keep {b} open until the work is done.")
+            f"Keep {b} open until the work is done. If it's the other way round, remove that link first.")
         assert api_client.get_issue(first["id"])["status"] == "canceled"
         assert api_client.get_issue(second["id"])["status"] == second["status"]
         assert api_client.get_comments(second["id"]) == []

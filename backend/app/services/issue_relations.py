@@ -90,7 +90,7 @@ async def _refuse_cycle(issue_id: str, related_issue_id: str, kind: IssueRelatio
     while frontier:
         if len(visited) > GRAPH_LIMIT:
             raise RelationCycleError(
-                f"{kind.value.capitalize()} graph too large to validate (possible pre-existing cycle)"
+                f"Too many tickets are linked by '{kind.value}' to check that this one closes no circle"
             )
         node = frontier.pop()
         if node == issue_id:
@@ -106,14 +106,18 @@ async def _refuse_cycle(issue_id: str, related_issue_id: str, kind: IssueRelatio
 async def _already_its_duplicate(issue_id: str, related_issue_id: str, ahead: dict[str, list[str]]) -> str:
     """Why the issue can't be a duplicate of the other one, and which of
     them to keep. Names only those two: whoever asks may not see the
-    tickets between them."""
+    tickets between them. That there are some does show, as it does when
+    a circle of blocks is refused."""
     both = {i.id: i for i in await OxydeIssue.objects.filter(id__in=[issue_id, related_issue_id]).all()}
     ours, other = both[issue_id].identifier, both[related_issue_id].identifier
-    through = "" if issue_id in ahead[related_issue_id] else ", by way of another ticket"
+    direct = issue_id in ahead[related_issue_id]
+    through = "" if direct else " through one or more other tickets"
+    undo = "If it's the other way round, remove that link first." if direct else (
+        "If that's wrong, remove one of the links between them first.")
     # Not the one to keep if it's closed, or is a duplicate itself.
     closed = both[issue_id].status in (IssueStatus.DONE, IssueStatus.CANCELED)
     keep = "" if closed or issue_id in ahead else f" Keep {ours} open until the work is done."
-    return f"{other} is already a duplicate of {ours}{through}, so {ours} can't be a duplicate of {other}.{keep}"
+    return f"{other} is already a duplicate of {ours}{through}, so {ours} can't be a duplicate of {other}.{keep} {undo}"
 
 
 async def _drop_reverse_relates_to(issue_id: str, related_issue_id: str) -> None:

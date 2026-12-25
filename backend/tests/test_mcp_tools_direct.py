@@ -509,7 +509,7 @@ class TestIssueRelationTools:
         refused = await tools.issue_block(identifier=b, blocked=a, relation_type="duplicates")
         assert refused["error"]["message"] == (
             f"{a} is already a duplicate of {b}, so {b} can't be a duplicate of {a}. "
-            f"Keep {b} open until the work is done.")
+            f"Keep {b} open until the work is done. If it's the other way round, remove that link first.")
 
     async def test_block_upgrades_the_auto_link_from_a_description(self, test_project):
         """CHT-2013: naming B in A's description auto-links A -> B as

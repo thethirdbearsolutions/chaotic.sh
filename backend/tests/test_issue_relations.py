@@ -42,7 +42,7 @@ async def test_a_graph_too_large_to_walk_is_refused(db, test_project, test_user,
         await _block(blocker, blocked)
 
     monkeypatch.setattr(issue_relations, "GRAPH_LIMIT", 2)
-    with pytest.raises(issue_relations.RelationCycleError, match="too large to validate"):
+    with pytest.raises(issue_relations.RelationCycleError, match="Too many tickets are linked by 'blocks'"):
         await _block(chain[0], chain[1])
 
 
@@ -103,7 +103,7 @@ async def test_two_tickets_are_not_duplicates_of_each_other(client, auth_headers
     )
     assert (r.status_code, r.json()["detail"]) == (
         400, "WLK-0 is already a duplicate of WLK-1, so WLK-1 can't be a duplicate of WLK-0. "
-             "Keep WLK-1 open until the work is done.")
+             "Keep WLK-1 open until the work is done. If it's the other way round, remove that link first.")
     assert await _links() == before
     await _duplicate(first, second)  # the same again is still nothing new
 
@@ -117,8 +117,8 @@ async def test_a_circle_of_duplicates_is_refused_without_naming_the_ones_between
     with pytest.raises(issue_relations.RelationCycleError) as refused:
         await _duplicate(last, first)
     assert str(refused.value) == (
-        "WLK-0 is already a duplicate of WLK-2, by way of another ticket, so WLK-2 can't be a duplicate of WLK-0. "
-        "Keep WLK-2 open until the work is done.")
+        "WLK-0 is already a duplicate of WLK-2 through one or more other tickets, so WLK-2 can't be a duplicate of WLK-0. "
+        "Keep WLK-2 open until the work is done. If that's wrong, remove one of the links between them first.")
 
 
 @pytest.mark.asyncio
@@ -130,7 +130,8 @@ async def test_a_closed_ticket_is_not_the_one_to_keep(db, test_project, test_use
 
     with pytest.raises(issue_relations.RelationCycleError) as refused:
         await _duplicate(second, first)
-    assert str(refused.value) == "WLK-0 is already a duplicate of WLK-1, so WLK-1 can't be a duplicate of WLK-0."
+    assert str(refused.value) == (
+        "WLK-0 is already a duplicate of WLK-1, so WLK-1 can't be a duplicate of WLK-0. If it's the other way round, remove that link first.")
 
 
 @pytest.mark.asyncio
