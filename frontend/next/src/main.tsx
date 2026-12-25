@@ -14,7 +14,9 @@ import { CrewPage, CrewSide } from './crew/crew.tsx';
 import { GoingPage } from './going/going.tsx';
 import { Line } from './line.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
-import { acted, inFront, arrive, go, home, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
+import { OpenRooms, RoomPage, SprintPage } from './sprint/page.tsx';
+import { SketchBar } from './sprint/bar.tsx';
+import { acted, inFront, arrive, go, home, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject, writing } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Icon, Keys, Menu, Toasts, within, once } from './ui.tsx';
 
@@ -28,10 +30,11 @@ function App() {
     const paper = w.view === 'document' ? data.papers.get(w.key!) : null;
     useEffect(() => { document.title = issue ? `${issue.identifier} ${issue.title}` : paper?.title ?? 'Chaotic'; }, [issue?.id, issue?.title, paper?.title]);
     if (!data.ready) return null;
-    return (
+    return (<>
+        <SketchBar />
         <div className="app" data-side={screen.side || undefined}>
             {screen.side && <Side version={version} />}
-            {w.view === 'desk' ? <Desk /> : w.view === 'crew' ? <CrewPage /> : w.view === 'going' ? <GoingPage key={w.project} /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : <List key={screen.path} version={version} />}
+            {w.view === 'desk' ? <Desk /> : w.view === 'crew' ? <CrewPage /> : w.view === 'going' ? <GoingPage key={w.project} /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : w.view === 'sprint' ? <SprintPage /> : w.view === 'room' ? <RoomPage key={w.key} /> : <List key={screen.path} version={version} />}
             {screen.draft && <Create />}
             {screen.prompt && <Ask key={screen.prompt.slot} prompt={screen.prompt} />}
             {screen.help && <Help />}
@@ -39,7 +42,7 @@ function App() {
             <Line />
             <div className="corner"><Unsaved /><Toasts /></div>
         </div>
-    );
+    </>);
 }
 
 function Side({ version: _ }: { version: number }) {
@@ -65,6 +68,7 @@ function Side({ version: _ }: { version: number }) {
                     {item(`/next/${x.key}/active`, 'Issues', <Icon is="list" />, ['active', 'backlog', 'all', 'issue'].includes(w.view), undefined, 'active')}
                     {item(`/next/${x.key}/sprint`, 'Sprint', <Icon is="sprint" />, w.view === 'sprint', undefined, 'current')}
                 </>}
+                <OpenRooms project={x.id} />
             </section>)}
             <CrewSide />
             <span className="gap" />
@@ -158,7 +162,7 @@ function Help() {
             <header><b>Keyboard shortcuts</b><span className="gap" /><button className="quiet" aria-label="Close" onClick={shut}><Icon is="x" /></button></header>
             <input autoFocus placeholder="Search shortcuts" value={q} onChange={(e) => setQ(e.target.value)} />
             {[...new Set(fit.map((c) => c.section))].map((s) => <section key={s}><h3>{s}</h3>{fit.filter((c) => c.section === s).map((c) => <p key={c.id}><span>{c.title}</span><span>{c.keys!.slice(0, 2).map((k) => <Keys key={k} k={k} />)}</span></p>)}</section>)}
-            {([['writing', 'While you write'], ['choosing', 'In a box'], ['filing', 'In a new issue']] as const).map(([m, name]) => { const some = MODES[m].filter((c) => c.title.toLowerCase().includes(q.toLowerCase())); return some.length > 0 && <section key={m}><h3>{name}</h3>{some.map((c) => <p key={c.id}><span>{c.title}</span><span>{c.keys.map((k) => <Keys key={k} k={k} />)}</span></p>)}</section>; })}
+            {([['writing', 'While you write'], ['talking', 'In a room'], ['choosing', 'In a box'], ['filing', 'In a new issue']] as const).map(([m, name]) => { const some = MODES[m].filter((c) => c.title.toLowerCase().includes(q.toLowerCase())); return some.length > 0 && <section key={m}><h3>{name}</h3>{some.map((c) => <p key={c.id}><span>{c.title}</span><span>{c.keys.map((k) => <Keys key={k} k={k} />)}</span></p>)}</section>; })}
         </aside>
     );
 }
@@ -170,7 +174,7 @@ for (const is of ['keydown', 'mousedown', 'click', 'popstate']) addEventListener
 addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) acted(); }, true);
 addEventListener('popstate', () => arrive(true));
 for (const is of ['mouseup', 'dragend']) addEventListener(is, onRelease, true);
-addEventListener('keydown', (e) => { if (!['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) hands.keys = true; pressed(); }, true);
+addEventListener('keydown', (e) => { if (!['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) { hands.keys = true; if (!hands.met && !writing()) { hands.met = true; changed(); } } pressed(); }, true);
 addEventListener('keydown', onKey);
 addEventListener('pointerdown', onPointer, true);
 // A question may be waiting for you to finish writing.

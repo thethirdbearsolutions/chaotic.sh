@@ -6,7 +6,7 @@
  */
 import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 import { COMMANDS, MODES, current, followers, prefix, targets, usable } from './commands.tsx';
-import { data, echo, undo, useData } from './data.ts';
+import { data, echo, hands, undo, useData } from './data.ts';
 import { listKey, place, screen, show, where, writing } from './screen.ts';
 import { Keys } from './ui.tsx';
 
@@ -16,7 +16,7 @@ function mode(): keyof typeof MODES | null {
     if (screen.menu) return 'choosing';
     if (screen.prompt) return 'asked';
     if (screen.draft) return 'filing';
-    return writing() ? 'writing' : null;
+    return writing() ? (document.activeElement!.closest('.mouth') ? 'talking' : 'writing') : null;
 }
 /** Those that would do nothing where you are aren't said. */
 const does = (m: keyof typeof MODES, id: string) => id === 'takefile' ? !!screen.draft && !!screen.menu?.wide : id === 'aslist' ? !!screen.menu?.list && !screen.draft
@@ -25,8 +25,10 @@ const does = (m: keyof typeof MODES, id: string) => id === 'takefile' ? !!screen
 
 function hints(): Hint[] {
     const m = mode();
+    if (!hands.met && m) return [];
     if (m) return MODES[m].filter((x) => does(m, x.id)).map((x) => ({ id: x.id, keys: x.keys, word: x.id === 'answer' ? screen.prompt!.action.toLowerCase() : x.line }));
     return COMMANDS.flatMap((c) => {
+        if (!hands.met && c.id !== 'say' && c.id !== 'help') return [];
         if (!c.line || !c.keys || !usable(c)) return [];
         const word = typeof c.line === 'string' ? c.line : c.line();
         return word ? [{ id: c.id, always: ALWAYS.includes(c.id), keys: [c.keys[0]], word, run: () => { const next = c.run(); if (next) show(next.wide ? { ...next, low: true } : next); } }] : [];
@@ -50,7 +52,7 @@ export function Line() {
     });
     const on = !mode() && !current.draft && !screen.peek && where().view !== 'issue' && place(listKey(where())).picked.size ? targets() : [], said = echo.now, tip = echo.tip;
     return (
-        <footer className="echo" ref={bar} aria-label="What the keys do now">
+        <footer className="echo" data-quiet={!hands.met || undefined} ref={bar} aria-label="What the keys do now">
             {prefix.on ? <div className="says"><Keys k={prefix.on} /><b>Go to</b></div> : <div className={said ? 'says news' : 'says'} role="status">{said ? <><b>{said.text}</b>{said.detail && <span>{said.detail}</span>}{said.undo && <button onClick={() => undo()}><Keys of="undo" />{said.undo === 'before' ? 'undo the one before' : 'undo'}</button>}</> : tip ? <span>Next time: <Keys k={tip.key} /> {tip.does}</span> : null}</div>}
             <div className="hints">{prefix.on ? <>{followers().map((f) => <button key={f.c.id} data-hint={f.c.id} onClick={() => { prefix.on = ''; f.c.run(); }}><Keys k={f.key} />{f.word}</button>)}<span><Keys of="back" />stay</span></>
                 : <>{/* The keys are about what's selected, wherever you've moved to since. */}{on.length > 0 && <em>{on.length === 1 ? data.issues.get(on[0])?.identifier : `${on.length} selected`}</em>}{hints().sort((a, b) => Number(!!a.always) - Number(!!b.always) || (a.always ? ALWAYS.indexOf(a.id) - ALWAYS.indexOf(b.id) : 0)).map((h) => { const kid = <>{h.keys.map((k) => <Keys key={k} k={k} />)}{h.word}</>; return h.run ? <button key={h.id} data-hint={h.id} data-always={h.always || undefined} onClick={h.run}>{kid}</button> : <span key={h.id} data-hint={h.id}>{kid}</span>; })}</>}</div>

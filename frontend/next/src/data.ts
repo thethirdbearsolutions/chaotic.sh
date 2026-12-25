@@ -615,7 +615,7 @@ export function strays(open?: string) {
 export interface Toast { id: string; text: string; detail?: string; bad?: boolean; undo?: boolean | 'before'; /** Tickets it's about, to go on with. */ these?: string[] }
 export const toasts: Toast[] = [];
 /** Whether the last thing you did was with a key or with the mouse. News is said where you're looking: on the bottom line, or in the corner. */
-export const hands = { keys: false };
+export const hands = { keys: false, /** They've pressed one that wasn't for writing. Until then the line keeps quiet. */ met: false };
 /** What the bottom line says just now. */
 export const echo: { now: (Toast & { at: number }) | null; tip: { key: string; does: string } | null } = { now: null, tip: null };
 const known = new Set<string>();

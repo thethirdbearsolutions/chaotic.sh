@@ -10,6 +10,7 @@ import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { plainly, recaller, type Hit } from './recall.ts';
 import { api } from './server.ts';
+import { KEYS } from './sprint/keys.tsx';
 import { say, type Part, type Said, type Word } from './say.ts';
 import type { Approval, Issue, Paper, Patch, Priority, Status } from './types.ts';
 import { pretty, table, Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
@@ -193,7 +194,7 @@ const display = (): MenuSpec => ({ hint: 'Group or order by…', at: document.qu
 
 // ---- commands ----------------------------------------------------------------------
 export interface Command { id: string; title: string; keys?: string[]; section: string; icon?: React.ReactNode; when?: () => boolean; run: () => MenuSpec | void; typing?: boolean; hide?: boolean; /** What the bottom line calls it, about the thing you're on. No words, not on the line. */ line?: string | (() => string | null | undefined) }
-const inList = () => !['issue', 'desk', 'document', 'crew', 'going'].includes(where().view);
+const inList = () => !['issue', 'desk', 'document', 'crew', 'going', 'sprint', 'room'].includes(where().view);
 const onIssue = () => where().view === 'issue', onPaper = () => where().view === 'document';
 /** By part of a screenful, or by that many pixels. */
 export const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
@@ -292,17 +293,17 @@ function openLine() {
 }
 const triaging = () => where().view === 'triage' && targets().length > 0;
 
-/** `n`: the place's number in the sidebar, which goes there in one key. */
-const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode, n?: string): Command => ({ id, title, keys: n ? [key, n] : [key], section: 'Go to', icon, run: () => (data.projects.length || !path().includes('undefined') ? go(path()) : void toast('There are no projects here yet', { detail: 'Make one in the current app first.' })) });
+/** `n`: the place's number in the sidebar, which goes there in one key. `also`: what other apps have taught people to press. The first is what the sidebar calls it, so that a guess lands. */
+const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode, n?: string, also: string[] = []): Command => ({ id, title, keys: n ? [key, n, ...also] : [key, ...also], section: 'Go to', icon, run: () => (data.projects.length || !path().includes('undefined') ? go(path()) : void toast('There are no projects here yet', { detail: 'Make one in the current app first.' })) });
 const here = (view: string) => () => `/next/${project()?.key}/${view}`;
 const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void, line?: Command['line']): Command => ({ id, title, keys, section: 'Issue', icon, when: some, run, line });
 
 /** Letters answer, on the desk. What a ticket is comes up where tickets are. */
-const inPlay = (word: string) => () => (where().view === 'desk' ? null : word);
+const inPlay = (word: string) => () => (['desk', 'sprint'].includes(where().view) ? null : word);
 
 export const COMMANDS: Command[] = [
     // What a page of its own does with a key goes before what every page does.
-    ...CREW, ...GOING,
+    ...KEYS, ...CREW, ...GOING,
     { id: 'first', title: 'Approve or accept', keys: ['y'], section: 'Decide', line: () => plainer(wording('first')), icon: <Icon is="check" />, when: () => !!decision() || triaging() || stopped(), run: () => first() },
     { id: 'second', title: 'Send back or cancel', keys: ['n'], section: 'Decide', line: () => plainer(wording('second')), icon: <Icon is="x" />, when: () => !!decision() || triaging(), run: () => second() },
     { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', line: () => { const l = line(); return l?.words?.asks && l.words.by ? `answer ${data.known.get(l.words.by)?.name.split(' ')[0] ?? 'them'}` : 'reply'; }, icon: <Icon is="reply" />, when: () => (!!only() || (onPaper() && !!document.querySelector('.issue .reply'))) && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
@@ -333,13 +334,13 @@ export const COMMANDS: Command[] = [
 
     { id: 'close', title: 'Close this sprint', section: 'Sprint', icon: <Icon is="sprint" />, when: () => !!project() && !!activeSprint(project()!.id), run: () => { closeSprint(activeSprint(project()!.id)!); } },
     { id: 'goto', title: 'Go to…', keys: ['g'], section: 'Go to', hide: true, line: 'go to…', run: () => { prefix.on = 'g'; changed(); } },
-    { ...nav('desk', 'Desk', 'g d', () => '/next', <Icon is="inbox" />), keys: ['g d', '1', 'g i'] },
+    { ...nav('desk', 'Desk', 'g d', () => '/next', <Icon is="inbox" />), keys: ['g d', '1'] },
     nav('mine', 'My issues', 'g m', () => '/next/mine', <Icon is="person" />, '2'),
     nav('triage', 'Triage', 'g t', here('triage'), <Icon is="triage" />, '4'),
-    nav('active', 'Active issues', 'g a', here('active'), <Icon is="list" />, '5'),
+    nav('active', 'Active issues', 'g i', here('active'), <Icon is="list" />, '5', ['g a']),
     nav('backlog', 'Backlog', 'g b', here('backlog'), <Icon is="list" />),
     nav('all', 'All issues', 'g e', here('all'), <Icon is="list" />),
-    nav('current', 'Current sprint', 'g v', here('sprint'), <Icon is="sprint" />, '6'),
+    nav('current', 'Current sprint', 'g s', here('sprint'), <Icon is="sprint" />, '6', ['g v']),
     { id: 'paper', title: 'Open a document…', keys: ['g o'], section: 'Go to', icon: <Icon is="page" />, run: papers },
     { id: 'project', title: 'Switch project…', keys: ['g p'], section: 'Go to', icon: <Icon is="list" />, run: () => ({ hint: 'Go to project…', items: () => data.projects.map((p) => ({ id: p.id, label: p.name, note: p.key, icon: <Dot c={p.color} />, checked: p.key === screen.project, run: () => go(`/next/${p.key}/active`) })) }) },
     { id: 'team', title: 'Switch team…', section: 'Go to', icon: <Icon is="person" />, when: () => data.teams.length > 1, run: () => ({ hint: 'Go to team…', items: () => data.teams.map((t) => ({ id: t.id, label: t.name, checked: t.id === data.team.id, run: () => { localStorage.setItem('chaotic_next_team', t.id); location.assign('/next'); } })) }) },
@@ -386,7 +387,8 @@ export const COMMANDS: Command[] = [
     { id: 'out', title: 'Sign out', section: 'App', icon: <Icon is="right" />, run: () => { void leave(); } },
 ];
 /** The keys while you're writing, choosing or being asked. Each part has its own hands for these; what they're called is said here. */
-export const MODES: Record<'writing' | 'choosing' | 'asked' | 'filing', { id: string; keys: string[]; title: string; line: string }[]> = {
+export const MODES: Record<'talking' | 'writing' | 'choosing' | 'asked' | 'filing', { id: string; keys: string[]; title: string; line: string }[]> = {
+    talking: [{ id: 'sayit', keys: ['enter'], title: 'Say it', line: 'say it' }, { id: 'newline', keys: ['shift+enter'], title: 'A new line', line: 'new line' }, { id: 'hush', keys: ['escape'], title: 'Stop: the words are kept', line: 'stop, and keep the words' }],
     writing: [{ id: 'send', keys: ['mod+enter'], title: 'Send', line: 'send' }, { id: 'send+', keys: ['mod+shift+enter'], title: 'Send and hand back', line: 'send and hand back' }, { id: 'stop', keys: ['escape'], title: 'Stop writing: the words are kept', line: 'stop, and keep the words' }],
     choosing: [{ id: 'take', keys: ['enter'], title: 'Take this one', line: 'take it' }, { id: 'choose', keys: ['up', 'down'], title: 'Another one', line: 'choose' }, { id: 'aslist', keys: ['shift+enter'], title: 'Open all it found as a list', line: 'open as a list' }, { id: 'takefile', keys: ['mod+enter'], title: 'Take this one and create the issue', line: 'take it and create' }, { id: 'never', keys: ['escape'], title: 'Never mind', line: 'never mind' }],
     asked: [{ id: 'answer', keys: ['mod+enter'], title: 'Answer', line: 'send' }, { id: 'later', keys: ['escape'], title: 'Not now: the words are kept', line: 'not now, and keep the words' }],
