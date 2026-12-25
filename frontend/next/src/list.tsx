@@ -1,6 +1,6 @@
 /** Every list of issues: active, backlog, everything, mine, a sprint, an epic, triage. */
 import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { activeSprint, data, isOpen, openBlockers, decided } from './data.ts';
+import { nameOf, activeSprint, data, isOpen, openBlockers, decided } from './data.ts';
 import { changed, derive } from './redraw.ts';
 import { leftToPlace, markOf, unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, find, first, listedFurther, listedLooking, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
@@ -75,7 +75,8 @@ export function useLines(w: Where, version: number) {
 export function List({ version }: { version: number }) {
     const w = where(), key = listKey(w), p = place(key), split = w.view === 'triage', tall = split ? TALLER : TALL;
     // Another filter, another selection: what it hides isn't selected.
-    if (p.under !== p.filters) {
+    const other = p.under !== p.filters;
+    if (other) {
         const pass = passes(p.filters), left = p.whole?.[1] === p.picked, wider = left && p.filters.length === p.under?.length;
         // Two values in one filter come one after the other, and the second may let back in what the first hid.
         const from = wider ? p.whole![0] : p.picked;
@@ -85,15 +86,19 @@ export function List({ version }: { version: number }) {
     const { lines, ids, fit, odd, total } = useLines(w, version);
     const { ref, from, to, onScroll } = useWindow(lines.length, tall, p.scroll);
     const [byKey, setByKey] = useState(true);
-    // Placed by somebody else while you were on it, as on the desk: it stays under your eyes until you go on.
-    const onto = split && p.focus ? data.issues.get(p.focus) : null;
-    if (onto && p.acts === data.acts && data.caught > 0 && !belongs(w, p.stay)(onto)) p.hold = p.focus;
-    p.acts = data.acts;
-    // An issue that left the list hands its place to the one that took its spot.
-    const held = (split || screen.peek) && !!p.focus && p.hold === p.focus && !ids.includes(p.focus) && data.issues.has(p.focus);
-    if (p.focus && !ids.includes(p.focus) && !held) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
+    // It left the list. Its place is that of the first one under it that's still here.
+    const now = p.focus ? data.issues.get(p.focus) : undefined, left = !!p.focus && !ids.includes(p.focus), yours = p.acts !== data.acts;
+    if (left && p.was) { const here = new Set(ids), next = p.was.ids.slice(p.was.at + 1).find((id) => here.has(id)); p.at = next ? ids.indexOf(next) : ids.length; }
+    // In triage what's in front of you changes only when you go on, deal with it, or look for something else:
+    // whatever else took it away, and even if that was you, the next click is about this one.
+    const held = left && (split ? !other && p.acts !== undefined && !(yours && now && now.status !== p.was?.status) && (yours || data.caught > 0 || p.hold === p.focus)
+        : screen.peek && p.hold === p.focus && !!now);
+    if (held) p.hold = p.focus;
+    else if (left) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
     if (split && !p.focus) p.focus = ids[0] ?? null;
     if (p.focus && !held) p.at = ids.indexOf(p.focus);
+    p.was = held ? { ...p.was!, status: now?.status } : { ids, at: p.at, status: data.issues.get(p.focus ?? '')?.status };
+    p.acts = data.acts;
     if (p.picked.size) {
         // Deleted. If none are left, the next key must not be about whichever ticket is nearest.
         const there = [...p.picked].filter((id) => data.issues.has(id));
@@ -155,7 +160,7 @@ export function List({ version }: { version: number }) {
                 {!split && <><Tool id="filter" icon="filter" name="Filter" k="f" /><Tool id="display" icon="sliders" name="Group and order" k="shift+v" /></>}
                 {w.view === 'sprint' && <Tool id="details" icon="side" name="Details" k="mod+i" />}
             </Bar>
-            <div className="body">{rows}{split && (focus ? <IssueView issue={focus} /> : <div className="issue" />)}{w.view === 'sprint' && screen.details && <SprintSide />}</div>
+            <div className="body">{rows}{split && (focus ? <IssueView issue={focus} /> : <div className="issue">{p.focus && <div className="empty"><b>{nameOf(p.focus)} isn’t there any more</b><p>{ids.length ? 'J goes on to the next one.' : 'Nothing else is waiting here.'}</p></div>}</div>)}{w.view === 'sprint' && screen.details && <SprintSide />}</div>
             {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{odd > 0 && <span className="note">{odd} no longer {odd === 1 ? 'fits' : 'fit'} this list</span>}{fit.some((id) => !p.picked.has(id)) ? <button onClick={() => { p.picked = new Set(fit); changed(); }}>Select all {fit.length} <Keys k="mod+a" /></button> : ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}{split && <><button onClick={once(() => first())}>Accept <Keys k="1" /></button><button onClick={once(() => second())}>Cancel <Keys k="2" /></button></>}<button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
             {screen.peek && focus && <div className="peek float"><IssueView issue={focus} /></div>}
         </main>

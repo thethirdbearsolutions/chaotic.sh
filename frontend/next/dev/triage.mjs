@@ -41,6 +41,11 @@ for (const [prop, choice, nth] of [['priority', 'Low', 5], ['assignee', 'Juniper
     if (prop === 'assignee') { await p.locator('.decide button', { hasText: 'Accept' }).click(); await want('and Accept is about that one', async () => is((await call('GET', `/issues/${id}`)).status, 'todo')); await press('Control+z'); }
     await press('Control+z');
 }
+// Nor with a filter that it doesn't fit any more.
+await press('f'); await p.keyboard.type('no priority'); await press('Enter'); await p.waitForTimeout(300);
+const fits = p.locator('.row.slim').nth(5), had = [await fits.getAttribute('data-id'), await fits.locator('.title').innerText()]; await fits.click();
+await p.locator('.issue [data-prop=priority]').click(); await p.locator('.menu .item', { hasText: 'Low' }).first().click(); await want('with a filter: it leaves the list, not your eyes', async () => is([await p.locator(`.row.slim[data-id="${had[0]}"]`).count(), await p.locator('.issue textarea.name').inputValue(), /stays here until you go on/.test(await p.locator('.decide .note').innerText())], [0, had[1], true]));
+await picture('held'); await p.locator('.decide button', { hasText: 'Accept' }).click(); await want('and Accept is about it', async () => is((await call('GET', `/issues/${had[0]}`)).status, 'todo')); await press('Control+z', 'Control+z', 'Shift+F');
 // Nor when somebody else places it while you read.
 const theirs = p.locator('.row.slim').nth(7), reading = [await theirs.getAttribute('data-id'), await theirs.locator('.title').innerText()]; await theirs.click();
 await call('PATCH', `/issues/${reading[0]}`, { priority: 'low' }, 'bob'); await want('somebody else places it: the list lets go of it', async () => is(await p.locator(`.row.slim[data-id="${reading[0]}"]`).count(), 0));
