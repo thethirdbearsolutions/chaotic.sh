@@ -4,7 +4,7 @@ First the tickets that hold the query as it was typed, newest change first.
 Then those that share enough of its words, best first: endings don't count
 ("paying" finds "pay"), whichever shares more of them comes first, and among
 those that share as many, rare words and words in the title count for more. The words are in
-`issue_search`, which triggers keep in step (migration 0082).
+`issue_search`, which triggers keep in step (migration 0083).
 """
 from __future__ import annotations
 
