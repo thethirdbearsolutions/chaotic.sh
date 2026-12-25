@@ -8,6 +8,7 @@ import { mark } from './files.ts';
 import { land, listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
 import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon, once, useLetGo, verdictName } from './ui.tsx';
+import { thereAndBack } from './past.ts';
 import { ago, day, kindName, points, priorityName, priorityRank, statusName, statusRank } from './words.ts';
 
 export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boolean; line?: Line }) {
@@ -180,17 +181,6 @@ export const Remark = ({ said: c }: { said: Comment }) => (
     <div className="comment" data-unsent={c.unsent || undefined}><header><Face id={c.author_id ?? 'gone'} /><b>{who(c.author_id, c.author_name)}</b><time title={new Date(c.created_at).toLocaleString()}>{ago(c.created_at)}</time></header><Prose md={c.content} /></div>
 );
 type Bit = { at: string; c?: Comment; a?: Activity; text?: string };
-/** Undone a moment later, it's one thing that happened: with the first half folded away, the second says something odd. */
-function thereAndBack(all: Bit[]): Bit[] {
-    const out: Bit[] = [];
-    for (const b of all) {
-        const was = out.at(-1), x = was?.a, y = b.a;
-        const back = x && y && x.activity_type === 'status_changed' && y.activity_type === x.activity_type && x.user_id === y.user_id && x.old_value === y.new_value && x.new_value === y.old_value && Date.parse(b.at) - Date.parse(was!.at) < 10 * 60_000;
-        if (back) out[out.length - 1] = { at: b.at, a: y, text: `moved it to ${statusName[y.old_value as Issue['status']] ?? y.old_value} and back to ${statusName[y.new_value as Issue['status']] ?? y.new_value}` };
-        else out.push(b);
-    }
-    return out;
-}
 
 /** `above`: what somebody said that's shown already, in full. */
 function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words']; /** The report that's shown already. */ shown?: string | null }) {
