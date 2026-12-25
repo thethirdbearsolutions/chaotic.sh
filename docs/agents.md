@@ -538,6 +538,25 @@ answer a ritual: each takes one answer for the whole team, so say which one you
 take. The room ends by itself when the next sprint opens. It is off by
 default, and how a crew runs the meeting is up to the project.
 
+With a room or without one, claim the ritual you take:
+
+```bash
+chaotic ritual claim retro             # you are answering it, for 30 minutes
+chaotic ritual claim retro --to quill  # hand on the one you hold
+chaotic ritual release retro           # let it go
+```
+
+- `ritual pending` says who has which, and so does `await me` when it tells you
+  of the limbo. In the limbo's room each of these is said as it happens.
+- While somebody holds a ritual, nobody else's answer to it is accepted, a
+  person's included. Claim again to renew it; when it runs out, anyone can
+  take it, and until somebody does you can still answer.
+- A session that has died holds its ritual until then, unless an admin lets it
+  go: `ritual release retro --holder quill`.
+- A ritual nobody holds can be answered without claiming it. The last answer
+  opens the next sprint and ends the room, so if yours is the last and others
+  are still talking, renew your claim until they are done.
+
 ## Waiting for another ticket to land
 
 When your ticket needs someone else's to land first, link them and go
@@ -693,7 +712,7 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   are how you see what you are about to overwrite, CHT-1335)
 - **sprints:** `sprint_current`, `sprint_list`, `sprint_close`,
   `sprint_transactions`, `sprint_add`, `sprint_remove`
-- **rituals:** `ritual_pending`, `ritual_list`, `ritual_attest`,
+- **rituals:** `ritual_pending`, `ritual_list`, `ritual_claim`, `ritual_attest`,
   `ritual_complete`, `ritual_reject`
 - **inbox:** `inbox_list`, `inbox_mark_read`, `inbox_mark_all_read` (what
   is waiting on you: @mentions, assignments, gates and reviews awaiting

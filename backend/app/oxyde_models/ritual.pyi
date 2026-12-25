@@ -2495,6 +2495,661 @@ class OxydeRitualAttestationManager(QueryManager[OxydeRitualAttestation]):
         ...
 
 
+class OxydeRitualClaim(Model):
+    class Meta:
+        is_table: bool
+        table_name: str
+    id: str
+    ritual: OxydeRitual | None
+    sprint: OxydeSprint | None
+    user: OxydeUser | None
+    expires_at: datetime
+    ritual_id: str | None
+    sprint_id: str | None
+    user_id: str | None
+    objects: ClassVar["OxydeRitualClaimManager"]
+
+
+class OxydeRitualClaimQuery(Query[OxydeRitualClaim]):
+    """Type-safe Query for OxydeRitualClaim model."""
+
+    # Query building methods (sync, return Query)
+
+    def filter(
+        self,
+        *args: Any,
+        expires_at: datetime | None = None,
+        expires_at__gt: datetime | None = None,
+        expires_at__gte: datetime | None = None,
+        expires_at__lt: datetime | None = None,
+        expires_at__lte: datetime | None = None,
+        expires_at__between: tuple[datetime, datetime] | None = None,
+        expires_at__range: datetime | None = None,
+        expires_at__year: int | None = None,
+        expires_at__month: int | None = None,
+        expires_at__day: int | None = None,
+        expires_at__in: list[datetime] | None = None,
+        expires_at__isnull: bool | None = None,
+        id: str | None = None,
+        id__contains: str | None = None,
+        id__icontains: str | None = None,
+        id__startswith: str | None = None,
+        id__istartswith: str | None = None,
+        id__endswith: str | None = None,
+        id__iendswith: str | None = None,
+        id__iexact: str | None = None,
+        id__in: list[str] | None = None,
+        id__isnull: bool | None = None,
+        ritual: OxydeRitual | None = None,
+        ritual__in: list[OxydeRitual] | None = None,
+        ritual__isnull: bool | None = None,
+        ritual_id: str | None = None,
+        ritual_id__contains: str | None = None,
+        ritual_id__icontains: str | None = None,
+        ritual_id__startswith: str | None = None,
+        ritual_id__istartswith: str | None = None,
+        ritual_id__endswith: str | None = None,
+        ritual_id__iendswith: str | None = None,
+        ritual_id__iexact: str | None = None,
+        ritual_id__in: list[str] | None = None,
+        ritual_id__isnull: bool | None = None,
+        sprint: OxydeSprint | None = None,
+        sprint__in: list[OxydeSprint] | None = None,
+        sprint__isnull: bool | None = None,
+        sprint_id: str | None = None,
+        sprint_id__contains: str | None = None,
+        sprint_id__icontains: str | None = None,
+        sprint_id__startswith: str | None = None,
+        sprint_id__istartswith: str | None = None,
+        sprint_id__endswith: str | None = None,
+        sprint_id__iendswith: str | None = None,
+        sprint_id__iexact: str | None = None,
+        sprint_id__in: list[str] | None = None,
+        sprint_id__isnull: bool | None = None,
+        user: OxydeUser | None = None,
+        user__in: list[OxydeUser] | None = None,
+        user__isnull: bool | None = None,
+        user_id: str | None = None,
+        user_id__contains: str | None = None,
+        user_id__icontains: str | None = None,
+        user_id__startswith: str | None = None,
+        user_id__istartswith: str | None = None,
+        user_id__endswith: str | None = None,
+        user_id__iendswith: str | None = None,
+        user_id__iexact: str | None = None,
+        user_id__in: list[str] | None = None,
+        user_id__isnull: bool | None = None,
+    ) -> "OxydeRitualClaimQuery":
+        """Filter by Q-expressions or field lookups."""
+        ...
+
+    def exclude(
+        self,
+        *args: Any,
+        expires_at: datetime | None = None,
+        expires_at__gt: datetime | None = None,
+        expires_at__gte: datetime | None = None,
+        expires_at__lt: datetime | None = None,
+        expires_at__lte: datetime | None = None,
+        expires_at__between: tuple[datetime, datetime] | None = None,
+        expires_at__range: datetime | None = None,
+        expires_at__year: int | None = None,
+        expires_at__month: int | None = None,
+        expires_at__day: int | None = None,
+        expires_at__in: list[datetime] | None = None,
+        expires_at__isnull: bool | None = None,
+        id: str | None = None,
+        id__contains: str | None = None,
+        id__icontains: str | None = None,
+        id__startswith: str | None = None,
+        id__istartswith: str | None = None,
+        id__endswith: str | None = None,
+        id__iendswith: str | None = None,
+        id__iexact: str | None = None,
+        id__in: list[str] | None = None,
+        id__isnull: bool | None = None,
+        ritual: OxydeRitual | None = None,
+        ritual__in: list[OxydeRitual] | None = None,
+        ritual__isnull: bool | None = None,
+        ritual_id: str | None = None,
+        ritual_id__contains: str | None = None,
+        ritual_id__icontains: str | None = None,
+        ritual_id__startswith: str | None = None,
+        ritual_id__istartswith: str | None = None,
+        ritual_id__endswith: str | None = None,
+        ritual_id__iendswith: str | None = None,
+        ritual_id__iexact: str | None = None,
+        ritual_id__in: list[str] | None = None,
+        ritual_id__isnull: bool | None = None,
+        sprint: OxydeSprint | None = None,
+        sprint__in: list[OxydeSprint] | None = None,
+        sprint__isnull: bool | None = None,
+        sprint_id: str | None = None,
+        sprint_id__contains: str | None = None,
+        sprint_id__icontains: str | None = None,
+        sprint_id__startswith: str | None = None,
+        sprint_id__istartswith: str | None = None,
+        sprint_id__endswith: str | None = None,
+        sprint_id__iendswith: str | None = None,
+        sprint_id__iexact: str | None = None,
+        sprint_id__in: list[str] | None = None,
+        sprint_id__isnull: bool | None = None,
+        user: OxydeUser | None = None,
+        user__in: list[OxydeUser] | None = None,
+        user__isnull: bool | None = None,
+        user_id: str | None = None,
+        user_id__contains: str | None = None,
+        user_id__icontains: str | None = None,
+        user_id__startswith: str | None = None,
+        user_id__istartswith: str | None = None,
+        user_id__endswith: str | None = None,
+        user_id__iendswith: str | None = None,
+        user_id__iexact: str | None = None,
+        user_id__in: list[str] | None = None,
+        user_id__isnull: bool | None = None,
+    ) -> "OxydeRitualClaimQuery":
+        """Exclude objects matching field lookups."""
+        ...
+
+    def order_by(self, *fields: Literal["expires_at", "-expires_at", "id", "-id", "ritual", "-ritual", "ritual_id", "-ritual_id", "sprint", "-sprint", "sprint_id", "-sprint_id", "user", "-user", "user_id", "-user_id"]) -> "OxydeRitualClaimQuery":  # type: ignore[override]
+        """Order results by fields."""
+        ...
+
+    def limit(self, n: int) -> "OxydeRitualClaimQuery":
+        """Limit number of results."""
+        ...
+
+    def offset(self, n: int) -> "OxydeRitualClaimQuery":
+        """Skip first n results."""
+        ...
+
+    def distinct(self, value: bool = True) -> "OxydeRitualClaimQuery":
+        """Return distinct results."""
+        ...
+
+    def select(self, *fields: Literal["expires_at", "id", "ritual", "ritual_id", "sprint", "sprint_id", "user", "user_id"]) -> "OxydeRitualClaimQuery":  # type: ignore[override]
+        """Select specific fields."""
+        ...
+
+    def join(self, *paths: str) -> "OxydeRitualClaimQuery":
+        """Perform LEFT JOIN for relations."""
+        ...
+
+    def prefetch(self, *paths: str) -> "OxydeRitualClaimQuery":
+        """Prefetch related objects (separate queries)."""
+        ...
+
+    def for_update(self) -> "OxydeRitualClaimQuery":
+        """Add FOR UPDATE lock to query."""
+        ...
+
+    def for_share(self) -> "OxydeRitualClaimQuery":
+        """Add FOR SHARE lock to query."""
+        ...
+
+    def annotate(self, **annotations: Any) -> "OxydeRitualClaimQuery":
+        """Add computed fields using aggregate functions."""
+        ...
+
+    def group_by(self, *fields: Literal["expires_at", "id", "ritual", "ritual_id", "sprint", "sprint_id", "user", "user_id"]) -> "OxydeRitualClaimQuery":  # type: ignore[override]
+        """Add GROUP BY clause."""
+        ...
+
+    def having(self, *q_exprs: Any, **kwargs: Any) -> "OxydeRitualClaimQuery":
+        """Add HAVING clause for filtering grouped results."""
+        ...
+
+    def values(self, *fields: Literal["expires_at", "id", "ritual", "ritual_id", "sprint", "sprint_id", "user", "user_id"]) -> "OxydeRitualClaimQuery":  # type: ignore[override]
+        """Return dicts instead of models."""
+        ...
+
+    def values_list(self, *fields: Literal["expires_at", "id", "ritual", "ritual_id", "sprint", "sprint_id", "user", "user_id"], flat: bool = False) -> "OxydeRitualClaimQuery":  # type: ignore[override]
+        """Return tuples/values instead of models."""
+        ...
+
+    # Terminal methods (async, execute query)
+
+    async def all(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> list[OxydeRitualClaim]:
+        """Execute query and return all results."""
+        ...
+
+    async def first(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> OxydeRitualClaim | None:
+        """Execute query and return first result."""
+        ...
+
+    async def last(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> OxydeRitualClaim | None:
+        """Execute query and return last result."""
+        ...
+
+    async def count(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Count matching objects."""
+        ...
+
+    async def sum(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Calculate sum of field values."""
+        ...
+
+    async def avg(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Calculate average of field values."""
+        ...
+
+    async def max(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Get maximum field value."""
+        ...
+
+    async def min(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Get minimum field value."""
+        ...
+
+    async def update(  # type: ignore[override]
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+        **values: Any,
+    ) -> int:
+        """Update matching objects."""
+        ...
+
+    async def increment(
+        self,
+        field: str,
+        by: int | float = 1,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Atomically increment a field value."""
+        ...
+
+    async def delete(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Delete matching objects."""
+        ...
+
+class OxydeRitualClaimManager(QueryManager[OxydeRitualClaim]):
+    """Type-safe Manager for OxydeRitualClaim model."""
+
+    # Query building methods (sync, return Query)
+
+    def query(self) -> OxydeRitualClaimQuery:
+        """Return a Query builder for this model."""
+        ...
+
+    def filter(
+        self,
+        *args: Any,
+        expires_at: datetime | None = None,
+        expires_at__gt: datetime | None = None,
+        expires_at__gte: datetime | None = None,
+        expires_at__lt: datetime | None = None,
+        expires_at__lte: datetime | None = None,
+        expires_at__between: tuple[datetime, datetime] | None = None,
+        expires_at__range: datetime | None = None,
+        expires_at__year: int | None = None,
+        expires_at__month: int | None = None,
+        expires_at__day: int | None = None,
+        expires_at__in: list[datetime] | None = None,
+        expires_at__isnull: bool | None = None,
+        id: str | None = None,
+        id__contains: str | None = None,
+        id__icontains: str | None = None,
+        id__startswith: str | None = None,
+        id__istartswith: str | None = None,
+        id__endswith: str | None = None,
+        id__iendswith: str | None = None,
+        id__iexact: str | None = None,
+        id__in: list[str] | None = None,
+        id__isnull: bool | None = None,
+        ritual: OxydeRitual | None = None,
+        ritual__in: list[OxydeRitual] | None = None,
+        ritual__isnull: bool | None = None,
+        ritual_id: str | None = None,
+        ritual_id__contains: str | None = None,
+        ritual_id__icontains: str | None = None,
+        ritual_id__startswith: str | None = None,
+        ritual_id__istartswith: str | None = None,
+        ritual_id__endswith: str | None = None,
+        ritual_id__iendswith: str | None = None,
+        ritual_id__iexact: str | None = None,
+        ritual_id__in: list[str] | None = None,
+        ritual_id__isnull: bool | None = None,
+        sprint: OxydeSprint | None = None,
+        sprint__in: list[OxydeSprint] | None = None,
+        sprint__isnull: bool | None = None,
+        sprint_id: str | None = None,
+        sprint_id__contains: str | None = None,
+        sprint_id__icontains: str | None = None,
+        sprint_id__startswith: str | None = None,
+        sprint_id__istartswith: str | None = None,
+        sprint_id__endswith: str | None = None,
+        sprint_id__iendswith: str | None = None,
+        sprint_id__iexact: str | None = None,
+        sprint_id__in: list[str] | None = None,
+        sprint_id__isnull: bool | None = None,
+        user: OxydeUser | None = None,
+        user__in: list[OxydeUser] | None = None,
+        user__isnull: bool | None = None,
+        user_id: str | None = None,
+        user_id__contains: str | None = None,
+        user_id__icontains: str | None = None,
+        user_id__startswith: str | None = None,
+        user_id__istartswith: str | None = None,
+        user_id__endswith: str | None = None,
+        user_id__iendswith: str | None = None,
+        user_id__iexact: str | None = None,
+        user_id__in: list[str] | None = None,
+        user_id__isnull: bool | None = None,
+    ) -> OxydeRitualClaimQuery:
+        """Filter by Q-expressions or field lookups."""
+        ...
+
+    def exclude(
+        self,
+        *args: Any,
+        expires_at: datetime | None = None,
+        expires_at__gt: datetime | None = None,
+        expires_at__gte: datetime | None = None,
+        expires_at__lt: datetime | None = None,
+        expires_at__lte: datetime | None = None,
+        expires_at__between: tuple[datetime, datetime] | None = None,
+        expires_at__range: datetime | None = None,
+        expires_at__year: int | None = None,
+        expires_at__month: int | None = None,
+        expires_at__day: int | None = None,
+        expires_at__in: list[datetime] | None = None,
+        expires_at__isnull: bool | None = None,
+        id: str | None = None,
+        id__contains: str | None = None,
+        id__icontains: str | None = None,
+        id__startswith: str | None = None,
+        id__istartswith: str | None = None,
+        id__endswith: str | None = None,
+        id__iendswith: str | None = None,
+        id__iexact: str | None = None,
+        id__in: list[str] | None = None,
+        id__isnull: bool | None = None,
+        ritual: OxydeRitual | None = None,
+        ritual__in: list[OxydeRitual] | None = None,
+        ritual__isnull: bool | None = None,
+        ritual_id: str | None = None,
+        ritual_id__contains: str | None = None,
+        ritual_id__icontains: str | None = None,
+        ritual_id__startswith: str | None = None,
+        ritual_id__istartswith: str | None = None,
+        ritual_id__endswith: str | None = None,
+        ritual_id__iendswith: str | None = None,
+        ritual_id__iexact: str | None = None,
+        ritual_id__in: list[str] | None = None,
+        ritual_id__isnull: bool | None = None,
+        sprint: OxydeSprint | None = None,
+        sprint__in: list[OxydeSprint] | None = None,
+        sprint__isnull: bool | None = None,
+        sprint_id: str | None = None,
+        sprint_id__contains: str | None = None,
+        sprint_id__icontains: str | None = None,
+        sprint_id__startswith: str | None = None,
+        sprint_id__istartswith: str | None = None,
+        sprint_id__endswith: str | None = None,
+        sprint_id__iendswith: str | None = None,
+        sprint_id__iexact: str | None = None,
+        sprint_id__in: list[str] | None = None,
+        sprint_id__isnull: bool | None = None,
+        user: OxydeUser | None = None,
+        user__in: list[OxydeUser] | None = None,
+        user__isnull: bool | None = None,
+        user_id: str | None = None,
+        user_id__contains: str | None = None,
+        user_id__icontains: str | None = None,
+        user_id__startswith: str | None = None,
+        user_id__istartswith: str | None = None,
+        user_id__endswith: str | None = None,
+        user_id__iendswith: str | None = None,
+        user_id__iexact: str | None = None,
+        user_id__in: list[str] | None = None,
+        user_id__isnull: bool | None = None,
+    ) -> OxydeRitualClaimQuery:
+        """Exclude objects matching field lookups."""
+        ...
+
+    def values(self, *fields: Literal["expires_at", "id", "ritual", "ritual_id", "sprint", "sprint_id", "user", "user_id"]) -> OxydeRitualClaimQuery:  # type: ignore[override]
+        """Return dicts instead of models."""
+        ...
+
+    def values_list(self, *fields: Literal["expires_at", "id", "ritual", "ritual_id", "sprint", "sprint_id", "user", "user_id"], flat: bool = False) -> OxydeRitualClaimQuery:  # type: ignore[override]
+        """Return tuples/values instead of models."""
+        ...
+
+    def distinct(self, distinct: bool = True) -> OxydeRitualClaimQuery:
+        """Return distinct results."""
+        ...
+
+    def join(self, *paths: str) -> OxydeRitualClaimQuery:
+        """Perform LEFT JOIN for relations."""
+        ...
+
+    def prefetch(self, *paths: str) -> OxydeRitualClaimQuery:
+        """Prefetch related objects (separate queries)."""
+        ...
+
+    def for_update(self) -> OxydeRitualClaimQuery:
+        """Add FOR UPDATE lock to query."""
+        ...
+
+    def for_share(self) -> OxydeRitualClaimQuery:
+        """Add FOR SHARE lock to query."""
+        ...
+
+    # Terminal methods (async, execute query)
+
+    async def get(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+        **filters: Any,
+    ) -> OxydeRitualClaim:
+        """Get single object matching lookups."""
+        ...
+
+    async def get_or_none(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+        **filters: Any,
+    ) -> OxydeRitualClaim | None:
+        """Get object or None if not found."""
+        ...
+
+    async def get_or_create(
+        self,
+        *,
+        defaults: dict[str, Any] | None = None,
+        client: Any | None = None,
+        using: str | None = None,
+        **filters: Any,
+    ) -> tuple[OxydeRitualClaim, bool]:
+        """Get object or create if not found. Returns (object, created)."""
+        ...
+
+    async def update_or_create(
+        self,
+        *,
+        defaults: dict[str, Any] | None = None,
+        client: Any | None = None,
+        using: str | None = None,
+        **filters: Any,
+    ) -> tuple[OxydeRitualClaim, bool]:
+        """Get object, create if missing, or update it when defaults are provided."""
+        ...
+
+    async def all(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+        mode: str = "models",
+    ) -> list[OxydeRitualClaim]:
+        """Get all objects."""
+        ...
+
+    async def first(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> OxydeRitualClaim | None:
+        """Get first object."""
+        ...
+
+    async def last(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> OxydeRitualClaim | None:
+        """Get last object."""
+        ...
+
+    async def count(
+        self,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Count all objects."""
+        ...
+
+    async def sum(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Calculate sum of field values."""
+        ...
+
+    async def avg(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Calculate average of field values."""
+        ...
+
+    async def max(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Get maximum field value."""
+        ...
+
+    async def min(
+        self,
+        field: str,
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> Any:
+        """Get minimum field value."""
+        ...
+
+    async def create(  # type: ignore[override]
+        self,
+        *,
+        instance: OxydeRitualClaim | None = None,
+        client: Any | None = None,
+        using: str | None = None,
+        expires_at: datetime | None = None,
+        id: str | None = None,
+        ritual: OxydeRitual | None = None,
+        ritual_id: str | None = None,
+        sprint: OxydeSprint | None = None,
+        sprint_id: str | None = None,
+        user: OxydeUser | None = None,
+        user_id: str | None = None,
+    ) -> OxydeRitualClaim:
+        """Create new object."""
+        ...
+
+    async def bulk_create(  # type: ignore[override]
+        self,
+        objects: list[OxydeRitualClaim],
+        *,
+        batch_size: int | None = None,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> list[OxydeRitualClaim]:
+        """Bulk create objects."""
+        ...
+
+    async def bulk_update(  # type: ignore[override]
+        self,
+        objects: list[OxydeRitualClaim],
+        fields: list[str],
+        *,
+        client: Any | None = None,
+        using: str | None = None,
+    ) -> int:
+        """Bulk update objects."""
+        ...
+
+
 class OxydeRitualRejection(Model):
     class Meta:
         is_table: bool

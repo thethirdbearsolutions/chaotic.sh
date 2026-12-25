@@ -66,6 +66,19 @@ def test_a_limbo_is_settled_in_its_room(auth_token, test_project, agent):
     # Walking in late, one reads what was said.
     assert "Tern: I have the retro" in finch("room", "join", room)
 
+    # Tern claims it, which the room hears, and nobody else can answer it.
+    tern("ritual", "claim", "retro")
+    assert "I've got **retro**." in wren.hear()["rooms"][0]["comments"][-1]["content"]
+    refused = finch("ritual", "attest", "retro", "--note", "A long answer.", code=1)
+    assert "Tern is answering 'retro'" in refused and "A long answer." in refused
+    assert "Tern" in finch("ritual", "pending", code=1) and finch("ritual", "pending", "--json", code=1)["next"]["name"] == "budget"
+    tern("ritual", "claim", "retro", "--to", "wren")
+    # Told once, in the room: `await me` does not say it from the inbox too.
+    told = wren.hear()
+    assert told["inbox"] == [] and "is yours now, @wren" in told["rooms"][0]["comments"][-1]["content"]
+    wren("ritual", "claim", "retro", "--to", "tern")
+    tern.hear()
+
     tern("ritual", "attest", "retro", "--note", "We talk now.")
     wren("ritual", "attest", "budget", "--note", "The same.")
     after = finch.hear()

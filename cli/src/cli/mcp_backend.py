@@ -562,6 +562,12 @@ class RestBackend:
             self._client().attest_ritual, ritual_id, project_id, note, document_id=document_id, url=url,
         )
 
+    async def claim_ritual(self, ritual_id: str, to: str | None = None) -> dict:
+        return await self._call(self._client().claim_ritual, ritual_id, to)
+
+    async def release_ritual(self, ritual_id: str) -> dict:
+        return await self._call(self._client().release_ritual, ritual_id)
+
     async def complete_gate_ritual(
         self, ritual_id: str, project_id: str, note: str | None,
         document_id: str | None = None, url: str | None = None,

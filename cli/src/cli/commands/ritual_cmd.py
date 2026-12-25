@@ -6,6 +6,7 @@ import click
 from chaotic_mcp_tools.constants import AWAITING_APPROVAL_NEXT_SPRINT, awaiting_next
 from rich.markup import escape
 from rich.panel import Panel
+from ..client import APIError
 from ..output import Fail, yes_option
 from ..markup import Markup, Table, esc, markup
 
@@ -152,6 +153,37 @@ def _next_pending(rituals_list):
     return rituals_list[0] if rituals_list else None
 
 
+def who_has_it_markup(ritual: dict) -> str | None:
+    """Markup for who is answering a sprint ritual (CHT-2631); None once it
+    is answered, and from a server that knows of no claims."""
+    if ritual.get("attestation") or "claim" not in ritual:
+        return None
+    claim = ritual["claim"]
+    return f"{principal_markup(claim['user'], 'Someone')} has it" if claim else "nobody yet"
+
+
+def _mine_first(rituals: list) -> tuple[list, str | None]:
+    """Sprint rituals in the order to take them: the ones the caller holds,
+    then those nobody does, then other people's. And the caller's id, which
+    is only asked for when somebody holds one."""
+    if not any(r.get("claim") for r in rituals):
+        return rituals, None
+    me = _client().get_me()["id"]
+    return sorted(rituals, key=lambda r: 1 if not r.get("claim") else 0 if r["claim"]["user_id"] == me else 2), me
+
+
+def _answer_or_give_it_back(answer, note: str | None) -> dict:
+    """`answer()`, a sprint ritual's. Refused because somebody else took the
+    ritual on (CHT-2631), the note may be nowhere else: print it."""
+    try:
+        return answer()
+    except APIError as e:
+        held = isinstance(e.detail, dict) and e.detail.get("error_code") == "ritual_held"
+        if held and note and not _main().is_json_output():
+            click.echo(f"Your answer was not saved. This is what you wrote:\n\n{note}\n", err=True)
+        raise
+
+
 def _pending_json(ticket_id, rituals_list):
     """`ritual pending --json` (CHT-1181): the same answer and exit status
     as the text output, as one JSON object on stdout."""
@@ -263,7 +295,8 @@ def register(cli):
                     else:
                         console.print(f"  [yellow]\u23f3[/yellow] {esc(r['name'])} {mode_markup} - attested, pending approval")
                 else:
-                    console.print(f"  [red]\u25cb[/red] {esc(r['name'])} {mode_markup}")
+                    has_markup = f" - {who_has_it_markup(r)}" if who_has_it_markup(r) else ""
+                    console.print(f"  [red]\u25cb[/red] {esc(r['name'])} {mode_markup}{has_markup}")
                     print_ritual_prompt(r['prompt'])
 
         # Skip completed rituals if --pending flag is set
@@ -439,7 +472,7 @@ def register(cli):
                 raise SystemExit(1)
         else:
             status = _client().get_limbo_status(project_id)
-            pending_rituals = status.get("pending_rituals", [])
+            pending_rituals, me = _mine_first(status.get("pending_rituals", []))
             if m.is_json_output():
                 _pending_json(None, pending_rituals)
             if not pending_rituals:
@@ -447,6 +480,10 @@ def register(cli):
                 return
             if status.get("room_id"):
                 console.print(f"The crew is settling these in a room: `chaotic room join {esc(status['room_id'])}`", soft_wrap=True)
+            if any(r.get("claim") for r in pending_rituals):
+                for r in pending_rituals:
+                    if who_has_it_markup(r):
+                        console.print(f"  {esc(r['name'])}: {who_has_it_markup(r)}")
             # Find first un-attested ritual
             next_r = None
             for r in pending_rituals:
@@ -465,8 +502,16 @@ def register(cli):
                     console.print(f"[yellow]\u23f3[/yellow] {esc(next_r['name'])} {mode_markup} - attested, pending approval")
                     raise SystemExit(1)
             else:
+                if next_r.get("claim") and next_r["claim"]["user_id"] != me:
+                    console.print("\nSomebody has each one that is not answered yet, so there is none for you to take.")
+                    raise SystemExit(1)
                 console.print(f"\n[bold]Next pending ritual:[/bold] {esc(next_r['name'])} {mode_markup}")
                 print_ritual_prompt(next_r['prompt'])
+                if next_r.get("approval_mode") == "gate":
+                    console.print(f"\n  [dim]Only a person can answer it, a team admin: chaotic ritual complete {esc(next_r['name'])}[/dim]")
+                    raise SystemExit(1)
+                if "claim" in next_r and not next_r["claim"]:
+                    console.print(f"\n  [dim]Say that you are answering it, so nobody else does: chaotic ritual claim {esc(next_r['name'])}[/dim]")
                 console.print(f"\n  [dim]Usage: chaotic ritual attest {esc(next_r['name'])} --note @FILE (Markdown; or --note - for stdin)[/dim]")
                 raise SystemExit(1)
 
@@ -527,7 +572,8 @@ def register(cli):
             if ticket_id:
                 console.print(f"[yellow]Note: --ticket ignored for sprint rituals.[/yellow]")
 
-            result = _client().attest_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
+            result = _answer_or_give_it_back(lambda: _client().attest_ritual(
+                rit["id"], project_id, note, document_id=document_id, url=url), note)
 
             if result.get("approved_at"):
                 _say_sprint_answered(ritual_name, "cleared", result, project_id)
@@ -890,9 +936,65 @@ def register(cli):
                     if r.get("attestation") and not r["attestation"].get("approved_at"):
                         console.print(f"  [yellow]\u23f3[/yellow] {esc(r['name'])} - pending approval")
                     else:
-                        console.print(f"  [red]\u25cb[/red] {esc(r['name'])}")
+                        has_markup = f" - {who_has_it_markup(r)}" if who_has_it_markup(r) else ""
+                        console.print(f"  [red]\u25cb[/red] {esc(r['name'])}{has_markup}")
             else:
                 console.print("[green]Not in limbo[/green]")
+
+    @ritual.command("claim")
+    @click.argument("ritual_name")
+    @click.option("--to", "to", metavar="WHO", help="Hand on the one you hold, to a teammate (handle, name or email)")
+    @_main().require_project
+    @_main().handle_error
+    def ritual_claim(ritual_name, to):
+        """Say that you are answering a sprint ritual, so that nobody else does.
+
+        For a sprint in limbo. It holds for 30 minutes; run it again to renew
+        it. Until then nobody else's answer to it is accepted. Answer it with
+        `chaotic ritual attest`, or let it go with `chaotic ritual release`.
+        """
+        m = _main()
+        project_id = m.get_current_project()
+        rit = _named(_client().get_rituals(project_id), ritual_name)
+        taker = m.resolve_teammate(to, project_id=project_id) if to else None
+        claim = _client().claim_ritual(rit["id"], taker.id if taker else None)
+        if taker:
+            who_markup = principal_markup(claim.get("user"), taker.name)
+            console.print(f"[green]{who_markup} has '{esc(ritual_name)}' now, for 30 minutes.[/green]")
+            if not claim.get("room_id"):
+                console.print("[yellow]The limbo has no room, so they have not been told: tell them.[/yellow]")
+        else:
+            console.print(f"[green]You have '{esc(ritual_name)}' for 30 minutes.[/green] Run this again to renew it.")
+        if claim.get("room_id"):
+            console.print(f"Said in the crew's room: `chaotic room join {esc(claim['room_id'])}`", soft_wrap=True)
+        return claim
+
+    @ritual.command("release")
+    @click.argument("ritual_name")
+    @click.option("--holder", metavar="WHO", help="Let go of a teammate's claim instead (admins): for a session that has died")
+    @_main().require_project
+    @_main().handle_error
+    def ritual_release(ritual_name, holder):
+        """Let go of a sprint ritual you claimed, so that anyone can take it."""
+        m = _main()
+        rit = _named(_client().get_rituals(m.get_current_project()), ritual_name)
+        user_id = name = None
+        if holder:
+            # Whoever has it first: they may have left the team, or share
+            # their name with somebody who is awake.
+            pending = _client().get_limbo_status(m.get_current_project()).get("pending_rituals") or []
+            has = next(((r.get("claim") or {}).get("user") for r in pending if r["id"] == rit["id"]), None) or {}
+            if holder.removeprefix("@").casefold() in (has.get("id"), (has.get("name") or "").casefold()):
+                user_id, name = has["id"], has["name"]
+            else:
+                who = m.resolve_teammate(holder)
+                user_id, name = who.id, who.name
+        result = _client().release_ritual(rit["id"], user_id)
+        if result.get("released"):
+            console.print(f"[green]Anyone can take '{esc(ritual_name)}' now.[/green]")
+        else:
+            console.print(f"[yellow]{esc(name or 'You')} did not hold '{esc(ritual_name)}'. Nothing changed.[/yellow]")
+        return result
 
     @ritual.command("approve")
     @click.argument("ritual_name")
@@ -1015,7 +1117,8 @@ def register(cli):
             if ticket_id:
                 console.print(f"[yellow]Note: --ticket ignored for sprint rituals.[/yellow]")
 
-            result = _client().complete_gate_ritual(rit["id"], project_id, note, document_id=document_id, url=url)
+            result = _answer_or_give_it_back(lambda: _client().complete_gate_ritual(
+                rit["id"], project_id, note, document_id=document_id, url=url), note)
             _say_sprint_answered(ritual_name, "completed", result, project_id)
         return result
 

@@ -161,6 +161,9 @@ MORE_ROUTES = [
     ("POST", "/api/rituals/{pending}/reject-issue/{own_issue}", {"note": "x"}),
     ("POST", "/api/rituals/{gate}/complete-issue/{own_issue}", {"note": "x"}),
     ("POST", "/api/rituals/{sprint_review}/attest", {"note": "x"}),
+    ("POST", "/api/rituals/{sprint_review}/claim", {}),
+    ("POST", "/api/rituals/{sprint_gate}/claim", {}),
+    ("DELETE", "/api/rituals/{sprint_review}/claim?holder_id={user}", None),
     ("POST", "/api/rituals/{sprint_pending}/approve", None),
     ("POST", "/api/rituals/{sprint_gate}/complete", {"note": "x"}),
     ("PATCH", "/api/rituals/{ritual}", {"claim_before_approval": True}),
@@ -220,6 +223,8 @@ MORE_TOOLS = [
     ("ritual_attest", {"ritual": "PROJ-sprint_review", "note": "x", "project": "PROJ"}),
     ("ritual_complete", {"ritual": "PROJ-gate", "note": "x", "identifier": "{own_identifier}", "project": "PROJ"}),
     ("ritual_complete", {"ritual": "PROJ-sprint_gate", "note": "x", "project": "PROJ"}),
+    ("ritual_claim", {"ritual": "PROJ-sprint_review", "project": "PROJ"}),
+    ("ritual_claim", {"ritual": "PROJ-sprint_review", "release": True, "project": "PROJ"}),
     ("ritual_reject", {"ritual": "PROJ-pending", "note": "x", "identifier": "{own_identifier}", "project": "PROJ"}),
 ]
 # A change to nothing: the label was not on the issue, so the tool reads the

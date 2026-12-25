@@ -5,9 +5,10 @@ from chaotic_mcp_tools.owners import name_of
 from app.enums import RitualTrigger
 from app.oxyde_models.issue import OxydeIssue
 from app.schemas.ritual import (
-    CompletedRitualResponse, PendingRitualResponse, RitualAnsweredResponse, RitualAttestationResponse,
+    CompletedRitualResponse, PendingRitualResponse, RitualAnsweredResponse, RitualAttestationResponse, RitualClaimResponse,
     RitualRejectionResponse, TicketRitualsStatusResponse,
 )
+from app.services import ritual_claims
 from app.services.owner_review import who_answers
 from app.services.principals import fill_principals
 from app.services.ritual_service import RitualService
@@ -30,6 +31,10 @@ def attestation_response(att) -> RitualAttestationResponse:
         approval_note=att.approval_note,
         claimed_unapproved_at=att.claimed_unapproved_at,
     )
+
+
+def claim_response(claim) -> RitualClaimResponse:
+    return RitualClaimResponse(user_id=claim.user_id, expires_at=claim.expires_at)
 
 
 async def answered_response(att, warnings: list[str]) -> RitualAnsweredResponse:
@@ -106,6 +111,7 @@ async def pending_sprint_ritual_responses(
     attestation in the 409 itself (CHT-1422). ``fill=False`` leaves the
     principals for a caller that fills several lists at once."""
     ritual_service = RitualService()
+    claims = await ritual_claims.of_sprint(sprint_id) if sprint_id else {}
     rows = []
     for ritual in rituals:
         att = await ritual_service.get_attestation(ritual.id, sprint_id) if sprint_id else None
@@ -119,6 +125,7 @@ async def pending_sprint_ritual_responses(
             artifact=ritual.artifact,
             conditions=ritual.conditions,
             attestation=attestation_response(att) if att else None,
+            claim=claim_response(claims[ritual.id]) if ritual.id in claims and not att else None,
         ))
     return await fill_principals(rows) if fill else rows
 
