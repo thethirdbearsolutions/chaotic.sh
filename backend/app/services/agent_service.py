@@ -456,6 +456,8 @@ class AgentService:
         (authorship is ON DELETE SET NULL) but lose their author, and
         ticket_limbo.requested_by_id still cascades.
         """
+        from app.services.owner_service import OwnerService  # it imports this module
+
         async with revoking():
             counts = await self.authored_counts(agent.id)
             if any(counts.values()):
@@ -479,7 +481,9 @@ class AgentService:
             # invitations; they go with it, as a person's do (CHT-1504).
             from app.services.team_service import TeamService
             await TeamService().void_privileged_invitations_sent_by(agent.id, actor_id=agent.id)
+            projects = await OwnerService().leaving([agent.id])
             await agent.delete()
+        await OwnerService().ask_anew(projects, of=[i.id for i in identities])
         self._log_retired(identities, agent.id, None)
         return len(identities)
 
@@ -538,6 +542,10 @@ class AgentService:
                 current.is_active = active
                 await current.save(update_fields={"is_active"})
                 changed = True
+        if changed or identities:
+            from app.services.owner_service import OwnerService  # it imports this module
+
+            await OwnerService().ask_anew(of=[agent.id, *(i.id for i in identities)])
         # Re-read with the parent joined for the response (save() does not
         # keep a joined relation loaded).
         current = await OxydeUser.objects.join("parent_user").filter(id=agent.id, is_agent=True).first()

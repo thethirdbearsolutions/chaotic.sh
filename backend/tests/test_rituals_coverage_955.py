@@ -514,7 +514,7 @@ class TestBroadcastFailureSilencing:
             approval_mode=ApprovalMode.AUTO,
         )
 
-        with patch("app.api.rituals.broadcast_attestation_event", side_effect=Exception("broadcast failed")):
+        with patch("app.websocket.broadcast_attestation_event", side_effect=Exception("broadcast failed")):
             response = await client.post(
                 f"/api/rituals/{ritual.id}/attest-issue/{test_issue_955.id}",
                 headers=auth_headers,
@@ -527,7 +527,7 @@ class TestBroadcastFailureSilencing:
         self, client, auth_headers, db, test_project, test_issue_955, gate_ritual, test_user
     ):
         """Complete gate ritual - broadcast failure silenced (lines 626-627)."""
-        with patch("app.api.rituals.broadcast_attestation_event", side_effect=Exception("broadcast failed")):
+        with patch("app.websocket.broadcast_attestation_event", side_effect=Exception("broadcast failed")):
             response = await client.post(
                 f"/api/rituals/{gate_ritual.id}/complete-issue/{test_issue_955.id}",
                 headers=auth_headers,
