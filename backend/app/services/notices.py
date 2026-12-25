@@ -559,7 +559,10 @@ class PartsChanged(Event):
 class NothingToDecide(Event):
     """No ritual waits on these tickets now: they were canceled or moved,
     or their rituals were cleared by hand. Without this a synced device would
-    keep an approve button whose call 404s (CHT-1607 review, finding 4)."""
+    keep an approve button whose call 404s (CHT-1607 review, finding 4).
+
+    One query, not chunks: a move is held to 2,000 tickets, and its own
+    transaction already binds lists that long."""
 
     issue_ids: Sequence[str]
 

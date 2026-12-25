@@ -12,10 +12,11 @@ import app.services
 from app.config import get_settings
 from app.enums import ActivityType, ApprovalMode, LimboType, RitualTrigger
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.oxyde_models.issue import OxydeIssueActivity, OxydeTicketLimbo, OxydeTicketLimboBlocker
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation
 from app.services import waiting_move
+from app.services.inbox_service import InboxService
 
 SERVICES = Path(app.services.__file__).parent
 
@@ -134,7 +135,7 @@ async def test_asking_again_right_after_a_cancel_or_a_move_still_asks_somebody(
     client, auth_headers, test_issue, test_team, test_user, gate_claim_ritual, monkeypatch, how,
 ):
     """As after a clear (CHT-2604)."""
-    there = await OxydeProject.objects.create(team_id=test_team.id, name="Other", key="OTH")
+    there = await _another_project(test_team)
     await OxydeRitual.objects.create(
         project_id=there.id, name="there", prompt="?", trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.GATE)
 
@@ -158,6 +159,77 @@ async def test_asking_again_right_after_a_cancel_or_a_move_still_asks_somebody(
 
     assert r.is_success, r.text
     assert await _waiting(test_issue) == (1, 1, 1)
+
+
+async def _another_project(team):
+    return await OxydeProject.objects.create(team_id=team.id, name="Other", key="OTH")
+
+
+@pytest.mark.parametrize("how", ["canceled", "moved"])
+async def test_a_cancel_or_a_move_that_cannot_settle_is_not_saved(
+    client, auth_headers, test_issue, test_project, test_team, gate_claim_ritual, captured_broadcasts, monkeypatch, how,
+):
+    there = await _another_project(test_team)
+    issue = f"/api/issues/{test_issue.id}"
+    assert (await client.patch(issue, headers=auth_headers, json={"status": "in_progress"})).status_code == 409
+    captured_broadcasts.clear()
+
+    async def no_room(*args, **kwargs):
+        raise RuntimeError("no room")
+    monkeypatch.setattr(InboxService, "settle", no_room)
+
+    with pytest.raises(RuntimeError, match="no room"):
+        if how == "canceled":
+            await client.patch(issue, headers=auth_headers, json={"status": "canceled"})
+        else:
+            await client.post(f"{issue}/move", headers=auth_headers, json={"project_id": there.id})
+
+    now = await OxydeIssue.objects.get(id=test_issue.id)
+    assert (now.status, now.project_id) == (test_issue.status, test_project.id)
+    assert await _waiting(test_issue) == (1, 1, 1)
+    assert captured_broadcasts == []
+
+
+async def test_a_move_settles_what_was_asked_about_every_ticket_in_it(
+    client, auth_headers, test_issue, test_project, test_team, gate_claim_ritual,
+):
+    there = await _another_project(test_team)
+    made = await client.post(f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={
+        "title": "under it", "parent_id": test_issue.id})
+    child = await OxydeIssue.objects.get(id=made.json()["id"])
+    for issue in (test_issue, child):
+        r = await client.patch(f"/api/issues/{issue.id}", headers=auth_headers, json={"status": "in_progress"})
+        assert r.status_code == 409, r.text
+        assert await _waiting(issue) == (1, 1, 1)
+
+    r = await client.post(
+        f"/api/issues/{test_issue.id}/move", headers=auth_headers, json={"project_id": there.id, "with_children": True})
+
+    assert r.is_success, r.text
+    assert [await _waiting(issue) for issue in (test_issue, child)] == [(0, 0, 0)] * 2
+
+
+async def test_the_sweep_leaves_a_request_that_still_waits_on_another_ritual(
+    test_project, test_issue, test_user, test_user2, gate_claim_ritual, make_ritual,
+):
+    """One ritual is approved; the other is attested and waits for its review."""
+    other = await make_ritual(name="other", trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.REVIEW)
+    request = await OxydeTicketLimbo.objects.create(
+        issue_id=test_issue.id, limbo_type=LimboType.CLAIM, requested_by_id=test_user.id)
+    now = datetime.now(timezone.utc)
+    for ritual, approval in (
+        (gate_claim_ritual, {"approved_by": test_user2.id, "approved_at": now}), (other, {}),
+    ):
+        await OxydeTicketLimboBlocker.objects.create(limbo_id=request.id, ritual_id=ritual.id)
+        await OxydeRitualAttestation.objects.create(
+            ritual_id=ritual.id, issue_id=test_issue.id, attested_by=test_user.id, attested_at=now, **approval)
+
+    assert await waiting_move.settle_orphans(test_project.id) == 1
+
+    blockers = {b.ritual_id: b.resolved_by_id for b in await OxydeTicketLimboBlocker.objects.filter(
+        limbo_id=request.id).all()}
+    assert blockers == {gate_claim_ritual.id: test_user2.id, other.id: None}
+    assert (await OxydeTicketLimbo.objects.get(id=request.id)).cleared_at is None
 
 
 async def test_the_sweep_leaves_what_an_admin_ended_meanwhile(
