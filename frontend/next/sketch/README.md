@@ -25,3 +25,8 @@ handed the shop and answers with routes, which come before the ones here:
 ```
 
 Made-up names and words only.
+
+## The crew without crews
+
+Open it with `?nocrews` (http://127.0.0.1:24500/?nocrews) to see the crew on a
+server that has no named crews: they're grouped by the project they look after.

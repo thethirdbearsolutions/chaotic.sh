@@ -66,7 +66,7 @@ export function GoingPage() {
                         {!side(asked).length && <p className="note">{asked ? 'Nothing is open. File an epic, and it shows here.' : 'Nothing.'}</p>}
                     </section>)}
                 </div>
-                <p className="note foot">Asked for means a person filed it, or made the epic it’s for.</p>
+                <p className="note foot">Asked for means a person filed it, or made the epic (the bigger goal) it’s for. Points are how big a job is: 1 is small, 8 is large.</p>
             </div></div>
         </main>
     );
