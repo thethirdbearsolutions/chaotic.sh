@@ -164,9 +164,9 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
                         return (
                             <div key={item.id}>
                                 {head && <div className="head">{head}</div>}
-                                <div className="item" id={`item-${n}`} role="option" aria-selected={n === at} data-on={n === at || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => pick(item)}>
+                                <div className="item" id={`item-${n}`} role="option" aria-selected={n === at} data-on={n === at || undefined} data-why={!!item.why || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => pick(item)}>
                                     {spec.many && <span className="tick" data-checked={item.checked || undefined}>{item.checked === 'some' ? '–' : item.checked ? <Icon is="check" /> : null}</span>}
-                                    {item.icon}<span className="label">{item.label}</span>
+                                    {item.icon}<span className="label">{item.label}{item.why && <small>{item.why}</small>}</span>
                                     {item.note && <span className="note">{item.note}</span>}
                                     {!spec.many && item.checked && <Icon is="check" />}
                                     {spec.numbers !== undefined && n + spec.numbers < 10 && !q ? <Keys k={String(n + spec.numbers)} /> : <Keys k={item.keys} />}
