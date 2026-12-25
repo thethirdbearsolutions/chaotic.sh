@@ -37,8 +37,8 @@ export function Head({ l }: { l: Look }) {
         </header>
     );
 }
-export const Legend = ({ pieces, on, set, says }: { says?: string; pieces: Piece[]; on: string | null; set: (g: string | null) => void }) => (
-    <ul className="legend">{says && <li><b>{says}</b></li>}{goals(pieces).map(({ goal: g, points: n }) => <li key={g.id} data-off={(on !== null && on !== g.id) || undefined} onMouseEnter={() => set(g.id)} onMouseLeave={() => set(null)}><i style={{ background: paint(g) }} />{g.name}<b>{n}</b></li>)}</ul>
+export const Legend = ({ pieces, on, set, says, threads }: { says?: string; threads?: boolean; pieces: Piece[]; on: string | null; set: (g: string | null) => void }) => (
+    <ul className="legend">{says && <li><b>{says}</b></li>}{goals(pieces).map(({ goal: g, points: n }) => <li key={g.id} data-off={(on !== null && on !== g.id) || undefined} onMouseEnter={() => set(g.id)} onMouseLeave={() => set(null)}><i style={{ background: paint(g) }} />{g.name}<b>{n}</b></li>)}{threads && <li><u className="strand" />From what we said we’d fix to where it got done</li>}</ul>
 );
 const nameOf = (id: string | null) => (id && data.known.get(id)?.name) || 'somebody';
 /** One finished thing, said in a line. */

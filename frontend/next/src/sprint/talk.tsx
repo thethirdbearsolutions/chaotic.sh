@@ -6,6 +6,8 @@ import { Face, Icon, Keys } from '../ui.tsx';
 import { answer, answering, opens, talkBox } from './keys.tsx';
 import { clock, live, tell, useLive, type Question, type Room, type Said } from './live.ts';
 
+/** What a ritual asks, as far as its question mark, and whatever it adds after. Its name alone asks nothing. */
+const asks = (prompt: string) => { const n = prompt.indexOf('?') + 1; return n ? [prompt.slice(0, n), prompt.slice(n).trim()] : [prompt, '']; };
 export const plainName = (q: { name: string }) => q.name.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
 const words = new Map<string, string>();
 const TAKES = /^I've (got|let go of) \*\*([\w-]+)\*\*/;
@@ -86,8 +88,8 @@ export function Questions({ room, asked, next }: { room: Room; asked: Question[]
             const a = q.attestation, waits = !!a && q.approval_mode === 'review' && !a.approved_at, done = !!a && !waits, mine = q.claim?.user_id === data.me, last = opens({ asked }, q);
             return (
                 <li key={q.id} data-is={done ? 'done' : waits ? 'yes' : q.claim ? 'taken' : 'open'}>
-                    <header><b>{plainName(q)}</b><span className="state">{done ? <><Icon is="check" />{a!.attested_by_name} answered</> : waits ? 'Needs your yes' : mine ? 'You have it' : q.claim ? <><Face id={q.claim.user_id} size={16} />{q.claim.user.name} is writing</> : 'Free: anybody can answer'}</span></header>
-                    {!done && <p>{q.prompt}</p>}
+                    <b>{asks(q.prompt)[0]}</b><header><span className="note">{plainName(q)}</span><span className="state">{done ? <><Icon is="check" />{a!.attested_by_name} answered</> : waits ? 'Needs your yes' : mine ? 'You have it' : q.claim ? <><Face id={q.claim.user_id} size={16} />{q.claim.user.name} is writing</> : 'Free: anybody can answer'}</span></header>
+                    {!done && asks(q.prompt)[1] && <p>{asks(q.prompt)[1]}</p>}
                     {waits && <><div className="answered"><Face id={a!.attested_by} size={18} /><Prose md={a!.note ?? ''} /></div>
                         <span className="pair"><button className="main" onClick={() => go('POST', `/rituals/${q.id}/approve`, {})}>{last ? `Say yes, and open ${next}` : 'Say yes'} <Keys of="agree" /></button><button className="take" onClick={() => talkBox.focus()}>Not yet: say why</button></span></>}
                     {!a && !q.claim && <button className="take" onClick={() => answer(q)}>I’ll answer it{q === free && <Keys of="take" />}</button>}

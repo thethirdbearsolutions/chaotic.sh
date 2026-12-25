@@ -45,7 +45,7 @@ export function Ground({ l }: { l: Look }) {
                 </button>
             )))}
             {ghosts.map(({ i, r }) => r.map((x, k) => <button key={`${i.id}${k}`} className="lot ghost" style={plot(x)} onClick={() => openPiece(i.id)}>{x.joins !== undefined && <u style={{ left: `${((x.joins - x.from) / wide(x)) * 100}%`, width: `${100 / wide(x)}%` }} />}{k === longest(r) && <span><b>{i.title}</b><em>{l.meant.has(i.id) ? 'what we said we’d fix first' : i.status === 'in_review' ? 'waiting for approval' : i.assignee_id ? 'being worked on' : 'ready to start'}</em></span>}</button>))}
-            {!!spill && <p className="spill">{points(spill)} over, with “{pieces.at(-1)!.title}”</p>}
+            {!!spill && <p className="spill">{points(spill)} over{!small && `, with “${pieces.at(-1)!.title}”`}</p>}
         </div>
     );
     if (l.stopped && l.room) return (

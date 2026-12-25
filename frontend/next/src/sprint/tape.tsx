@@ -41,7 +41,7 @@ export function Tape({ l }: { l: Look }) {
                             <div className="full-at" style={{ bottom: pct(st.s.budget ?? 40) }}>{st === here && <span>Full at {st.s.budget}</span>}</div>
                         </div>
                         {days.map((t) => <i key={t} className="day" style={{ left: ((t - from) / 36e5) * HOUR }} />)}
-                        <footer><b>{st.s.name}</b> <span>{st.wide > 250 ? pace(st.pieces) : `${st.s.points_spent} points`}</span></footer>
+                        <footer><div><b>{st.s.name}</b> <span>{st.wide > 250 ? pace(st.pieces) : `${st.s.points_spent} points`}</span></div></footer>
                     </div>
                 );
             })}
@@ -62,7 +62,7 @@ export function Tape({ l }: { l: Look }) {
     const seen = [...l.pieces, ...l.past.flatMap((p) => p.pieces)];
     return (
         <div className="p-page" data-stopped={l.stopped || undefined}>
-            <div className="p-main"><Head l={l} /><div className="reel" data-more={more || undefined}>{tape}{more && !l.stopped && <button className="earlier float" onClick={() => box.current!.scrollBy({ left: -box.current!.clientWidth * 0.7, behavior: 'smooth' })}>Earlier sprints</button>}</div><div className="under-land">{shown ? <About p={shown} /> : <Legend says={l.pieces.length ? '' : `The last ${l.past.length} sprints`} pieces={l.pieces.length ? l.pieces : seen} on={goal} set={setGoal} />}</div></div>
+            <div className="p-main"><Head l={l} /><div className="reel" data-more={more || undefined}>{tape}{more && !l.stopped && <button className="earlier float" onClick={() => box.current!.scrollBy({ left: -box.current!.clientWidth * 0.7, behavior: 'smooth' })}>Earlier sprints</button>}</div><div className="under-land">{shown ? <About p={shown} /> : <Legend threads says={l.pieces.length ? '' : `The last ${l.past.length} sprints`} pieces={l.pieces.length ? l.pieces : seen} on={goal} set={setGoal} />}</div></div>
             {l.stopped && l.room && <div className="p-door"><header className="t-head"><b>The room is open</b><Here room={l.room} /></header><Questions room={l.room} asked={l.asked} next={l.next} /><Talk room={l.room} asked={l.asked} /></div>}
         </div>
     );

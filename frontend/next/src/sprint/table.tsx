@@ -17,6 +17,8 @@ function gist(md: string) {
     let out = ''; for (const s of plain(md).match(/[^.?!]+[.?!]+[”’]?\s*|.+$/g) ?? []) { if (out && out.length + s.length > 130) break; out += s; }
     return out.trim();
 }
+/** The biggest of them by name, and how many more. */
+const bought = (all: Piece[]) => { const top = [...all].sort((a, b) => b.points - a.points).slice(0, 2).map((p) => p.title), n = all.length - top.length; return n ? `${top.join('; ')}; and ${n} more` : top.join('; '); };
 function Small({ pieces, budget }: { pieces: Piece[]; budget: number }) {
     let n = 0; return <svg viewBox="0 0 600 600" width="52" height="52" aria-hidden>{pieces.map((p) => { const a = n; n += p.points; const cut = Math.min(n, budget); return cut > a ? <path key={p.id} d={arc(170, 290, (a / budget) * TAU, (cut / budget) * TAU - 0.02)} fill={paint(p.goal)} /> : null; })}</svg>;
 }
@@ -35,7 +37,7 @@ export function Table({ l }: { l: Look }) {
     const said = l.room ? live.said.get(l.room.id) ?? [] : [], last = said.at(-1), hers = who ? [...said].reverse().find((c) => c.author_id === who) : last;
     const lit = (p: Piece) => (piece ? p === piece : who && !l.stopped ? p.by === who || p.asked === who : goal ? p.goal.id === goal.id : true);
     const name = (id: string) => data.known.get(id)?.name ?? '?', yes = l.asked.find((q) => q.attestation && q.approval_mode === 'review' && !q.attestation.approved_at);
-    const middle = piece && !l.stopped ? <button className="mid" onClick={() => openPiece(piece.id)}><small style={{ color: paint(piece.goal) }}>{piece.goal.name}</small><b>{piece.title}</b><span>{points(piece.points)}, {piece.byName}, {dayName(piece.at)}</span><span className="note">{piece.asked === piece.by ? `${piece.byName} found it` : `${name(piece.asked!)} asked for it`}</span></button>
+    const middle = piece ? <button className="mid" onClick={() => openPiece(piece.id)}><small style={{ color: paint(piece.goal) }}>{piece.goal.name}</small><b>{piece.title}</b><span>{points(piece.points)}, {piece.byName}, {dayName(piece.at)}</span><span className="note">{piece.asked === piece.by ? `${piece.byName} found it` : `${name(piece.asked!)} asked for it`}</span></button>
         : who && !l.stopped ? <div className="mid"><b>{name(who)}</b>{!!did.get(who) && <span>finished {points(did.get(who)!)} of it</span>}{!!asked.get(who) && <span>asked for {points(asked.get(who)!)} of it</span>}</div>
         : l.stopped ? hers && <div className="mid saying"><small>{hers.author_name}, {clock(hers.created_at)}</small><p>{gist(hers.content)}</p></div>
         : <div className="mid count" data-over={l.left < 0 || undefined}><strong>{l.spent}</strong><span>of {l.budget} points spent</span>{l.left <= 0 && <em>Time to sit down</em>}</div>;
@@ -62,7 +64,7 @@ export function Table({ l }: { l: Look }) {
     return (
         <div className="r-page"><Head l={l} />
             <div className="r-body">{ring}<div className="r-side"><p className="pace">{pace(l.pieces)}</p>
-                <ul className="legend big">{goals(l.pieces).map(({ goal: g, points: k }) => <li key={g.id} onMouseEnter={() => { focusOn(null); setGoal(g); }} onMouseLeave={() => setGoal(null)}><i style={{ background: paint(g) }} />{g.name}<b>{k}</b></li>)}</ul>
+                <ul className="legend big">{goals(l.pieces).map(({ goal: g, points: k }) => <li key={g.id} onMouseEnter={() => { focusOn(null); setGoal(g); }} onMouseLeave={() => setGoal(null)}><i style={{ background: paint(g) }} /><span>{g.name}<small>{bought(l.pieces.filter((p) => p.goal.id === g.id))}</small></span><b>{k}</b></li>)}</ul>
                 {l.past.length > 0 && <><h2>The last times we sat down</h2>{past}</>}</div></div></div>
     );
 }
