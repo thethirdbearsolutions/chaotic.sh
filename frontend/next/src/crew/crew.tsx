@@ -4,7 +4,7 @@ import { prefix, draft, current, keyOf, type Command } from '../commands.tsx';
 import { answerOn, change, changed, data, decide, useData } from '../data.ts';
 import { Prose } from '../editor.tsx';
 import { Bar } from '../list.tsx';
-import { go, openIssue, screen, show, where, type MenuSpec } from '../screen.ts';
+import { go, openIssue, openPaper, screen, show, where, type MenuSpec } from '../screen.ts';
 import { Face, Icon, Keys, StatusIcon } from '../ui.tsx';
 import { ago, lasting, plain, when } from '../words.ts';
 import { by, everyone, floor, groups, inOrder, wanting, watch } from './floor.ts';
@@ -94,7 +94,10 @@ function Bunch({ g, on }: { g: Group; on?: string }) {
 
 const HEARS = { now: 'Listening now, so they’ll see it in seconds.', later: 'Not here now. They’ll see it when they’re back.', asleep: 'Asleep. They’ll see it when somebody wakes them.' };
 const approvalOf = (s: Stand) => (s.issue ? data.approvals.get(s.issue.id)?.[0] : undefined);
+/** Asked in a room or on a document, which is where you answer. */
+const elsewhere = (s?: Stand) => (s?.is === 'asks' && !s.issue ? s.ask!.paper : undefined);
 const reply = (s: Stand, text: string) => {
+    if (elsewhere(s)) return openPaper(elsewhere(s)!);
     // An answer hands the ticket back; anything else is only said.
     const asked = s.is === 'asks' && !approvalOf(s);
     answerOn(s.issue!.id, text, asked && s.issue!.assignee_id === data.me ? s.id : null, asked ? s.ask!.entries : []);
@@ -125,9 +128,10 @@ function Person({ s }: { s: Stand }) {
             {s.is === 'stopped' && <p className="why">They started it, then went quiet. Their claim ran out {when(s.at!)}, and nobody has picked it up since.</p>}
             {quote && <blockquote><Prose md={quote.text} /><footer>{s.name}, {ago(quote.at) === 'now' ? 'just now' : `${lasting(quote.at)} ago`}{s.is === 'rests' && s.said && <> on <button className="name-of" onClick={() => openIssue(s.said!.issue_id)}>{data.issues.get(s.said.issue_id)?.title}</button></>}</footer></blockquote>}
             {mine && s.is !== 'asks' && <blockquote data-mine><Prose md={mine.content} /><footer>You, {ago(mine.created_at) === 'now' ? 'just now' : `${lasting(mine.created_at)} ago`}</footer></blockquote>}
-            {s.is === 'asks' && <div className="answers"><button className="main" onClick={() => agree(s)}>{approval ? 'Approve' : 'Yes, do that'} <Keys of="crew-yes" /></button>{!approval && <button onClick={() => reply(s, 'You decide.')}>Let {s.name} decide <Keys of="crew-you" /></button>}</div>}
+            {elsewhere(s) && <div className="answers"><button className="main" onClick={() => openPaper(elsewhere(s)!)}>Answer where they asked <Keys of="crew-yes" /></button></div>}
+            {s.is === 'asks' && !elsewhere(s) && <div className="answers"><button className="main" onClick={() => agree(s)}>{approval ? 'Approve' : 'Yes, do that'} <Keys of="crew-yes" /></button>{!approval && <button onClick={() => reply(s, 'You decide.')}>Let {s.name} decide <Keys of="crew-you" /></button>}</div>}
             {s.is === 'stopped' && <div className="answers"><button className="main" onClick={() => show(handOver(s))}>Hand it to somebody… <Keys of="crew-hand" /></button></div>}
-            {i ? <div className="write">
+            {elsewhere(s) ? null : i ? <div className="write">
                 <textarea ref={field} rows={2} aria-label={`Write to ${s.name}`} placeholder={approval ? 'Or say what has to change first' : s.is === 'asks' ? 'Or answer in your own words' : s.is === 'stopped' ? 'Ask what happened' : `Write to ${s.name}`} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } if (e.key === 'Escape') { e.preventDefault(); field.current?.blur(); } }} />
                 <p className="note"><span>{HEARS[s.hears]}</span><span className="gap" />{text.trim() ? <button className="main" onClick={send}>{approval ? 'Send back' : 'Send'} <Keys of="send" /></button> : (approval ? <Keys of="crew-no" /> : <Keys of="crew-write" />)}</p>
             </div> : <div className="answers"><button onClick={() => give(s)}>Give them something to do <Keys of="crew-write" /></button><p className="note">{HEARS[s.hears].replace('see it', 'get it')}</p></div>}
@@ -146,11 +150,11 @@ const jump = (d: number) => { const g = groups(), n = g.findIndex((x) => x.peopl
 /** What you can do to whoever you're on. `line`: what the bottom line says for it. */
 export const CREW: Command[] = [
     { id: 'crew', title: 'Crew', keys: ['g c', '7'], section: 'Go to', icon: <Icon is="person" />, run: () => go('/next/crew') },
-    { id: 'crew-yes', title: 'Approve, or say yes', keys: ['y'], section: 'Crew', icon: <Icon is="check" />, line: () => (approvalOf(person()!) ? 'approve' : 'yes, do that'), when: on('asks'), run: () => agree(person()!) },
+    { id: 'crew-yes', title: 'Approve, or say yes', keys: ['y'], section: 'Crew', icon: <Icon is="check" />, line: () => (elsewhere(person()) ? 'answer them' : approvalOf(person()!) ? 'approve' : 'yes, do that'), when: on('asks'), run: () => agree(person()!) },
     { id: 'crew-no', title: 'Say what has to change', keys: ['n'], section: 'Crew', icon: <Icon is="x" />, line: 'say what’s wrong', when: () => on('asks')() && !!approvalOf(person()!), run: () => write.focus() },
-    { id: 'crew-you', title: 'Let them decide', keys: ['d'], section: 'Crew', icon: <Icon is="reply" />, line: () => `let ${person()!.name} decide`, when: () => on('asks')() && !approvalOf(person()!), run: () => reply(person()!, 'You decide.') },
+    { id: 'crew-you', title: 'Let them decide', keys: ['d'], section: 'Crew', icon: <Icon is="reply" />, line: () => `let ${person()!.name} decide`, when: () => on('asks')() && !approvalOf(person()!) && !elsewhere(person()), run: () => reply(person()!, 'You decide.') },
     { id: 'crew-hand', title: 'Hand their ticket to somebody…', keys: ['h'], section: 'Crew', icon: <Icon is="right" />, line: 'hand it on', when: on('stopped'), run: () => handOver(person()!) },
-    { id: 'crew-write', title: 'Write to them', keys: ['r'], section: 'Crew', icon: <Icon is="edit" />, line: () => { const s = person()!; return s.is === 'asks' && !approvalOf(s) ? `answer ${s.name}` : s.issue ? `write to ${s.name}` : 'give them work'; }, when: on(), run: () => { const s = person()!; if (s.issue) write.focus(); else give(s); } },
+    { id: 'crew-write', title: 'Write to them', keys: ['r'], section: 'Crew', icon: <Icon is="edit" />, line: () => { const s = person()!; return s.is === 'asks' && !approvalOf(s) ? `answer ${s.name}` : s.issue ? `write to ${s.name}` : 'give them work'; }, when: on(), run: () => { const s = person()!; if (elsewhere(s)) openPaper(elsewhere(s)!); else if (s.issue) write.focus(); else give(s); } },
     { id: 'crew-ticket', title: 'Open what they’re on, or give them something', keys: ['enter', 'o'], section: 'Crew', icon: <Icon is="list" />, line: () => (person()!.issue ? 'their ticket' : null), when: on(), run: () => { const s = person()!; if (s.issue) openIssue(s.issue.id); else give(s); } },
     { id: 'crew-need', title: 'Next who needs you', keys: ['w'], section: 'Crew', icon: <Icon is="bell" />, line: 'next who needs you', when: () => on()() && wanting().length > 0, run: () => { const w = wanting(), n = w.findIndex((s) => s.id === person()?.id); openPerson(w[(n + 1) % w.length].id, true); } },
 ];

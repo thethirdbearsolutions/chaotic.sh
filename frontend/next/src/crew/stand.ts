@@ -29,8 +29,8 @@ export function standings(w: World): Map<string, Stand> {
     for (const list of w.comments.values()) for (const c of list) if (c.author_id && c.created_at > (said.get(c.author_id)?.created_at ?? '')) said.set(c.author_id, c);
     for (const i of w.issues.values()) if (i.status === 'in_progress' && i.assignee_id && i.issue_type !== 'epic' && i.updated_at > (doing.get(i.assignee_id)?.updated_at ?? '')) doing.set(i.assignee_id, i);
     // Whoever has waited longest comes first, if one person has asked twice.
-    for (const l of w.needs) if (l.who && l.issue && l.kind !== 'yours') wants.set(l.who, (wants.get(l.who) ?? 0) + 1);
-    for (const l of w.needs) if (l.who && l.issue && l.kind !== 'yours' && (!asks.has(l.who) || l.at < asks.get(l.who)!.at)) asks.set(l.who, l);
+    for (const l of w.needs) if (l.who && (l.issue || l.paper) && l.kind !== 'yours') wants.set(l.who, (wants.get(l.who) ?? 0) + 1);
+    for (const l of w.needs) if (l.who && (l.issue || l.paper) && l.kind !== 'yours' && (!asks.has(l.who) || l.at < asks.get(l.who)!.at)) asks.set(l.who, l);
     for (const r of w.floor.ranOut) {
         const i = w.issues.get(r.issue_id), who = i?.assignee_id;
         // Still theirs and still not started again, and they haven't been back since to see it.

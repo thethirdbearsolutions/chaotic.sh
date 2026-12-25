@@ -1,7 +1,7 @@
 /** What every way of drawing a sprint starts from, and the small parts they share. */
 import { useState } from 'react';
 import { data, toast } from '../data.ts';
-import { openIssue, go } from '../screen.ts';
+import { openIssue, go, rooms } from '../screen.ts';
 import type { Issue } from '../types.ts';
 import { Face, Icon, Keys } from '../ui.tsx';
 import { points } from '../words.ts';
@@ -53,5 +53,6 @@ export const focusOn = (id: string | null) => { at().focus = id; };
 /** A pause has one home while it lasts: its sprint. Afterwards what was said is a room like any other. */
 export const roomPath = (r: Room) => (r.sprint_id && !r.ended_at ? `/next/${data.projects.find((p) => p.id === r.project_id)?.key}/sprint` : `/next/room/${r.id}`);
 export const enter = (r: Room) => go(roomPath(r));
+rooms.path = (id) => { const r = live.rooms.get(id); return r && roomPath(r); };
 export const Who = ({ id }: { id: string }) => <Face id={id} size={18} />;
 export type { Goal };

@@ -130,9 +130,13 @@ export function home(): Where {
     for (let n = 0; n < 50 && ['issue', 'document'].includes(where(o.path).view); n++) { const p = prior(o); if (!p) break; o = p; }
     return where(o.path);
 }
+/** A room is a document too, with a page of its own. */
+export const rooms: { path: (id: string) => string | undefined } = { path: () => undefined };
 export const paperPath = (id: string) => `/next/document/${id}`;
 /** `part`: a heading in it, as in an address: #what-goes-in. */
 export function openPaper(id: string, part = '') {
+    const room = rooms.path(id);
+    if (room) return go(room);
     const path = paperPath(id), p = place(listKey({ view: 'document', key: id })), here = { path: screen.path, list: screen.list };
     if (path === screen.path) return;
     // Opened again on your way back to it, it still leads to where you first came from, not round in a circle.

@@ -87,8 +87,8 @@
   const said = (i, verdict, r, b) => { i.last_decision = { verdict, ritual_id: r, ritual_name: 'look-it-over', by_id: me.id, by_name: me.name, at: now(), note: b?.note || null }; send('updated', 'issue', full(i)); };
   const settle = (issue) => { D.inbox = D.inbox.filter((e) => !(e.issue_id === issue && e.kind === 'review_requested')); send('updated', 'inbox', {}); send('updated', 'attestation', { issue_id: issue }); };
   const entry = (e) => {
-    const i = find(e.issue_id), p = i.project_id, base = `/api/rituals/${review[p]}`;
-    return { ...e, recipient_user_id: me.id, team_id: D.teams[0].id, project_id: p, issue_identifier: i.identifier, issue_title: i.title, document_id: null, document_title: null, source_user: who(e.source_user_id), source_user_name: who(e.source_user_id)?.name ?? null,
+    const i = e.issue_id && find(e.issue_id), p = i ? i.project_id : e.project_id, base = `/api/rituals/${review[p]}`;
+    return { ...e, recipient_user_id: me.id, team_id: D.teams[0].id, project_id: p, issue_identifier: i?.identifier ?? null, issue_title: i?.title ?? null, document_id: e.document_id ?? null, document_title: e.document_title ?? null, comment_id: e.comment_id ?? null, source_user: who(e.source_user_id), source_user_name: who(e.source_user_id)?.name ?? null,
       archived_at: null, resolved_at: null, state: 'open', actions: [
         ...(e.kind === 'review_requested' ? [['approve', `${base}/approve-issue/${i.id}`], ['reject', `${base}/reject-issue/${i.id}`]] : []),
         ['mark_read', `/api/inbox/${e.id}/read`], ['archive', `/api/inbox/${e.id}/archive`]].map(([kind, path]) => ({ kind, method: 'POST', path, note: '' })) };

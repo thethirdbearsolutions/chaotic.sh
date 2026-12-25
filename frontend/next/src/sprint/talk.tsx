@@ -37,7 +37,9 @@ export function Talk({ room, asked = [] }: { room: Room; /** The pause's questio
     const send = async () => {
         const say = text.trim(); if (!say) return;
         setText(''); words.delete(room.id); stuck.current = true;
-        try { await tell('POST', `/documents/${room.id}/comments`, { content: say }); } catch (e) { setText(say); toast('That wasn’t said', { detail: (e as Error).message, bad: true }); }
+        // What you were told of it is dealt with then, as on a document. Only what you've had in front of you.
+        const read = new Set(said.map((c) => c.id)), told = data.inbox.filter((e) => e.document_id === room.id && e.kind === 'mention' && (!e.comment_id || read.has(e.comment_id)));
+        try { await tell('POST', `/documents/${room.id}/comments`, { content: say }); for (const e of told) void tell('POST', `/inbox/${e.id}/archive`).catch(() => {}); } catch (e) { setText(say); toast('That wasn’t said', { detail: (e as Error).message, bad: true }); }
     };
     let last = '', fresh = false;
     return (

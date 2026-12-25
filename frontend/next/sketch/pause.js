@@ -25,7 +25,9 @@
   const paid = (s, i, points, by, at) => ({ id: uid(), sprint_id: s.id, issue_id: i.id, user_id: by, points, tokens: null, created_at: at, issue_identifier: i.identifier, issue_title: i.title, url: `/issue/${i.identifier}`, sprint_name: s.name });
   const spent = [], answered = [], rooms = [], said = [];
   const rituals = T.rituals.map((r) => ({ id: uid(), project_id: P.id, trigger: 'every_sprint', note_required: true, conditions: null, is_active: true, created_at: ago(600), updated_at: ago(600), ...r }));
-  const say = (room, by, content, at = now()) => { const c = { id: uid(), document_id: room.id, author_id: by, content, created_at: at, updated_at: at }; said.push(c); return c; };
+  const say = (room, by, content, at = now()) => { const c = { id: uid(), document_id: room.id, author_id: by, content, created_at: at, updated_at: at }; said.push(c); if (by !== me.id && /@ada\b/.test(content)) told_(room, c); return c; };
+  // Named in a room, you hear of it in your inbox, as on the server.
+  const told_ = (room, c) => { D.inbox.unshift({ id: uid(), kind: 'mention', issue_id: null, comment_id: c.id, document_id: room.id, document_title: room.reason, project_id: room.project_id, ritual_id: null, ritual_name: null, source_user_id: c.author_id, title: `${who(c.author_id).name} mentioned you in ${room.reason}`, body: c.content, created_at: c.created_at, read_at: null }); send('created', 'inbox', {}); };
   const person = (id, x) => ({ user_id: id, wanted: false, joined_at: null, here: false, ...x });
   const room = (x) => { const r = { id: uid(), team_id: team, project_id: P.id, about: null, sprint_id: null, opened_by_id: me.id, ended_at: null, ended_by_id: null, outcome: null, people: [], ...x }; r.url = `/document/${r.id}/chat`; rooms.unshift(r); return r; };
   // What's left of a pause: who takes what, and a line to keep. The ids in it are what lets anyone look up what came of it.
@@ -61,6 +63,7 @@
   const live = D.sprints.find((s) => s.id === current.id), after = D.sprints[0], coming = T.sprints.at(-1).next.map(([points, title, by, g]) => ({ i: Object.assign(named(title), { parent_id: goal(g), estimate: points }), points, by: idOf(by), was: { ...named(title) } }));
   const base = { spent: spent.length, said: said.length, answered: answered.length, rooms: rooms.length, live: { ...live }, after: { ...after }, number };
   const mended = T.pause.mend.flatMap(([t]) => (named(t) ? [[named(t), { ...named(t) }]] : []));
+  const pauseId = uid(); // The same room each time you go back to it.
   let at = 0, claims = {}, pause = null, timers = [], replied = false, told = 0;
   const wait = (s, run) => timers.push(setTimeout(run, s * 1000));
   const tell = (entity, data = {}, type = 'updated') => send(type, entity, data);
@@ -97,7 +100,7 @@
   function shut(sofar = false) {
     at = 3; const X = T.pause, began = sofar ? Date.now() - X.since * M : Date.now(), t = (m) => new Date(began + m * M).toISOString();
     Object.assign(live, { limbo: true });
-    pause = room({ reason: 'Sprint 14: limbo', sprint_id: live.id, opened_at: t(0), people: X.called.map((p) => person(idOf(p), { wanted: true })),
+    pause = room({ id: pauseId, reason: 'Sprint 14: limbo', sprint_id: live.id, opened_at: t(0), people: X.called.map((p) => person(idOf(p), { wanted: true })),
       about: (live.in_arrears ? 'Sprint 14 is full, so' : `Sprint 14 was stopped early, at ${live.points_spent} of ${live.budget} points, and`) + ' the shop has stopped to look at itself. Three questions want one answer each, for all of us.' });
     if (sofar) {
       for (const [p, m] of Object.entries(X.come)) pause.people.push(person(idOf(p), { joined_at: t(m), here: true }));
@@ -110,6 +113,7 @@
   }
   function talkOn(n) { told = n; const x = T.pause.after[n]; if (!x) return void (at = Math.max(at, 4)); wait(x[0], () => { act(x.slice(1)); talkOn(n + 1); }); }
   function to(step) {
+    if (pause) { D.inbox = D.inbox.filter((e) => e.document_id !== pause.id); tell('inbox'); }
     const n = STEPS.indexOf(step); timers.forEach(clearTimeout); timers = []; claims = {}; pause = null; replied = false; at = n;
     spent.length = base.spent; said.length = base.said; answered.length = base.answered; rooms.splice(0, rooms.length - base.rooms);
     while (D.sprints[0].id !== after.id) D.sprints.shift();

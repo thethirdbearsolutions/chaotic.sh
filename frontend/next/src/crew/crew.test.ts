@@ -90,3 +90,9 @@ it('counts everything one of them wants from you', () => {
     const a = issue({ id: 'q' }), b = issue({ id: 'r' }), line = (i: Issue, h: number) => ({ id: i.id, who: 'wren', issue: i, at: ago(h), kind: 'question' }) as Line;
     expect(standings(world({ list: [a, b], needs: [line(a, 1), line(b, 4)] })).get('wren')).toMatchObject({ is: 'asks', wants: 2, issue: { id: 'r' } });
 });
+it('counts what they ask you in a room, and has somewhere to answer it', () => {
+    const a = issue({ id: 'q' }), room = { id: 'd', who: 'wren', paper: 'd', at: ago(1), kind: 'question' } as Line, on = { id: 'q', who: 'wren', issue: a, at: ago(4), kind: 'question' } as Line;
+    expect(standings(world({ list: [a], needs: [room, on] })).get('wren')).toMatchObject({ is: 'asks', wants: 2, issue: { id: 'q' } });
+    const only = standings(world({ needs: [room] })).get('wren')!;
+    expect(only).toMatchObject({ is: 'asks', wants: 1, ask: { paper: 'd' } }); expect(only.issue).toBeUndefined();
+});
