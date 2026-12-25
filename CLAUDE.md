@@ -50,6 +50,9 @@
 - **Post the full review as a PR comment FIRST**, before responding with fixes
 - Address or ticket every issue found - fix, ticket, or pushback with explanation
 - Don't merge until review is complete and all issues addressed
+- Push, then run `just before-merge` as the last thing before merging: two
+  branches can each add a migration with the same number, git merges both, and
+  main is broken (CHT-2672). It takes a second.
 
 ### 6. This Repo Is Public
 Any Chaotic instance, including the one this project is tracked in, may
@@ -298,6 +301,10 @@ about a minute on four cores, two on Python 3.10 (serial with `-n 0`, like
 the backend's), e2e about two, frontend about one; all of `just ci` takes about 14.
 
 ## Releasing the CLI
+
+Number it roughly by semver: anything new that people can use moves the middle
+number (0.2.1 to 0.3.0), and a release of only fixes moves the last (0.3.0 to
+0.3.1).
 
 Merging a new version in `cli/pyproject.toml` to main is the release
 (CHT-2657): `publish-cli.yml` runs the tests, uploads to PyPI, then makes the

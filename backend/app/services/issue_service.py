@@ -244,6 +244,7 @@ class _Change:
     old_parent_id: str | None = field(init=False)
     old_assignee_id: str | None = field(init=False)
     was_claimed: bool = field(init=False)
+    reopens: bool = False  # it was canceled right before this wrote its status
 
     activities: list[dict] = field(default_factory=list)
     # Who this update (re)assigns the issue to, told in the same
@@ -721,6 +722,9 @@ class IssueService:
             if change.moves:
                 await waiting_move.none_due(issue.id)
             await self._refuse_if_overtaken(change)
+            if change.fields.get("status") not in (None, IssueStatus.CANCELED):
+                # Read here: somebody may have canceled it since `check`.
+                change.reopens = await OxydeIssue.objects.filter(id=issue.id, status=IssueStatus.CANCELED).exists()
             await self._write_assignee(change)
             await self._write(change)
 
@@ -734,7 +738,8 @@ class IssueService:
         if saved is None:
             return None  # deleted meanwhile
         await ticket_changed.follow(
-            saved, reviewers=(saved.owner_id, saved.assignee_id, saved.status) != change.old_work)
+            saved, reopened=change.reopens,
+            reviewers=change.reopens or (saved.owner_id, saved.assignee_id, saved.status) != change.old_work)
         return saved
 
     @staticmethod
@@ -1115,10 +1120,10 @@ class IssueService:
             ).all():
                 await waiting_move.call_off(intent, user_id, reason=TICKET_CANCELED_REASON)
                 change.canceled_intents.append(intent)
-            if change.canceled_intents:
-                # Nothing on the ticket waits on a decision now (as force-clear).
-                # In here, because asking again opens new ones (CHT-2604).
-                await tell(NothingToDecide(issue_ids=[issue.id]))
+            # Nothing on the ticket waits on a decision now, a review asked
+            # for ahead of its close too (CHT-2678). In here, because asking
+            # again opens new ones (CHT-2604).
+            await tell(NothingToDecide(issue_ids=[issue.id], requests_only=not change.canceled_intents))
 
     @staticmethod
     async def _follow_up(change: _Change) -> None:
