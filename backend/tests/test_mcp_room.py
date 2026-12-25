@@ -20,7 +20,9 @@ def _as(user):
 
 
 @pytest.fixture
-def bob(user2_in_team):
+async def bob(user2_in_team):
+    user2_in_team.name = "Bob"
+    await user2_in_team.save(update_fields={"name"})
     return user2_in_team
 
 
@@ -87,7 +89,7 @@ async def test_two_sessions_on_one_connector_hear_each_other(open_room, bob):
 
 async def test_who_was_called_and_has_not_come(test_user, test_project, bob):
     document = await room_service.open_room(
-        test_user, test_project, RoomOpen(reason="Standup", wanted=["test2"]))
+        test_user, test_project, RoomOpen(reason="Standup", wanted=["bob"]))
     with _as(bob):
         assert (await tools.room(room=document.id))["called"] == [bob.name]
         assert (await tools.room(room=document.id, say="Here."))["called"] == []
