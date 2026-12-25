@@ -1575,6 +1575,18 @@ class TestReviewRegressions:
         assert result["scope"] == "sprint"
         assert result["still_in_limbo"] is False
 
+    async def test_ritual_claim(self, test_project):
+        await self._ritual(test_project.id, "retro")
+        await tools.sprint_current()
+        await tools.sprint_close()
+        got = await tools.ritual_claim(ritual="retro")
+        assert got["claim"]["user"]["name"] == "Test User"
+        [row] = (await tools.ritual_pending())["pending_rituals"]
+        assert row["claim"]["user_id"] == got["claim"]["user_id"]
+        assert await tools.ritual_claim(ritual="retro", release=True) == {"ritual": "retro", "released": True}
+        [row] = (await tools.ritual_pending())["pending_rituals"]
+        assert row["claim"] is None
+
     async def test_an_answer_says_the_ticket_did_not_move(self, test_project, monkeypatch):
         """`warnings` is at the top of the result, once (CHT-2425)."""
         from app.enums import RitualTrigger
@@ -1835,7 +1847,7 @@ class TestSweepCoverage:
         "issue_move",  # its output is IssueMoveResponse, identifiers and notes only; TestIssueMoveTool
         "doc_create", "doc_update", "doc_link", "doc_unlink",
         "sprint_add", "sprint_remove", "sprint_close",
-        "ritual_attest", "ritual_complete", "ritual_reject",
+        "ritual_claim", "ritual_attest", "ritual_complete", "ritual_reject",
         "inbox_mark_read", "inbox_mark_all_read",  # swept via inbox_list
         "pace_set",  # test_pace.py; its output is PaceList, with no enum in it
         "quota_report",  # test_quota.py; its output is QuotaStatus, with no enum in it

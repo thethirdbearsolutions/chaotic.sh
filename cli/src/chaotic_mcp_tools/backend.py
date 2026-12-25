@@ -262,6 +262,10 @@ class Backend(Protocol):
         document_id: str | None = None, url: str | None = None,
     ) -> dict: ...
 
+    async def claim_ritual(self, ritual_id: str, to: str | None = None) -> dict: ...
+
+    async def release_ritual(self, ritual_id: str) -> dict: ...
+
     async def complete_gate_ritual(
         self, ritual_id: str, project_id: str, note: str | None,
         document_id: str | None = None, url: str | None = None,

@@ -107,9 +107,11 @@ def _let_go(stream) -> None:
         stream.flush()
     except (OSError, ValueError):
         with contextlib.suppress(AttributeError, OSError, ValueError):
+            fd = stream.fileno()
             devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, stream.fileno())
-            os.close(devnull)
+            if devnull != fd:
+                os.dup2(devnull, fd)
+                os.close(devnull)
 
 
 def _isatty(stream) -> bool:
@@ -203,12 +205,18 @@ def own_contract_run(invoke, error_fields) -> int:
         value = invoke()
     except click.ClickException as e:
         output_json(error_fields(e))
-        e.show()
+        if sys.stderr:  # None when the caller closed it: Click would use stdout
+            with contextlib.suppress(OSError):
+                e.show()
         return e.exit_code
     except click.exceptions.Abort:
         output_json({"error": "Aborted.", "error_code": "aborted"})
-        click.echo("Aborted!", err=True)
+        if sys.stderr:
+            with contextlib.suppress(OSError):
+                click.echo("Aborted!", err=True)
         return 1
+    finally:
+        _let_go(sys.stderr)
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 

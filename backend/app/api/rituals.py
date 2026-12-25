@@ -35,6 +35,10 @@ from app.schemas.ritual import (
     RitualApproveCreate,
     RitualRejectCreate,
     RitualRejectionResponse,
+    RitualClaimCreate,
+    RitualClaimResponse,
+    RitualClaimedResponse,
+    RitualReleasedResponse,
 )
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.ritual import OxydeRitualRejection
@@ -45,7 +49,7 @@ from app.services.ritual_service import (
     RitualNotApplicableError,
     RitualService,
 )
-from app.services import room_service, waiting_move
+from app.services import ritual_claims, room_service, waiting_move
 from app.services.team_service import TeamService
 from app.services.sprint_service import SprintService
 from app.enums import ApprovalMode, RitualTrigger
@@ -75,6 +79,19 @@ def _attestation_response(att) -> RitualAttestationResponse:
         approval_note=att.approval_note,
         claimed_unapproved_at=att.claimed_unapproved_at,
     )
+
+
+def _claim_response(claim) -> RitualClaimResponse:
+    return RitualClaimResponse(user_id=claim.user_id, expires_at=claim.expires_at)
+
+
+async def _held(e: ritual_claims.RitualHeldError) -> HTTPException:
+    """Somebody else is answering this ritual, or you no longer are."""
+    claim = await fill_principals(_claim_response(e.claim)) if e.claim else None
+    return HTTPException(status.HTTP_409_CONFLICT, {
+        "error_code": "ritual_held" if claim else "ritual_not_held", "message": str(e), "ritual_id": e.ritual.id,
+        "claim": claim.model_dump(mode="json") if claim else None,
+    })
 
 
 async def _answered_response(att, warnings: list[str]) -> RitualAnsweredResponse:
@@ -134,6 +151,7 @@ async def pending_sprint_ritual_responses(
     attestation in the 409 itself (CHT-1422). ``fill=False`` leaves the
     principals for a caller that fills several lists at once."""
     ritual_service = RitualService()
+    claims = await ritual_claims.of_sprint(sprint_id) if sprint_id else {}
     rows = []
     for ritual in rituals:
         att = await ritual_service.get_attestation(ritual.id, sprint_id) if sprint_id else None
@@ -147,6 +165,7 @@ async def pending_sprint_ritual_responses(
             artifact=ritual.artifact,
             conditions=ritual.conditions,
             attestation=_attestation_response(att) if att else None,
+            claim=_claim_response(claims[ritual.id]) if ritual.id in claims and not att else None,
         ))
     return await fill_principals(rows) if fill else rows
 
@@ -1145,6 +1164,8 @@ async def attest_ritual(
             url=attestation_in.url,
             warnings=warnings,
         )
+    except ritual_claims.RitualHeldError as e:
+        raise await _held(e) from e
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1153,6 +1174,50 @@ async def attest_ritual(
     # Outside the try: pydantic's ValidationError is a ValueError, and a
     # schema-construction failure is a server bug, not a 400.
     return await _answered_response(attestation, warnings)
+
+
+async def _may_answer(ritual) -> None:
+    """The caller's policy. That a gate takes a person who is an admin,
+    `ritual_claims` says."""
+    await authorize("ritual.approve" if ritual.approval_mode == ApprovalMode.GATE else "ritual.attest", ritual)
+
+
+@router.post("/{ritual_id}/claim", response_model=RitualClaimedResponse)
+@writes("ritual.attest", "ritual.approve")
+@idempotent
+async def claim_ritual(ritual_id: str, claim_in: RitualClaimCreate, current_user: CurrentUser) -> RitualClaimedResponse:
+    """Say that you are answering this ritual of the sprint in limbo, so
+    that nobody else does. It holds for 30 minutes; claiming again renews
+    it. While somebody holds it, an answer from anyone else is refused (409
+    `ritual_held`). With `to`, hand the one you hold to a teammate. A ritual
+    nobody holds can be answered without claiming it."""
+    ritual, project = await visible_ritual(current_user, ritual_id)
+    await _may_answer(ritual)
+    try:
+        claim, room_id = await ritual_claims.claim(ritual, project, current_user, claim_in.to)
+    except ritual_claims.RitualHeldError as e:
+        raise await _held(e) from e
+    except ritual_claims.CannotClaim as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+    return await fill_principals(RitualClaimedResponse(
+        user_id=claim.user_id, expires_at=claim.expires_at, room_id=room_id))
+
+
+@router.delete("/{ritual_id}/claim", response_model=RitualReleasedResponse)
+@writes("ritual.attest", "ritual.approve", "ritual.override")
+async def release_ritual(
+    ritual_id: str, current_user: CurrentUser, holder_id: str | None = None,
+) -> RitualReleasedResponse:
+    """Let go of a ritual you hold, so that anyone can take it. With
+    `holder_id`, a team admin lets go of the claim that user holds."""
+    ritual, project = await visible_ritual(current_user, ritual_id)
+    if holder_id in (None, current_user.id):
+        await _may_answer(ritual)
+    else:
+        await authorize("ritual.override", ritual)
+        if not await TeamService().is_team_admin(project.team_id, current_user.id):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can release somebody else's claim")
+    return RitualReleasedResponse(released=await ritual_claims.release(ritual, current_user, holder_id))
 
 
 @router.post("/{ritual_id}/approve", response_model=RitualAnsweredResponse)
@@ -1305,6 +1370,8 @@ async def complete_gate_ritual(
             url=attestation_in.url,
             warnings=warnings,
         )
+    except ritual_claims.RitualHeldError as e:
+        raise await _held(e) from e
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

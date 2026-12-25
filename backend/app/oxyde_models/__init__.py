@@ -34,6 +34,7 @@ from app.oxyde_models.ritual import (
     OxydeRitual,
     OxydeRitualGroup,
     OxydeRitualAttestation,
+    OxydeRitualClaim,
     OxydeRitualRejection,
 )
 from app.oxyde_models.inbox import OxydeInboxEntry
@@ -96,6 +97,7 @@ __all__ = [
     "OxydeRitual",
     "OxydeRitualGroup",
     "OxydeRitualAttestation",
+    "OxydeRitualClaim",
     "OxydeRitualRejection",
     "OxydeInboxEntry",
     "OxydeTemplate",

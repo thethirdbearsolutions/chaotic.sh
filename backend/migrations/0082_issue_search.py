@@ -15,7 +15,7 @@ Neither table has a model, so the record of the schema doesn't know them.
 
 changes_existing_data = False
 
-depends_on = "0080_rooms"
+depends_on = "0081_ritual_claims"
 
 TRIGGERS = ("issue_search_insert", "issue_search_delete", "issue_search_update")
 

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 @pytest.mark.asyncio
 async def test_create_issue_broadcasts_event(client, auth_headers, test_project):
     """POST /issues should broadcast 'created' issue event."""
-    with patch("app.api.issues.broadcast_issue_event", new_callable=AsyncMock) as mock_broadcast:
+    with patch("app.websocket.broadcast_issue_event", new_callable=AsyncMock) as mock_broadcast:
         response = await client.post(
             f"/api/projects/{test_project.id}/issues",
             headers=auth_headers,
@@ -30,7 +30,7 @@ async def test_create_issue_broadcasts_event(client, auth_headers, test_project)
 @pytest.mark.asyncio
 async def test_update_issue_broadcasts_event(client, auth_headers, test_issue):
     """PATCH /issues/{id} should broadcast 'updated' issue event."""
-    with patch("app.api.issues.broadcast_issue_event", new_callable=AsyncMock) as mock_broadcast:
+    with patch("app.websocket.broadcast_issue_event", new_callable=AsyncMock) as mock_broadcast:
         response = await client.patch(
             f"/api/issues/{test_issue.id}",
             headers=auth_headers,
@@ -81,7 +81,7 @@ async def test_delete_issue_by_agent_names_the_agent(client, agent_user, agent_h
 @pytest.mark.asyncio
 async def test_create_issue_broadcasts_activity(client, auth_headers, test_project):
     """POST /issues should broadcast activity event alongside issue event."""
-    with patch("app.api.issues.broadcast_activity_event", new_callable=AsyncMock) as mock_activity:
+    with patch("app.websocket.broadcast_activity_event", new_callable=AsyncMock) as mock_activity:
         response = await client.post(
             f"/api/projects/{test_project.id}/issues",
             headers=auth_headers,
@@ -98,7 +98,7 @@ async def test_create_issue_broadcasts_activity(client, auth_headers, test_proje
 @pytest.mark.asyncio
 async def test_update_issue_broadcasts_activity(client, auth_headers, test_issue):
     """PATCH /issues/{id} should broadcast activity event."""
-    with patch("app.api.issues.broadcast_activity_event", new_callable=AsyncMock) as mock_activity:
+    with patch("app.websocket.broadcast_activity_event", new_callable=AsyncMock) as mock_activity:
         response = await client.patch(
             f"/api/issues/{test_issue.id}",
             headers=auth_headers,
@@ -287,7 +287,7 @@ async def test_broadcast_uses_correct_team_id(client, auth_headers, test_issue, 
     """Broadcasts should use the project's team_id."""
     expected_team_id = test_project.team_id
 
-    with patch("app.api.issues.broadcast_issue_event", new_callable=AsyncMock) as mock_broadcast:
+    with patch("app.websocket.broadcast_issue_event", new_callable=AsyncMock) as mock_broadcast:
         await client.patch(
             f"/api/issues/{test_issue.id}",
             headers=auth_headers,

@@ -290,11 +290,25 @@ environment sets `BCRYPT_ROUNDS=4`
 fixture user costs ~1 ms instead of ~250 ms, and pytest-xdist spreads the
 tests across cores (CHT-1413). Coverage is combined across workers before the 90%
 gate. Run `just ci` locally before every push: GitHub Actions CI runs
-only by hand (`gh workflow run CI --ref <branch>`) and at releases, not
+only by hand (`gh workflow run CI --ref <branch>`) and at releases
+published by hand, not
 on pushes or PRs (CHT-2140), so the local run is the gate. Add
 `just ci-android` when a change touches `android/`. The cli suite takes
 about a minute on four cores, two on Python 3.10 (serial with `-n 0`, like
 the backend's), e2e about two, frontend about one; all of `just ci` takes about 14.
+
+## Releasing the CLI
+
+Merging a new version in `cli/pyproject.toml` to main is the release
+(CHT-2657): `publish-cli.yml` runs the tests, uploads to PyPI, then makes the
+`v*` tag and the GitHub release. Nobody pushes a tag. In the same PR, move
+`[Unreleased]` in `cli/CHANGELOG.md` under the version (its text up to the
+first `###` becomes the release notes) and refresh the three `uv.lock` files
+(`just lock`). If the run fails, nothing is tagged: merge the fix, then
+`gh workflow run publish-cli.yml --ref main`. If only the tag failed, the top
+of that file says what to do. Before merging the bump, run CI
+on its branch (`gh workflow run CI --ref <branch>`): some tests only run on
+Linux.
 
 ## Project Structure
 
