@@ -1,4 +1,5 @@
-"""Ritual management commands."""
+"""Looking at rituals: `ritual list`, `show`, `status` and `history`.
+Answering them is in ritual_answers.py, setting them up in ritual_setup.py."""
 import json as json_module
 import sys
 

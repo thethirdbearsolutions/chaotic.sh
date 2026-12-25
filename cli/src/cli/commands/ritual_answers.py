@@ -1,5 +1,5 @@
 """Answering rituals: what is waiting, who has it, attesting, approving,
-sending back."""
+sending back, and clearing a limbo by force."""
 import sys
 
 import click

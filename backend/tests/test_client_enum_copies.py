@@ -50,6 +50,7 @@ NAMED = {
     "cli/src/chaotic_mcp_tools/tools/rituals.py": "RitualTrigger ApprovalMode RitualArtifact",
     "cli/src/cli/commands/await_cmd.py": "ActivityType DocumentActivityType",
     "cli/src/cli/commands/project.py": "EstimateScale UnestimatedHandling ReadyStatuses",
+    "cli/src/cli/commands/ritual_cmd.py": "RitualTrigger ApprovalMode",
     "cli/src/cli/commands/ritual_setup.py": "RitualTrigger ApprovalMode RitualArtifact SelectionMode",
     "cli/src/cli/commands/shared.py": "IssueStatus",
     "cli/src/cli/commands/template_cmd.py": "RitualTrigger",
