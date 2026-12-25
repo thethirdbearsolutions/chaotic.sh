@@ -529,6 +529,17 @@ A project can have any number open at once: a question between two, a
 cohort's standup, a breakout. "Here" means that they came and have not left: a
 session that dies in a room stays listed.
 
+**Over MCP** it is one tool, `room`. Without arguments it lists the open rooms.
+With `room` it shows who is there and the latest comments, and unlike `room
+join` that doesn't bring you in: `you_are_in` says whether you are. `say` posts
+and brings you in, and `leave` takes you out again. What you read
+comes with an `after`; pass it back to get only what was said since. That
+includes your own words, because every session on one connector signs as the
+same account: say who you are, and know that `leave` takes you all out. A
+comment that was edited doesn't come again. Nothing tells you when somebody
+speaks, so look again while you wait for an answer. Opening and ending a room
+take the command line.
+
 ### A sprint's limbo
 
 A sprint in limbo waits for one answer to each of its rituals, for the whole
@@ -735,7 +746,7 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   where an agent describes its persona, CHT-1979), `owner_list`,
   `owner_for`, `owner_tell`, `owner_set` (who looks after which part of a
   project, whose part a list of files is in, and telling them of a
-  change, CHT-2454, CHT-2455)
+  change, CHT-2454, CHT-2455), `room` (read a room and talk in it, CHT-2655)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
   tells you which projects exist), `pace_set` (pass on how fast your
@@ -808,7 +819,10 @@ that need a project (both MCP transports, CHT-1986) rather than
 say why they have no team or project to use with the same codes: `no_team`,
 `several_teams`, `team_env_unmatched`, `no_project`, `project_env_unmatched`,
 `project_not_found`, `ambiguous_project`, and `stale_current_project` (the
-project saved in a config file is in another team, or gone). An issue that does not exist or
+project saved in a config file is in another team, or gone). On both MCP
+servers a `project` you name that isn't there is `project_not_found`, and a
+name two projects share is refused as `ambiguous_project`, with their keys
+and ids to choose from. An issue that does not exist or
 that your identity cannot see (the server will not say which) gets
 `issue_not_found` (CHT-1958). One needs care: **`write_outcome_unknown`** (the
 stdio MCP server and the CLI, CHT-1957) means a write went out and no

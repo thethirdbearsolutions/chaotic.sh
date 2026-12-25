@@ -106,6 +106,8 @@ def build(monkeypatch, one_project=False):
     if one_project:
         return SimpleNamespace(person=c.create_api_key("parity")["key"])
     ops = c.create_project(team_id=team["id"], name="Ops", key="OPS")
+    for key in ("TWA", "TWB"):
+        c.create_project(team_id=team["id"], name="Twins", key=key)
     c.create_label(team["id"], "backend")
     c.create_label(team["id"], "urgent-fix")
     epic = c.create_issue(app["id"], "Checkout works", issue_type="epic")
@@ -114,6 +116,7 @@ def build(monkeypatch, one_project=False):
     c.create_issue(ops["id"], "Rotate the keys")
     c.create_comment(first["id"], "Which cards?")
     client_for(monkeypatch, bob).create_comment(first["id"], "@ada-example all of them?")
+    c.open_room(app["id"], "Which format?")
     c.create_document(team["id"], "Runbook", content="How to run it", project_id=app["id"])
     c.create_document(team["id"], "Twin", content="One", project_id=app["id"])
     c.create_document(team["id"], "Twin", content="Two", project_id=app["id"])
@@ -316,6 +319,22 @@ SCENARIOS = {
         ("doc_unlink", {"document_id": "Runbook", "identifier": CARD}),
         ("doc_unlink", {"document_id": "Runbook", "identifier": CARD}),
     ]),
+    "a room": ("person", [
+        ("room", APP),
+        ("room", {"room": Last("room", "rooms", 0, "id"), "say": "ISO? @nobody-here"}),
+        ("room", {"room": Last("room", "id"), "say": "Then ISO.", "after": Last("room", "after")}),
+        ("room", {"room": Last("room", "id"), "leave": True}),
+        ("room", {"room": Last("room", "id")}),
+        ("room", {"room": "no-such-room"}, NO),
+        ("room", {"say": "to whom?"}, NO),
+    ]),
+    "which project a name means": ("person", [
+        ("project_list", {}),
+        ("issue_create", {"project": "twins", "title": "Whose?"}, NO),
+        ("issue_create", {"project": "NOPE", "title": "Whose?"}, NO),
+        ("issue_create", {"project": " twb ", "title": "By key"}),
+        ("issue_list", {"project": Last("project_list", "projects", 0, "id", slice(0, 13))}),
+    ]),
     "who looks after what": ("person", [
         ("owner_list", APP),
         ("owner_set", {**APP, "who": "me", "rule": "how money moves", "builds": ["pay/", "docs"]}),
@@ -391,18 +410,11 @@ SCENARIOS = {
 }
 
 _BOTH = ("refused", "refused")
-_WHO = "scope.py still has its own words for a name nobody has (CHT-2487)"
 # (scenario, step number, tool): what hosted and stdio do, and why they
-# differ. The first group is
-# meant to stay; the second is to be closed by the ticket it names.
+# differ. These are meant to stay.
 MEANT: dict[tuple[str, int, str], tuple[tuple[str, str], str]] = {
     ("no project given", 2, "doc_list"): (("refused", "works"), "the profile may have no current project, which means the whole team"),
     ("tickets", 21, "issue_attach"): (_BOTH, "only the stdio server runs where the file is"),
-
-    ("reading", 7, "team_member"): (_BOTH, _WHO),
-    ("reading", 18, "issue_list"): (_BOTH, _WHO),
-    ("tickets", 1, "issue_create"): (_BOTH, _WHO),
-    ("tickets", 7, "issue_update"): (_BOTH, _WHO),
 }
 
 

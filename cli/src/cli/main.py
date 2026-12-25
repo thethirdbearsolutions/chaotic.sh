@@ -328,9 +328,7 @@ def resolve_teammate(assignee_value: str, team_id: str | None = None,
     matches = (names.find([t for t in everyone if t.id not in elsewhere], assignee_value)
                or names.find(everyone, assignee_value))
     if not matches:
-        raise click.ClickException(
-            f"Assignee not found: '{assignee_value}'. Use a user/agent ID, name, @handle, email, or 'me'."
-        )
+        raise click.ClickException(names.not_found_message(assignee_value))
     if len(matches) > 1:
         # In the message, not printed: `chaotic mcp` calls this too, and its
         # stdout is the protocol channel (CHT-1951).

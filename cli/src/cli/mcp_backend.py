@@ -263,16 +263,15 @@ class RestBackend:
         if team == current:
             return current
         teams = await self._call(functools.partial(self._client().get_teams, as_configured=scope._as_configured())) or []
-        wanted = team.strip().lower()
-        for row in teams:
-            if row.get("id") == team or wanted in {(row.get("key") or "").lower(), (row.get("name") or "").lower()}:
-                return row["id"]
-        raise ToolInputError(f"Team '{team}' not found among the teams this key can see.")
+        try:
+            return lookup.find_team(teams, team)["id"]
+        except lookup.LookupFailed as e:
+            raise ToolInputError(str(e)) from e
 
     async def resolve_project(self, project: str | None, team: str | None) -> tuple[str, str]:
         team_id = await self._require_team()
         if project:
-            return await self._named_project(project), team_id
+            return await self._call(_main().resolve_project_id, project), team_id
         project_id = await self._current_project()
         if project_id:
             return project_id, team_id
@@ -289,21 +288,10 @@ class RestBackend:
         except lookup.LookupFailed as e:
             raise ToolInputError(str(e)) from e
 
-    async def _named_project(self, project: str) -> str:
-        """``project``'s id."""
-        try:
-            return await self._call(_main().resolve_project_id, project)
-        except ToolInputError as e:
-            # `tool_input`, as the hosted server says it, until that has
-            # the shared lookup and its codes too (CHT-2487).
-            if e.error_code in ("project_not_found", "ambiguous_project"):
-                raise ToolInputError(str(e)) from e
-            raise
-
     async def optional_project(self, project: str | None, team: str | None) -> tuple[str | None, str]:
         team_id = await self._require_team()
         if project:
-            return await self._named_project(project), team_id
+            return await self._call(_main().resolve_project_id, project), team_id
         project_id = await self._current_project()
         if project_id:
             return project_id, team_id
@@ -506,8 +494,23 @@ class RestBackend:
     async def get_document(self, document_id: str) -> dict:
         return await self._call(self._client().get_document, document_id)
 
-    async def list_document_comments(self, document_id: str) -> list:
-        return await self._call(self._client().get_document_comments, document_id)
+    async def list_document_comments(self, document_id: str, *, skip: int = 0, limit: int = 100) -> list:
+        return await self._call(self._client().get_document_comments, document_id, skip=skip, limit=limit)
+
+    async def create_document_comment(self, document_id: str, content: str) -> dict:
+        return await self._call(self._client().create_document_comment, document_id, content)
+
+    async def list_rooms(self, project_id: str, *, limit: int) -> list:
+        return await self._call(self._client().get_rooms, project_id, limit=limit)
+
+    async def get_room(self, room_id: str) -> dict:
+        return await self._call(self._client().get_room, room_id)
+
+    async def join_room(self, room_id: str) -> dict:
+        return await self._call(self._client().join_room, room_id)
+
+    async def leave_room(self, room_id: str) -> dict:
+        return await self._call(self._client().leave_room, room_id)
 
     async def list_document_issues(self, document_id: str) -> list:
         return await self._call(self._client().get_document_issues, document_id)
