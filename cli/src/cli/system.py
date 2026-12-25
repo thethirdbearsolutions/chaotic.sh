@@ -4214,8 +4214,26 @@ def _print_unfinished_upgrade() -> None:
         return  # moved on by hand since
     if entry.phase != upgrade_journal.CHANGING and upgrade_journal.answers(server_ops.for_command(), commit):
         return
+    if entry.phase == upgrade_journal.CHANGING and commit == entry.from_commit and not entry.earlier:
+        # The old version and its backup may have been put back by hand (CHT-2664).
+        if not is_service_running():
+            console.print("[red]An upgrade was cut short. To finish it: chaotic system upgrade --yes[/red]\n"
+                          "If you have put the old version and its backup back since, start it instead: chaotic system start")
+            return
+        if _works_as(commit):
+            return
     console.print("[red]An upgrade was cut short and left the server between two versions. "
                   "To put it right: chaotic system upgrade --yes[/red]")
+
+
+def _works_as(commit: str) -> bool:
+    """The server is up as `commit`, reads its database, and has no files of
+    another version. Only if sure: the journal may hold the only way back."""
+    info = load_server_json()
+    health = get_health(info.get("port", DEFAULT_PORT), host=info.get("host", "127.0.0.1")) or {}
+    sha = str(health.get("git_sha") or "")
+    return (health.get("db") == "ok" and len(sha) >= _MIN_SHA_PREFIX and commit.startswith(sha)
+            and upgrade_journal._checkout_is_whole(server_ops.for_command()))
 
 
 def _upgrade_lock_taken() -> bool:
