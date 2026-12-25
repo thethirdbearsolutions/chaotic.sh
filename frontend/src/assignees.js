@@ -190,8 +190,9 @@ export function formatAssigneeOptionLabel(assignee, indentAgent = false) {
     if (!assignee.is_agent) {
         return `${base}${apart}`;
     }
+    // An agent says it is one (CHT-1429), and whose.
     const parent = apart
-        || (assignee.parent_user_name ? ` (${escapeHtml(assignee.parent_user_name)})` : ' (agent)');
+        || (assignee.parent_user_name ? ` (agent of ${escapeHtml(assignee.parent_user_name)})` : ' (agent)');
     // `indentAgent`: false, true (under its person) or 2 (a session
     // identity under its registrar, CHT-1501).
     const depth = indentAgent === true ? 1 : Number(indentAgent) || 0;

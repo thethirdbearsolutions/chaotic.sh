@@ -79,7 +79,7 @@ describe('assignees', () => {
         it('says an owner is asleep, and still offers it', () => {
             buildAssignees(() => [], () => [{ id: 'o1', name: 'Search', parent_user_name: 'Ada', asleep: true }]);
             const [{ assignee, indent }] = getAssigneeOptionList();
-            expect(formatAssigneeOptionLabel(assignee, indent)).toBe('Search (Ada) · asleep');
+            expect(formatAssigneeOptionLabel(assignee, indent)).toBe('Search (agent of Ada) · asleep');
         });
 
         it('returns name with parent for agent', () => {
@@ -90,7 +90,7 @@ describe('assignees', () => {
 
         it('indents a session identity a level deeper', () => {
             const label = formatAssigneeOptionLabel({ name: 'S', is_agent: true, parent_user_name: 'Alice' }, 2);
-            expect(label).toBe('&nbsp;&nbsp;&nbsp;&nbsp;- S (Alice)');
+            expect(label).toBe('&nbsp;&nbsp;&nbsp;&nbsp;- S (agent of Alice)');
         });
 
         it('indents agent when requested', () => {
@@ -166,17 +166,17 @@ describe('assignees', () => {
 
         it('an idle or deactivated one does not make the one here look ambiguous', () => {
             build(session('a1'), session('b2', { idle: true }), session('c3', { is_active: false }));
-            expect(labels({ toAssign: true })).toEqual(['Alice', 'Search (Alice)']);
+            expect(labels({ toAssign: true })).toEqual(['Alice', 'Search (agent of Alice)']);
             expect(labels({ toAssign: true, keepId: 'b2' })).toEqual([
-                'Alice', 'Search (Alice)', 'Search · @search.b2',
+                'Alice', 'Search (agent of Alice)', 'Search · @search.b2',
             ]);
         });
 
         it('a deactivated agent is offered to filter by, not to assign to', () => {
             build(session('c3', { is_active: false }));
-            expect(labels()).toEqual(['Alice', 'Search (Alice)']);
+            expect(labels()).toEqual(['Alice', 'Search (agent of Alice)']);
             expect(labels({ toAssign: true })).toEqual(['Alice']);
-            expect(labels({ toAssign: true, keepId: 'c3' })).toEqual(['Alice', 'Search (Alice)']);
+            expect(labels({ toAssign: true, keepId: 'c3' })).toEqual(['Alice', 'Search (agent of Alice)']);
         });
     });
 

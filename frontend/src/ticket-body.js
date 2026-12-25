@@ -19,7 +19,7 @@
  * Pure render functions; issue-detail-view.js owns the data and wiring.
  */
 
-import { renderPrincipal, principalInitial } from './principal.js';
+import { renderPrincipal, principalInitial, principalTitle } from './principal.js';
 import { escapeHtml, escapeAttr, formatTimeAgo } from './utils.js';
 import { getStatusIcon } from './issue-list.js';
 import { renderCommentContent } from './rich-text.js';
@@ -161,7 +161,7 @@ function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingR
             <span class="timeline-dot" aria-hidden="true"></span>
             <div class="timeline-event-body">
                 <span class="timeline-text">${text}</span>${inline}
-                <span class="timeline-meta">· ${escapeHtml(formatActor(activity))} · ${escapeHtml(formatTimeAgo(activity.created_at))}</span>
+                <span class="timeline-meta">· <span${activity.user?.is_agent ? ` title="${escapeAttr(principalTitle(activity.user))}"` : ''}>${escapeHtml(formatActor(activity))}</span> · ${escapeHtml(formatTimeAgo(activity.created_at))}</span>
                 ${below}
             </div>
         </li>`;

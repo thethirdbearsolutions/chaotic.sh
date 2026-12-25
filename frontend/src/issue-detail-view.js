@@ -186,8 +186,14 @@ export function getActivityIcon(type) {
 // server names nobody, and its note says why.
 const passedUnseen = (a) => a.activity_type === 'ritual_approved' && !a.user_id && /^Nobody else looked/.test(a.field_name || '');
 
-export function formatActivityActor(activity) {
+/** Who did it, as a bare name: for a place that marks an agent another way. */
+export function activityActorName(activity) {
     return activity.user_name || activity.user_email || (passedUnseen(activity) ? 'nobody else looked' : 'Unknown');
+}
+
+/** Who did it, as plain text: "Name (agent)" for an agent (CHT-1429). */
+export function formatActivityActor(activity) {
+    return principalLabel(activity.user, { name: activityActorName(activity) });
 }
 
 // A limbo's type, as the move it held back.
@@ -1352,7 +1358,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
             formatText: (a) => formatActivityText(a, {
                 identifierOf: (id) => (id === issue.parent_id ? issue.parent_identifier : undefined),
             }),
-            formatActor: formatActivityActor,
+            formatActor: activityActorName,
         });
         // Earlier comments may have been added while this was loading.
         const shownComments = kept && timelineShown === kept ? joinComments(kept, loadedComments) : loadedComments;
