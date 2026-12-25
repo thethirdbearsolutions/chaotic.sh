@@ -16,11 +16,9 @@ from app.enums import (
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
-<<<<<<< HEAD
-from app.services import claim_review, decided, issue_responses, owner_review, sprint_rotation, waiting_move
-=======
-from app.services import claim_review, issue_responses, owner_review, ritual_claims, sprint_rotation, waiting_move
->>>>>>> origin/main
+from app.services import (
+    claim_review, decided, issue_responses, owner_review, ritual_claims, sprint_rotation, waiting_move,
+)
 from app.services.notices import (
     AnswerersChanged, GateCompleted, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
     RitualRejected, SprintRitualApproved, SprintRitualsDecided, tell, tickets_asked_about, try_to_tell,
