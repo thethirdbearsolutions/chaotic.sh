@@ -45,7 +45,14 @@ class TestPaths:
         assert rule.matches(pattern, path) is hit
 
     def test_a_hostile_pattern_is_quick(self):
-        assert not rule.matches("/".join(["**", "*a" * 100] * 2), "/".join(["a" * 200 + "b"] * 50))
+        pattern = "/".join(["**", "*a" * rule.MAX_STARS] * 2)
+
+        def almost(length):
+            path = "/".join(["a" * length + "b"] * 50)
+            return lambda: rule.matches(pattern, path)
+
+        assert_keeps_pace(almost, 10, 300)
+        assert not almost(300)()
 
     @pytest.mark.parametrize("given, kept", [
         ("./src/", "src"), ("/src//a", "src/a"), (".", "**"), ("/", "**"), (" a b ", "a b"),

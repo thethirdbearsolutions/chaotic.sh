@@ -327,11 +327,13 @@ async def test_sql_counts_match_the_walk_on_a_random_forest(test_project, test_t
 @pytest.mark.asyncio
 async def test_a_cycle_under_many_issues_stays_cheap(test_project, test_user, db):
     """A corrupt cycle used to cost the depth bound for every issue on or
-    under it; UNION ends it after one lap (CHT-1922 review)."""
-    import time
+    under it; UNION ends it after one lap (CHT-1922 review). The steps are
+    counted: how long they take is up to the machine (CHT-2687)."""
+    from oxyde import execute_raw
+
     from app.enums import IssueType
     from app.oxyde_models.issue import OxydeIssue
-    from app.services.epic_progress import epic_progress
+    from app.services.epic_progress import _EPIC, _owner_cte, epic_progress
 
     a = await OxydeIssue.objects.create(project_id=test_project.id, identifier="T-1", number=1,
                                         title="a", issue_type=IssueType.TASK, creator_id=test_user.id)
@@ -343,9 +345,12 @@ async def test_a_cycle_under_many_issues_stays_cheap(test_project, test_user, db
         await OxydeIssue.objects.create(project_id=test_project.id, identifier=f"T-{n}", number=n,
                                         title="c", parent_id=a.id, issue_type=IssueType.TASK,
                                         creator_id=test_user.id)
-    started = time.monotonic()
+    # raw: the recursive query itself. The LIMIT ends one that never would.
+    steps = await execute_raw(
+        _owner_cte("?", "project_id = ?") + "SELECT COUNT(*) AS n FROM (SELECT 1 FROM walk LIMIT 5000)",
+        [test_project.id, *_EPIC, test_project.id])
+    assert steps[0]["n"] == 302 * 2  # each of the two in the loop, once for every issue
     got = await epic_progress([test_project.id])
-    assert time.monotonic() - started < 2
     assert got.untracked[0].open == 302
 
 
