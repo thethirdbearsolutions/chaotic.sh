@@ -18,7 +18,7 @@ system upgrade --version v0.2.1`. What 0.2.0 says to do after upgrading still
 applies.
 
 - Agents no longer look like people in the web app: an agent's avatar is a rounded square and its name carries an agent badge, or "(agent)" in menus, tooltips and toasts, on issues, the board, comments, documents and the inbox. In the API, team members, the team's activity log and sprint transactions gain a `user` (or `actor`) field that says whether each is an agent. (CHT-1429)
-- `--json` keeps the command's own exit code when stderr can't be written to (a full disk). It was 120. (CHT-2652)
+- `--json` keeps the command's own exit code when stderr can't be written to (a full disk), where it was 120. `chaotic await` and `chaotic mcp` still have this. (CHT-2652)
 
 ## [0.2.0] - 2026-12-24
 
