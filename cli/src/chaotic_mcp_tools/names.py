@@ -214,3 +214,8 @@ def ambiguous_message(who: str, matches: list[Teammate], teammates: Iterable[Tea
         + "; ".join(describe(t, everyone) for t in listed)
         + more + ". Pass one of those ids."
     )
+
+
+def not_found_message(who: str) -> str:
+    """A name nobody has. It says the same whoever does have it elsewhere."""
+    return f"Assignee not found: '{who}'. Use a user/agent ID, name, @handle, email, or 'me'."

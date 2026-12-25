@@ -2288,13 +2288,13 @@ class TestErrorEnvelope:
         err = self._check(await tools.issue_list(all_projects=True, sprint="current"))
         assert err["error_code"] == "tool_input"
 
-    async def test_scope_errors_are_tool_input(self, test_project):
+    async def test_scope_errors_are_the_callers_to_put_right(self, test_project):
         """scope.py's resolvers raise ToolContextError; it must reach the
         shared boundary as a ToolInputError, or every multi-team
         disambiguation prompt on /mcp reads as `unexpected` (PR #271
         review, finding 1)."""
         err = self._check(await tools.sprint_current(project="no-such-project"))
-        assert err["error_code"] == "tool_input"
+        assert err["error_code"] == "project_not_found"
         assert "not found" in err["message"].lower()
         err = self._check(await tools.sprint_close(sprint="no-such-sprint"))
         assert err["error_code"] == "tool_input"
