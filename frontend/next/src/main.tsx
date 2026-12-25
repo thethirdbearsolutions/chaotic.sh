@@ -1,5 +1,6 @@
 import '@fontsource-variable/inter/wght.css';
 import './style.css';
+import './crew/style.css';
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Refusal, hands, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, taught, toast, token, useData, write } from './data.ts';
@@ -9,6 +10,8 @@ import { Desk } from './desk.tsx';
 import { IssueView, Properties } from './issue.tsx';
 import { SignIn, Unsaved } from './kept.tsx';
 import { PaperPage } from './paper.tsx';
+import { CrewPage, CrewSide } from './crew/crew.tsx';
+import { GoingPage } from './going/going.tsx';
 import { Line } from './line.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
 import { acted, inFront, arrive, go, home, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
@@ -31,7 +34,7 @@ function App() {
         <SketchBar />
         <div className="app" data-side={screen.side || undefined}>
             {screen.side && <Side version={version} />}
-            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : w.view === 'sprint' ? <SprintPage /> : w.view === 'room' ? <RoomPage key={w.key} /> : <List key={screen.path} version={version} />}
+            {w.view === 'desk' ? <Desk /> : w.view === 'crew' ? <CrewPage /> : w.view === 'going' ? <GoingPage key={w.project} /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : w.view === 'sprint' ? <SprintPage /> : w.view === 'room' ? <RoomPage key={w.key} /> : <List key={screen.path} version={version} />}
             {screen.draft && <Create />}
             {screen.prompt && <Ask key={screen.prompt.slot} prompt={screen.prompt} />}
             {screen.help && <Help />}
@@ -60,12 +63,14 @@ function Side({ version: _ }: { version: number }) {
             {data.projects.map((x) => <section key={x.id}>
                 <button className="project" onClick={() => go(`/next/${x.key}/active`)}><i style={{ background: x.color }} />{x.name}</button>
                 {x.key === p?.key && <>
+                    {item(`/next/${x.key}/going`, 'How it’s going', <Icon is="going" />, w.view === 'going', undefined, 'going')}
                     {item(`/next/${x.key}/triage`, 'Triage', <Icon is="triage" />, w.view === 'triage', news, 'triage')}
                     {item(`/next/${x.key}/active`, 'Issues', <Icon is="list" />, ['active', 'backlog', 'all', 'issue'].includes(w.view), undefined, 'active')}
                     {item(`/next/${x.key}/sprint`, 'Sprint', <Icon is="sprint" />, w.view === 'sprint', undefined, 'current')}
                 </>}
                 <OpenRooms project={x.id} />
             </section>)}
+            <CrewSide />
             <span className="gap" />
             {!data.live && <p className="note">Reconnecting…</p>}
             <button className="quiet foot" onClick={() => show(COMMANDS.find((c) => c.id === 'menu')!.run() as any)}>Commands <Keys of="menu" /></button>

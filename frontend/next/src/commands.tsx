@@ -4,6 +4,8 @@
  */
 import { flushSync } from 'react-dom';
 import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until, echo, hands, taught } from './data.ts';
+import { CREW } from './crew/crew.tsx';
+import { GOING } from './going/going.tsx';
 import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { plainly, recaller, type Hit } from './recall.ts';
@@ -38,7 +40,7 @@ export function targets(): string[] {
     return p.focus && data.issues.has(p.focus) ? [p.focus] : [];
 }
 /** As they are now, not as they were when a menu opened: several labels can be picked from one. */
-const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
+export const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
     const p = at();
     if (where().view === 'triage') { if (ids.length === 1) p.stay.add(ids[0]); }
     p.whole = undefined;
@@ -192,7 +194,7 @@ const display = (): MenuSpec => ({ hint: 'Group or order by…', at: document.qu
 
 // ---- commands ----------------------------------------------------------------------
 export interface Command { id: string; title: string; keys?: string[]; section: string; icon?: React.ReactNode; when?: () => boolean; run: () => MenuSpec | void; typing?: boolean; hide?: boolean; /** What the bottom line calls it, about the thing you're on. No words, not on the line. */ line?: string | (() => string | null | undefined) }
-const inList = () => !['issue', 'desk', 'document', 'sprint', 'room'].includes(where().view);
+const inList = () => !['issue', 'desk', 'document', 'crew', 'going', 'sprint', 'room'].includes(where().view);
 const onIssue = () => where().view === 'issue', onPaper = () => where().view === 'document';
 /** By part of a screenful, or by that many pixels. */
 export const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
@@ -300,11 +302,12 @@ const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, 
 const inPlay = (word: string) => () => (['desk', 'sprint'].includes(where().view) ? null : word);
 
 export const COMMANDS: Command[] = [
-    ...KEYS,
+    // What a page of its own does with a key goes before what every page does.
+    ...KEYS, ...CREW, ...GOING,
     { id: 'first', title: 'Approve or accept', keys: ['y'], section: 'Decide', line: () => plainer(wording('first')), icon: <Icon is="check" />, when: () => !!decision() || triaging() || stopped(), run: () => first() },
     { id: 'second', title: 'Send back or cancel', keys: ['n'], section: 'Decide', line: () => plainer(wording('second')), icon: <Icon is="x" />, when: () => !!decision() || triaging(), run: () => second() },
     { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', line: () => { const l = line(); return l?.words?.asks && l.words.by ? `answer ${data.known.get(l.words.by)?.name.split(' ')[0] ?? 'them'}` : 'reply'; }, icon: <Icon is="reply" />, when: () => (!!only() || (onPaper() && !!document.querySelector('.issue .reply'))) && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
-    { id: 'archive', title: 'Put away', keys: ['d', 'backspace'], section: 'Desk', line: () => (line() && ['approve', 'stopped'].includes(line()!.kind) ? null : 'put away'), icon: <Icon is="trash" />, when: () => where().view === 'desk' && !!at().focus, run: () => putAway() },
+    { id: 'archive', title: 'Put away', keys: ['backspace'], section: 'Desk', line: () => (line() && ['approve', 'stopped'].includes(line()!.kind) ? null : 'put away'), icon: <Icon is="trash" />, when: () => where().view === 'desk' && !!at().focus, run: () => putAway() },
     { id: 'done', title: 'Mark done', keys: ['d'], section: 'Issue', line: () => (decision()?.kind === 'approval' ? null : 'done'), icon: <StatusIcon is="done" />, when: () => some() && !current.draft && !['triage', 'desk'].includes(where().view) && !all(subject(), (i) => i.status === 'done'), run: () => { if (startled()) return; decided = Date.now(); subject().apply({ status: 'done' }, 'moved to Done'); } },
     prop('status', 'Change status…', ['s'], <StatusIcon is="in_progress" />, pickStatus, inPlay('status')),
     prop('assign', 'Assign to…', ['a'], <Icon is="person" />, pickAssignee, inPlay('assign')),
@@ -324,7 +327,7 @@ export const COMMANDS: Command[] = [
     { id: 'sub', title: 'New issue under this one', keys: ['mod+shift+o'], section: 'Issue', icon: <Icon is="plus" />, when: () => !!only() && !screen.draft, run: () => { draft({ parent_id: only()!.id }, `new:under:${only()!.id}`); } },
 
     { id: 'create', title: 'New issue', keys: ['c'], line: 'new', section: 'Issues', icon: <Icon is="plus" />, run: () => { draft(); } },
-    { id: 'search', title: 'Search issues…', keys: ['/'], line: 'find', section: 'Issues', icon: <Icon is="search" />, run: search },
+    { id: 'search', title: 'Search issues…', keys: ['/'], section: 'Issues', icon: <Icon is="search" />, run: search },
     { id: 'filter', title: 'Filter…', keys: ['f'], section: 'Issues', icon: <Icon is="filter" />, when: inList, run: filter },
     { id: 'unfilter', title: 'Clear filters', keys: ['shift+f'], section: 'Issues', icon: <Icon is="x" />, when: () => inList() && !!at().filters.length, run: () => { at().filters = []; changed(); } },
     { id: 'display', title: 'Group and order…', keys: ['shift+v'], section: 'Issues', icon: <Icon is="sliders" />, when: () => inList() && where().view !== 'triage', run: display },
@@ -333,11 +336,11 @@ export const COMMANDS: Command[] = [
     { id: 'goto', title: 'Go to…', keys: ['g'], section: 'Go to', hide: true, line: 'go to…', run: () => { prefix.on = 'g'; changed(); } },
     { ...nav('desk', 'Desk', 'g d', () => '/next', <Icon is="inbox" />), keys: ['g d', '1', 'g i'] },
     nav('mine', 'My issues', 'g m', () => '/next/mine', <Icon is="person" />, '2'),
-    nav('triage', 'Triage', 'g t', here('triage'), <Icon is="triage" />, '3'),
-    nav('active', 'Active issues', 'g a', here('active'), <Icon is="list" />, '4'),
+    nav('triage', 'Triage', 'g t', here('triage'), <Icon is="triage" />, '4'),
+    nav('active', 'Active issues', 'g a', here('active'), <Icon is="list" />, '5'),
     nav('backlog', 'Backlog', 'g b', here('backlog'), <Icon is="list" />),
     nav('all', 'All issues', 'g e', here('all'), <Icon is="list" />),
-    nav('current', 'Current sprint', 'g v', here('sprint'), <Icon is="sprint" />, '5'),
+    nav('current', 'Current sprint', 'g v', here('sprint'), <Icon is="sprint" />, '6'),
     { id: 'paper', title: 'Open a document…', keys: ['g o'], section: 'Go to', icon: <Icon is="page" />, run: papers },
     { id: 'project', title: 'Switch project…', keys: ['g p'], section: 'Go to', icon: <Icon is="list" />, run: () => ({ hint: 'Go to project…', items: () => data.projects.map((p) => ({ id: p.id, label: p.name, note: p.key, icon: <Dot c={p.color} />, checked: p.key === screen.project, run: () => go(`/next/${p.key}/active`) })) }) },
     { id: 'team', title: 'Switch team…', section: 'Go to', icon: <Icon is="person" />, when: () => data.teams.length > 1, run: () => ({ hint: 'Go to team…', items: () => data.teams.map((t) => ({ id: t.id, label: t.name, checked: t.id === data.team.id, run: () => { localStorage.setItem('chaotic_next_team', t.id); location.assign('/next'); } })) }) },
@@ -509,13 +512,13 @@ async function leave() {
 const NAMES: Record<string, string> = { ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'escape', Enter: 'enter', Backspace: 'backspace', Delete: 'backspace' };
 /** A key that waits for another. What may follow is on the bottom line until it comes. */
 export const prefix = { on: '' };
-export const followers = () => COMMANDS.flatMap((c) => { const k = c.keys?.find((x) => x.startsWith(`${prefix.on} `)); return k ? [{ key: k.slice(prefix.on.length + 1), word: c.title.replace('…', ''), short: c.keys!.find((x) => /^\d$/.test(x)), c }] : []; });
+export const followers = () => COMMANDS.flatMap((c) => { const k = c.keys?.find((x) => x.startsWith(`${prefix.on} `)); return k ? [{ key: k.slice(prefix.on.length + 1), word: c.title.replace('…', ''), short: c.keys!.find((x) => /^\d$/.test(x)), c }] : []; }).sort((a, b) => (a.short ?? '9').localeCompare(b.short ?? '9')); // as the sidebar has them
 let field: HTMLElement | null = null, typedAt = 0;
 /** A key that lets you write did nothing here. What you type on is that sentence, not a string of commands. */
 let unheard = 0;
 const WRITES = ['reply', 'second', 'edit', 'describe'];
 /** The mouse was used: whatever closed, closed on purpose. */
-export const onPointer = () => { field = null; hands.keys = false; if (prefix.on) { prefix.on = ''; changed(); } };
+export const onPointer = () => { field = null; hands.keys = false; if (echo.now && !echo.now.undo) { echo.now = null; changed(); } if (prefix.on) { prefix.on = ''; changed(); } };
 /**
  * The mouse leaves no focus behind on a button: you may be somewhere else when you
  * next press Enter or Space, and it would press that button again. A dialog keeps
@@ -553,7 +556,7 @@ export function onKey(e: KeyboardEvent) {
     if (!c) {
         // It's a key somewhere, so say why it does nothing here.
         const other = !typing && !screen.draft && full !== 'mod+a' && COMMANDS.find((x) => x.keys?.includes(full));
-        if (other) { e.preventDefault(); if (WRITES.includes(other.id)) unheard = Date.now(); toast(`${pretty(full)} does nothing here: ${plainer(other.title)}`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
+        if (other) { e.preventDefault(); if (WRITES.includes(other.id)) unheard = Date.now(); toast(`${pretty(full)} does nothing here${COMMANDS.filter((x) => x.keys?.includes(full)).length === 1 ? `: ${plainer(other.title)}` : ''}`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
         return;
     }
     e.preventDefault();

@@ -32,9 +32,9 @@ function hints(): Hint[] {
         return word ? [{ id: c.id, always: ALWAYS.includes(c.id), keys: [c.keys[0]], word, run: () => { const next = c.run(); if (next) show(next.wide ? { ...next, low: true } : next); } }] : [];
     });
 }
-const ALWAYS = ['say', 'goto', 'create', 'search', 'help'];
+const ALWAYS = ['say', 'goto', 'create', 'help'];
 /** The first to go when there isn't room, last first. What's about this very thing stays. */
-const SPARE = ['search', 'peek', 'priority', 'pick', 'assign', 'status', 'create', 'open', 'goto', 'back', 'done'];
+const SPARE = ['pick', 'peek', 'priority', 'assign', 'status', 'create', 'open', 'goto', 'back', 'done'];
 
 export function Line() {
     useData();
@@ -46,12 +46,12 @@ export function Line() {
     useLayoutEffect(() => {
         const el = bar.current!, all = new Map([...el.querySelectorAll<HTMLElement>('[data-hint]')].map((x) => [x.dataset.hint!, x]));
         for (const x of all.values()) x.hidden = false;
-        for (const id of SPARE) { if (el.scrollWidth <= el.clientWidth) break; const x = all.get(id); if (x) x.hidden = true; }
+        for (const id of SPARE) { if (el.scrollWidth <= el.clientWidth && [...all.values()].filter((y) => !y.hidden).length <= 10) break; const x = all.get(id); if (x) x.hidden = true; }
     });
     const on = !mode() && !current.draft && !screen.peek && where().view !== 'issue' && place(listKey(where())).picked.size ? targets() : [], said = echo.now, tip = echo.tip;
     return (
         <footer className="echo" ref={bar} aria-label="What the keys do now">
-            {prefix.on ? <div className="says"><Keys k={prefix.on} /><b>Go to</b></div> : <div className="says" role="status">{said ? <><b>{said.text}</b>{said.detail && <span>{said.detail}</span>}{said.undo && <button onClick={() => undo()}><Keys of="undo" />undo</button>}</> : tip ? <span><Keys k={tip.key} /> does that: {tip.does}</span> : null}</div>}
+            {prefix.on ? <div className="says"><Keys k={prefix.on} /><b>Go to</b></div> : <div className={said ? 'says news' : 'says'} role="status">{said ? <><b>{said.text}</b>{said.detail && <span>{said.detail}</span>}{said.undo && <button onClick={() => undo()}><Keys of="undo" />{said.undo === 'before' ? 'undo the one before' : 'undo'}</button>}</> : tip ? <span>Next time: <Keys k={tip.key} /> {tip.does}</span> : null}</div>}
             <div className="hints">{prefix.on ? <>{followers().map((f) => <button key={f.c.id} data-hint={f.c.id} onClick={() => { prefix.on = ''; f.c.run(); }}><Keys k={f.key} />{f.word}</button>)}<span><Keys of="back" />stay</span></>
                 : <>{/* The keys are about what's selected, wherever you've moved to since. */}{on.length > 0 && <em>{on.length === 1 ? data.issues.get(on[0])?.identifier : `${on.length} selected`}</em>}{hints().sort((a, b) => Number(!!a.always) - Number(!!b.always) || (a.always ? ALWAYS.indexOf(a.id) - ALWAYS.indexOf(b.id) : 0)).map((h) => { const kid = <>{h.keys.map((k) => <Keys key={k} k={k} />)}{h.word}</>; return h.run ? <button key={h.id} data-hint={h.id} data-always={h.always || undefined} onClick={h.run}>{kid}</button> : <span key={h.id} data-hint={h.id}>{kid}</span>; })}</>}</div>
         </footer>

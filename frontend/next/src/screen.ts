@@ -43,7 +43,7 @@ export function place(key: string): Place {
     return p;
 }
 
-export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue' | 'document' | 'room'; project?: string; key?: string }
+export interface Where { view: 'desk' | 'crew' | 'going' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue' | 'document' | 'room'; project?: string; key?: string }
 export function where(path = screen.path): Where {
     // An address somebody typed may have a % in it that means nothing.
     const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
@@ -51,6 +51,7 @@ export function where(path = screen.path): Where {
     if (a === 'document' && b) return { view: 'document', key: b };
     if (a === 'room' && b) return { view: 'room', key: b };
     if (a === 'search' && b) return { view: 'search', key: b };
+    if (a === 'crew') return { view: 'crew', key: b };
     if (a === 'mine') return { view: 'mine' };
     if (!a || a === 'inbox' || a === 'search') return { view: 'desk' };
     return { view: (b as Where['view']) || 'active', project: a, key: c };

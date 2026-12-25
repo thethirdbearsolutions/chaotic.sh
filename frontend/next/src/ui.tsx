@@ -27,6 +27,7 @@ export const PriorityIcon = memo(({ is }: { is: Priority }) => {
     return <Svg c="var(--quiet)" label={priorityName[is]}>{[0, 1, 2].map((k) => <rect key={k} x={2 + k * 4.5} y={9.5 - k * 3.5} width="3" height={4.5 + k * 3.5} rx="1" fill="currentColor" stroke="none" opacity={k < n ? 1 : 0.3} />)}</Svg>;
 });
 const LINES = {
+    going: 'M2.5 11.5 6 7.5l2.5 2.5 5-5.5M10 4.5h3.5V8',
     inbox: 'M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5v2.2c0 1 .8 1.8 1.8 1.8h7.4c1 0 1.8-.8 1.8-1.8V9.5L11.8 3.6c-.2-.7-.8-1.1-1.4-1.1H5.6c-.6 0-1.2.4-1.4 1.1Z',
     person: 'M8 7.5a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2ZM3 13.7c.3-2.4 2.3-3.9 5-3.9s4.7 1.5 5 3.9',
     page: 'M9.5 2.5H5.3c-1 0-1.8.8-1.8 1.8v7.4c0 1 .8 1.8 1.8 1.8h5.4c1 0 1.8-.8 1.8-1.8V5.5l-3-3ZM6 8h4M6 10.7h4',
@@ -211,7 +212,7 @@ export function Toasts() {
         <div key={t.id} className="toast float" data-bad={t.bad || undefined}>
             <div><b>{t.text}</b>{t.detail && <p>{t.detail}</p>}</div>
             {t.these && gate.pick?.(t.these, true) && <button className="quiet" onClick={() => { dismiss(t.id); gate.pick!(t.these!); }}>Select them</button>}
-            {t.undo && <button className="quiet" onClick={() => { dismiss(t.id); undo(); }}>Undo <Keys of="undo" /></button>}
+            {t.undo && <button className="quiet" onClick={() => { dismiss(t.id); undo(); }}>{t.undo === 'before' ? 'Undo the one before' : 'Undo'} <Keys of="undo" /></button>}
             <button className="quiet" aria-label="Dismiss" onClick={() => dismiss(t.id)}><Icon is="x" /></button>
         </div>
     ))}</div>;

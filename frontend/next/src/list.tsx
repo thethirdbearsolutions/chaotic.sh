@@ -10,7 +10,7 @@ import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, Verdict, once, us
 import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
 
 export const TALL = 32;
-const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', search: 'Search', epic: 'Epic', desk: 'Desk', issue: '', document: '', room: '' };
+const TITLES = { crew: 'Crew', going: 'How it’s going', triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', search: 'Search', epic: 'Epic', desk: 'Desk', issue: '', document: '', room: '' };
 
 /** How many wait in triage, counted as the list counts them: one you have touched stays until you leave. */
 export const newIn = (p: { id: string; key: string }) => { const stay = place(`triage/${p.key}`).stay, there = where().view === 'triage'; return [...data.issues.values()].filter((i) => i.project_id === p.id && (isNew(i) || (there && stay.has(i.id) && i.status === 'backlog'))).length; };
