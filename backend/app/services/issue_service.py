@@ -1115,6 +1115,10 @@ class IssueService:
             ).all():
                 await waiting_move.call_off(intent, user_id, reason=TICKET_CANCELED_REASON)
                 change.canceled_intents.append(intent)
+            if change.canceled_intents:
+                # Nothing on the ticket waits on a decision now (as force-clear).
+                # In here, because asking again opens new ones (CHT-2604).
+                await tell(NothingToDecide(issue_ids=[issue.id]))
 
     @staticmethod
     async def _follow_up(change: _Change) -> None:
@@ -1132,14 +1136,11 @@ class IssueService:
                 issue, user_id, intent.limbo_type, how, extra={"intent_initiator_id": intent.requested_by_id},
             )
 
-        if change.canceled_intents:
-            for intent in change.canceled_intents:
-                await waiting_move.announce(
-                    issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
-                    extra={"intent_initiator_id": intent.requested_by_id, "reason": TICKET_CANCELED_REASON},
-                )
-            # Nothing on the ticket waits on a decision now (as force-clear).
-            await try_to_tell(NothingToDecide(issue_id=issue.id))
+        for intent in change.canceled_intents:
+            await waiting_move.announce(
+                issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
+                extra={"intent_initiator_id": intent.requested_by_id, "reason": TICKET_CANCELED_REASON},
+            )
 
         # The epic(s) this ticket belongs to, or belonged to, may move
         # (CHT-1901); and an epic told to follow its children again, or
