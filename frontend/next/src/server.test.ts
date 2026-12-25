@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { api } from './server.ts';
+import { api, file } from './server.ts';
 
 const answer = vi.fn();
 beforeEach(() => { answer.mockReset(); vi.stubGlobal('fetch', answer); vi.stubGlobal('localStorage', { getItem: () => 'made-up' }); });
@@ -32,4 +32,13 @@ it('passes on what the server said', async () => {
     await expect(api('PATCH', '/x', {})).rejects.toMatchObject({ status: 503, after: 2 });
     answer.mockResolvedValueOnce(new Response('<html>', { status: 502 }));
     await expect(api('PATCH', '/x', {})).rejects.toMatchObject({ status: 502, message: 'The server said 502.' });
+});
+it('asks for nothing, a file neither, once somebody else has signed in', async () => {
+    answer.mockResolvedValue(json(200, {}));
+    await file('a');
+    expect(answer.mock.calls[0]).toMatchObject(['/api/attachments/a/content', { headers: { Authorization: 'Bearer made-up' } }]);
+    vi.stubGlobal('localStorage', { getItem: () => 'another' });
+    await expect(file('a')).rejects.toMatchObject({ status: 401, code: 'someone_else' });
+    await expect(api('GET', '/x')).rejects.toMatchObject({ status: 401 });
+    expect(answer).toHaveBeenCalledTimes(1);
 });
