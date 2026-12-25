@@ -16,6 +16,8 @@ const make = (title, more, who) => call('POST', `/projects/${seed.project}/issue
 const ties = async (i) => (await call('GET', `/issues/${i.id}/relations`)).map((r) => `${r.relation_type} ${r.direction} ${r.related_issue_identifier}`).sort();
 const state = async (i) => (await call('GET', `/issues/${i.id}`)).status;
 const text = (at) => p.locator(at).innerText();
+/** Type it in the box, and Enter once there's something to choose: a page that has just opened is still looking. */
+const choose = async (words) => { await p.keyboard.type(words); await p.waitForFunction(() => { const m = document.querySelector('.menu'); return m?.querySelector('.item') && !/Looking further/.test(m.innerText); }, null, { timeout: 15_000 }); await press('Enter'); };
 
 const first = await make('Invoices are rounded down twice', { status: 'todo', priority: 'high' });
 const again = await make('Rounded twice: invoices come out a penny short', {}, 'bob');
@@ -35,15 +37,15 @@ await want('and one redo does it all again', async () => is([await state(again),
 await p.goto(`${base}/next/issue/${again.identifier}`); await want('the repeat says so at the top', async () => p.locator('.page .up', { hasText: `A repeat of ${first.identifier}` }).count().then((n) => n === 1 || n)); await picture('repeat');
 await p.locator('.page .up', { hasText: 'A repeat of' }).click(); await want('and the other says who repeats it', async () => /Repeated by\s+Rounded twice/.test(await text('.details')) || await text('.details'));
 
-await press('m', 'b'); await p.keyboard.type('colour header'); await press('Enter');
+await press('m', 'b'); await choose('colour header');
 await want('blocked by: shown at once', async () => /Blocked by\s+Pick a colour/.test(await text('.details')) || await text('.details')); await picture('blocked');
 await want('and known to the server', async () => (await ties(first)).includes(`blocked_by incoming ${colour.identifier}`) || await ties(first));
 await p.goto(`${base}/next/ENG/active`); await want('and marked in the list', async () => p.locator('.row', { hasText: first.title }).locator('.tag', { hasText: 'Blocked' }).count().then((n) => n === 1 || n));
 await p.goto(`${base}/next/issue/${first.identifier}`); await want('open it', async () => /Blocked by/.test(await text('.details')));
 await press('m', 'b'); await want('it’s ticked', async () => is(await p.locator('.menu .item[data-on] .label').innerText(), colour.title)); await press('Enter');
 await want('and picking it again takes it off', async () => is(await ties(first), [`duplicates incoming ${again.identifier}`]));
-await press('m', 'x'); await p.keyboard.type('colour header'); await press('Enter'); await want('blocks', async () => (await ties(colour)).includes(`blocked_by incoming ${first.identifier}`) || await ties(colour));
-await press('m', 'b'); await p.keyboard.type('colour header'); await press('Enter'); await want('the other way round takes its place', async () => is(await ties(colour), [`blocks outgoing ${first.identifier}`]));
+await press('m', 'x'); await choose('colour header'); await want('blocks', async () => (await ties(colour)).includes(`blocked_by incoming ${first.identifier}`) || await ties(colour));
+await press('m', 'b'); await choose('colour header'); await want('the other way round takes its place', async () => is(await ties(colour), [`blocks outgoing ${first.identifier}`]));
 await press('Control+z'); await want('undone, it’s the first way again', async () => is(await ties(colour), [`blocked_by incoming ${first.identifier}`]));
 
 await call('POST', `/issues/${first.id}/relations`, { related_issue_id: (await make('Somebody else’s idea', { status: 'todo', priority: 'low' })).id, relation_type: 'relates_to' }, 'bob');
@@ -51,12 +53,12 @@ await want('what somebody else links shows by itself', async () => /Related\s+So
 
 const chain = await make('Round once, at the end', { status: 'todo', priority: 'low' });
 await call('POST', `/issues/${colour.id}/relations`, { related_issue_id: chain.id, relation_type: 'blocks' });
-await press('m', 'b'); await p.keyboard.type('Round once at the end'); await press('Enter');
+await press('m', 'b'); await choose('Round once at the end');
 await want('is refused, and it says why', async () => /in a circle: ENG-\d+ already waits for ENG-\d+/.test(await text('.toast')) || await text('.toast'));
 await want('and nothing is left of it', async () => !/Round once/.test(await text('.details')) || await text('.details'));
 
 await p.goto(`${base}/next/ENG/triage`); await p.waitForSelector('.row.slim'); const two = await p.locator('.row.slim .key').allInnerTexts().then((l) => l.slice(0, 2));
-await press('x', 'j', 'x', 'm', 'm'); await p.keyboard.type('Round once at the end'); await press('Enter');
+await press('x', 'j', 'x', 'm', 'm'); await choose('Round once at the end');
 await want('several at once', async () => is(await ties(chain).then((l) => l.filter((x) => x.startsWith('duplicates incoming')).map((x) => x.split(' ')[2]).sort()), [...two].sort()));
 await press('Control+z'); await want('and one undo', async () => is(await ties(chain).then((l) => l.filter((x) => x.startsWith('duplicates')).length), 0));
 
@@ -64,11 +66,11 @@ await press('Control+z'); await want('and one undo', async () => is(await ties(c
 const lone = await make('Rounded down, then up', { status: 'todo', priority: 'low' }), quick = () => call('GET', `/issues/${lone.id}`).then((i) => i.status);
 await p.goto(`${base}/next/issue/${lone.identifier}`); await want('open another', async () => (await p.locator('.page .name').inputValue()) === lone.title);
 let refused = 0; const no = (r) => (r.request().method() !== 'GET' && !r.request().url().includes('/relations') ? (refused++, r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: 'The sprint is over its budget.' }) })) : r.fallback());
-await p.route('**/api/issues/**', no); await press('m', 'm'); await p.keyboard.type('Round once at the end'); await press('Enter');
+await p.route('**/api/issues/**', no); await press('m', 'm'); await choose('Round once at the end');
 await want('a cancel that’s refused says why', async () => /over its budget/.test(await text('.toast')) || await text('.toast'));
 await want('and leaves no half of it', async () => is([refused > 0, await quick(), await ties(lone), await p.locator('.page .up', { hasText: 'A repeat of' }).count()], [true, 'todo', [], 0])); await p.unroute('**/api/issues/**', no);
 let lost = 0; const drop = async (r) => { if (r.request().method() === 'POST' && !lost++) { await r.fetch(); return r.abort(); } return r.fallback(); };
-await p.route('**/relations', drop); await press('m', 'm'); await p.keyboard.type('Round once at the end'); await press('Enter');
+await p.route('**/relations', drop); await press('m', 'm'); await choose('Round once at the end');
 await want('an answer that’s lost: it’s there once', async () => is([lost > 1, await quick(), await ties(lone), await p.locator('.page .up', { hasText: 'A repeat of' }).count()], [true, 'canceled', [`duplicates outgoing ${chain.identifier}`], 1]), 60);
 await p.unroute('**/relations', drop);
 
