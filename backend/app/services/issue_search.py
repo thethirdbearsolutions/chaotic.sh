@@ -9,8 +9,8 @@ those that share as many, rare words and words in the title count for more. The 
 from __future__ import annotations
 
 import re
-import secrets
 import unicodedata
+import uuid
 from dataclasses import dataclass
 
 from oxyde import execute_raw
@@ -190,7 +190,7 @@ async def _loose_excerpts(ids: dict[int, str], words: list[str]) -> dict[str, st
     if not ids:
         return {}
     # Around each word found; never in a description, whatever is in it.
-    mark = f"\x02{secrets.token_hex(8)}\x03"
+    mark = f"\x02{uuid.uuid4().hex}\x03"
     # raw: a full-text table, which the ORM can't query
     rows = await execute_raw(
         f"SELECT rowid AS row, snippet(issue_search, 1, ?, ?, '…', {_EXCERPT_WORDS}) AS text "
