@@ -12,12 +12,16 @@ one() { # name port
     local base="http://127.0.0.1:$2"
     for _ in $(seq 1 120); do curl -sf "$base/health" > /dev/null && break; sleep 0.5; done
     node "$here/seed.mjs" "$base" 200 > "$work/$1.json" && python3 "$here/age.py" "$work/$1.db" \
-        && BASE="$base" timeout 600 node "$here/$1.mjs" "$work/$1.json" > "$work/$1.out" 2>&1
+        && BASE="$base" timeout --foreground 600 node "$here/$1.mjs" "$work/$1.json" > "$work/$1.out" 2>&1
 }
 runs=(); names=(writing undo ten desk gone unseen several words recall decided epics pictures); bad=0
-for name in "${names[@]}"; do
-    # A free one: on a taken port it would test whatever server is there.
-    port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+# Free ones, all held until the last is picked: on a taken port a script would
+# test whatever server is there.
+ports=($(python3 -c 'import socket, sys
+held = [socket.create_server(("127.0.0.1", 0)) for _ in sys.argv[1:]]
+print(*(s.getsockname()[1] for s in held))' "${names[@]}"))
+for n in "${!names[@]}"; do
+    name="${names[$n]}" port="${ports[$n]}"
     DATABASE_URL="sqlite+aiosqlite:///$work/$name.db" SECRET_KEY=demo-only-not-a-secret BCRYPT_ROUNDS=4 \
         uv run uvicorn app.main:app --host 127.0.0.1 --port "$port" --log-level warning > "$work/$name.log" 2>&1 &
     servers+=($!)

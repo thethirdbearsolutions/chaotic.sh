@@ -1,5 +1,10 @@
 # Chaotic - Issue Tracking for Agents
 
+# "$@" is what a recipe was given, spaces and quotes unharmed. Not the
+# attribute of the same name: a `just` from before 1.29 refuses the whole file
+# for it, and servers run `just sync` to upgrade.
+set positional-arguments
+
 # Default recipe: show available commands
 default:
     @just --list
@@ -89,7 +94,7 @@ before-merge *branch:
 
 # After every few merges: does everything pass on main itself? (CHT-2703)
 check-main *args:
-    python3 scripts/check-main.py {{ args }}
+    python3 scripts/check-main.py "$@"
 
 # Pyflakes-rule lint for backend, CLI and e2e (what CI runs; CHT-1362, CHT-1382)
 lint:

@@ -12,9 +12,9 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check-main.py"
 RED = r"""error: Recipe `sync` failed, in a test's own output
-FAILED tests/test_a.py::test_one - assert 1 == 2
+FAILED tests/test_a.py::test_one[/home/ada/x] - assert 1 == 2
 ERROR tests/test_b.py - ImportError: no such name
-FAIL /home/ada/frontend/next/dev/undo.mjs
+FAIL /home/ada lovelace/frontend/next/dev/undo.mjs
 error: Recipe `ci` failed on line 3 with exit code 1"""
 
 
@@ -69,12 +69,16 @@ def test_before_the_first_run(repo):
 
 
 def test_what_is_on_origin_is_run_and_everybody_can_read_the_result(repo):
+    repo.monkeypatch.setenv("TZ", "Asia/Kolkata")
     repo.git("clone", "origin", "hers", at=".")
     commit = repo.merge("since I last fetched")
     repo.ci("git rev-parse HEAD > ../ran")
     code, said = repo.check()
     assert code == 0 and f"green {commit}" in said
     assert next(repo.at.glob("check-main-*/ran")).read_text().strip() == commit
+    # The branch is public: not who ran it, nor where they are.
+    assert repo.git("log", "-1", "--format=%an %ae %cn %ce %ad", "--date=format:%z", "main-runs", at="origin") == (
+        "check-main check-main@invalid check-main check-main@invalid +0000")
     assert not list(repo.at.glob("check-main-*/checkout"))
 
     repo.monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-01T00:00:00Z")
@@ -177,20 +181,25 @@ def test_the_run_does_not_inherit_the_shell_s_settings(repo):
     assert not {"PYTHONUNBUFFERED", "USER_TOKEN", "CHAOTIC_API_URL"} & names
 
 
-def test_a_step_that_was_stopped_records_nothing(repo):
-    repo.ci("exit 143")  # what `just` answers when a signal ended the step
+@pytest.mark.parametrize("answer, recorded", [(143, False), (137, False), (139, True)])
+def test_a_step_that_was_stopped_records_nothing(repo, answer, recorded):
+    """`just` answers 128 and the signal that ended a step; 139 is a crash."""
+    repo.ci(f"exit {answer}")
     code, said = repo.check()
-    assert code == 1 and "nothing is recorded" in said
-    assert repo.check("--last")[1] == "No run on main has been recorded.\n"
+    assert code == 1 and ("nothing is recorded" in said) != recorded
+    assert ("red: main at" in repo.check("--last")[1]) == recorded
 
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGHUP, signal.SIGTERM])
 def test_stopping_the_run_leaves_nothing_behind(repo, signum):
-    repo.ci("sleep 300 & echo $! > ../child.new; mv ../child.new ../child; wait")
+    # The child won't hear a TERM, and whoever stops the run asks twice.
+    repo.ci("(trap '' TERM; exec sleep 300) & echo $! > ../child.new; mv ../child.new ../child; wait")
     run = subprocess.Popen([sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stderr=subprocess.PIPE, text=True)
     while not (started := list(repo.at.glob("check-main-*/child"))):
         assert run.poll() is None
         time.sleep(0.05)
+    run.send_signal(signum)
+    time.sleep(1)
     run.send_signal(signum)
     assert "nothing is recorded" in run.communicate()[1] and run.returncode == 1
     child = started[0].read_text().strip()
@@ -198,3 +207,13 @@ def test_stopping_the_run_leaves_nothing_behind(repo, signum):
     assert not state or state.startswith("Z")
     assert not list(repo.at.glob("check-main-*/checkout"))
     assert repo.check("--last")[1] == "No run on main has been recorded.\n"
+
+
+def test_a_run_goes_on_without_its_terminal(repo):
+    repo.ci("touch ../started; sleep 1")
+    run = subprocess.Popen(["nohup", sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stdout=subprocess.PIPE)
+    while not list(repo.at.glob("check-main-*/started")):
+        assert run.poll() is None
+        time.sleep(0.05)
+    run.send_signal(signal.SIGHUP)
+    assert run.communicate() and run.returncode == 0

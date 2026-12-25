@@ -40,7 +40,7 @@ STOPPED = {128 + n for n in (signal.SIGHUP, signal.SIGINT, signal.SIGKILL, signa
 # Not the user's: the branch is public, and git makes an address up from the
 # machine's name for somebody who has set none.
 AUTHOR = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
-          for what, value in (("NAME", "check-main"), ("EMAIL", "check-main@invalid"))}
+          for what, value in (("NAME", "check-main"), ("EMAIL", "check-main@invalid"))} | {"TZ": "UTC"}
 
 
 def _git(*args: str, **kwargs) -> str:
@@ -96,9 +96,9 @@ def last() -> int:
 def failures(log: str) -> list[str]:
     """The step that failed, and the names of the tests that did."""
     step = re.findall(r"^error: .*recipe.*$", log, re.MULTILINE | re.IGNORECASE)
-    # Never the assertion's text, nor a path on this machine.
-    tests = re.findall(r"^(?:FAILED|ERROR) \w\S*\.py\S*|^ FAIL  .+$|^FAIL .+$", log, re.MULTILINE)
-    tests = [re.sub(r" /\S*/", " ", line.strip()) for line in tests]
+    # Never the assertion's text, what a test was given, or a path on this machine.
+    tests = re.findall(r"^(?:FAILED|ERROR) \w[^\s\[]*\.py[^\s\[]*|^ FAIL  .+$|^FAIL .+$", log, re.MULTILINE)
+    tests = [re.sub(r" /.*/", " ", line.strip()) for line in tests]
     return [line[:200] for line in [*step[-1:], *dict.fromkeys(tests)][:20]]
 
 
@@ -111,6 +111,8 @@ def _everything(checkout: Path, log: Path) -> int:
         try:
             return ci.wait()
         finally:
+            # A second Ctrl-C must not cut this short.
+            before = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
             for signum, wait in ((signal.SIGTERM, 3), (signal.SIGKILL, 0)):
                 try:
                     os.killpg(ci.pid, signum)
@@ -118,6 +120,8 @@ def _everything(checkout: Path, log: Path) -> int:
                     break
                 time.sleep(wait)
             ci.wait()
+            for s, handler in before.items():
+                signal.signal(s, handler)
 
 
 def run() -> int:
@@ -126,8 +130,7 @@ def run() -> int:
     place = Path(tempfile.mkdtemp(prefix="check-main-"))
     checkout, log = place / "checkout", place / "log.txt"
     try:
-        _git("clone", "--quiet", "--branch", "main", "--reference-if-able",
-             _git("rev-parse", "--path-format=absolute", "--git-common-dir"), _origin(), str(checkout))
+        _git("clone", "--quiet", "--branch", "main", _origin(), str(checkout))
         commit = _git("rev-parse", "HEAD", cwd=checkout)
         print(f"Running `just ci` on main at {commit[:8]}. Its output: {log}", flush=True)
         began = time.monotonic()
@@ -142,7 +145,11 @@ def run() -> int:
     failed = [] if code == 0 else failures(re.sub(r"\x1b\[[\d;]*m", "", log.read_text(errors="replace")))
     said = "\n".join([f"{'red' if code else 'green'} {commit}", "", f"Took {took:.0f} minutes.", *failed])
     print(said, flush=True)
-    if not record(said):
+    try:
+        recorded = record(said)
+    except KeyboardInterrupt:
+        sys.exit("Stopped while recording that. `just check-main --last` says whether it got there.")
+    if not recorded:
         sys.exit(f"That result could not be recorded: nobody else can see it. Is {RESULTS} on origin writable?")
     return 1 if code else 0
 
@@ -156,7 +163,8 @@ def main() -> int:
     parser.add_argument("--last", action="store_true", help="only say what the last run found")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, _stop)
-    signal.signal(signal.SIGHUP, _stop)
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:  # nohup: go on without the terminal
+        signal.signal(signal.SIGHUP, _stop)
     return last() if args.last else run()
 
 
