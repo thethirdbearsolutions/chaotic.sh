@@ -48,6 +48,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param approvalMode 
  * @param noteRequired 
  * @param trigger 
+ * @param whoMayAnswer 
  * @param artifact 
  * @param claimBeforeApproval 
  * @param conditions 
@@ -76,6 +77,9 @@ data class PendingRitualResponse (
 
     @Contextual @SerialName(value = "trigger")
     val trigger: RitualTrigger? = null,
+
+    @SerialName(value = "who_may_answer")
+    val whoMayAnswer: kotlin.String? = null,
 
     @Contextual @SerialName(value = "artifact")
     val artifact: RitualArtifact? = null,

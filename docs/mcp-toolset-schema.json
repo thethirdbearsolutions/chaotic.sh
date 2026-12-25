@@ -1950,7 +1950,7 @@
       }
     },
     "ritual_attest": {
-      "description": "Attest a ritual: confirm you did the thing it asks about.\n\nPass `identifier` for a ticket's close or claim ritual; omit it for a\nsprint ritual. By approval_mode (see ritual_list):\n\n- `auto`: attesting clears it.\n- `review`: attesting asks a human to approve it, so don't wait for a\n  sign-off first; write an honest note.\n- `gate`: refused. Only a human can clear it, with ritual_complete.\n\n`approved` says which happened and `next` what comes next.\n\nA ritual with an `artifact` also needs `document` or `url`; a note alone\ndoes not clear it.\n\n`warnings`, when present: the answer is saved, but the ticket or sprint\nit should have moved did not move, and why.",
+      "description": "Attest a ritual: confirm you did the thing it asks about.\n\nPass `identifier` for a ticket's close or claim ritual; omit it for a\nsprint ritual. By approval_mode (see ritual_list):\n\n- `auto`: anyone on the team may answer, and attesting clears it.\n- `review`: anyone on the team may answer, and somebody else then approves\n  it, so don't wait for a sign-off first; write an honest note. `next` says who.\n- `gate`: refused. Only a human can clear it, with ritual_complete.\n\n`approved` says which happened and `next` what comes next.\n\nA ritual with an `artifact` also needs `document` or `url`; a note alone\ndoes not clear it.\n\n`warnings`, when present: the answer is saved, but the ticket or sprint\nit should have moved did not move, and why.",
       "inputSchema": {
         "properties": {
           "document": {
@@ -2191,7 +2191,7 @@
       }
     },
     "ritual_pending": {
-      "description": "Show which rituals are blocking you, and what each one asks.\n\nWithout `identifier`: the project's pending sprint rituals. With it: the\nones that gate claiming or closing that ticket. Each has its `prompt`\n(what your note must answer), `approval_mode`, and any `attestation`; a\nsprint ritual also has `claim`, whoever is answering it (ritual_claim).\n\n`approval_notes`, when present, is what people said when approving this\nticket's rituals, such as which option they picked: read it before you\ncarry on.",
+      "description": "Show which rituals are blocking you, and what each one asks.\n\nWithout `identifier`: the project's pending sprint rituals. With it: the\nones that gate claiming or closing that ticket. Each has its `prompt`\n(what your note must answer), `approval_mode`, and any `attestation`.\n\nA sprint ritual takes one answer, for the whole team. `who_may_answer`\nsays from whom, and `claim` who is answering it (ritual_claim).\n\n`approval_notes`, when present, is what people said when approving this\nticket's rituals, such as which option they picked: read it before you\ncarry on.",
       "inputSchema": {
         "properties": {
           "identifier": {
@@ -2322,7 +2322,7 @@
       }
     },
     "sprint_close": {
-      "description": "Close a sprint and rotate to the next planned one. This changes\neveryone's budget accounting: look at sprint_current first.\n\nIt is the remedy for `sprint_in_arrears`. Pass the refusal's\n`project_id` as `project`, its `team_id` as `team` and its `sprint_id` as\n`sprint`: closing another project's sprint releases nothing, and naming\nthe sprint makes a repeated close fail instead of closing the fresh one.\n\nIf the project has per-sprint rituals, the sprint enters LIMBO instead of\nrotating: `entered_limbo` is true, `now_active` null, `limbo_pending`\nlists the rituals and `unattested` the ones to attest next. Check\n`entered_limbo` rather than assume it rotated. With `lookup_error`, the\nclose went through and only the report after it failed.",
+      "description": "Close a sprint and rotate to the next planned one. It is the whole\nproject's sprint, so this changes everyone's budget accounting: look at\nsprint_current first.\n\nIt is the remedy for `sprint_in_arrears`. Pass the refusal's\n`project_id` as `project`, its `team_id` as `team` and its `sprint_id` as\n`sprint`: closing another project's sprint releases nothing, and naming\nthe sprint makes a repeated close fail instead of closing the fresh one.\n\nIf the project has per-sprint rituals, the sprint enters LIMBO instead of\nrotating: `entered_limbo` is true, `now_active` null, `limbo_pending`\nlists the rituals and `unattested` the ones to attest next. They\nare answered then, not before the close. Check\n`entered_limbo` rather than assume it rotated. With `lookup_error`, the\nclose went through and only the report after it failed.",
       "inputSchema": {
         "properties": {
           "project": {
@@ -2357,7 +2357,7 @@
       }
     },
     "sprint_current": {
-      "description": "Show the active sprint: budget, points spent, limbo and arrears state.\n\nCall this when a write is refused with `sprint_in_arrears` or\n`sprint_in_limbo` -- it reports what's actually blocking, which\nnothing else on this surface does. Pass the refusal's `project_id`\nas `project` (and its `team_id` as `team`): arrears and limbo belong\nto the refused ticket's project, which need not be the current one.\n\nOnly closed tickets accrue budget: completing an issue charges the\nproject's currently-active sprint (estimate points, or 1 point if\nunestimated), whichever sprint the ticket itself belonged to.\nGoing over budget blocks moving any ticket to in_progress/done/\ncanceled project-wide until the sprint is closed.",
+      "description": "Show the active sprint: budget, points spent, limbo and arrears state.\n\nA project has one active sprint, shared by everyone in it: not one per\nagent or lane. It measures work closed, not time: nothing schedules it, and\nit ends when somebody closes it, which going over budget forces. How fast to\nwork is pace (pace_set), which is separate.\n\nCall this when a write is refused with `sprint_in_arrears` or\n`sprint_in_limbo` -- it reports what's actually blocking, which\nnothing else on this surface does. Pass the refusal's `project_id`\nas `project` (and its `team_id` as `team`): arrears and limbo belong\nto the refused ticket's project, which need not be the current one.\n\nOnly closed tickets accrue budget: completing an issue charges the\nproject's currently-active sprint (estimate points, or 1 point if\nunestimated), whichever sprint the ticket itself belonged to.\nGoing over budget blocks moving any ticket to in_progress/done/\ncanceled project-wide until the sprint is closed.",
       "inputSchema": {
         "properties": {
           "project": {
