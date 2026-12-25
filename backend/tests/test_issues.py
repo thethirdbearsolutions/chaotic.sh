@@ -4442,6 +4442,7 @@ class TestBlockingCycleCheckIsAtomic:
 
 
 @pytest.mark.asyncio
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_limbo_refusal_names_artifact_and_waiting_attestation(client, auth_headers, test_project, test_issue, test_user, db):
     """CHT-1422: a ritual that needs a document says so in the refusal, and
     one already attested shows its attestation (waiting on a human)."""

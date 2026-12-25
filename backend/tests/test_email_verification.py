@@ -1146,6 +1146,7 @@ class TestRetryAfterBoundary:
         assert (await client.post(REQUEST, headers=auth_headers)).status_code == 202
 
 
+@pytest.mark.asks_by_hand("it leaves an account that cannot be read")
 async def test_an_unreadable_legacy_address_does_not_break_lookups(client, test_user):
     """A row 0034 left NULL because its address is a BLOB must not fail
     every signup and login that looks at the NULL rows."""

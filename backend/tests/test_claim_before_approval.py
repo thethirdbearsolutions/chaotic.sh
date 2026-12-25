@@ -116,6 +116,7 @@ async def claimed(client, agent, design, test_issue):
     return r.json()
 
 
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_what_holds_a_claim(db, test_project, test_user):
     """Every combination of what the rule looks at."""
     now = datetime.now(timezone.utc)
@@ -147,6 +148,7 @@ async def test_what_holds_a_claim(db, test_project, test_user):
 
 
 @pytest.mark.parametrize("status", IssueStatus)
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_what_a_closed_ticket_still_holds(claimed, design, make_ritual, test_issue, status):
     """A canceled one keeps its ritual from being changed, and neither
     comes first in the inbox. Another ritual on the ticket holds nothing."""
@@ -220,6 +222,7 @@ class TestClaim:
         assert r.status_code == 409 and r.json()["detail"]["error_code"] == "intent_in_flight"
         assert (await _row(test_issue)).status == IssueStatus.BACKLOG
 
+    @pytest.mark.asks_by_hand("the attestation is taken away by hand")
     async def test_a_rejection_that_lands_during_the_claim_refuses_it(
         self, client, agent, design, test_issue, monkeypatch,
     ):
@@ -591,6 +594,7 @@ class TestRitualChangesUnderAClaim:
 
     @pytest.mark.parametrize("change", ["auto", "ticket_close", "inactive", "deleted"])
     @pytest.mark.parametrize("canceled", [False, True])
+    @pytest.mark.asks_by_hand("the ritual is put back by hand; put back by request it asks nobody either, CHT-2717")
     async def test_letting_claims_go_takes_a_person(
         self, client, claimed, design, test_team, agent, web, test_issue, change, canceled,
     ):

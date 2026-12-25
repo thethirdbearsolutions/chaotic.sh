@@ -1694,6 +1694,7 @@ class TestReviewRegressions:
         assert "error" in again
         assert "Already rejected" in str(again["error"])
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_ritual_reject_refuses_an_agent_key(self, test_team, test_project):
         """The same 403 as REST: an agent cannot send a review back, even
         one attested by someone else (PR #353 review finding 11)."""

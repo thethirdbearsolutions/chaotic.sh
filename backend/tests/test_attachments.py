@@ -985,6 +985,7 @@ class TestMcpTools:
         assert await OxydeIssueComment.objects.filter(issue_id=test_issue.id).count() == 0
 
 
+@pytest.mark.asks_by_hand("it leaves an account that cannot be read")
 async def test_one_unreadable_account_does_not_hide_the_others(db, test_team, test_issue, test_user, test_user2):
     """Who a comment reached and who owns a team are asked for by id and
     name, so an address nobody can read stays out of it (CHT-2526)."""

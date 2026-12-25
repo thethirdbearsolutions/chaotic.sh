@@ -1289,7 +1289,10 @@ class RitualService:
                 if ritual.approval_mode == ApprovalMode.REVIEW:
                     sprint = await OxydeSprint.objects.get_or_none(id=sprint_id)
                     project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
-                    if sprint is not None and sprint.limbo and project is not None:
+                    # A group may have drawn another ritual (CHT-2715).
+                    if sprint is not None and sprint.limbo and project is not None and ritual_id in {
+                        r.id for r in await sprint_rotation.pending_rituals(project.id, sprint_id)
+                    }:
                         await sprint_rotation.ask_admins_about(ritual, sprint, project)
                 await sprint_rotation.authorize_moving_on(ritual.project_id)
         except IntegrityError:

@@ -114,6 +114,7 @@ class TestUpdatedAt:
         c2 = await OxydeInboxEntry.objects.get(id=c.id)
         assert c2.read_at is not None and c2.updated_at == c2.read_at
 
+    @pytest.mark.asks_by_hand("its entries are written by hand")
     async def test_no_writer_leaves_updated_at_behind_created_at(
         self, db, test_project, test_issue, test_user, gate_close_ritual,
     ):
@@ -353,6 +354,7 @@ class TestActions:
         later = await _sync(client, auth_headers, since=body["next_cursor"])
         assert [e["state"] for e in later["entries"]] == ["resolved"]
 
+    @pytest.mark.asks_by_hand("the role is taken away by hand")
     async def test_no_decide_actions_once_admin_role_is_lost(
         self, client, db, test_team, test_issue, test_user, auth_headers, gate_claim_ritual,
     ):
@@ -363,6 +365,7 @@ class TestActions:
         [entry] = (await _sync(client, auth_headers))["entries"]
         assert set(_by_kind(entry)) == {"mark_read", "archive"}
 
+    @pytest.mark.asks_by_hand("its entries are written by hand")
     async def test_no_decide_actions_for_an_agent(
         self, client, db, test_team, test_issue, gate_claim_ritual,
     ):
@@ -383,6 +386,7 @@ class TestActions:
         [entry] = (await _sync(client, headers))["entries"]
         assert set(_by_kind(entry)) == {"mark_read", "archive"}
 
+    @pytest.mark.asks_by_hand("its entries are written by hand")
     async def test_entry_without_ritual_gets_no_decide_actions(
         self, client, db, test_team, test_user, auth_headers,
     ):
@@ -854,6 +858,7 @@ class TestReferentsGoAway:
         for e in entries:
             assert (await OxydeInboxEntry.objects.get(id=e.id)).resolved_at is not None
 
+    @pytest.mark.asks_by_hand("the entry keeps the old words, CHT-2717")
     async def test_other_ritual_edits_leave_the_entry_open(
         self, client, db, test_issue, test_user, auth_headers, gate_claim_ritual,
     ):

@@ -44,6 +44,7 @@ class TestHealthEndpoint:
         assert isinstance(body["git_sha"], str) and body["git_sha"]
 
     @pytest.mark.asyncio
+    @pytest.mark.asks_by_hand("it leaves no tables")
     async def test_health_check_unmigrated_db(self, client):
         """Regression for the seeded bug: an unmigrated/broken DB (here,
         the `users` table dropped out from under a live connection) must

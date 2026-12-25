@@ -261,6 +261,7 @@ async def test_a_claim_ends_when_its_holder_can_no_longer_answer(call, claims, c
     await call("POST", f"/rituals/{rituals['review'].id}/claim", {}, crew["Wren"][1])
 
 
+@pytest.mark.asks_by_hand("the new admin is not asked, CHT-2716")
 async def test_another_admin_cannot_complete_a_held_gate(
     call, claims, crew, limbo, rituals, test_team, test_user2, auth_headers2,
 ):

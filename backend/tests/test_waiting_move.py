@@ -89,6 +89,7 @@ async def test_clearing_by_hand_ends_every_request_and_says_whose_each_was(
         ("claim", test_user.id, test_user.id), ("close", test_user.id, test_user2.id)]
 
 
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_clearing_by_hand_is_all_or_nothing(two_requests, test_user, captured_broadcasts, monkeypatch):
     real, written = OxydeIssueActivity.objects.create, []
 
@@ -209,6 +210,7 @@ async def test_a_move_settles_what_was_asked_about_every_ticket_in_it(
     assert [await _waiting(issue) for issue in (test_issue, child)] == [(0, 0, 0)] * 2
 
 
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_the_sweep_leaves_a_request_that_still_waits_on_another_ritual(
     test_project, test_issue, test_user, test_user2, gate_claim_ritual, make_ritual,
 ):
@@ -267,6 +269,7 @@ async def test_the_sweep_leaves_what_an_admin_ended_meanwhile(
     assert (request.cleared_by_id, blocker.resolved_by_id) == (test_user2.id, test_user2.id)
 
 
+@pytest.mark.asks_by_hand("its requests are ended by hand")
 async def test_an_answered_request_that_has_yet_to_move_is_not_cleared(client, auth_headers, two_requests):
     await OxydeTicketLimbo.objects.filter(issue_id=two_requests.id).update(
         cleared_at=datetime.now(timezone.utc), move_due=True)
