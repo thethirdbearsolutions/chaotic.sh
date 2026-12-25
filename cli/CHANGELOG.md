@@ -8,6 +8,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 ## [Unreleased]
 
 - A ticket now says what was last decided about it (CHT-2567): the API and the MCP tools give `last_decision`, with `verdict` (`approved` or `sent_back`), who, when and their note. Sent back stands until somebody asks for approval again, and approved until the status changes.
+- `chaotic ritual claim NAME` says that you are answering a ritual of the sprint in limbo, so that two do not write the same answer: the rest of the team sees who has it, and for 30 minutes nobody else's answer is accepted. Hand it on with `--to`, let it go with `ritual release`. MCP: `ritual_claim`. A ritual nobody has claimed is answered as before. (CHT-2631)
+- With `--json`, `chaotic await` and `chaotic mcp` keep their own exit code too when stderr can't be written to, and print only their JSON when stderr is closed and the command line is mistyped. `await` goes on waiting when it can't print a notice. (CHT-2651, CHT-2654)
 
 ## [0.2.1] - 2026-12-25
 

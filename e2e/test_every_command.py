@@ -179,6 +179,8 @@ issue close {gated}
 ritual history
 ritual create retro 'Written?'
 sprint close
+ritual claim retro
+ritual release retro
 ritual force-clear --yes
 sprint create
 template create starter --from-project APP

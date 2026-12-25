@@ -58,7 +58,7 @@ from app.schemas.issue import (
 from app.schemas.owner import ChangedFiles, ProjectOwnerUpdate
 from app.schemas.pace import PaceSet
 from app.schemas.quota import QuotaReport
-from app.schemas.ritual import RitualApproveCreate, RitualAttestationCreate, RitualRejectCreate
+from app.schemas.ritual import RitualApproveCreate, RitualAttestationCreate, RitualClaimCreate, RitualRejectCreate
 from app.schemas.user import UserUpdate
 from app.services.attachment_service import too_large
 from app.db.write_queue import BUSY_DETAIL, WriterBusy
@@ -522,6 +522,15 @@ class InProcessBackend:
             current_user=self._user, project_id=project_id,
         )
         return _dump(result)
+
+    @_translated(rituals_api.claim_ritual)
+    async def claim_ritual(self, ritual_id: str, to: str | None = None) -> dict:
+        return _dump(await rituals_api.claim_ritual(
+            ritual_id=ritual_id, claim_in=RitualClaimCreate(to=to), current_user=self._user))
+
+    @_translated(rituals_api.release_ritual)
+    async def release_ritual(self, ritual_id: str) -> dict:
+        return _dump(await rituals_api.release_ritual(ritual_id=ritual_id, current_user=self._user))
 
     @_translated(rituals_api.complete_gate_ritual)
     async def complete_gate_ritual(

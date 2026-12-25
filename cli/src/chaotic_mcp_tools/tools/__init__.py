@@ -58,7 +58,7 @@ from .issues import (
 )
 from .misc import activity_recent, pace_set, project_list, quota_report, server_info
 from .owners import owner_for, owner_list, owner_set, owner_tell
-from .rituals import ritual_attest, ritual_complete, ritual_list, ritual_pending, ritual_reject
+from .rituals import ritual_attest, ritual_claim, ritual_complete, ritual_list, ritual_pending, ritual_reject
 from .team import profile_update, team_member, team_roster
 from .sprints import (
     sprint_add,
@@ -77,7 +77,7 @@ ALL_TOOLS = (
     doc_link, doc_unlink, doc_revisions, doc_revision,
     sprint_current, sprint_list, sprint_close, sprint_transactions,
     sprint_add, sprint_remove,
-    ritual_pending, ritual_list, ritual_attest, ritual_complete, ritual_reject,
+    ritual_pending, ritual_list, ritual_claim, ritual_attest, ritual_complete, ritual_reject,
     inbox_list, inbox_mark_read, inbox_mark_all_read,
     team_roster, team_member, profile_update,
     owner_list, owner_for, owner_tell, owner_set,

@@ -1437,6 +1437,26 @@ describe('showLimboDetailsModal', () => {
         expect(document.getElementById('modal-content').innerHTML).toContain('run-tests');
     });
 
+    it('says who is answering each ritual (CHT-2631)', async () => {
+        setState('currentProject', 'p1');
+        const ritual = { prompt: 'Well?', approval_mode: 'auto' };
+        api.getLimboStatus.mockResolvedValue({
+            in_limbo: true,
+            pending_rituals: [
+                { ...ritual, id: 'r1', name: 'retro', claim: { user_id: 'u1', user: { id: 'u1', name: 'Wren', is_agent: true } } },
+                { ...ritual, id: 'r2', name: 'budget', claim: null },
+                { ...ritual, id: 'r3', name: 'sign-off', claim: null, attestation: { note: 'Done.' } },
+            ],
+            completed_rituals: [],
+        });
+        await loadLimboStatus();
+        showLimboDetailsModal();
+        const [retro, budget, signOff] = document.querySelectorAll('.limbo-ritual-detail-item');
+        expect(retro.textContent).toContain('Wren (agent) has it');
+        expect(budget.textContent).toContain('Nobody has it yet');
+        expect(signOff.textContent).not.toContain('has it');
+    });
+
     // PR #617 review I1: the limbo dialog's Complete says whether a note is required.
     it('marks a gate Complete with whether it needs a note', async () => {
         setState('currentProject', 'p1');

@@ -220,6 +220,15 @@ describe('rituals-view', () => {
         });
 
         // PR #616 independent review M5: a sprint gate needing a note.
+        it('reads the limbo again when somebody else has taken the ritual (CHT-2631)', async () => {
+            api.completeGateRitual.mockRejectedValueOnce(
+                Object.assign(new Error('Tern is answering it'), { detail: { error_code: 'ritual_held' } }));
+            loadLimboStatus.mockClear();
+            await completeGateRitual('r1', 'p1', 'Deploy Check');
+            document.getElementById('complete-gate-ritual-form').dispatchEvent(new Event('submit', { cancelable: true }));
+            await vi.waitFor(() => expect(loadLimboStatus).toHaveBeenCalled());
+        });
+
         // PR #617 review I2: one request at a time; a refusal calls onFailed.
         it('sends one request on a double submit, and onFailed on a refusal', async () => {
             let reject;

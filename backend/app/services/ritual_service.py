@@ -16,7 +16,11 @@ from app.enums import (
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
+<<<<<<< HEAD
 from app.services import claim_review, decided, issue_responses, owner_review, sprint_rotation, waiting_move
+=======
+from app.services import claim_review, issue_responses, owner_review, ritual_claims, sprint_rotation, waiting_move
+>>>>>>> origin/main
 from app.services.notices import (
     AnswerersChanged, GateCompleted, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
     RitualRejected, SprintRitualApproved, SprintRitualsDecided, tell, tickets_asked_about, try_to_tell,
@@ -1287,6 +1291,7 @@ class RitualService:
 
         try:
             async with atomic():
+                await ritual_claims.answered(ritual, sprint_id, user_id)
                 attestation = await OxydeRitualAttestation.objects.create(**data)
                 # A REVIEW attestation on a sprint in limbo now waits on an
                 # admin (CHT-2032), who is asked here: attesting again asks
@@ -1473,14 +1478,16 @@ class RitualService:
 
     @staticmethod
     async def ask_again(
-        project_id: str, *, issue_id: str | None = None, ritual: OxydeRitual | None = None,
+        project_id: str, *, issue_id: str | None = None, ritual: OxydeRitual | None = None, of_admins: bool = False,
     ) -> None:
         """Who may answer the reviews that wait may have changed (CHT-2456):
         a ticket's owner or holder, what somebody looks after, or
         ``ritual`` itself. Whoever can answer now is asked, and whoever no
-        longer can is not. The rituals that ask admins are left alone."""
+        longer can is not. The rituals that only admins answer are left alone,
+        unless ``of_admins``."""
+        only = {} if of_admins else {"owner_review__isnull": False}
         rituals = [ritual] if ritual else await OxydeRitual.objects.filter(
-            project_id=project_id, is_active=True, approval_mode=ApprovalMode.REVIEW, owner_review__isnull=False,
+            project_id=project_id, is_active=True, approval_mode=ApprovalMode.REVIEW, **only,
         ).all()
         by_id = {r.id: r for r in rituals if r.trigger != RitualTrigger.EVERY_SPRINT}
         if not by_id:
@@ -2047,6 +2054,7 @@ class RitualService:
                     if not updated:
                         return attestation  # someone else signed off meanwhile
                 else:
+                    await ritual_claims.answered(ritual, sprint_id, user_id)
                     attestation = await OxydeRitualAttestation.objects.create(
                         ritual_id=ritual_id,
                         sprint_id=sprint_id,
