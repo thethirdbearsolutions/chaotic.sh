@@ -44,12 +44,14 @@ export function useLines(w: Where, version: number) {
         const fits = belongs(w, p.stay), pass = passes(p.filters);
         const list = [...data.issues.values()].filter((i) => p.picked.has(i.id) || (fits(i) && pass(i)));
         list.sort((a, b) => (order === 'match' ? at!.get(a.id)! - at!.get(b.id)! : order === 'priority' ? priorityRank[a.priority] - priorityRank[b.priority] : order === 'updated' ? b.updated_at.localeCompare(a.updated_at) : 0) || b.created_at.localeCompare(a.created_at) || b.number - a.number);
-        const lines: Line[] = [], headOf = (i: Issue) => (group === 'status' ? i.status : group === 'priority' ? i.priority : group === 'assignee' ? i.assignee_id ?? '' : i.parent_id ?? '');
+        // An open epic usually only follows what's under it: it isn't work to pick up, so it comes after the work.
+        const lines: Line[] = [], headOf = (i: Issue) => (group === 'status' ? (i.issue_type === 'epic' && isOpen(i) ? 'epic' : i.status) : group === 'priority' ? i.priority : group === 'assignee' ? i.assignee_id ?? '' : i.parent_id ?? '');
         if (group === 'none') lines.push(...list.map((issue) => ({ issue })));
         else {
             const by = new Map<string, Issue[]>();
             for (const i of list) { const k = headOf(i); (by.get(k) ?? by.set(k, []).get(k)!).push(i); }
-            const face = (k: string): [string, React.ReactNode, number] => group === 'status' ? [statusName[k as Issue['status']], <StatusIcon is={k as Issue['status']} />, statusRank[k as Issue['status']]]
+            const face = (k: string): [string, React.ReactNode, number] => k === 'epic' ? ['Epics', <Icon is="parent" />, statusRank.backlog + 0.5]
+                : group === 'status' ? [statusName[k as Issue['status']], <StatusIcon is={k as Issue['status']} />, statusRank[k as Issue['status']]]
                 : group === 'priority' ? [PRIORITY.find((x) => x[0] === k)![1], <PriorityIcon is={k as Issue['priority']} />, priorityRank[k as Issue['priority']]]
                 : group === 'assignee' ? [k ? data.known.get(k)?.name ?? 'Someone' : 'No assignee', <Face id={k || null} />, k === data.me ? -1 : k ? 0 : 9]
                 : [data.issues.get(k)?.title ?? 'No epic', <Icon is="parent" />, k ? 0 : 9];
