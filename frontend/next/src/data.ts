@@ -9,6 +9,7 @@
 import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
 import { desk, life } from './desk.ts';
+import { everybody } from './known.ts';
 import { patch as send, read, recall } from './batch.ts';
 import { each, later as soon } from './later.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
@@ -45,7 +46,7 @@ function groupBy<T>(all: Iterable<T>, key: (x: T) => string | null) {
 const HOLD = 10_000;
 const wrote = (what: { user_id?: string | null; user_name?: string | null; author_id?: string | null; author_name?: string | null }) => {
     const id = what.user_id ?? what.author_id;
-    return id === data.me ? 'you, somewhere else' : data.people.get(id ?? '')?.name ?? what.user_name ?? what.author_name ?? 'somebody';
+    return id === data.me ? 'you, somewhere else' : data.known.get(id ?? '')?.name ?? what.user_name ?? what.author_name ?? 'somebody';
 };
 /** Every one of them: the route gives the first hundred unless asked for more, and the oldest first. */
 const commentsOf = (ref: string) => `/issues/${ref}/comments?limit=1000000`;
@@ -202,6 +203,8 @@ export const data = {
     projects: [] as Project[], people: new Map<string, Person>(), labels: [] as Label[],
     blockers: new Map<string, string[]>(), activity: new Map<string, Activity[]>(), relations: new Map<string, Relation[]>(),
     issues: views.issue.view,
+    /** Everybody to show by name, those no longer on the roster too. */
+    get known() { return derive('known', () => everybody(data.people, { issues: views.issue.view.values(), comments: views.comment.view.values(), activity: data.activity.values(), entries: views.entry.view.values() })); },
     get byKey() { return derive('byKey', () => new Map([...views.issue.view.values()].map((i) => [i.identifier, i.id]))); },
     get sprints() { return derive('sprints', () => [...views.sprint.view.values()]); },
     get comments() { return derive('comments', () => groupBy(views.comment.view.values(), (c) => c.issue_id)); },
@@ -566,7 +569,7 @@ const gone = new Map<string, string>();
 export const nameOf = (id: string) => { const i = data.issues.get(changes.real(id)) ?? views.issue.truth.get(changes.real(id)); return !i ? gone.get(id) ?? 'an issue' : isNew(i.id) ? `“${short(i.title)}”` : i.identifier; };
 export const named = (ids: string[]) => (ids.length === 1 ? nameOf(ids[0]) : `${ids.length} issues`);
 /** The server names people by their ids. */
-const readable = (s: string) => s.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => data.people.get(id)?.name ?? 'someone');
+const readable = (s: string) => s.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => data.known.get(id)?.name ?? 'someone');
 const FIELD: Record<string, string> = { assignee_id: 'assignee', sprint_id: 'sprint', parent_id: 'epic', issue_type: 'type', label_ids: 'labels' };
 /** What a change was about, in a few words. */
 export function about(c: Change): { what: string; issue: string | null; text: string } {
@@ -676,7 +679,7 @@ export function create(project: string, fields: Patch & { title: string }) {
 
 /** Answer on an issue; hand it back to whoever gave it to you, and put away what asked. One key, one undo. */
 export function answerOn(id: string, content: string, back: string | null, asked: Entry[]) {
-    const line = `issue:${id}`, label = `${nameOf(id)} ${back ? `answered and handed back to ${data.people.get(back)?.name ?? 'them'}` : asked.length ? 'answered' : 'commented on'}`;
+    const line = `issue:${id}`, label = `${nameOf(id)} ${back ? `answered and handed back to ${data.known.get(back)?.name ?? 'them'}` : asked.length ? 'answered' : 'commented on'}`;
     return act(label, [
         { kind: 'comment', make: { issue_id: id, content }, line },
         ...(back ? [{ kind: 'issue', ref: id, set: { assignee_id: back } }] : []),

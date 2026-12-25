@@ -85,7 +85,7 @@ function Several({ line: l }: { line: Line }) {
                 <p className="note">Asked for means a person filed it, or made the epic it belongs to.</p>
             </>}
             {l.kind === 'skip' && <p className="lede">Tickets handed to you and closed since, mentions you’ve answered, and what has been settled. <Keys k="backspace" /> puts them all away.</p>}
-            {l.said?.map((x) => <section key={x.issue.id} className="decide"><header><Face id={x.by} /><b>{data.people.get(x.by ?? '')?.name}</b><button className="quiet" onClick={() => openIssue(x.issue.id, { ids, title: l.title })}>{x.issue.identifier} {x.issue.title}</button><span className="gap" /><time>{ago(x.at)}</time></header><Prose md={x.text} /></section>)}
+            {l.said?.map((x) => <section key={x.issue.id} className="decide"><header><Face id={x.by} /><b>{data.known.get(x.by ?? '')?.name}</b><button className="quiet" onClick={() => openIssue(x.issue.id, { ids, title: l.title })}>{x.issue.identifier} {x.issue.title}</button><span className="gap" /><time>{ago(x.at)}</time></header><Prose md={x.text} /></section>)}
             {l.kind === 'told' && <p className="note">None of them seems to ask you anything. That’s a guess from the words.</p>}
             {l.kind === 'limbo' && <><p className="lede">{l.line}.</p><p className="note">Finish them in the current app: there’s no page for them here yet.</p></>}
             {l.kind === 'new' && <p className="lede">Filed by others since you were last here. <Keys k="enter" /> goes through them one by one.</p>}

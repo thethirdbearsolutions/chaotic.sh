@@ -24,7 +24,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
     const same = born.current;
     const scroller = useRef<HTMLDivElement>(null);
     const kids = [...childrenOf(i.id)].sort((a, b) => statusRank[a.status] - statusRank[b.status] || priorityRank[a.priority] - priorityRank[b.priority]);
-    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && byName(data.people, wants.requested_by_name, i.assignee_id);
+    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && (byName(data.people, wants.requested_by_name, i.assignee_id) ?? byName(data.known, wants.requested_by_name, i.assignee_id));
     const over = kids.filter((k) => !isOpen(k)).length;
     useEffect(() => { scroller.current!.scrollTop = 0; }, [same]);
     const whole = useRef<HTMLElement>(null);
@@ -124,7 +124,7 @@ function Kids({ kids, over }: { kids: Issue[]; over: number }) {
     );
 }
 
-const who = (id: string | null, name?: string | null) => (id && data.people.get(id)?.name) || name || 'Someone';
+const who = (id: string | null, name?: string | null) => (id && data.known.get(id)?.name) || name || 'Someone';
 function say(a: Activity): string | null {
     const quoted = (v: string | null) => (v ? v.replace(/_/g, ' ') : '');
     switch (a.activity_type) {

@@ -35,10 +35,10 @@ const open = (i: Issue) => i.status !== 'done' && i.status !== 'canceled';
 const agent = (w: World, id: string | null, as?: Principal | null) => !!id && (w.people.get(id)?.is_agent ?? !!as?.is_agent);
 const nameOf = (w: World, id: string | null, name?: string | null) => (id && w.people.get(id)?.name) || name || 'Someone';
 /** Whose name it is, where that's all there is to go by. `likely` settles it between two of one name. */
-export function byName(people: ReadonlyMap<string, Person>, name: string, likely?: string | null): string | null {
+export function byName(people: ReadonlyMap<string, { name: string }>, name: string, likely?: string | null): string | null {
     if (likely && people.get(likely)?.name === name) return likely;
-    const all = [...people.values()].filter((p) => p.name === name);
-    return all.length === 1 ? all[0].user_id : null;
+    const all = [...people].filter(([, p]) => p.name === name);
+    return all.length === 1 ? all[0][0] : null;
 }
 /**
  * Does it want something from you? A guess, so it errs towards yes, and what it
