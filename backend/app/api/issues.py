@@ -37,6 +37,7 @@ from app.schemas.issue import (
     IssueUpdate,
     IssueCreateResponse,
     IssueResponse,
+    IssueSearchResult,
     IssueUpdateResponse,
     ParentPrompt,
     OpenChildrenWarning,
@@ -67,7 +68,7 @@ from app.services import epics
 from app.services import label_service
 from app.services import issue_relations
 from app.services.issue_responses import issue_response, issue_to_response, issues_to_responses
-from app.services import issue_lists
+from app.services import issue_lists, issue_search
 from app.services import issue_comments
 from app.services import issue_history
 from app.services import claim_leases
@@ -800,7 +801,7 @@ async def get_issue_query_fields(current_user: CurrentUser) -> IssueQueryFieldsR
     return issue_query.vocabulary()
 
 
-@router.get("/search", response_model=list[IssueResponse])
+@router.get("/search", response_model=list[IssueSearchResult])
 @reads
 async def search_issues(
     team_id: str,
@@ -811,8 +812,14 @@ async def search_issues(
     skip: SkipParam = 0,
     limit: LimitParam = 50,
     statuses: Annotated[list[IssueStatus] | None, Query(alias="status")] = None,
-):
+) -> list[IssueSearchResult]:
     """Search issues by title, description, or identifier.
+
+    Those that hold ``q`` as typed come first, the last changed first. Then
+    up to 20 that share at least half of its words, best first, with
+    ``match`` saying ``words`` (CHT-2566). A ``q`` that looks like an
+    identifier gets none of those: an empty answer means there's no such
+    ticket.
 
     ``status`` filters by status and may be repeated, as on every list;
     ``issue_status`` is its older name here, for one value, and counts
@@ -832,8 +839,12 @@ async def search_issues(
         raise await team_data_refused(current_user, team_id)
 
     wanted = statuses or ([issue_status] if issue_status else None)
-    issues = await issue_lists.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted)
-    return await issues_to_responses(issues)
+    found = await issue_search.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted)
+    responses = await issues_to_responses([f.issue for f in found])
+    return [
+        IssueSearchResult.model_validate({**dict(response), "match": f.match, "excerpt": f.excerpt})
+        for response, f in zip(responses, found)
+    ]
 
 
 # How long one POST /issues/batch goes on, standing in line included, before

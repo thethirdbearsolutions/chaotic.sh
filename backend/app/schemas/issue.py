@@ -178,6 +178,19 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
         return name_deleted_author(self, "creator_id", "creator_name")
 
 
+class IssueSearchResult(IssueResponse):
+    """A ticket a search found, and why (CHT-2566)."""
+
+    match: str = Field(description=(
+        "How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. "
+        "There may be more kinds later."
+    ))
+    excerpt: str | None = Field(default=None, description=(
+        "The part of the description that matched, as plain text; null when only the title or identifier did. "
+        "People wrote it: escape it."
+    ))
+
+
 class ParentPrompt(HasWebLink, BaseModel):
     """The open parent whose last open child this update closed
     (CHT-1901). Epics never close themselves, so whoever closed the last

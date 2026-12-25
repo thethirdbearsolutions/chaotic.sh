@@ -147,11 +147,12 @@ IssueService.create(issue_in, project, creator)
 
 ### 5.2 Storage
 
-* `issue_fts`: FTS5 **external-content** table over `issues(title, description)`
-  with `tokenize = 'porter unicode61'`. Three SQL triggers (insert / update /
-  delete) keep it in sync. Created by a hand-written Oxyde migration (raw
-  SQL; `makemigrations` cannot express virtual tables). Rebuildable with
-  `INSERT INTO issue_fts(issue_fts) VALUES('rebuild')`.
+* `issue_search`, which exists since CHT-2566 for search: an FTS5 table with
+  its own copy of each title and description, a small table that says which
+  row is which ticket, and three triggers that keep both in step (migration
+  `0081_issue_search`). Not external content, as this page first had it:
+  `issues` has a text id, and SQLite's hidden row numbers can change on
+  VACUUM. Read `issue_fts` elsewhere on this page as this table.
 * `issue_embedding` (tier 1 only): `issue_id` PK/FK, `model_id` text,
   `dim` int, `vector` BLOB (float32), `updated_at`. Written in the create /
   update path after the row commits; a backfill runs at startup for rows

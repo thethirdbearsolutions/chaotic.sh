@@ -77,7 +77,6 @@ def run():
 
 _SCHEMA_TABLES = {"sqlite_master", "sqlite_schema", "sqlite_temp_master"}
 _EDITS_SCHEMA = re.compile(r"\b(UPDATE|DELETE|INTO)\b.{0,40}?\bsqlite_(master|schema)\b", re.I | re.S)
-_TRIGGER = re.compile(r"\bCREATE\s+(TEMP(ORARY)?\s+)?TRIGGER\b", re.I)
 _REACHES_OUT = {"os", "io", "shutil", "pathlib", "subprocess", "sqlite3", "app"}
 _REPLACES = re.compile(r"\bREPLACE\s+INTO\b|\bOR\s+REPLACE\b", re.I)
 _SUSPECT = re.compile(
@@ -99,6 +98,38 @@ def _columns(connection) -> dict[str, set[str]]:
     return {t: {r[1] for r in connection.execute(f'PRAGMA table_info("{t}")')} for t in tables}
 
 
+def _triggers(connection) -> set[tuple[str, str]]:
+    return {tuple(r) for r in connection.execute(
+        "SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger' "
+        "UNION SELECT name, tbl_name FROM sqlite_temp_master WHERE type = 'trigger'")}
+
+
+def _trigger_writes(connection, name, table, before) -> set[str]:
+    """What trigger `name` on `table` writes to in the tables that were
+    there `before`. One that only keeps the migration's own tables in step
+    changes nobody's data. SQLite compiles a table's triggers into every
+    write to it, and names the one each action comes from."""
+    columns = [r[1] for r in connection.execute(f'PRAGMA table_info("{table}")')]
+    actions = []
+
+    def authorize(action, first, _second, _database, trigger):
+        if trigger == name:
+            actions.append((action, first))
+        return sqlite3.SQLITE_OK
+
+    connection.set_authorizer(authorize)
+    try:
+        connection.execute(f'EXPLAIN INSERT INTO "{table}" DEFAULT VALUES').fetchall()
+        connection.execute(f'EXPLAIN DELETE FROM "{table}"').fetchall()
+        connection.execute(f'EXPLAIN UPDATE "{table}" SET ' + ", ".join(f'"{c}" = "{c}"' for c in columns)).fetchall()
+    finally:
+        connection.set_authorizer(None)
+    if not actions:
+        return {f"adds a trigger this test can't read: {name}"}
+    writes = {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE}
+    return {f"adds a trigger that writes to {t}" for action, t in actions if action in writes and t in before}
+
+
 def _found_by_running(path, statements) -> set[str]:
     """What `statements` do to the tables and columns the database at `path`
     already has. SQLite itself says what each touches, as it compiles it, so
@@ -114,6 +145,7 @@ def _found_by_running(path, statements) -> set[str]:
 
         for sql in statements:
             actions.clear()
+            triggers = _triggers(connection)
             connection.set_authorizer(authorize)
             try:
                 connection.execute(sql).fetchall()
@@ -132,8 +164,8 @@ def _found_by_running(path, statements) -> set[str]:
                 found.add(f"replaces rows: {sql[:80]}")
             if _EDITS_SCHEMA.search(sql):
                 found.add("edits the stored schema by hand")
-            if _TRIGGER.search(sql):
-                found.add("adds a trigger")
+            for name, table in _triggers(connection) - triggers:
+                found.update(_trigger_writes(connection, name, table, before))
             now = _columns(connection)
             for table, columns in before.items():
                 if table not in now:
@@ -295,7 +327,10 @@ def _check(tmp_path, current, body, declaration="changes_existing_data = False",
      "drops attachments"),
     ('ctx.execute("PRAGMA writable_schema = ON")\n'
      'ctx.execute("UPDATE main.sqlite_master SET sql = sql WHERE name = \'issues\'")', "edits the stored schema"),
-    ('ctx.execute("CREATE TRIGGER tidy AFTER INSERT ON labels BEGIN DELETE FROM issues; END")', "adds a trigger"),
+    ('ctx.execute("CREATE TRIGGER tidy AFTER INSERT ON labels BEGIN DELETE FROM issues; END")',
+     "adds a trigger that writes to issues"),
+    ('ctx.execute("CREATE TABLE copies (name TEXT)")\nctx.execute("CREATE TRIGGER tidy AFTER DELETE ON labels BEGIN '
+     'INSERT INTO copies VALUES (OLD.name); UPDATE issues SET title = 1; END")', "adds a trigger that writes to issues"),
     ('import shutil\nshutil.rmtree("/nowhere", ignore_errors=True)', "imports shutil"),
     ('from app.services.attachment_service import BlobStore', "imports app.services"),
     ('if False:\n    open("/nowhere", "w")', "opens a file"),
@@ -315,6 +350,8 @@ def test_a_silent_data_change_is_caught(tmp_path, current, body, names):
     'ctx.execute("DROP INDEX IF EXISTS ix_example")',
     'ctx.execute("CREATE TABLE extra (id TEXT)")\nctx.execute("INSERT INTO extra SELECT id FROM issues")\n'
     'ctx.execute("DELETE FROM extra WHERE id = 1")',
+    'ctx.execute("CREATE TABLE copies (name TEXT)")\nctx.execute("CREATE TRIGGER tidy AFTER DELETE ON labels BEGIN '
+    'DELETE FROM copies WHERE name = OLD.name; END")',
 ])
 def test_additions_do_not_count(tmp_path, current, body):
     rest = 'def downgrade(ctx):\n    ctx.execute("DELETE FROM issues")\n    ctx.drop_column("issues", "extra")\n'
