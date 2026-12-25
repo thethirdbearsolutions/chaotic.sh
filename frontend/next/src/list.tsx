@@ -51,7 +51,7 @@ export function useLines(w: Where, version: number) {
             for (const i of list) { const k = headOf(i); (by.get(k) ?? by.set(k, []).get(k)!).push(i); }
             const face = (k: string): [string, React.ReactNode, number] => group === 'status' ? [statusName[k as Issue['status']], <StatusIcon is={k as Issue['status']} />, statusRank[k as Issue['status']]]
                 : group === 'priority' ? [PRIORITY.find((x) => x[0] === k)![1], <PriorityIcon is={k as Issue['priority']} />, priorityRank[k as Issue['priority']]]
-                : group === 'assignee' ? [data.people.get(k)?.name ?? 'No assignee', <Face id={k || null} />, k === data.me ? -1 : k ? 0 : 9]
+                : group === 'assignee' ? [k ? data.known.get(k)?.name ?? 'Someone' : 'No assignee', <Face id={k || null} />, k === data.me ? -1 : k ? 0 : 9]
                 : [data.issues.get(k)?.title ?? 'No epic', <Icon is="parent" />, k ? 0 : 9];
             const ends = (k: string) => (w.view === 'all' || group !== 'status') && p.shut.has(k);
             for (const [k, name, icon] of [...by.keys()].map((k) => [k, ...face(k)] as const).sort((a, b) => a[3] - b[3] || a[1].localeCompare(b[1]))) {
@@ -182,7 +182,7 @@ function SprintSide() {
             {!asks.length && !stuck.length && <p className="note">Nothing is in the way.</p>}
             {block('Waiting on you', asks, (i) => `${data.approvals.get(i.id)![0].requested_by_name} asks for approval`)}
             {block('Blocked', stuck, (i) => `by ${openBlockers(i.id).map((b) => { const x = data.issues.get(b)!; return `${x.title}${x.assignee_id === data.me ? ', which is yours' : ''}`; }).join('; ')}`)}
-            <div className="related"><h3>Still open</h3>{people.map((x) => <div className="prop" key={x.id ?? ''}><Face id={x.id} /><span>{x.id ? data.people.get(x.id)?.name : 'No assignee'}</span><span className="gap" /><span className="note">{x.n}</span></div>)}</div>
+            <div className="related"><h3>Still open</h3>{people.map((x) => <div className="prop" key={x.id ?? ''}><Face id={x.id} /><span>{x.id ? data.known.get(x.id)?.name ?? 'Someone' : 'No assignee'}</span><span className="gap" /><span className="note">{x.n}</span></div>)}</div>
         </aside>
     );
 }

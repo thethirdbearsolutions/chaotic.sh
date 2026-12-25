@@ -385,9 +385,13 @@ def test_stderr_closed_or_reader_gone(tmp_path):
     assert gone.stderr == ""
 
 
-@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+# Open for reading only: refuses writes where there is no /dev/full too.
+NO_STDERR = ["2</dev/null", "2>&-", *(["2>/dev/full"] if Path("/dev/full").exists() else [])]
+
+
 @pytest.mark.parametrize("unbuffered", ["", "1"])
-def test_stderr_that_refuses_writes(tmp_path, monkeypatch, unbuffered):
+@pytest.mark.parametrize("stderr", NO_STDERR)
+def test_stderr_that_refuses_writes(tmp_path, monkeypatch, stderr, unbuffered):
     # Unbuffered hides what is left in the buffer as Python shuts down.
     monkeypatch.setenv("PYTHONUNBUFFERED", unbuffered)
     import subprocess
@@ -398,11 +402,38 @@ def test_stderr_that_refuses_writes(tmp_path, monkeypatch, unbuffered):
                       "def ok():\n    click.echo('a note', err=True)\n    return {'a': 1}\n"
                       "def bad():\n    click.echo('a note', err=True)\n    raise Fail('No.', 'nope')\n"
                       "sys.exit(json_run(ok if sys.argv[1] == 'ok' else bad, error_fields))\n")
-    for name, field in (("ok", "a"), ("bad", "error_code")):
-        for stderr in ("2>/dev/full", "2>&-"):
-            done = subprocess.run(f"{sys.executable} {script} {name} {stderr}", shell=True, capture_output=True, text=True)
-            assert field in json.loads(done.stdout), (name, stderr)
-            assert (done.returncode == 0) == (name == "ok"), (name, stderr, done.returncode)
+    for name, field, code in (("ok", "a", 0), ("bad", "error_code", 1)):
+        done = subprocess.run(f"{sys.executable} {script} {name} {stderr}", shell=True, capture_output=True, text=True)
+        assert field in json.loads(done.stdout), name
+        assert done.returncode == code, name
+
+
+@pytest.mark.parametrize("stderr", NO_STDERR)
+def test_so_does_one_that_writes_its_own_stdout(stderr):
+    import subprocess
+    import sys
+
+    done = subprocess.run(f"{sys.executable} -c 'from cli.main import cli; cli()' await issue --json {stderr}",
+                          shell=True, capture_output=True, text=True)
+    assert json.loads(done.stdout)["error_code"] == "usage_error"
+    assert done.returncode == 2
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_notice_await_cannot_say_does_not_end_the_wait(monkeypatch, capsys, closed):
+    """It says that it tries again, say, and goes on (CHT-2654)."""
+    import io
+    import sys
+
+    from cli.commands.await_cmd import _stderr
+
+    class Full(io.StringIO):
+        def write(self, text):
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(sys, "stderr", None if closed else Full())
+    _stderr("await: retrying")
+    assert capsys.readouterr().out == ""
 
 
 def test_system_never_prompts_under_json(cli_runner):

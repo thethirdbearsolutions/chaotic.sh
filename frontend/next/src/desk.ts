@@ -6,7 +6,7 @@ import type { Activity, Approval, Comment, Entry, Issue, Person, Principal, Proj
 import { count, lasting, plain, points, priorityRank, when } from './words.ts';
 
 export interface World {
-    me: string; projects: Project[]; people: ReadonlyMap<string, Person>; issues: ReadonlyMap<string, Issue>; sprints: Sprint[];
+    me: string; projects: Project[]; people: ReadonlyMap<string, Person>; /** Those no longer on the roster too. */ known: ReadonlyMap<string, { name: string; is_agent: boolean }>; issues: ReadonlyMap<string, Issue>; sprints: Sprint[];
     comments: ReadonlyMap<string, Comment[]>; inbox: Entry[];
     /** What waits for you to approve, and what waits for anybody. */ approvals: ReadonlyMap<string, Approval[]>; waiting: ReadonlyMap<string, Approval[]>;
     /** Every comment in the team since then is here. Of older ones, some are. */ heard: string;
@@ -32,13 +32,13 @@ const HOUR = 3600e3;
 const age = (at: string) => Date.now() - Date.parse(at);
 const open = (i: Issue) => i.status !== 'done' && i.status !== 'canceled';
 /** People leave the roster, and so do agents nobody has used for a week. What they did still says which they were. */
-const agent = (w: World, id: string | null, as?: Principal | null) => !!id && (w.people.get(id)?.is_agent ?? !!as?.is_agent);
-const nameOf = (w: World, id: string | null, name?: string | null) => (id && w.people.get(id)?.name) || name || 'Someone';
+const agent = (w: World, id: string | null, as?: Principal | null) => !!id && (w.known.get(id)?.is_agent ?? !!as?.is_agent);
+const nameOf = (w: World, id: string | null, name?: string | null) => (id && w.known.get(id)?.name) || name || 'Someone';
 /** Whose name it is, where that's all there is to go by. `likely` settles it between two of one name. */
-export function byName(people: ReadonlyMap<string, Person>, name: string, likely?: string | null): string | null {
-    if (likely && people.get(likely)?.name === name) return likely;
-    const all = [...people.values()].filter((p) => p.name === name);
-    return all.length === 1 ? all[0].user_id : null;
+export function byName(w: Pick<World, 'people' | 'known'>, name: string, likely?: string | null): string | null {
+    if (likely && w.known.get(likely)?.name === name) return likely;
+    const called = (all: ReadonlyMap<string, { name: string }>) => [...all].filter(([, p]) => p.name === name), here = called(w.people), all = here.length ? here : called(w.known);
+    return all.length === 1 ? all[0][0] : null;
 }
 /**
  * Does it want something from you? A guess, so it errs towards yes, and what it
@@ -151,7 +151,7 @@ export function desk(w: World): Line[] {
     for (const [id, [a]] of w.approvals) {
         const issue = w.issues.get(id), entries = by.get(id) ?? [], e = entries.find((x) => x.ritual_id === a?.ritual_id && x.source_user_id);
         if (!issue || !a) continue;
-        const who = e?.source_user_id ?? byName(w.people, a.requested_by_name, issue.assignee_id);
+        const who = e?.source_user_id ?? byName(w, a.requested_by_name, issue.assignee_id);
         add({ id, part: 'needs', kind: 'approve', issue, entries, who, at: a.requested_at ?? e?.created_at ?? issue.updated_at, title: issue.title, line: idle(who) ? `${a.requested_by_name} is stopped until you decide` : `${a.requested_by_name} asks for your approval` });
     }
     for (const [id, entries] of by) {
@@ -160,7 +160,7 @@ export function desk(w: World): Line[] {
         const said = (e: Entry): Words => ({ by: e.source_user_id, text: e.body ?? '', at: e.created_at, asks: asks(e.body) }), who = (e: Entry) => nameOf(w, e.source_user_id, e.source_user_name);
         const line = (e: Entry, more: Pick<Line, 'part' | 'kind' | 'line'> & Partial<Line>, to = lines) => add({ id, issue, entries, who: e.source_user_id, at: e.created_at, title: issue?.title ?? e.title, ...more }, to);
         const speaks = (e: Entry) => ({ kind: 'question', line: `${who(e)}: ${plain(e.body ?? '')}`, words: said(e), asides: mine ? heardOut(id) : [] }) as const;
-        const mentions = entries.filter((e) => e.kind === 'mention' && !answered(w, id, e.created_at)), mention = mentions.find((e) => mine || asks(e.body) || !agent(w, e.source_user_id));
+        const mentions = entries.filter((e) => e.kind === 'mention' && !answered(w, id, e.created_at)), mention = mentions.find((e) => mine || asks(e.body) || !agent(w, e.source_user_id, e.source_user));
         let e: Entry | undefined;
         if ((e = entries.find((x) => x.kind === 'sprint_ritual'))) line(e, { part: 'needs', kind: 'notice', line: plain(e.body ?? '') || e.title });
         else if ((e = entries.find((x) => x.kind === 'gate_rejected' && x.state !== 'resolved'))) line(e, { part: 'needs', kind: 'back', line: `${who(e)} sent it back: ${plain(e.body ?? '')}`, words: said(e) });
