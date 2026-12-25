@@ -4,11 +4,13 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.enums import ApprovalMode, RitualTrigger, SprintStatus
+from app.enums import ApprovalMode, RitualTrigger, SprintStatus, TeamRole
 from app.oxyde_models.document import OxydeDocumentComment
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualClaim
 from app.oxyde_models.sprint import OxydeSprint
+from app.oxyde_models.team import OxydeTeamMember
+from app.oxyde_models.user import OxydeUser
 from app.schemas.agent import AgentCreate
 from app.services import room_service
 from app.services.agent_service import AgentService
@@ -229,3 +231,31 @@ async def test_a_room_that_fails_costs_only_its_line(call, claims, crew, limbo, 
     monkeypatch.setattr(room_service, "_say", broken)
     await call("POST", f"/rituals/{rituals['auto'].id}/claim", {}, crew["Tern"][1])
     assert (await claims())["auto"] == "Tern"
+
+
+async def test_a_claim_ends_when_its_holder_can_no_longer_answer(call, claims, crew, limbo, rituals):
+    tern, terns = crew["Tern"]
+    for mode in ("auto", "review"):
+        await call("POST", f"/rituals/{rituals[mode].id}/claim", {}, terns)
+    # Only a person can answer it now, so Tern does not keep one from it.
+    await OxydeRitual.objects.filter(id=rituals["auto"].id).update(approval_mode=ApprovalMode.GATE)
+    assert await claims() == {"auto": None, "review": "Tern", "gate": None}
+    await call("POST", f"/rituals/{rituals['auto'].id}/complete", {})
+    # And Tern is gone.
+    await OxydeUser.objects.filter(id=tern.id).update(is_active=False)
+    assert (await claims())["review"] is None
+    await call("POST", f"/rituals/{rituals['review'].id}/claim", {}, crew["Wren"][1])
+
+
+async def test_another_admin_cannot_complete_a_held_gate(
+    call, claims, crew, limbo, rituals, test_team, test_user2, auth_headers2,
+):
+    """And answering or claiming one ritual leaves the others' claims."""
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
+    gate = f"/rituals/{rituals['gate'].id}"
+    await call("POST", f"{gate}/claim", {})
+    refused = (await call("POST", f"{gate}/complete", {}, auth_headers2, status=409))["detail"]
+    assert refused["error_code"] == "ritual_held" and "a team admin" in refused["message"]
+    await call("POST", f"/rituals/{rituals['review'].id}/claim", {}, crew["Tern"][1])
+    await call("POST", f"/rituals/{rituals['auto'].id}/attest", {}, crew["Wren"][1])
+    assert await claims() == {"review": "Tern", "gate": "Test User"}

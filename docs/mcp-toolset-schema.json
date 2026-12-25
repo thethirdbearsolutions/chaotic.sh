@@ -2032,7 +2032,7 @@
       }
     },
     "ritual_claim": {
-      "description": "Say that you are answering a ritual of the sprint in limbo, so that\nnobody else does. Then answer it with ritual_attest.\n\nIt holds for 30 minutes, and claiming again renews it. Until then only\nyou can answer it. ritual_pending shows who has which, under `claim`.\n\n`claim.room_id`, when set, is the limbo's room, where the others were told.",
+      "description": "Say that you are answering a ritual of the sprint in limbo, so that\nnobody else does. Then answer it with ritual_attest (a gate, which only\na person can answer, with ritual_complete).\n\nIt holds for 30 minutes, and claiming again renews it. Until then only\nyou can answer it. ritual_pending shows who has which, under `claim`.\n\n`claim.room_id`, when set, is the limbo's room, where the others were told.",
       "inputSchema": {
         "properties": {
           "project": {
