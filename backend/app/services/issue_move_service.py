@@ -48,6 +48,7 @@ from app.services import epics, issue_lookup, ticket_changed, waiting_move
 from app.services.claim_review import held_issue_ids
 from app.services.issue_numbers import count_up_to, last_number_counted, next_free_number
 from app.services.notices import NothingToDecide, try_to_tell
+from app.services.ritual_service import RitualService
 
 logger = logging.getLogger(__name__)
 
@@ -205,7 +206,6 @@ async def move_issue(
         await epics.rederive_parents([issue.id], user_id)
     except Exception:
         logger.exception("Failed to re-derive parents after moving issue=%s", issue.id)
-    by_id = {i.id: i for i in issues}
     for intent in open_intents:
         try:
             moved = await issue_lookup.get_by_id(intent.issue_id)
@@ -216,15 +216,19 @@ async def move_issue(
                 )
         except Exception:
             logger.exception("Failed to broadcast canceled intent issue=%s", intent.issue_id)
-    if open_intents:
-        # Nothing on these tickets waits on a decision now (as after a force-clear).
-        for issue_id in {li.issue_id for li in open_intents if li.issue_id in by_id}:
-            await try_to_tell(NothingToDecide(issue_id=issue_id))
     for i in issues:
+        # What waited on a decision was its old project's to decide, a
+        # review asked for ahead of a close too (CHT-2607).
+        await try_to_tell(NothingToDecide(issue_id=i.id))
+        try:
+            # It may have been here before, with a review that still waits.
+            await RitualService.ask_again(target.id, issue_id=i.id, of_admins=True)
+        except Exception:
+            logger.exception("Failed to ask who answers the reviews of moved issue=%s", i.id)
         try:
             moved = await issue_lookup.get_by_id(i.id)
             if moved is not None:
-                await ticket_changed.follow(moved, reviewers=False)  # those of its old project are over
+                await ticket_changed.follow(moved, reviewers=False)  # asked above
         except Exception:
             logger.exception("Failed to broadcast moved issue=%s", i.id)
     return plan

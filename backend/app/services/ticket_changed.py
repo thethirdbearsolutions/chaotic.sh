@@ -1,5 +1,5 @@
 """What follows a change to a ticket once it is saved, whoever or whatever
-changed it (CHT-2607): a request, the answer to the last ritual a start or
+changed it (CHT-2607): a request, a move to another project, the answer to the last ritual a start or
 a close waited on, a claim that ran out or was undone, or an epic that
 followed its children. The change stands whatever happens here: a failure
 is logged."""

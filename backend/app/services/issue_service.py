@@ -731,6 +731,8 @@ class IssueService:
 
         # Reload with relations
         saved = await issue_lookup.get_by_id(issue.id)
+        if saved is None:
+            return None  # deleted meanwhile
         await ticket_changed.follow(
             saved, reviewers=(saved.owner_id, saved.assignee_id, saved.status) != change.old_work)
         return saved

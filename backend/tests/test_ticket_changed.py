@@ -8,6 +8,7 @@ import pytest_asyncio
 from app import websocket
 from app.enums import ApprovalMode, IssueStatus, IssueType, RitualTrigger
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueRelation
+from app.oxyde_models.project import OxydeProject
 from app.schemas.issue import IssueCreate, IssueUpdate
 from app.services import ticket_changed
 from app.services.claim_leases import release_lease_if_expired
@@ -29,7 +30,7 @@ async def told(monkeypatch):
         if message["entity"] in ("issue", "activity") and not message["type"].startswith("intent"):
             heard.append((message["entity"], message["type"], message["data"].get("id") or message["data"]["issue_id"]))
 
-    async def asked(project_id, *, issue_id=None, ritual=None):
+    async def asked(project_id, *, issue_id=None, ritual=None, of_admins=False):
         heard.append(("reviewers", project_id, issue_id))
 
     monkeypatch.setattr(websocket.manager, "_send_to_team", sent)
@@ -99,6 +100,23 @@ async def test_an_epic_that_follows_its_children(told, test_issue, test_user):
     await IssueService().update(
         await OxydeIssue.objects.get(id=test_issue.id), IssueUpdate(status=IssueStatus.TODO), user_id=test_user.id)
     assert told == [*_followed(epic), *_followed(test_issue)]
+
+
+async def test_a_move_to_another_project(told, test_issue, test_project, test_user):
+    from app.services.issue_move_service import move_issue
+
+    child = await OxydeIssue.objects.create(
+        project_id=test_project.id, identifier="ENG-901", number=901, title="Child", parent_id=test_issue.id,
+        creator_id=test_user.id)
+    target = await OxydeProject.objects.create(team_id=test_project.team_id, name="Ops", key="OPS")
+
+    async def allowed(issue):
+        pass
+
+    await move_issue(test_issue, test_project, target, test_user.id, with_children=True, ask=allowed)
+    there = [await OxydeIssue.objects.get(id=i.id) for i in (test_issue, child)]
+    assert [i.project_id for i in there] == [target.id] * 2
+    assert told == [*_followed(there[0]), *_followed(there[1])]
 
 
 async def test_a_new_ticket_and_what_it_names(told, test_issue, test_project, test_user):
