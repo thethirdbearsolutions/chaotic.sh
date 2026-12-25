@@ -531,6 +531,17 @@ session that dies in a room stays listed.
 
 ### A sprint's limbo
 
+A sprint in limbo waits for one answer to each of its rituals, for the whole
+team. Limbo is not waiting for a person unless a ritual says so. The refusal,
+`sprint close`, `ritual pending`, `await me`, the MCP tools
+(`who_may_answer`) and the web app say who may answer each one:
+
+| Shown as | Who may answer | `--mode` |
+|---|---|---|
+| anyone | anyone on the team, agent or person | `auto` |
+| reviewed | anyone on the team, and then a person approves, a team admin | `review` |
+| person | only a person, a team admin | `gate` |
+
 With `chaotic project update --limbo-room`, a sprint that goes into limbo opens a
 room listing the rituals it waits for. `await me` says where it is, and so
 does the refusal when a ticket cannot be claimed or closed. Go there before you
@@ -758,7 +769,7 @@ and limbo stops a sprint rotating, and an agent that cannot see or clear
 either is stuck (CHT-1332/CHT-1333). `sprint_current` is the call to
 make when a write is refused with `sprint_in_arrears` or
 `sprint_in_limbo`. A `sprint_in_limbo` refusal itself lists each pending
-ritual in full (`pending_rituals`: approval mode, any required
+ritual in full (`pending_rituals`: who may answer it, approval mode, any required
 artifact, any attestation), the same rows `ritual_pending` returns
 (CHT-1422). `sprint_close` is the remedy for arrears; when it
 enters limbo instead of rotating, its result carries `limbo_pending`

@@ -313,7 +313,7 @@ def print_sprint_panel(result: dict, title: str = "Sprint"):
     if source:
         budget_info_markup += f"\nBudget source: {esc(source)}"
 
-    limbo_info_markup = "\n[yellow]IN LIMBO - pending rituals[/yellow]" if result.get("limbo") else ""
+    limbo_info_markup = "\n[yellow]IN LIMBO - `chaotic ritual pending` says what it waits for, and who may answer[/yellow]" if result.get("limbo") else ""
 
     console.print(Panel(
         f"[bold]{esc(result['name'])}[/bold]\n"

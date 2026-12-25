@@ -2514,7 +2514,7 @@
    "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "404 Issue not found": "no_team outsider sibling_agent other_team_agent",
-   "409 sprint_in_limbo: Sprint is in limbo in project PROJ. Complete pending rituals to continue.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent"
+   "409 sprint_in_limbo: Sprint is in limbo in project PROJ. Each ritual needs one answer, for the whole team. PROJ-own_retro: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-own_retro_gate: only a person can answer: a team admin; PROJ-sprint_review: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-sprint_pending: answered; a team admin approves it next; PROJ-sprint_gate: only a person can answer: a team admin.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent"
   }
  },
  "PATCH /api/issues/{issue} {\"status\": \"done\"}": {
@@ -2538,7 +2538,7 @@
    "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "404 Issue not found": "no_team outsider sibling_agent other_team_agent",
-   "409 sprint_in_limbo: Sprint is in limbo in project PROJ. Complete pending rituals to continue.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent"
+   "409 sprint_in_limbo: Sprint is in limbo in project PROJ. Each ritual needs one answer, for the whole team. PROJ-own_retro: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-own_retro_gate: only a person can answer: a team admin; PROJ-sprint_review: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-sprint_pending: answered; a team admin approves it next; PROJ-sprint_gate: only a person can answer: a team admin.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent"
   }
  },
  "PATCH /api/issues/{issue} {\"status\": \"in_progress\"}": {
@@ -2561,7 +2561,7 @@
    "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "404 Issue not found": "no_team outsider sibling_agent other_team_agent",
-   "409 sprint_in_limbo: Sprint is in limbo in project PROJ. Complete pending rituals to continue.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent"
+   "409 sprint_in_limbo: Sprint is in limbo in project PROJ. Each ritual needs one answer, for the whole team. PROJ-own_retro: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-own_retro_gate: only a person can answer: a team admin; PROJ-sprint_review: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-sprint_pending: answered; a team admin approves it next; PROJ-sprint_gate: only a person can answer: a team admin.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent"
   }
  },
  "PATCH /api/issues/{issue} {\"title\": \"x\"}": {
