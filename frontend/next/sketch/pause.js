@@ -128,7 +128,7 @@
   const WHO = { auto: 'anyone on the team can answer, agent or person', review: 'anyone on the team can answer, agent or person, and then a person approves: a team admin' };
   const show = (r) => { const mine = said.filter((c) => c.document_id === r.id); return { ...r, opened_by: who(r.opened_by_id), ended_by: who(r.ended_by_id), said: r.said ?? mine.length, last_said_at: mine.at(-1)?.created_at ?? null, people: r.people.map((p) => ({ ...p, user: who(p.user_id) })) }; };
   const U = '([0-9a-f-]{36})', roomOf = (id) => rooms.find((r) => r.id === id), none = [404, { detail: 'Room not found' }];
-  let lark = false;
+  let wren = false;
   return [
     ['GET', `/sprints/${U}/transactions`, (q, b, id) => spent.filter((t) => t.sprint_id === id).sort((a, b) => b.created_at.localeCompare(a.created_at)).map((t) => ({ ...t, user: who(t.user_id) }))],
     ['POST', `/sprints/${U}/close`, (q, b, id) => { if (id !== live.id) return [409, { detail: 'Only the running sprint can be closed.' }]; if (!live.limbo) shut(); return live; }],
@@ -153,7 +153,7 @@
       const r = roomOf(id); if (!r) return none;
       const c = say(r, me.id, b.content); heard(r, c);
       if (r === pause && !replied) { replied = true; const [by, text] = T.pause.reply; wait(4, () => { if (!pause) return; if (!named(T.pause.mend[0][0])) tell('issue', full(file(T.pause.mend[0][0], { creator_id: idOf(by), assignee_id: idOf(by), estimate: 5, parent_id: goal(1) }))); heard(pause, say(pause, idOf(by), text)); }); }
-      if (r === other && !lark) { lark = true; const [s, by, text] = O.after[0]; setTimeout(() => heard(other, say(other, idOf(by), text)), s * 600); }
+      if (r === other && !wren) { wren = true; const [s, by, text] = O.after[0]; setTimeout(() => heard(other, say(other, idOf(by), text)), s * 600); }
       return [201, { ...talk(c), warnings: [] }];
     }],
   ];
