@@ -21,6 +21,20 @@ from app.schemas.issue import IssueRelationCreate
 from app.utils.markdown import strip_code_spans
 
 
+class RelationAcrossTeamsError(Exception):
+    """The tickets are in projects of different teams."""
+
+    def __init__(self):
+        super().__init__("Cannot create relations between issues in different teams")
+
+
+class RelationToItselfError(Exception):
+    """A ticket can't block, duplicate or relate to itself (CHT-298)."""
+
+    def __init__(self):
+        super().__init__("An issue cannot have a relation to itself")
+
+
 class RelationCycleError(Exception):
     """Creating the relation would close a BLOCKS cycle (CHT-298), or the
     BLOCKS graph is too large to check (possible pre-existing cycle)."""
@@ -101,7 +115,9 @@ async def create_relation(
     issue_id: str, relation_in: IssueRelationCreate
 ) -> OxydeIssueRelation:
     """Create a relationship between two issues, idempotently, refusing
-    a BLOCKS edge that would close a cycle.
+    one across teams, one to itself, and a BLOCKS edge that would close a
+    cycle. The caller has loaded both: one that is missing is not refused
+    here.
 
     The (issue_id, related_issue_id) pair has a UNIQUE constraint, and
     common CLI flows (e.g. `issue update --blocked-by X` re-run against
@@ -129,6 +145,15 @@ async def create_relation(
         # The callers all come without one, and an outer one would keep
         # every other writer waiting for longer than the walk takes.
         raise RuntimeError("create_relation must open its own transaction (CHT-1311)")
+    # Before the lock: a ticket never changes teams.
+    projects = await OxydeIssue.objects.filter(
+        id__in=[issue_id, relation_in.related_issue_id],
+    ).values_list("project_id", flat=True).all()
+    teams = await OxydeProject.objects.filter(id__in=list(set(projects))).values_list("team_id", flat=True).all()
+    if len(set(teams)) > 1:
+        raise RelationAcrossTeamsError
+    if issue_id == relation_in.related_issue_id:
+        raise RelationToItselfError
     async with atomic():
         await take_writer_lock()
         # The duplicate check comes before the walk: a re-run of the
@@ -317,38 +342,36 @@ async def list_relations(
             params,
         )
 
-    outgoing_rows = await with_other_issue("issue_id", "related_issue_id")
-    incoming_rows = await with_other_issue("related_issue_id", "issue_id")
-    relations = []
+    return [
+        _seen(row, incoming, identifier=row["rel_identifier"], title=row["rel_title"], status=row["rel_status"])
+        for incoming, rows in (
+            (False, await with_other_issue("issue_id", "related_issue_id")),
+            (True, await with_other_issue("related_issue_id", "issue_id")),
+        )
+        for row in rows
+    ]
 
-    for row in outgoing_rows:
-        relations.append({
-            "id": row["id"],
-            "issue_id": row["issue_id"],
-            "related_issue_id": row["related_issue_id"],
-            "relation_type": row["relation_type"].lower(),
-            "direction": "outgoing",
-            "created_at": row["created_at"],
-            "related_issue_identifier": row["rel_identifier"],
-            "related_issue_title": row["rel_title"],
-            "related_issue_status": row["rel_status"],
-        })
 
-    for row in incoming_rows:
-        display_type = row["relation_type"].lower()
-        if display_type == "blocks":
-            display_type = "blocked_by"
+def seen_from(issue_id: str, relation: OxydeIssueRelation, other: OxydeIssue) -> dict:
+    """One relation of the issue as `list_relations` gives it. `other` is
+    the ticket at its other end."""
+    row = {**dict(relation), "relation_type": IssueRelationType(relation.relation_type).name}
+    return _seen(row, relation.issue_id != issue_id, identifier=other.identifier, title=other.title, status=other.status)
 
-        relations.append({
-            "id": row["id"],
-            "issue_id": row["related_issue_id"],
-            "related_issue_id": row["issue_id"],
-            "relation_type": display_type,
-            "direction": "incoming",
-            "created_at": row["created_at"],
-            "related_issue_identifier": row["rel_identifier"],
-            "related_issue_title": row["rel_title"],
-            "related_issue_status": row["rel_status"],
-        })
 
-    return relations
+def _seen(row: dict, incoming: bool, *, identifier: str, title: str, status) -> dict:
+    """A relation from the side of one of its tickets, with what the other
+    one is called."""
+    ours, other = ("related_issue_id", "issue_id") if incoming else ("issue_id", "related_issue_id")
+    relation_type = row["relation_type"].lower()
+    return {
+        "id": row["id"],
+        "issue_id": row[ours],
+        "related_issue_id": row[other],
+        "relation_type": "blocked_by" if incoming and relation_type == "blocks" else relation_type,
+        "direction": "incoming" if incoming else "outgoing",
+        "created_at": row["created_at"],
+        "related_issue_identifier": identifier,
+        "related_issue_title": title,
+        "related_issue_status": status,
+    }

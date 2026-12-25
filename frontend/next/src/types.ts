@@ -34,3 +34,4 @@ export interface Said { verdict: string; ritual_id: string; ritual_name: string;
 /** Work waiting for approval, and what you said to it. */
 export interface Decision extends Approval { id: string; issue_id: string; verdict: string | null; note: string | null }
 export type Patch = Partial<Pick<Issue, 'title' | 'description' | 'status' | 'priority' | 'issue_type' | 'estimate' | 'assignee_id' | 'sprint_id' | 'parent_id'>> & { label_ids?: string[] };
+export interface FileOn { id: string; comment_id: string | null; filename: string; content_type: string; size: number; url: string }

@@ -89,7 +89,9 @@ from app.services.waiting_move import (
 )
 from app.services.document_service import DocumentService
 from app.services.ritual_responses import pending_ritual_responses, pending_sprint_ritual_responses
-from app.services.issue_relations import RelationConflictError, RelationCycleError
+from app.services.issue_relations import (
+    RelationAcrossTeamsError, RelationConflictError, RelationCycleError, RelationToItselfError,
+)
 from app.services.issue_errors import CannotPointAtError, RequirementMissingError
 from app.services.issue_service import (
     IssueService,
@@ -1824,27 +1826,11 @@ async def create_relation(
     await authorize("issue.relate", issue)
     await authorize("issue.relate", related_issue)
 
-    # Prevent cross-team relations
-    if project.team_id != related_project.team_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot create relations between issues in different teams",
-        )
-
-    # CHT-298: no self-relations (an issue can't block/duplicate/relate to itself).
-    if issue_id == relation_in.related_issue_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="An issue cannot have a relation to itself",
-        )
-
-    # CHT-298: a BLOCKS edge that would close a cycle is refused. The
-    # check lives in the service, inside the insert's transaction and
-    # behind the writer lock, so two concurrent inverse edges cannot both
-    # pass it (CHT-1311).
     try:
         relation = await issue_relations.create_relation(issue_id, relation_in)
-    except RelationCycleError as e:
+    except RelationAcrossTeamsError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except (RelationToItselfError, RelationCycleError) as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except RelationConflictError as e:
         raise HTTPException(
@@ -1862,26 +1848,9 @@ async def create_relation(
         {"source_issue_id": relation.issue_id, "target_issue_id": relation.related_issue_id},
         project_ids=[project.id, related_project.id],
     )
-    # Fill in the related-issue fields and "direction" that list_relations
-    # already computes, so create and list return the same shape (CHT-1223).
     # A relates_to asked for on a pair already related the other way is a
-    # no-op returning that row (CHT-2015): seen from this issue it is
-    # incoming, labelled as the list labels it ("blocked_by").
-    relation_type = (relation.relation_type if isinstance(relation.relation_type, str) else relation.relation_type.name).lower()
-    incoming = relation.issue_id != issue_id
-    if incoming and relation_type == "blocks":
-        relation_type = "blocked_by"
-    return IssueRelationResponse(
-        id=relation.id,
-        issue_id=issue_id,
-        related_issue_id=related_issue.id,
-        relation_type=relation_type,
-        created_at=relation.created_at,
-        related_issue_identifier=related_issue.identifier,
-        related_issue_title=related_issue.title,
-        related_issue_status=related_issue.status,
-        direction="incoming" if incoming else "outgoing",
-    )
+    # no-op returning that row (CHT-2015): from this issue it is incoming.
+    return IssueRelationResponse.model_validate(issue_relations.seen_from(issue_id, relation, related_issue))
 
 
 @router.get("/{issue_id}/relations", response_model=list[IssueRelationResponse])
