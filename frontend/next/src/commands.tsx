@@ -3,7 +3,7 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, loadTies, markRead, nameOf, redo, relate, signOut, tiesOf, toast, undo, until } from './data.ts';
+import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, isOpen, issueOf, loadTies, markRead, nameOf, redo, relate, signOut, tiesOf, toast, undo, until } from './data.ts';
 import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { plainly, recaller, type Hit } from './recall.ts';
@@ -88,21 +88,21 @@ export function alike(of: Issue[]) {
 /** Which ticket these have this to do with. Those they have it to do with already are ticked, and picking one takes it off. */
 export const pickTie = (how: 'blocks' | 'blocked_by' | 'duplicates' | 'relates_to', hint: string, s = subject()): MenuSpec => {
     recalled.forget();
-    const was = s.issues.map((i) => i.id), near = alike(s.issues);
+    const was = s.issues.map((i) => i.id), near = alike(s.issues), back = (i: Issue) => how === 'duplicates' && tiesOf(i.id, how).some((id) => was.map(changes.real).includes(id));
     // A list knows of open blockers only. What else there is joins, and gets its tick.
     void Promise.all(was.slice(0, 30).map(loadTies)).then(changed, () => {});
     // Nothing looks like it: then Enter doesn't choose for you.
-    return { hint, about: about(s), wide: true, ranked: true, none: looking, unsure: how === 'duplicates' && !near.some((i) => !was.includes(i.id)), items: (q) => {
+    return { hint, about: about(s), wide: true, ranked: true, none: looking, unsure: how === 'duplicates' && !near.some((i) => !was.includes(i.id) && !back(i)), items: (q) => {
         // It may have got its number since.
         const ids = was.map(changes.real), mine = new Set(ids), has = (id: string) => ids.filter((i) => tiesOf(i, how).includes(id)).length, now = [...new Set(ids.flatMap((i) => tiesOf(i, how)))];
         const item = (i: Issue, section?: string): Item => ({ ...issueItem(i, () => {
             const p = at();
             p.whole = undefined;
-            if (relate(ids, how, i.id) && how === 'duplicates' && where().view === 'triage') p.picked = new Set();
+            if (relate(ids, how, i.id) && how === 'duplicates' && where().view === 'triage') p.picked = new Set(ids.filter((id) => data.issues.has(id) && isOpen(data.issues.get(id)!)));
         }, section), checked: has(i.id) === ids.length });
         const list = (all: Issue[], section?: string) => all.filter((i) => !mine.has(i.id)).map((i) => item(i, section));
         if (q.trim()) return [...list(find(q)), ...list((further(q) ?? []).map((x) => x.issue), 'Shares some of the words')];
-        const ticked = now.flatMap((id) => data.issues.get(id) ?? []), rest = (all: Issue[]) => all.filter((i) => !now.includes(i.id)), like = rest(near).filter((i) => !mine.has(i.id)).slice(0, 6);
+        const ticked = now.flatMap((id) => data.issues.get(id) ?? []), rest = (all: Issue[]) => all.filter((i) => !now.includes(i.id)), like = rest(near).filter((i) => !mine.has(i.id) && !back(i)).slice(0, 6);
         return [...list(ticked, 'Now'), ...list(like, 'Alike'), ...list(rest(find('')).filter((i) => !like.includes(i)), 'Recently changed')];
     } };
 };

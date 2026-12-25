@@ -108,5 +108,6 @@ const kept = await make('Printer prints upside down', { status: 'todo', priority
 await call('POST', `/issues/${closed.id}/relations`, { related_issue_id: kept.id, relation_type: 'duplicates' }); await call('PATCH', `/issues/${closed.id}`, { status: 'canceled' });
 await p.goto(`${base}/next/issue/${kept.identifier}`); await want('open the one that was kept', async () => (await p.locator('.page .name').inputValue()) === kept.title && (await text('body')).includes(closed.title));
 await pickOne(['m', 'm'], closed); await press('Enter'); await want('it says which is a repeat of which', async () => (await text('.toast')).includes(`${closed.identifier} is a repeat of ${kept.identifier} already`) || await text('.toast'));
+await want('and how to turn it round', async () => (await text('.toast')).includes(`reopen ${closed.identifier} and take that link off first`) || await text('.toast'));
 await p.waitForTimeout(800); await want('and it stays open, with its link', async () => is([await state(kept), await ties(kept)], ['todo', [`duplicates incoming ${closed.identifier}`]]));
 await browser.close(); process.exit(bad ? 1 : 0);
