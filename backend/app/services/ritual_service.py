@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 
 from app.enums import (
     OwnerReview,
@@ -1481,8 +1481,9 @@ class RitualService:
         """Who may answer the reviews that wait may have changed (CHT-2456):
         a ticket's owner or holder, what somebody looks after, or
         ``ritual`` itself. Whoever can answer now is asked, and whoever no
-        longer can is not. The rituals that only admins answer are left alone,
-        unless ``of_admins``."""
+        longer can is not. Nobody is asked about a canceled ticket (CHT-2678).
+        The rituals that only admins answer are left alone, unless
+        ``of_admins``."""
         only = {} if of_admins else {"owner_review__isnull": False}
         rituals = [ritual] if ritual else await OxydeRitual.objects.filter(
             project_id=project_id, is_active=True, approval_mode=ApprovalMode.REVIEW, **only,
@@ -1499,15 +1500,21 @@ class RitualService:
         from app.services.owner_service import OwnerService  # it imports this module's callers
 
         everyone = await OwnerService().in_project(project)
-        for attestation in waiting:
-            issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id)
-            if issue is None:
-                continue
-            ritual = by_id[attestation.ritual_id]
-            answers = await owner_review.who_answers(
-                issue, ritual, attested_by=attestation.attested_by, everyone=everyone) if ritual.owner_review else None
-            await tell(AnswerersChanged(
-                ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers))
+        for found in waiting:
+            async with atomic():
+                # It must still wait when somebody is asked: the review may
+                # have been approved since, or the ticket canceled.
+                await take_writer_lock()
+                attestation = await OxydeRitualAttestation.objects.get_or_none(id=found.id, approved_at=None)
+                issue = await OxydeIssue.objects.get_or_none(id=found.issue_id)
+                if attestation is None or issue is None or issue.status == IssueStatus.CANCELED:
+                    continue
+                ritual = by_id[attestation.ritual_id]
+                answers = await owner_review.who_answers(
+                    issue, ritual, attested_by=attestation.attested_by, everyone=everyone,
+                ) if ritual.owner_review else None
+                await tell(AnswerersChanged(
+                    ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers))
 
     async def complete_gate_ritual_for_issue(
         self,

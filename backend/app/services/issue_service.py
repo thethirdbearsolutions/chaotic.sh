@@ -734,7 +734,8 @@ class IssueService:
         if saved is None:
             return None  # deleted meanwhile
         await ticket_changed.follow(
-            saved, reviewers=(saved.owner_id, saved.assignee_id, saved.status) != change.old_work)
+            saved, reviewers=(saved.owner_id, saved.assignee_id, saved.status) != change.old_work,
+            reopened=change.old_status == IssueStatus.CANCELED and saved.status != IssueStatus.CANCELED)
         return saved
 
     @staticmethod
@@ -1115,10 +1116,10 @@ class IssueService:
             ).all():
                 await waiting_move.call_off(intent, user_id, reason=TICKET_CANCELED_REASON)
                 change.canceled_intents.append(intent)
-            if change.canceled_intents:
-                # Nothing on the ticket waits on a decision now (as force-clear).
-                # In here, because asking again opens new ones (CHT-2604).
-                await tell(NothingToDecide(issue_ids=[issue.id]))
+            # Nothing on the ticket waits on a decision now, a review asked
+            # for ahead of its close too (CHT-2678). In here, because asking
+            # again opens new ones (CHT-2604).
+            await tell(NothingToDecide(issue_ids=[issue.id]))
 
     @staticmethod
     async def _follow_up(change: _Change) -> None:

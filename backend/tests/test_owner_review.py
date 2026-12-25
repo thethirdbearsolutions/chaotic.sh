@@ -1,6 +1,7 @@
 """A ritual the owner of the ticket's part may answer (CHT-2456): never
 whoever did the work, then others who review that part, then a team admin
 or, where the project says so, nobody."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -13,6 +14,8 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualRejection
 from app.oxyde_models.user import OxydeUser
+from app.services import owner_review
+from app.services.ritual_service import RitualService
 
 from .test_claim_before_approval import _headers, web  # noqa: F401
 
@@ -917,3 +920,64 @@ async def test_looking_up_their_projects_may_fail(crew, client, auth_headers, mo
     monkeypatch.setattr(owner_service.OxydeProjectOwner.objects, "filter", broken)
     r = await client.post(f"/api/agents/{crew['Bea'].id}/deactivate", headers=auth_headers)
     assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("asks", ["an owner", "the admins"])
+async def test_a_ticket_canceled_and_reopened(part, crew, ritual, ticket, attest, edit, test_user, asks):
+    """Its review was asked for ahead of the close. Nobody is asked about a
+    canceled ticket, and they are again once it is back (CHT-2678)."""
+    await part("Bea", builds=["src/web"])
+    if asks == "the admins":
+        await OxydeRitual.objects.filter(id=ritual.id).update(owner_review=None)
+    asked = {crew["Post"].id if asks == "an owner" else test_user.id}
+    await attest(crew["Ada"])
+    assert set(await _asked(ticket)) == asked
+
+    await edit(test_user, status="canceled")
+    assert await _asked(ticket) == {}
+    await edit(test_user, owner_id=crew["Bea"].id)
+    assert await _asked(ticket) == {}
+
+    await edit(test_user, status="todo", owner_id=crew["Post"].id)
+    assert set(await _asked(ticket)) == asked
+
+
+async def test_canceled_as_its_reviewers_are_asked_again(
+    part, crew, ritual, ticket, attest, edit, test_project, test_user, monkeypatch,
+):
+    await attest(crew["Ada"])
+    real, others = owner_review.who_answers, []
+
+    async def then_cancel(*args, **kwargs):
+        found = await real(*args, **kwargs)
+        if not others:  # by somebody else, who may be made to wait
+            others.append(asyncio.create_task(edit(test_user, status="canceled")))
+            await asyncio.wait(others, timeout=0.5)
+        return found
+    monkeypatch.setattr(owner_review, "who_answers", then_cancel)
+    await OxydeIssue.objects.filter(id=ticket.id).update(owner_id=crew["Bea"].id)
+    await RitualService.ask_again(test_project.id, issue_id=ticket.id)
+    await others[0]
+
+    assert await _asked(ticket) == {}
+
+
+async def test_approved_as_its_reviewers_are_asked_again(
+    part, crew, ritual, ticket, attest, decide, test_project, monkeypatch,
+):
+    await attest(crew["Ada"])
+    real, others = owner_review.who_answers, []
+
+    async def then_approve(*args, **kwargs):
+        found = await real(*args, **kwargs)
+        if not others:
+            others.append(None)
+            others.append(asyncio.create_task(decide(crew["Post"])))
+            await asyncio.wait(others[1:], timeout=0.5)
+        return found
+    monkeypatch.setattr(owner_review, "who_answers", then_approve)
+    await OxydeInboxEntry.objects.filter(issue_id=ticket.id).delete()  # nobody has been asked
+    await RitualService.ask_again(test_project.id, issue_id=ticket.id)
+    await others[1]
+
+    assert await _asked(ticket) == {}

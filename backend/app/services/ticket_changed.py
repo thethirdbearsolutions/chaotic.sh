@@ -15,15 +15,16 @@ from app.services import issue_relations, issue_responses
 logger = logging.getLogger(__name__)
 
 
-async def follow(issue: OxydeIssue, *, reviewers: bool, event: str = "updated") -> None:
+async def follow(issue: OxydeIssue, *, reviewers: bool, reopened: bool = False, event: str = "updated") -> None:
     """Call it after the change, with the ticket as it is now.
     ``reviewers``: its owner, its holder or its status is another, so other
-    people may answer its reviews."""
+    people may answer its reviews. ``reopened``: it was canceled, which asks
+    nobody, so whoever answers is asked again, admins too."""
     if reviewers:
         from app.services.ritual_service import RitualService  # it moves tickets, so it imports this
 
         try:
-            await RitualService.ask_again(issue.project_id, issue_id=issue.id)
+            await RitualService.ask_again(issue.project_id, issue_id=issue.id, of_admins=reopened)
         except Exception:
             logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
     team_id = await issue_responses.broadcast_issue(issue, event)
