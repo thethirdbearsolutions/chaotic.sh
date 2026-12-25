@@ -28,7 +28,8 @@ from oxyde import execute_raw
 from app.auth.authorize import authorize_consequence
 from app.db.transactions import atomic
 from app.db.write_guard import system_work
-from app.enums import ApprovalMode, IssueStatus, RitualTrigger, SprintStatus
+from app.enums import ApprovalMode, InboxEntryKind, IssueStatus, RitualTrigger, SprintStatus
+from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
@@ -447,6 +448,29 @@ async def authorize_moving_on(project_id: str) -> None:
     sprint = await limbo_sprint(project_id)
     if sprint is not None and not await pending_rituals(project_id, sprint.id):
         await authorize_consequence("sprint.modify", sprint)
+
+
+async def rituals_changed(project_id: str) -> None:
+    """A sprint ritual, or a group that chooses among them, was added,
+    changed or removed, so the project's waiting sprint may wait on others
+    now: the admins are asked about each it starts to wait on, and no more
+    about any it stopped waiting on (CHT-2690). Telling an admin again
+    what they were already asked leaves that entry as it is, read or put
+    away; one who came later is told now. Call it in the write's own
+    transaction, as `authorize_moving_on`, which it does too."""
+    sprint = await limbo_sprint(project_id)
+    if sprint is None:
+        return
+    await authorize_moving_on(project_id)
+    waits_on = await pending_rituals(project_id, sprint.id)
+    entries = await OxydeInboxEntry.objects.filter(
+        project_id=project_id, kind=InboxEntryKind.SPRINT_RITUAL, resolved_at=None,
+    ).values("ritual_id").all()
+    for ritual_id in {e["ritual_id"] for e in entries} - {r.id for r in waits_on}:
+        await tell(SprintRitualsDecided(project_id=project_id, ritual_id=ritual_id))
+    project = await OxydeProject.objects.get(id=project_id)
+    for ritual in waits_on:
+        await ask_admins_about(ritual, sprint, project)
 
 
 async def finish_after_answer(sprint_id: str) -> str | None:
