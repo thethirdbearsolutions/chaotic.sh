@@ -72,7 +72,7 @@ include = ["src/cli", "src/chaotic_mcp_tools"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "../testdata"]
 asyncio_mode = "auto"
 # One worker per core, as in backend/pytest.ini; a file's tests stay together,
 # in order. `-n 0` runs them serially, for print debugging or ordering questions.

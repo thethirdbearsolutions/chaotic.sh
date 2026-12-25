@@ -929,6 +929,37 @@ class TestStatusSaysSo:
             system._print_unfinished_upgrade()
         assert ("chaotic system upgrade --yes" in _flat(capsys.readouterr().out)) is said
 
+    @pytest.fixture
+    def by_hand(self, monkeypatch, capsys):
+        """What it says once the old version is checked out again."""
+        def says(health=None, running=True, whole=True, **more):
+            _killed(CHANGING, **more)
+            for name, answer in (("get_current_commit", OLD), ("is_service_running", running), ("get_health", health),
+                                 ("health_check", None), ("load_server_json", {}), ("_git_query", subprocess.CompletedProcess(
+                                     [], 0, "" if whole else " M backend/app/main.py\n", ""))):
+                monkeypatch.setattr(system, name, lambda *a, answer=answer, **k: answer)
+            system._print_unfinished_upgrade()
+            assert system.UPGRADE_JOURNAL.exists()  # status changes nothing
+            return _flat(capsys.readouterr().out)
+        return says
+
+    WORKS = {"db": "ok", "git_sha": OLD[:8]}
+
+    def test_not_if_the_old_version_was_put_back_and_works(self, by_hand):
+        """CHT-2664: it said to upgrade again, which they had just undone."""
+        assert by_hand(self.WORKS) == ""
+
+    @pytest.mark.parametrize("health, more", [
+        (None, {}), ({**WORKS, "db": "error"}, {}), ({**WORKS, "git_sha": NEW[:8]}, {}), ({"db": "ok"}, {}),
+        ({**WORKS, "git_sha": "unknown"}, {}), (WORKS, {"whole": False}),
+        (WORKS, {"earlier": {"from_commit": "older"}})])  # OLD itself was never finished
+    def test_but_it_is_unless_that_is_sure(self, by_hand, health, more):
+        assert "To put it right: chaotic system upgrade --yes" in by_hand(health, **more)
+
+    def test_a_stopped_one_is_told_both_ways_out(self, by_hand):
+        said = by_hand(running=False)
+        assert "To finish it: chaotic system upgrade --yes" in said and "start it instead: chaotic system start" in said
+
 
 class TestGitCutShort:
     @pytest.fixture

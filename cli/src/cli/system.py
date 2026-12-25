@@ -27,8 +27,10 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import uuid
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -291,6 +293,52 @@ def _kill_group(proc: subprocess.Popen) -> bool:
     return False
 
 
+@contextlib.contextmanager
+def _signals_held() -> Iterator[Callable[[], None]]:
+    """Ctrl-C, a hangup or a stop that arrives in here waits until the
+    function this yields is called, or the block ends.
+
+    A signal raises wherever Python happens to be. Between a child's start
+    and the `try` that stops it, that left the child running with nobody to
+    stop it (CHT-2667): a moment, but a long one on a busy machine.
+
+    The handlers are changed and put back with the signals blocked, all or
+    none: one that raised halfway would leave the others swallowed for good."""
+    signals = (signal.SIGINT, *_upgrade_lock_signals())
+    held: list[int] = []
+    previous = {}
+
+    @contextlib.contextmanager
+    def blocked() -> Iterator[None]:
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+    def release() -> None:
+        if previous:
+            with blocked():
+                while previous:
+                    signal.signal(*previous.popitem())
+        while held:
+            signal.raise_signal(held.pop(0))
+
+    try:
+        # Only the main thread may set handlers, and only it runs them.
+        if threading.current_thread() is threading.main_thread() and hasattr(signal, "pthread_sigmask"):
+            with blocked():
+                for signum in signals:
+                    handler = signal.getsignal(signum)
+                    # One left to its default ends the CLI at once, as it always did.
+                    if callable(handler):
+                        previous[signum] = handler
+                        signal.signal(signum, lambda n, _frame: held.append(n))
+        yield release
+    finally:
+        release()
+
+
 def _run_in_own_group(cmd: list[str], cwd: Path | None, check: bool, timeout: int | None,
                       env: dict | None) -> subprocess.CompletedProcess:
     """subprocess.run, but the command leads a new session, and a timeout or
@@ -303,28 +351,30 @@ def _run_in_own_group(cmd: list[str], cwd: Path | None, check: bool, timeout: in
     a session of its own also keeps the terminal's Ctrl-C from reaching
     the migration mid-write; the CLI stops it here instead, then rolls back.
     """
-    proc = subprocess.Popen(
-        cmd, cwd=cwd, env=env, text=True, errors="replace", start_new_session=True,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        # CHT-1977: work done for a lock holder holds the lock as long as
-        # it runs, even if the CLI is killed outright.
-        pass_fds=upgrade_lock_pass_fds(),
-    )
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        gone = _kill_group(proc)
-        stdout, stderr = _drain(proc)
-        if not gone:
-            # Also seen when only unreaped zombies are left (a container
-            # whose PID 1 does not reap), so this is a note, not an alarm.
-            console.print(f"[yellow]Could not confirm that every process started by "
-                          f"{escape(' '.join(cmd))} has exited (process group {esc(proc.pid)}).[/yellow]")
-        raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr) from None
-    except BaseException:  # KeyboardInterrupt above all
-        _kill_group(proc)
-        _drain(proc)
-        raise
+    with _signals_held() as release:
+        proc = subprocess.Popen(
+            cmd, cwd=cwd, env=env, text=True, errors="replace", start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            # CHT-1977: work done for a lock holder holds the lock as long as
+            # it runs, even if the CLI is killed outright.
+            pass_fds=upgrade_lock_pass_fds(),
+        )
+        try:
+            release()
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            gone = _kill_group(proc)
+            stdout, stderr = _drain(proc)
+            if not gone:
+                # Also seen when only unreaped zombies are left (a container
+                # whose PID 1 does not reap), so this is a note, not an alarm.
+                console.print(f"[yellow]Could not confirm that every process started by "
+                              f"{escape(' '.join(cmd))} has exited (process group {esc(proc.pid)}).[/yellow]")
+            raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr) from None
+        except BaseException:  # KeyboardInterrupt above all
+            _kill_group(proc)
+            _drain(proc)
+            raise
     if check and proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, cmd, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
@@ -2069,9 +2119,18 @@ def _cut_off(backup_path: Path) -> bool:
         return False
 
 
-def _clear_unfinished_backups() -> None:
-    """Remove what killed backups left: they can be as big as the database.
-    Only with UPGRADE_LOCK held, as every command that makes a backup does:
+def free_space(path: Path) -> int | None:
+    """Bytes this user may still write where `path` is, or None if that
+    cannot be told."""
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def unfinished_backups() -> list[Path]:
+    """What killed backups left: it can be as big as the database.
+    To be removed only with UPGRADE_LOCK held, as every command that makes a backup does:
     without it, one of these could be another command's, being written."""
     cut_off = [path for path in DATA_DIR.glob("chaotic.db.backup-*")
                if not path.name.endswith(_SQLITE_COMPANIONS) and _cut_off(path)]
@@ -2080,9 +2139,12 @@ def _clear_unfinished_backups() -> None:
     # name (CHT-2507). The archive first: a kill in here must not lose track of it.
     named = [get_backup_path(path.name.removeprefix(_UNFINISHED_BACKUP)) for path in unfinished]
     archives = [attachments_backup_for(backup) for backup in named if not os.path.lexists(backup)]
-    leftovers = [*archives, *unfinished, *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
-                 *(path.with_name(path.name + "-journal") for path in cut_off)]
-    for path in leftovers:
+    return [*archives, *unfinished, *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
+            *(path.with_name(path.name + "-journal") for path in cut_off)]
+
+
+def _clear_unfinished_backups() -> None:
+    for path in unfinished_backups():
         try:
             path.unlink(missing_ok=True)
         except OSError:
@@ -4152,8 +4214,26 @@ def _print_unfinished_upgrade() -> None:
         return  # moved on by hand since
     if entry.phase != upgrade_journal.CHANGING and upgrade_journal.answers(server_ops.for_command(), commit):
         return
+    if entry.phase == upgrade_journal.CHANGING and commit == entry.from_commit and not entry.earlier:
+        # The old version and its backup may have been put back by hand (CHT-2664).
+        if not is_service_running():
+            console.print("[red]An upgrade was cut short. To finish it: chaotic system upgrade --yes[/red]\n"
+                          "If you have put the old version and its backup back since, start it instead: chaotic system start")
+            return
+        if _works_as(commit):
+            return
     console.print("[red]An upgrade was cut short and left the server between two versions. "
                   "To put it right: chaotic system upgrade --yes[/red]")
+
+
+def _works_as(commit: str) -> bool:
+    """The server is up as `commit`, reads its database, and has no files of
+    another version. Only if sure: the journal may hold the only way back."""
+    info = load_server_json()
+    health = get_health(info.get("port", DEFAULT_PORT), host=info.get("host", "127.0.0.1")) or {}
+    sha = str(health.get("git_sha") or "")
+    return (health.get("db") == "ok" and len(sha) >= _MIN_SHA_PREFIX and commit.startswith(sha)
+            and upgrade_journal._checkout_is_whole(server_ops.for_command()))
 
 
 def _upgrade_lock_taken() -> bool:

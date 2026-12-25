@@ -50,6 +50,20 @@
 - **Post the full review as a PR comment FIRST**, before responding with fixes
 - Address or ticket every issue found - fix, ticket, or pushback with explanation
 - Don't merge until review is complete and all issues addressed
+- Push, then run `just before-merge` as the last thing before merging: two
+  branches can each add a migration with the same number, git merges both, and
+  main is broken (CHT-2672). It takes a few seconds. It also refuses while main
+  is held or its last full run was red (CHT-2702). The mend of a red main goes
+  in with `--anyway "why"`, and says so on its PR. So does the release a hold
+  is for; anybody else asks first, on the ticket the hold names.
+- To hold main, `just hold-main "the release, CHT-XX"`, and `--lift` when
+  you're done; it ends by itself after two hours. The reason is public: name
+  the ticket, nobody and nothing else. A message is not a hold.
+- After merging, run `just check-main --last`. If no run is recorded, or three
+  or more were merged since the last one, start one: `just check-main`
+  (CHT-2703). If it's red, mend it or revert what broke it, then run it again:
+  main stays red for everybody until a run is green. If main wasn't at fault
+  (a download failed), just run it again.
 
 ### 6. This Repo Is Public
 Any Chaotic instance, including the one this project is tracked in, may
@@ -312,7 +326,7 @@ first `###` becomes the release notes) and refresh the three `uv.lock` files
 `gh workflow run publish-cli.yml --ref main`. If only the tag failed, the top
 of that file says what to do. Before merging the bump, run CI
 on its branch (`gh workflow run CI --ref <branch>`): some tests only run on
-Linux.
+Linux. Hold main (`just hold-main`) from then until the release is out.
 
 ## Project Structure
 
