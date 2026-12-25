@@ -8,9 +8,11 @@ const call = async (method, path, body) => {
     if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
     return r.json();
 };
+/** The first load of a page can be slow on a busy machine. What the app does itself has the short limit. */
+const OPENING = { timeout: 30_000 };
 const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addInitScript((t) => localStorage.setItem('chaotic_token', t), seed.tok.ada);
-const p = await ctx.newPage(); p.setDefaultTimeout(4000); let bad = 0;
+const p = await ctx.newPage(); p.setDefaultTimeout(4000); p.setDefaultNavigationTimeout(OPENING.timeout); let bad = 0;
 p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
 const press = async (...ks) => { for (const k of ks) { await p.keyboard.press(k); await p.waitForTimeout(60); } };
 const want = async (what, f) => { let got; for (let n = 0; n < 20; n++) { got = await f(); if (got === true) break; await p.waitForTimeout(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
@@ -29,7 +31,7 @@ const shot = (name) => shots && p.screenshot({ path: `${shots}/${name}.png` });
 try {
     const made = []; for (const n of [1, 2, 3]) made.push(await call('POST', `/projects/${seed.project}/issues`, { title: `Kettle ${n}`, status: 'todo', priority: 'low' }));
     const [one, two] = made;
-    await p.goto(`${base}/next/issue/${one.identifier}`); await p.waitForSelector('.issue'); await p.waitForTimeout(1200);
+    await p.goto(`${base}/next/issue/${one.identifier}`); await p.waitForSelector('.issue', OPENING); await p.waitForTimeout(1200);
 
     await typed('bob high'); await shot('1-words');
     await want('it shows what the words mean, first', async () => is(await top(), `Assign to: ${people.get('bob').name} · Priority: High`));

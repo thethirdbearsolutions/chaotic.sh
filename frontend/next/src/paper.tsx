@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { changed, data, issueOf, loadPaper, remark, remarkOn } from './data.ts';
 import { current, scroll } from './commands.tsx';
-import { Prose, Writing, headings, type Hand } from './editor.tsx';
+import { Prose, Writing, headings, reach, toPart, type Hand } from './editor.tsx';
 import { Remark, Row, who } from './issue.tsx';
 import { Bar, Tool } from './list.tsx';
 import { cameFrom, land, leavePaper, openIssue, screen, where, type Origin } from './screen.ts';
@@ -45,20 +45,22 @@ function Read({ paper: p, lost }: { paper: Paper; lost: boolean }) {
     const [parts, setParts] = useState<{ level: number; name: string }[]>([]);
     const heads = () => headings(scroller.current!.querySelector('.paper')!);
     useLayoutEffect(() => setParts(heads().map((h) => ({ level: Number(h.tagName[1]), name: h.textContent ?? '' }))), [text]);
-    useLayoutEffect(() => land(scroller.current!), []);
+    useLayoutEffect(() => { if (!land(scroller.current!) && location.hash) toPart(scroller.current!.querySelector('.paper')!, location.hash); }, []);
+    const theirs = p.team_id !== data.team.id && data.teams.find((t) => t.id === p.team_id);
     const top = Math.min(...parts.map((x) => x.level)), tickets = (data.linked.get(p.id) ?? []).map((x) => data.issues.get(x)).filter((i): i is Issue => !!i);
     const said = data.remarks.get(p.id) ?? [];
     return (
-        <article className="issue" aria-label={p.title}>
+        <article className="issue" aria-label={p.title} data-id={p.id}>
+            {screen.details && contents(text) && parts.length > 0 && <nav className="details contents" aria-label="Contents"><h3>Contents</h3>{parts.map((x, n) => <button key={n} className="prop" style={{ paddingLeft: 8 + 12 * (x.level - top) }} onClick={() => { const h = heads()[n]; if (h) reach(h); }}><span>{x.name}</span></button>)}</nav>}
             <div className="scroll" ref={scroller}><div className="page">
                 <h1 className="name">{p.icon && <span aria-hidden>{p.icon} </span>}{p.title}</h1>
                 <p className="byline"><Face id={p.author_id ?? 'gone'} size={16} />{who(p.author_id, p.author_name)}<span>·</span><time title={new Date(p.updated_at).toLocaleString()}>changed {ago(p.updated_at)}</time>{project && <><span>·</span>{project.name}</>}{p.labels.map((l) => <span key={l.id} className="tag"><Dot c={l.color} />{l.name}</span>)}</p>
+                {theirs && <p className="note">This is in {theirs.name}. Its tickets and new comments show there. <button className="link" onClick={() => { localStorage.setItem('chaotic_next_team', theirs.id); location.reload(); }}>Switch to {theirs.name}</button></p>}
                 {lost && <p className="note" role="alert">What’s new here could not be loaded. Trying again…</p>}
                 <div className="paper">{text.trim() ? <Prose md={text} /> : <p className="note">There’s nothing in it yet.</p>}</div>
                 {tickets.length > 0 && <section className="kids"><h2>Linked issues</h2>{tickets.map((i) => <Row key={i.id} issue={i} onClick={() => openIssue(i.id, { ids: tickets.map((x) => x.id), title: p.title })} />)}</section>}
                 <section className="thread"><h2>Comments</h2>{said.map((c) => <Remark key={c.id} said={c} />)}<Answer id={p.id} /></section>
             </div></div>
-            {screen.details && contents(text) && parts.length > 0 && <aside className="details contents"><h3>Contents</h3>{parts.map((x, n) => <button key={n} className="prop" style={{ paddingLeft: 8 + 12 * (x.level - top) }} onClick={() => heads()[n]?.scrollIntoView({ block: 'start' })}><span>{x.name}</span></button>)}</aside>}
         </article>
     );
 }

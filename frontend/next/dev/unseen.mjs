@@ -13,12 +13,14 @@ let bad = 0;
 const want = async (what, f) => { let got; for (let n = 0; n < 15; n++) { got = await f(); if (got === true) break; await wait(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
 const is = (a, b) => JSON.stringify(a) === JSON.stringify(b) || { got: a, not: b };
 const late = setTimeout(() => { console.log('BAD  took over 6 minutes'); process.exit(1); }, 360_000);
+/** The first load of a page can be slow on a busy machine. What the app does itself has the short limit. */
+const OPENING = { timeout: 30_000 };
 const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addInitScript(([t, team]) => { localStorage.setItem('chaotic_token', t); localStorage.setItem('chaotic_next_team', team); }, [seed.tok.ada, seed.team]);
-const p = await ctx.newPage(); p.setDefaultTimeout(4000);
+const p = await ctx.newPage(); p.setDefaultTimeout(4000); p.setDefaultNavigationTimeout(OPENING.timeout);
 p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
 const press = async (...ks) => { for (const k of ks) { await p.keyboard.press(k); await wait(80); } };
-const open = async (path = '/next') => { await p.goto(base + path); await p.waitForSelector('.app'); await wait(1500); };
+const open = async (path = '/next') => { await p.goto(base + path); await p.waitForSelector('.app', OPENING); await wait(1500); };
 const click = async (name) => { await p.getByRole('button', { name }).first().click(); await wait(150); };
 /** What waits for Ada, as the page has it: undone and not yet sent count too. */
 const waits = (id) => p.evaluate((x) => window.chaotic.data.approvals.get(x)?.map((a) => a.ritual_name).sort() ?? [], id);

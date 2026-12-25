@@ -21,6 +21,8 @@ const at = () => place(listKey(where()));
 export function targets(): string[] {
     const w = where();
     if (w.view === 'issue') { const i = issueOf(w.key!); return i ? [i.id] : []; }
+    // A document may be on the way back to a ticket. It isn't in front of you.
+    if (w.view === 'document') return [];
     const p = at();
     // Looking at one, that's the one you mean.
     if (p.picked.size && !screen.peek) return [...p.picked];
@@ -124,7 +126,7 @@ const search = (): MenuSpec => {
     return { hint: data.projects.length > 1 ? 'Search issues in every project…' : 'Search issues…', wide: true, ranked: true, list: listOf(both), none: looking, items: (q) => {
         const hits = find(q), more = further(q) ?? [], ids = [...hits, ...more.map((x) => x.issue)].map((i) => i.id);
         const item = (i: Issue, section?: string) => issueItem(i, () => openIssue(i.id, { ids, title: 'Search' }), section);
-        return [...hits.map((i) => item(i, q ? undefined : 'Recently changed')), ...more.map((x) => ({ ...item(x.issue, 'Shares some of the words'), why: x.why })), ...(q.trim() ? (shelved.of(q)?.hits ?? []).map((h) => paperItem(h.id, 'Documents')) : [])];
+        return [...hits.map((i) => item(i, q ? undefined : 'Recently changed')), ...more.map((x) => ({ ...item(x.issue, 'Shares some of the words'), why: x.why })), ...(plainly(q).length > 2 ? (shelved.of(q)?.hits ?? []).map((h) => paperItem(h.id, 'Documents')) : [])];
     } };
 };
 
@@ -132,17 +134,17 @@ const search = (): MenuSpec => {
 const titles = new Map<string, Paper>();
 let recent: string[] | null = null;
 const listPapers = async (search: string) => { const some = await api<Paper[]>('GET', `/teams/${data.team.id}/documents?limit=12${search && `&search=${encodeURIComponent([...search].slice(0, 200).join(''))}`}`); for (const p of some) titles.set(p.id, p); return some.map(({ id }) => ({ id })); };
-const shelved = recaller(listPapers, changed);
+const shelved = recaller(listPapers, changed, 1);
 const paperItem = (id: string, section?: string): Item => { const p = titles.get(id)!; return { id, label: p.title, note: `${data.known.get(p.author_id ?? '')?.name ?? p.author_name ?? ''} · ${ago(p.updated_at)}`, icon: p.icon ? <span>{p.icon}</span> : <Icon is="page" />, section, run: () => openPaper(id) }; };
 function papers(): MenuSpec {
     let failed = false;
     shelved.forget();
     void listPapers('').then((l) => { recent = l.map((x) => x.id); }, () => { failed = true; }).then(changed);
-    // Two letters are too few to ask with, and may still be part of a title that's here.
-    const few = (q: string) => plainly(q).length < 3;
+    // Those changed last are here already, and stay on top when the server's come in under them.
+    const here = (q: string) => (recent ?? []).filter((id) => { const t = titles.get(id)!.title.toLowerCase(); return plainly(q).split(' ').every((w) => t.includes(w)); });
     return { hint: 'Open a document: any words of its title…', wide: true, ranked: true,
-        none: (q) => (few(q) ? (failed ? 'The server can’t be asked just now' : !recent ? 'Looking…' : plainly(q) ? 'Say a little more of the title' : 'There are no documents yet') : !shelved.of(q) ? 'Looking…' : shelved.of(q)!.failed ? 'The server can’t be asked just now' : 'No document has these words in its title'),
-        items: (q) => (few(q) ? (recent ?? []).filter((id) => titles.get(id)!.title.toLowerCase().includes(plainly(q))).map((id) => paperItem(id, 'Recently changed')) : (shelved.of(q)?.hits ?? []).map((h) => paperItem(h.id))) };
+        none: (q) => (!plainly(q) ? (failed ? 'The server can’t be asked just now' : !recent ? 'Looking…' : 'There are no documents yet') : !shelved.of(q) ? 'Looking…' : shelved.of(q)!.failed ? 'The server can’t be asked just now' : 'No document has these words in its title'),
+        items: (q) => { const near = here(q); return !plainly(q) ? near.map((id) => paperItem(id, 'Recently changed')) : [...near, ...(shelved.of(q)?.hits ?? []).map((h) => h.id).filter((id) => !near.includes(id))].map((id) => paperItem(id)); } };
 }
 
 const toggle = (field: string, label: string, v: { id: string; label: string }) => {

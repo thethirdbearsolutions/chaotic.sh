@@ -24,7 +24,7 @@ export interface Paper {
 export interface Activity { id: string; user_id: string | null; user_name: string | null; user?: Principal | null; activity_type: string; field_name: string | null; old_value: string | null; new_value: string | null; sprint_name: string | null; created_at: string }
 export interface Relation { id: string; issue_id: string; related_issue_id: string; relation_type: string; related_issue_identifier: string; direction: string }
 export interface Entry {
-    id: string; kind: string; issue_id: string | null; document_id?: string | null; document_title?: string | null; project_id?: string | null; ritual_id: string | null; ritual_name: string | null; source_user_id: string | null; source_user_name: string | null; source_user?: Principal | null;
+    id: string; /** The comment it's about. */ comment_id?: string | null; kind: string; issue_id: string | null; document_id?: string | null; document_title?: string | null; project_id?: string | null; ritual_id: string | null; ritual_name: string | null; source_user_id: string | null; source_user_name: string | null; source_user?: Principal | null;
     title: string; body: string | null; created_at: string; read_at: string | null; archived_at: string | null; state: string;
 }
 /** A line on the desk that you have put away, and what it said then. */
