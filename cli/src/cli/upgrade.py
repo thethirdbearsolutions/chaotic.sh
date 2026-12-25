@@ -1254,6 +1254,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
                 "(it caps chaotic.socket's backlog) or set a larger Backlog= in the socket unit.[/yellow]"
             )
 
+    journal = upgrade_journal.read()
     upgrade_journal.end()
 
     # The CLI last (CHT-2000): the server does not need it, so it no
@@ -1261,7 +1262,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     # upgraded and running, and says so; nothing is rolled back.
     console.print("Reinstalling the CLI...")
     auto_upgrade.phase(auto_upgrade.CLI)
-    auto_upgrade.server_upgraded(current_commit, target_commit)
+    auto_upgrade.server_upgraded(current_commit, target_commit, journal.failed if journal else [])
     cli_ok, cli_message, cli_interrupted = ops.release.reinstall_cli_after_upgrade(window.progress)
     if cli_ok:
         console.print(f"  [dim]{escape(cli_message)}[/dim]")
