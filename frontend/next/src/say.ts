@@ -88,34 +88,43 @@ export function say<W extends Word>(phrase: string, words: W[]): Heard<W> {
         const t = said[i], last = i === said.length - 1, field = FIELD[t];
         // “In progress” and “no priority” before “in” and “no”; “next sprint” without either.
         const here = longest(i, plain), home = longest(i, homes, true);
-        if (home[1] > here[1]) { take(...home); continue; }
-        if (here[1] > 1 && !IN.has(t)) { take(...here); continue; }
+        // “No sprint”, but “no sprint 2” isn't that and a 2.
+        const emptied = NOT.has(t) && field !== 'label' && !!FIELD[said[i + 1]] && !here[0].some((w) => w.part === 'label');
+        if (home[1] > here[1] && !emptied) { take(...home); continue; }
+        if (here[1] > 1 && !IN.has(t) && !emptied) { take(...here); continue; }
         if (last && OPEN.has(t) && !here[1]) return none();
         if (NOT.has(t)) {
             const labels = plain.filter((w) => w.part === 'label');
             i++;
-            for (let any = false; ; any = true) {
+            for (let any = false, or = false; ; any = true) {
                 // “Remove the api label”, “remove label api”.
                 while (SMALL.has(said[i]) || (FIELD[said[i]] === 'label' && i + 1 < said.length)) i++;
                 if (i >= said.length) return any ? unknown() : none();
                 const part = FIELD[said[i]], empty = part && part !== 'label' ? words.filter((w) => w.part === part && namesOf(w)[0].startsWith('no ')) : [];
                 const [those, n] = longest(i, labels), [others, m] = longest(i, plain);
-                // “No estimate”, however it's put.
-                if (empty.length) take(empty, 1);
+                const only = (n: number) => none(`Only a label can be taken away, not “${said.slice(i, i + n).join(' ')}”`);
+                // “No estimate”, however it's put. “Not an epic” is about the kind, and “remove the sprint 2” about that one.
+                if (empty.length) {
+                    if (said[i - 1] === 'a' || said[i - 1] === 'an') return only(1);
+                    const its = words.filter((w) => w.part === part && !empty.includes(w)), more = Math.max(longest(i, its)[1], 1 + longest(i + 1, its)[1], /^\d/.test(said[i + 1] ?? '') ? 2 : 0);
+                    if (more > 1) return only(more);
+                    take(empty, 1);
+                }
                 else if (part === 'label') return none('Say which label to take away');
                 // A word that's a label and something else is more likely the label, after “no”.
                 else if (n && n >= m && (any ? others.some((w) => w.part === 'label') : true)) {
-                    slots.push([...those.map((word) => ({ word, off: true })), ...(any ? others.filter((w) => w.part !== 'label').map((word) => ({ word })) : [])]);
+                    slots.push([...those.map((word) => ({ word, off: true })), ...(any && !or ? others.filter((w) => w.part !== 'label').map((word) => ({ word })) : [])]);
                     i += n;
                     if (FIELD[said[i]] === 'label') i++;
-                } else if (!any || t === 'remove' || t === 'without') return none(`Only a label can be taken away, not “${m ? said.slice(i, i + m).join(' ') : said[i]}”`);
+                } else if (!any || or || t === 'remove' || t === 'without') return only(m || 1);
                 else break;
-                // “No api and perf” is about both.
+                // “No api and perf” is about both, and after “or” there's nothing else it can be.
                 const and = i;
-                while (said[i] === 'and' || said[i] === 'or') i++;
+                or = false;
+                while (said[i] === 'and' || said[i] === 'or') or = said[i++] === 'or' || or;
                 if (i >= said.length) break;
                 if (i === and && !longest(i, labels)[1]) break;
-                if (NOT.has(said[i]) || (FILLER.has(said[i]) && !SMALL.has(said[i]))) break;
+                if (NOT.has(said[i]) || (!or && FILLER.has(said[i]) && !SMALL.has(said[i]))) break;
             }
             continue;
         }
@@ -147,9 +156,15 @@ export function say<W extends Word>(phrase: string, words: W[]): Heard<W> {
             let to = i + 1, as = false;
             while (to < said.length && FILLER.has(said[to])) as = said[to++] === 'as' || as;
             const next = longest(to, plain), all = closest(plain, t, 3).map((word) => ({ word })), verb = as || next[0].some((w) => w.part === 'status');
-            // “Move it to webhooks”.
-            const home = t === 'to' && !next[1] ? longest(to, homes) : [];
-            if (home[1]) { i = to; take(home[0] as W[], home[1] as number); continue; }
+            // “Change api to perf” is a swap, which nothing here can say.
+            if (t === 'change' && next[1] && !FIELD[said[to]] && said[to + next[1]] === 'to') return none('Say what it should be, not what it is now');
+            // “Move it to webhooks”, by the start of its name. What's assigned or given goes to somebody.
+            let verbs = i;
+            while (verbs > 0 && FILLER.has(said[verbs - 1])) verbs--;
+            if (t === 'to' && !next[1] && !said.slice(verbs, i).some((v) => v === 'assign' || v === 'give')) {
+                const [near, n] = longest(to, homes), begun = near.filter((w) => fits(w, said.slice(to, to + n).join(' ')) > 1);
+                if (begun.length) { i = to; take(begun, n); continue; }
+            }
             if (all.length) slots.push(verb ? [null, ...all] : [...all, null]);
             i++; continue;
         }

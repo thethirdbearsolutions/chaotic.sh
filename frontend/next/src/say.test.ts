@@ -117,6 +117,41 @@ it('never gives what “no” came before, whatever that is', () => {
             if (!/bob|high/i.test(name)) expect([no, name, rest, got.length]).toEqual([no, name, rest, 0]);
         }
 });
+it('never turns what’s left of a field into another one', () => {
+    const more = [...WORDS, w('sprint', 'Sprint 3')];
+    for (const x of ['remove the sprint 2', 'remove sprint 2', 'no sprint 2', 'no api and sprint 2', 'remove sprint 7', 'not the sprint 2', 'remove the next sprint', 'remove epic webhooks', 'no epic billing', 'remove priority high', 'no estimate 3', 'no assignee bob'])
+        expect([x, say(x, more).readings, say(x, more).why]).toEqual([x, [], expect.stringMatching(/^Only a label can be taken away, not “/)]);
+    expect(why('remove the sprint 2')).toBe('Only a label can be taken away, not “sprint 2”');
+    expect(all('no sprint')).toEqual(['No sprint']);
+    expect(all('no priority bob')).toEqual(['No priority, Bob Tanaka']);
+    expect(all('no sprint high')).toEqual(['No sprint, High']);
+    expect(all('no priority and 3 points')).toEqual(['No priority, 3 points']);
+});
+it('takes “not an epic” for what it is, not for “no epic”', () => {
+    expect(why('not an epic')).toBe('Only a label can be taken away, not “epic”');
+    expect(why('not a priority')).toBe('Only a label can be taken away, not “priority”');
+    expect(all('no epic')).toEqual(['No epic']);
+});
+it('hears neither in “no … or …”', () => {
+    for (const x of ['no api or high', 'no api or bob', 'no api or bug', 'not api or done', 'no api and perf or high', 'no priority or high', 'no api or set high']) expect([x, say(x, WORDS).readings]).toEqual([x, []]);
+    expect(why('no api or high')).toBe('Only a label can be taken away, not “high”');
+    expect(all('no api or perf')).toEqual(['not api, not perf']);
+    expect(all('no api or docs')).toEqual(['not api, not docs']);
+    expect(all('no api or perf and high')).toEqual(['not api, not perf, High']);
+    expect(all('no priority or estimate')).toEqual(['No priority, No estimate']);
+});
+it('assigns to people only, and moves to an epic by the start of its name', () => {
+    for (const x of ['assign to webhooks', 'assign it to audit', 'assign to event', 'give this to log', 'move to event', 'move to log']) expect([x, say(x, WORDS).readings]).toEqual([x, []]);
+    expect(why('assign to finch')).toEqual(['Albert Finch']);
+    expect(say('assign to robin', [...WORDS, w('epic', 'Robin’s old jobs'), w('epic', 'Finish Robin’s jobs')])).toMatchObject({ readings: [], why: 'Nothing here is called “robin”' });
+    for (const x of ['move to webhooks', 'move it to the webhooks epic', 'add this to webhooks']) expect([x, all(x)]).toEqual([x, ['Webhooks that never drop an event']]);
+    expect(all('assign to bob and move to webhooks')).toEqual(['Bob Tanaka, Webhooks that never drop an event']);
+});
+it('doesn’t take a swap for having both', () => {
+    expect(why('change api to perf')).toBe('Say what it should be, not what it is now');
+    for (const x of ['change priority to high', 'change it to high', 'change the priority to high']) expect([x, all(x)]).toEqual([x, ['High']]);
+    expect(all('change the epic to webhooks')).toEqual(['Webhooks that never drop an event']);
+});
 it('makes nothing of what isn’t finished', () => {
     for (const x of ['', '  ', 'move it to', 'bob in', 'bob no', 'bob priority', 'change assignee', 'move it to the', 'in sprint']) expect([x, say(x, WORDS)]).toEqual([x, { readings: [], more: false, why: undefined }]);
     expect(all('bo and')).toEqual(['Bo Larsen']);
