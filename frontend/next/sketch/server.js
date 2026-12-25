@@ -150,7 +150,7 @@
     ['PATCH', `/issues/${U}`, (q, b, id) => (find(id) ? patch(find(id), b) : [404, { detail: 'Issue not found' }])],
     ['POST', '/issues/batch', (q, b) => ({ results: b.changes.map((c) => {
       const i = find(c.issue_id), out = i ? patch(i, c.update) : [404, { detail: 'Issue not found' }];
-      return out[0] === 200 ? { issue_id: c.issue_id, ok: true, status: 200, issue: out[1] } : { issue_id: c.issue_id, ok: false, status: out[0], detail: out[1].detail };
+      return out[0] === 200 ? { issue_id: c.issue_id, saved: true, issue: out[1] } : { issue_id: c.issue_id, saved: false, status: out[0], detail: out[1].detail };
     }) })],
     ['DELETE', `/issues/${U}`, (q, b, id) => { const n = issues.findIndex((i) => i.id === id); if (n >= 0) issues.splice(n, 1); send('deleted', 'issue', { id }); return [204]; }],
     ['POST', `/projects/${U}/issues`, (q, b, p) => {
