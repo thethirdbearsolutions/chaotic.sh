@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from app.auth.access import reads, writes
+from app.auth.reach import sees_external_ref
 from app.api.deps import CurrentUser, NotAppSession, body_of
 from app.enums import AgentKind
 from app.schemas.pace import PaceList, PaceSet
@@ -29,8 +30,6 @@ async def get_user(user_id: str, current_user: CurrentUser) -> UserLookupRespons
     response = UserLookupResponse.model_validate(user)
     response.parent_user_name, response.registered_by_name = await UserService().related_names(user)
     if user.is_agent:
-        from app.api.agents import sees_external_ref
-
         if not await sees_external_ref(current_user, user):
             response.external_ref = None
             # A session identity's address was made from its external_ref

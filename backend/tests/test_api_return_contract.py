@@ -99,7 +99,7 @@ def _is_schema_return(annotation, *, allow_scalars: bool = False) -> bool:
     A response schema, ``list[schema]``, ``None``, or unions of those.
     ``dict`` is deliberately NOT accepted: ``-> dict`` would let
     ``{"items": [row, ...]}`` through unseen. Scalars (str/bool/int) are
-    allowed only for the undecorated helpers (``get_author_name``), never
+    allowed only for the undecorated helpers, never
     for anything a tool calls.
     """
     if annotation is None or annotation is type(None):
