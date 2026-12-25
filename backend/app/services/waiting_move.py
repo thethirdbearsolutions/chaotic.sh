@@ -90,7 +90,7 @@ from app.oxyde_models.issue import (
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
 from app.schemas.issue import IssueUpdate
-from app.services import epics, issue_lookup, ticket_changed
+from app.services import epics, issue_lookup, issue_responses, ticket_changed
 from app.services.issue_errors import StartHeldError
 from app.services.issue_history import activity_value
 from app.services.notices import GateRequested, NothingToDecide, RejectionAnswered, tell
