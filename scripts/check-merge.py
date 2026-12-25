@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""What a merge into main would leave, checked just before it (CHT-2672).
+"""Whether to merge into main now, asked just before it (CHT-2672, CHT-2702).
 
 Two branches can each add a migration with the same number. Each is right by
 itself, the file names differ, so git merges both without a conflict, and
 main is broken. This merges in memory, touching no file and no branch, and
 looks at the migrations in the result.
 
+It also refuses while main is held (`just hold-main`) and while its last
+full run was red (`just check-main`). What is meant to go in then, the mend
+or the release itself, says so:
+
     just before-merge              # the branch you are on
     just before-merge some-branch
+    just before-merge --anyway "this mends it"
 
 It fetches both from origin and looks at those, because that is what GitHub
 merges: push first. It is right until something else is merged, so run it
@@ -20,6 +25,8 @@ import ast
 import re
 import subprocess
 import sys
+
+import main_state
 
 MIGRATIONS = "backend/migrations"
 # Its depends_on names 0060. It is applied everywhere, so it stays.
@@ -100,10 +107,21 @@ def _fetch(branch: str) -> str:
     return _git("rev-parse", f"refs/remotes/origin/{branch}").strip()
 
 
+def not_now(base: str) -> list[str]:
+    """Why nothing should go into main, which is at ``base``, at the moment."""
+    try:
+        held, run = main_state.held(), main_state.last_run(base)
+    except subprocess.CalledProcessError as e:
+        raise CannotTell(f"git {e.cmd[1]} failed") from e
+    red = f"main's last full run was {run}\n{run.detail}".replace("\n", "\n    ") if run and not run.green else None
+    return [said for said in (held, red) if said]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check what a merge into main would leave.")
     parser.add_argument("branch", nargs="?", help="a branch on origin (the one you are on)")
     parser.add_argument("--base", default="main", help="the branch on origin to merge into (main)")
+    parser.add_argument("--anyway", metavar="WHY", help="merge though main is held or red")
     args = parser.parse_args()
     try:
         name = args.branch or _git("branch", "--show-current").strip()
@@ -115,13 +133,18 @@ def main() -> int:
             print(f"Note: your {name} ({local[:8]}) is not what is on origin, which is what is looked at.",
                   file=sys.stderr)
         last, said = after_merging(branch, base)
+        reasons = not_now(base) if args.base == "main" else []
     except CannotTell as e:
         print(f"Can't tell: {e}", file=sys.stderr)
         return 1
     what = f"{name} ({branch[:8]}) into {args.base} ({base[:8]})"
+    if not args.anyway:
+        said += reasons
     if said:
         print(f"Don't merge {what}:", *said, sep="\n  ", file=sys.stderr)
         return 1
+    if reasons:
+        print(f"Merging anyway, because: {args.anyway}", *reasons, "Say so on the pull request.", sep="\n  ")
     print(f"The migrations are in order after merging {what}; the last is {last}.")
     return 0
 

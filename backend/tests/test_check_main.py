@@ -1,6 +1,6 @@
 """`just check-main` runs everything on main and records what it found, for
-everybody to read (CHT-2703). Here `just` is a stand-in."""
-import importlib.util
+everybody to read (CHT-2703). `just before-merge` refuses while that is red,
+or while somebody holds main (CHT-2702). Here `just` is a stand-in."""
 import os
 import signal
 import subprocess
@@ -10,7 +10,11 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check-main.py"
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+SCRIPT = SCRIPTS / "check-main.py"
+sys.path.insert(0, str(SCRIPTS))
+import main_state  # noqa: E402
+
 RED = r"""error: Recipe `sync` failed, in a test's own output
 FAILED tests/test_a.py::test_one - assert 1 == 2
 ERROR tests/test_b.py - ImportError: no such name
@@ -42,7 +46,11 @@ class Repo:
         just.chmod(0o755)
 
     def check(self, *args, at="mine"):
-        ran = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.at / at, capture_output=True, text=True)
+        return self.script("check-main", *args, at=at)
+
+    def script(self, name, *args, at="mine"):
+        ran = subprocess.run(
+            [sys.executable, str(SCRIPTS / f"{name}.py"), *args], cwd=self.at / at, capture_output=True, text=True)
         return ran.returncode, ran.stdout + ran.stderr
 
 
@@ -65,7 +73,7 @@ def repo(tmp_path, monkeypatch):
 
 
 def test_before_the_first_run(repo):
-    assert repo.check("--last") == (1, "No run on main has been recorded.\n")
+    assert repo.check("--last") == (1, "No run of a commit in this main has been recorded.\n")
 
 
 def test_what_is_on_origin_is_run_and_everybody_can_read_the_result(repo):
@@ -114,19 +122,16 @@ def test_a_slow_run_on_an_older_main_does_not_hide_a_red_one(repo):
 
 
 @pytest.fixture
-def check_main(repo, monkeypatch):
-    """The script itself, in my clone."""
-    spec = importlib.util.spec_from_file_location("check_main", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(module.time, "sleep", lambda _: None)
+def mine(repo, monkeypatch):
+    """This process works in my clone, and doesn't wait."""
+    monkeypatch.setattr(main_state.time, "sleep", lambda _: None)
     monkeypatch.chdir(repo.at / "mine")
-    return module
+    return lambda said: main_state.add(main_state.RUNS, said)
 
 
-def test_a_result_recorded_at_the_same_moment_is_kept(repo, check_main, monkeypatch):
+def test_a_result_recorded_at_the_same_moment_is_kept(repo, mine, monkeypatch):
     """Somebody's push lands between this one's fetch and its push."""
-    fetch, theirs = check_main._fetch, ["red " + "b" * 40]
+    fetch, theirs = main_state.fetch, ["red " + "b" * 40]
 
     def then_they_push(branch):
         commit = fetch(branch)
@@ -136,23 +141,23 @@ def test_a_result_recorded_at_the_same_moment_is_kept(repo, check_main, monkeypa
             repo.git("push", "origin", f"{result}:refs/heads/main-runs", at="theirs")
         return commit
 
-    assert check_main.record("green " + "a" * 40)
+    assert mine("green " + "a" * 40)
     repo.git("fetch", at="theirs")
-    monkeypatch.setattr(check_main, "_fetch", then_they_push)
-    assert check_main.record("green " + "c" * 40)
+    monkeypatch.setattr(main_state, "fetch", then_they_push)
+    assert mine("green " + "c" * 40)
     assert [s[-1] for s in repo.git("log", "--format=%s", "main-runs", at="origin").splitlines()] == ["c", "b", "a"]
 
 
-def test_a_result_nobody_else_can_see_is_said(repo, check_main):
+def test_a_result_nobody_else_can_see_is_said(repo, mine):
     hook = repo.at / "origin" / "hooks" / "pre-receive"
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
-    assert check_main.record("green " + "a" * 40) is False
+    assert mine("green " + "a" * 40) is False
 
 
-def test_a_commit_that_is_no_result_is_passed_over(repo, check_main):
+def test_a_commit_that_is_no_result_is_passed_over(repo, mine):
     commit = repo.git("rev-parse", "HEAD")
-    assert check_main.record(f"green {commit}") and check_main.record("Merge branch 'x' into main-runs")
+    assert mine(f"green {commit}") and mine("Merge branch 'x' into main-runs")
     assert repo.check("--last")[0] == 0
 
 
@@ -162,7 +167,7 @@ def test_a_main_that_was_rewritten_has_no_result(repo):
     assert repo.check()[0] == 0
     repo.git("reset", "--hard", "HEAD~1", at="theirs")
     repo.git("push", "--force", "origin", "main", at="theirs")
-    assert repo.check("--last") == (1, "No recorded run is of a commit in this main.\n")
+    assert repo.check("--last") == (1, "No run of a commit in this main has been recorded.\n")
 
 
 def test_the_run_does_not_inherit_the_shell_s_settings(repo):
@@ -181,7 +186,7 @@ def test_a_step_that_was_stopped_records_nothing(repo):
     repo.ci("exit 143")  # what `just` answers when a signal ended the step
     code, said = repo.check()
     assert code == 1 and "nothing is recorded" in said
-    assert repo.check("--last")[1] == "No run on main has been recorded.\n"
+    assert repo.check("--last")[1] == "No run of a commit in this main has been recorded.\n"
 
 
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGHUP, signal.SIGTERM])
@@ -197,4 +202,71 @@ def test_stopping_the_run_leaves_nothing_behind(repo, signum):
     state = subprocess.run(["ps", "-o", "stat=", "-p", child], capture_output=True, text=True).stdout
     assert not state or state.startswith("Z")
     assert not list(repo.at.glob("check-main-*/checkout"))
-    assert repo.check("--last")[1] == "No run on main has been recorded.\n"
+    assert repo.check("--last")[1] == "No run of a commit in this main has been recorded.\n"
+
+
+@pytest.fixture
+def ready(repo):
+    """A branch of mine with nothing wrong with it."""
+    migration = repo.at / "mine" / "backend" / "migrations" / "0001_a.py"
+    migration.parent.mkdir(parents=True)
+    migration.write_text("depends_on = None\n")
+    repo.git("checkout", "-b", "ready")
+    repo.git("add", ".")
+    repo.git("commit", "-m", "ready")
+    repo.git("push", "origin", "ready")
+    return lambda *args: repo.script("check-merge", *args)
+
+
+def test_nothing_goes_into_a_red_main(repo, ready):
+    assert ready()[0] == 0  # nobody has run it yet
+    repo.ci("echo FAILED tests/test_a.py::test_one; exit 1")
+    repo.check()
+    repo.merge("the mend")
+    code, said = ready()
+    assert code == 1 and "Don't merge" in said
+    assert "last full run was red" in said and "Merged since: 1." in said and "test_a.py::test_one" in said
+    code, said = ready("--anyway", "this mends it")
+    assert code == 0 and "Merging anyway, because: this mends it" in said and "last full run was red" in said
+
+    repo.ci("exit 0")
+    repo.check()
+    assert ready()[0] == 0
+
+
+def test_nothing_goes_into_a_held_main(repo, ready):
+    repo.git("clone", "origin", "hers", at=".")
+    code, said = repo.script("hold-main", "the release, CHT-1", at="hers")
+    assert code == 0 and "main is held until" in said
+    code, said = ready()
+    assert code == 1 and "main is held until" in said and "the release, CHT-1" in said
+    assert ready("--anyway", "it is the release")[0] == 0
+
+    assert repo.script("hold-main", "--lift", at="hers") == (0, "main isn't held.\n")
+    code, said = ready()
+    assert code == 0 and "anyway" not in said
+
+
+def test_a_hold_ends_by_itself_and_can_be_made_longer(repo, ready, mine):
+    main_state.hold("the release", hours=-1)
+    assert main_state.held() is None and ready()[0] == 0
+    main_state.hold("the release", hours=1)
+    assert ready()[0] == 1
+    main_state.add(main_state.HOLDS, "Merge branch 'x'")  # no hold, and no end to one
+    assert ready()[0] == 1
+
+
+def test_anyway_is_no_way_round_the_migrations(repo, ready):
+    repo.script("hold-main", "the release")
+    (repo.at / "mine" / "backend" / "migrations" / "0001_b.py").write_text("depends_on = None\n")
+    repo.git("add", ".")
+    repo.git("commit", "-m", "two of one number")
+    repo.git("push", "origin", "ready")
+    code, said = ready("--anyway", "it is the release")
+    assert code == 1 and "share a number" in said
+
+
+@pytest.mark.parametrize("args", [[], ["why", "--lift"], ["why", "--hours", "0"], ["why", "--hours", "13"]])
+def test_a_hold_says_why_and_for_how_long(repo, args):
+    assert repo.script("hold-main", *args)[0] == 2
+    assert not repo.git("branch", at="origin").count("main-holds")

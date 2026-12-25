@@ -83,9 +83,15 @@ ci: sync lint
 ci-android:
     scripts/ci-android.sh
 
-# Run last before merging: would main's migrations still be in order? (CHT-2672)
-before-merge *branch:
-    python3 scripts/check-merge.py -- {{ if branch == "" { "" } else { quote(branch) } }}
+# Run last before merging: is main held or red, are its migrations in order? (CHT-2672, CHT-2702)
+[positional-arguments]
+@before-merge *args:
+    python3 scripts/check-merge.py "$@"
+
+# Ask everybody not to merge for a while: just hold-main "why, CHT-1234" (CHT-2702)
+[positional-arguments]
+@hold-main *args:
+    python3 scripts/hold-main.py "$@"
 
 # After every few merges: does everything pass on main itself? (CHT-2703)
 check-main *args:

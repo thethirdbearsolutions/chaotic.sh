@@ -26,7 +26,8 @@ import tempfile
 import time
 from pathlib import Path
 
-RESULTS = "main-runs"
+import main_state
+
 # What a run may inherit: where things are and how to reach the network. The
 # rest of a shell's settings stay out: PYTHONUNBUFFERED=1 in ours hid a bug
 # that stopped a release.
@@ -37,60 +38,14 @@ KEPT = re.compile(
 # `just` reports a step that a signal ended as 128 and its number. A crash
 # (SIGSEGV, SIGABRT) is a result; being told to stop is not.
 STOPPED = {128 + n for n in (signal.SIGHUP, signal.SIGINT, signal.SIGKILL, signal.SIGTERM)}
-# Not the user's: the branch is public, and git makes an address up from the
-# machine's name for somebody who has set none.
-AUTHOR = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
-          for what, value in (("NAME", "check-main"), ("EMAIL", "check-main@invalid"))}
-
-
-def _git(*args: str, **kwargs) -> str:
-    return subprocess.run(
-        ["git", *args], check=True, stdout=subprocess.PIPE, encoding="utf-8", errors="replace", **kwargs).stdout.strip()
-
-
-def _origin() -> str:
-    return _git("remote", "get-url", "origin")
-
-
-def _fetch(branch: str) -> str | None:
-    """The commit ``branch`` is at on origin; None if there is no such branch."""
-    if not _git("ls-remote", "origin", f"refs/heads/{branch}"):
-        return None
-    _git("fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
-    return _git("rev-parse", f"refs/remotes/origin/{branch}")
-
-
-def record(said: str) -> bool:
-    """Add a result to the branch, after any that others added meanwhile."""
-    for wait in (1, 5, 20, 0):
-        try:
-            before = _fetch(RESULTS)
-            result = _git("commit-tree", _git("mktree", input=""), *(["-p", before] if before else []),
-                          input=said, env={**os.environ, **AUTHOR})
-            _git("push", "--quiet", _origin(), f"{result}:refs/heads/{RESULTS}")
-            return True
-        except subprocess.CalledProcessError:
-            time.sleep(wait)
-    return False
-
-
 def last() -> int:
     """Say what the run on the newest main found. Exit 0 only if it was green."""
-    main, results = _fetch("main"), _fetch(RESULTS)
-    found: dict[str, tuple[str, str, str]] = {}  # the latest result for each commit
-    for entry in _git("log", "-50", "-z", "--format=%s%n%cr%n%b", results).split("\0") if results else []:
-        subject, when, detail = (entry + "\n\n").split("\n", 2)
-        if re.fullmatch(r"(green|red) [0-9a-f]{40}", subject):
-            result, commit = subject.split()
-            found.setdefault(commit, (result, when, detail.strip()))
-    # Newest main first. One that isn't there was rewritten, or this clone is shallow.
-    for since, commit in enumerate(_git("rev-list", "--first-parent", main).split()):
-        if commit in found:
-            result, when, detail = found[commit]
-            print(f"{result}: main at {commit[:8]}, {when}. Merged since: {since}.", detail, sep="\n")
-            return 0 if result == "green" else 1
-    print("No run on main has been recorded." if not found else "No recorded run is of a commit in this main.")
-    return 1
+    found = main_state.last_run(main_state.fetch("main"))
+    if not found:
+        print("No run of a commit in this main has been recorded.")
+        return 1
+    print(found, found.detail, sep="\n")
+    return 0 if found.green else 1
 
 
 def failures(log: str) -> list[str]:
@@ -126,9 +81,10 @@ def run() -> int:
     place = Path(tempfile.mkdtemp(prefix="check-main-"))
     checkout, log = place / "checkout", place / "log.txt"
     try:
-        _git("clone", "--quiet", "--branch", "main", "--reference-if-able",
-             _git("rev-parse", "--path-format=absolute", "--git-common-dir"), _origin(), str(checkout))
-        commit = _git("rev-parse", "HEAD", cwd=checkout)
+        main_state.git("clone", "--quiet", "--branch", "main", "--reference-if-able",
+                       main_state.git("rev-parse", "--path-format=absolute", "--git-common-dir"),
+                       main_state.origin(), str(checkout))
+        commit = main_state.git("rev-parse", "HEAD", cwd=checkout)
         print(f"Running `just ci` on main at {commit[:8]}. Its output: {log}", flush=True)
         began = time.monotonic()
         code = _everything(checkout, log)
@@ -142,8 +98,8 @@ def run() -> int:
     failed = [] if code == 0 else failures(re.sub(r"\x1b\[[\d;]*m", "", log.read_text(errors="replace")))
     said = "\n".join([f"{'red' if code else 'green'} {commit}", "", f"Took {took:.0f} minutes.", *failed])
     print(said, flush=True)
-    if not record(said):
-        sys.exit(f"That result could not be recorded: nobody else can see it. Is {RESULTS} on origin writable?")
+    if not main_state.add(main_state.RUNS, said):
+        sys.exit(f"That result could not be recorded: nobody else can see it. Is {main_state.RUNS} on origin writable?")
     return 1 if code else 0
 
 

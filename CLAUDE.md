@@ -52,11 +52,15 @@
 - Don't merge until review is complete and all issues addressed
 - Push, then run `just before-merge` as the last thing before merging: two
   branches can each add a migration with the same number, git merges both, and
-  main is broken (CHT-2672). It takes a second.
+  main is broken (CHT-2672). It takes a few seconds. It also refuses while main
+  is held or its last full run was red (CHT-2702). A mend, or the release a
+  hold is for, goes in with `--anyway "why"`, and says so on its PR.
+- To hold main, `just hold-main "why, CHT-XX"`; `--lift` when you're done. It
+  ends by itself after two hours. A message is not a hold.
 - After merging, run `just check-main --last`. If no run is recorded, or three
   or more were merged since the last one, start one: `just check-main`
-  (CHT-2703). If it's red, nothing is merged but the mend, or a revert of
-  what broke it. If main wasn't at fault (a download failed), run it again.
+  (CHT-2703). If it's red, mend it or revert what broke it. If main wasn't at
+  fault (a download failed), run it again.
 
 ### 6. This Repo Is Public
 Any Chaotic instance, including the one this project is tracked in, may
