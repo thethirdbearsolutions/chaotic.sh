@@ -177,6 +177,7 @@ async def test_taking_away_what_a_sprint_waits_on_moves_it_on(send, in_limbo, me
     assert (await send(ALL, "PATCH", f"/rituals/{ritual.id}", {"weight": 2})).status_code in (200, 404)
 
 
+@pytest.mark.asks_by_hand("the entry keeps the old words, CHT-2717")
 async def test_editing_a_ritual_moves_no_sprint(send, in_limbo):  # noqa: F811
     ritual, sprint = await in_limbo(ApprovalMode.GATE)
     edited = await send({"allow": {"ritual.configure": {}}}, "PATCH", f"/rituals/{ritual.id}", {"prompt": "other"})
