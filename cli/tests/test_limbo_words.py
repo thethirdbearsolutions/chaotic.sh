@@ -16,9 +16,9 @@ OWED = [ritual("retro", "auto"), ritual("budget", "review"), ritual("sign-off", 
         ritual("notes", "review", attestation={"approved_at": None})]
 SAID = [
     "retro: anyone on the team can answer, agent or person", '"What of the retro?"',
-    "budget: anyone on the team can answer, agent or person, and then a person approves",
+    "budget: anyone on the team can answer, agent or person, and then a person approves: a team admin",
     "sign-off: only a person can answer: a team admin",
-    "notes: answered; a person approves it next",
+    "notes: answered; a team admin approves it next",
 ]
 
 
@@ -28,6 +28,18 @@ def test_the_words():
     # An answered ritual is not asked again, and a long prompt is cut.
     assert not any("the notes" in line for line in owed(OWED))
     assert owed([ritual("x", "auto", prompt="y" * 300)])[1] == '    "' + "y" * 200 + '…"'
+
+
+def test_what_changes_who_can_answer():
+    held = ritual("retro", "auto", claim={"user": {"name": "Tern"}})
+    assert owed([held])[0] == "  retro: Tern is answering it"
+    gate = ritual("notes", "gate", attestation={"approved_at": None})
+    assert owed([gate]) == ["  notes: answered; a team admin completes it next"]
+
+
+def test_a_prompt_cannot_drive_the_terminal_or_flood_it():
+    assert owed([ritual("x", "auto", prompt="a\x1b[2Jb")])[1] == '    "a[2Jb"'
+    assert owed([ritual("x", "auto")] * 13)[-1] == "  and 3 more"
 
 
 def test_the_refusal_says_it():

@@ -1306,7 +1306,7 @@ export function renderRitualList(containerId, rituals, type) {
           <span class="badge badge-ritual-${approvalModeClass(ritual.approval_mode)}">${escapeHtml(ritual.approval_mode || 'auto')}</span>
           ${groupBadge}
           ${!ritual.group_name && ritual.approval_mode === 'auto' ? 'Anyone on the team can answer' : ''}
-          ${!ritual.group_name && ritual.approval_mode === 'review' ? 'Anyone on the team can answer, then a person approves' : ''}
+          ${!ritual.group_name && ritual.approval_mode === 'review' ? 'Anyone on the team can answer, then it needs approval' : ''}
           ${!ritual.group_name && ritual.approval_mode === 'gate' ? 'Only a person can answer' : ''}
           ${ritual.claim_before_approval ? '<span class="badge badge-claim-before">work can start before a person approves</span>' : ''}
           ${ritual.owner_review ? `<span class="badge badge-claim-before">owners can approve${ritual.owner_review === 'pass' ? ', passes if nobody can' : ''}</span>` : ''}
@@ -1393,7 +1393,7 @@ export async function showCreateProjectRitualModal(triggerType) {
         <label for="ritual-mode">Approval Mode</label>
         <select id="ritual-mode" data-action="toggle-ritual-conditions">
           <option value="auto">Auto - Anyone on the team can answer</option>
-          <option value="review">Review - Anyone answers, then a person approves</option>
+          <option value="review">Review - Anyone answers, then it needs approval</option>
           <option value="gate">Gate - Only a person can answer (agent cannot attest)</option>
         </select>
         <p class="form-help">How attestations are approved.</p>
@@ -1622,7 +1622,7 @@ export async function showEditProjectRitualModal(ritualId) {
         <label for="ritual-mode">Approval Mode</label>
         <select id="ritual-mode" data-action="toggle-ritual-conditions">
           <option value="auto" ${ritual.approval_mode === 'auto' ? 'selected' : ''}>Auto - Anyone on the team can answer</option>
-          <option value="review" ${ritual.approval_mode === 'review' ? 'selected' : ''}>Review - Anyone answers, then a person approves</option>
+          <option value="review" ${ritual.approval_mode === 'review' ? 'selected' : ''}>Review - Anyone answers, then it needs approval</option>
           <option value="gate" ${ritual.approval_mode === 'gate' ? 'selected' : ''}>Gate - Only a person can answer</option>
         </select>
       </div>

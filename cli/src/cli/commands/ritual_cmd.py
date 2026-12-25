@@ -375,7 +375,7 @@ def register(cli):
         # Mode
         mode_desc = {
             "auto": "auto (anyone on the team, agent or person: one answer is enough)",
-            "review": "review (anyone on the team answers, then a person approves)",
+            "review": "review (anyone on the team answers, then it needs approval)",
             "gate": "gate (only a person)",
         }.get(rit.get("approval_mode", "auto"), rit.get("approval_mode", "auto"))
         console.print(f"  Mode: {esc(mode_desc)}")
@@ -590,7 +590,7 @@ def register(cli):
     @click.option("--prompt-file", "prompt_file", metavar="PATH",
                   help="Read the prompt from PATH (- for stdin) instead of RITUAL_PROMPT: safe for `backticks` and $VARS")
     @click.option("--mode", default="auto", type=click.Choice(["auto", "review", "gate"]),
-                  help="Who may answer: auto (anyone on the team), review (anyone, then a person approves), gate (only a person)")
+                  help="Who may answer: auto (anyone on the team), review (anyone, then it needs approval), gate (only a person)")
     @click.option("--trigger", default="every_sprint", type=click.Choice(["every_sprint", "ticket_close", "ticket_claim"]),
                   help="When ritual is required: every_sprint, ticket_close (when closing), or ticket_claim (when claiming, or closing a never-claimed ticket)")
     @click.option("--note-required/--no-note-required", default=True,

@@ -95,6 +95,9 @@ async def test_limbo_says_who_may_answer(call, limbo, rituals, test_project, tes
     refused = (await call("PATCH", f"/issues/{test_issue.id}", {"status": "in_progress"}, status=409))["detail"]
     assert "auto: anyone on the team can answer" in refused["message"]
     assert "gate: only a person can answer" in refused["message"]
+    await call("POST", f"/rituals/{rituals['auto'].id}/claim", {})
+    held = (await call("PATCH", f"/issues/{test_issue.id}", {"status": "in_progress"}, status=409))["detail"]
+    assert "auto: Test User is answering it" in held["message"]
     status = await call("GET", f"/rituals/limbo?project_id={test_project.id}")
     for rows in (refused["pending_rituals"], status["pending_rituals"]):
         who = {r["approval_mode"]: r["who_may_answer"] for r in rows}
