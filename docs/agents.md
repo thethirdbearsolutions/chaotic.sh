@@ -808,7 +808,10 @@ that need a project (both MCP transports, CHT-1986) rather than
 say why they have no team or project to use with the same codes: `no_team`,
 `several_teams`, `team_env_unmatched`, `no_project`, `project_env_unmatched`,
 `project_not_found`, `ambiguous_project`, and `stale_current_project` (the
-project saved in a config file is in another team, or gone). An issue that does not exist or
+project saved in a config file is in another team, or gone). On both MCP
+servers a `project` you name that isn't there is `project_not_found`, and a
+name two projects share is refused as `ambiguous_project`, with their keys
+and ids to choose from. An issue that does not exist or
 that your identity cannot see (the server will not say which) gets
 `issue_not_found` (CHT-1958). One needs care: **`write_outcome_unknown`** (the
 stdio MCP server and the CLI, CHT-1957) means a write went out and no
