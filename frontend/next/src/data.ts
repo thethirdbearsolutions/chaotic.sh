@@ -14,7 +14,8 @@ import { derive, groupBy, learned } from './redraw.ts';
 import type { Activity, Aside, Comment, Decision, Entry, FileOn, Issue, Label, Paper, Person, Project, Said, Sprint, Tie } from './types.ts';
 
 /** Told by what's built on this: `news.ts` puts things into words, `load.ts` asks for what a change makes different. */
-export const tell = { news: (_: Step) => {}, landed: (_kind: 'decision' | 'answer' | 'sprint' | 'tie', _on: string) => {} };
+const nobody = (what: string) => console.error(`Nobody hears of ${what}: its file isn’t loaded.`);
+export const tell = { news: (_: Step) => nobody('news'), landed: (_kind: 'decision' | 'answer' | 'sprint' | 'tie', _on: string) => nobody('what landed') };
 export const kinds = createKinds({ get data() { return data; }, get changes() { return changes; }, nameOf: (id) => nameOf(id), landed: (kind, on) => tell.landed(kind, on) });
 let outbox: ReturnType<typeof createOutbox> | undefined;
 /** Where what isn't saved yet is written down. Until then nothing is. */

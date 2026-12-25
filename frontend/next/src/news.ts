@@ -1,4 +1,4 @@
-/** Putting into words what was undone, and what couldn't be done and why. */
+/** Putting into words what was undone, and what couldn't be done and why. When a ritual wants an answer first, it asks. */
 import { act, gate } from './acts.ts';
 import type { Change, Left, Step } from './changes.ts';
 import { changes, data, nameOf, named, short, tell, titled } from './data.ts';

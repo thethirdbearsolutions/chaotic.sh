@@ -52,7 +52,7 @@ const SEEN = 'chaotic_next_seen:', AWAY = 2 * 3600e3;
 let told = 0;
 
 /** You are here (`seen`), or only the page is. After two hours without a key or a click you had been away, and what happened since is news. */
-export function here(seen = true) {
+function here(seen = true) {
     if (!data.me || !data.team.id || Date.now() - told < 60_000) return;
     const key = `${SEEN}${data.me}:${data.team.id}`, past = (at: unknown) => typeof at === 'string' && Date.parse(at) <= Date.now();
     let was: { since: string; last: string } | null = null;

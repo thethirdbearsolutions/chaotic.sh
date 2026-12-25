@@ -123,6 +123,7 @@ const comment: Kind<Comment> = {
 
 /** What somebody asks approval for, down to the words. */
 export const asksFor = (a?: Approval) => a && JSON.stringify([a.ritual_id, a.requested_at, a.attestation_note]);
+export const sameAsk = (a?: Approval, b?: Approval) => asksFor(a) === asksFor(b);
 
 /** Somebody's answer to work that waits for approval. */
 const decision: Kind<Decision> = {
@@ -218,4 +219,5 @@ const sprint: Kind<Sprint> = {
     async send(c) { const s = await api<Sprint>('POST', `/sprints/${c.ref}/close`, undefined, { key: c.key }); w.landed('sprint', c.ref); return s; },
 };
 
+/** Called once, by `data.ts`: there's one `w`. */
 export function createKinds(world: World) { w = world; return { issue, comment, decision, answer, entry, sprint, aside, tie }; }

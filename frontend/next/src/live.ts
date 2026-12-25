@@ -1,4 +1,4 @@
-/** The open line: what others do, as they do it, and catching up after it was gone. */
+/** The open line: what others do, as they do it, and catching up after it was gone. Which team it's for, too, and leaving one. */
 import { Refusal } from './changes.ts';
 import { changes, data, gone, kinds, views } from './data.ts';
 import { joins } from './kinds.ts';

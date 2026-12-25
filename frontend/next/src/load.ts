@@ -96,10 +96,10 @@ async function threadOf(id: string) {
 }
 
 /** A document, what was said on it, and its tickets. */
-const landed = new Map<string, number>();
+const newestAsked = new Map<string, number>();
 
 export async function loadPaper(id: string) {
-    const asked = changes.ask(), at = `/documents/${id}`, late = () => asked < (landed.get(id) ?? 0);
+    const asked = changes.ask(), at = `/documents/${id}`, late = () => asked < (newestAsked.get(id) ?? 0);
     try {
         const paper = await api<Paper>('GET', at).catch(orNull);
         if (paper) {
@@ -110,7 +110,7 @@ export async function loadPaper(id: string) {
             data.linked.set(id, tickets.map((i) => i.id));
         }
         if (late()) return;
-        landed.set(id, asked);
+        newestAsked.set(id, asked);
         const had = data.papers.get(id);
         if (!paper && had) gone.set(id, `“${short(had.title)}”`);
         data.papers.set(id, paper);

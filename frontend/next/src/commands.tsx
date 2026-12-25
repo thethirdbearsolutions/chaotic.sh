@@ -3,9 +3,9 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { archive, sameAsk, change, closeSprint, decide, gate, markRead, redo, relate, undo } from './acts.ts';
+import { archive, change, closeSprint, decide, gate, markRead, redo, relate, undo } from './acts.ts';
 import { activeSprint, named, changes, childrenOf, data, issueOf, nameOf, tiesOf } from './data.ts';
-import { asksFor } from './kinds.ts';
+import { asksFor, sameAsk } from './kinds.ts';
 import { loadTies } from './load.ts';
 import { changed, until } from './redraw.ts';
 import { dismiss, toast } from './toasts.ts';

@@ -102,7 +102,6 @@ export function decide(id: string, a: Approval, yes: boolean, note: string) {
     const verdict = !yes ? 'reject-issue' : a.approval_mode === 'gate' ? 'complete-issue' : 'approve-issue';
     act(`${nameOf(id)} ${yes ? 'approved' : 'sent back'}`, [{ kind: 'decision', ref: `${id}/${a.ritual_id}`, set: { verdict, note: note || null, asks: asksFor(a) } }]);
 }
-export const sameAsk = (a?: Approval, b?: Approval) => asksFor(a) === asksFor(b);
 /** Send what was refused once more, as an answer to what is asked now. */
 export function sendAgain(c: Change) {
     if (c.kind === 'decision') c.to.asks = asksFor(changes.of<Decision>('decision').truth.get(c.ref));

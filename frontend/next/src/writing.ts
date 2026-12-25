@@ -6,7 +6,6 @@ import { changed } from './redraw.ts';
 
 /** Whoever has words that aren't a change yet puts how to save them here. */
 export const flush = new Set<() => void>();
-/** What is being written, letter by letter, until it's sent. */
 export let drafts: Drafts;
 export const openDrafts = (user: string, more: Parameters<typeof createDrafts>[1]) => drafts = createDrafts(user, more);
 /** The words for one ticket: a reply, or why you send it back. They know its name, should it be deleted. */
