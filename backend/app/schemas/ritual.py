@@ -433,6 +433,35 @@ class RitualAnsweredResponse(RitualAttestationResponse):
     warnings: list[str] = Field(default_factory=list)
 
 
+class RitualClaimCreate(BaseModel):
+    """Take a sprint ritual, or, with `to`, hand on the one you hold."""
+
+    to: str | None = None  # The user id of whoever takes it over
+
+
+class RitualClaimResponse(HasPrincipals, BaseModel):
+    """Who is answering a sprint ritual, and until when (CHT-2631)."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"user": "user_id"}
+
+    user_id: str
+    user: PrincipalSummary | None = None
+    expires_at: DateTimeUTC
+
+
+class RitualClaimedResponse(RitualClaimResponse):
+    """A claim just made, renewed or handed on."""
+
+    # The limbo's room, when the others were told there.
+    room_id: str | None = None
+
+
+class RitualReleasedResponse(BaseModel):
+    """`released` is false when they did not hold it."""
+
+    released: bool
+
+
 class PendingRitualResponse(BaseModel):
     """Schema for a pending ritual (not yet attested for current sprint)."""
 
@@ -447,6 +476,9 @@ class PendingRitualResponse(BaseModel):
     conditions: dict | None = None  # Django-style conditions
     # If attested but pending approval
     attestation: RitualAttestationResponse | None = None
+    # Who is answering it, for a sprint ritual (CHT-2631); None when nobody
+    # is, or they have answered.
+    claim: RitualClaimResponse | None = None
     # The newest rejection of this ritual on this ticket (CHT-1606), so the
     # attester reads why before trying again. Kept after a re-attest
     # (superseded_at set) as context for the reviewer; None for sprint

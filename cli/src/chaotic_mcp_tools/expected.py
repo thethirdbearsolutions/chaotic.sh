@@ -56,6 +56,7 @@ EXPECTED_TOOLS: dict[str, bool] = {
     "project_list": True,
     "quota_report": False,
     "ritual_attest": True,
+    "ritual_claim": True,
     "ritual_complete": True,
     "ritual_list": True,
     "ritual_pending": True,

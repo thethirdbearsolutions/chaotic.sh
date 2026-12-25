@@ -108,6 +108,7 @@
       "pace_set",
       "project_list",
       "ritual_attest",
+      "ritual_claim",
       "ritual_complete",
       "ritual_list",
       "ritual_pending",
@@ -2030,6 +2031,55 @@
         "type": "object"
       }
     },
+    "ritual_claim": {
+      "description": "Say that you are answering a ritual of the sprint in limbo, so that\nnobody else does. Then answer it with ritual_attest.\n\nIt holds for 30 minutes, and claiming again renews it. Until then only\nyou can answer it. ritual_pending shows who has which, under `claim`.\n\n`claim.room_id`, when set, is the limbo's room, where the others were told.",
+      "inputSchema": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project id, key, or name. Defaults to the current project.",
+            "title": "Project"
+          },
+          "release": {
+            "default": false,
+            "description": "Let go of the one you hold, so that anyone can take it.",
+            "title": "Release",
+            "type": "boolean"
+          },
+          "ritual": {
+            "description": "Name (or id) of a sprint ritual, from ritual_pending.",
+            "title": "Ritual",
+            "type": "string"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hand on the one you hold, to this teammate (id, email, name or handle).",
+            "title": "To"
+          }
+        },
+        "required": [
+          "ritual"
+        ],
+        "title": "ritual_claimArguments",
+        "type": "object"
+      }
+    },
     "ritual_complete": {
       "description": "Answer a ritual somebody else waits on: sign off a `gate`, which only\na human may, or approve a ticket's `review`, for a human or, where the\nritual lets owners answer, whoever looks after the ticket's part. Look\nat the work first; ritual_reject sends it back. Never your own work.\n\nExpect a permission error if it isn't yours to answer.\n`warnings` is as in ritual_attest.",
       "inputSchema": {
@@ -2141,7 +2191,7 @@
       }
     },
     "ritual_pending": {
-      "description": "Show which rituals are blocking you, and what each one asks.\n\nWithout `identifier`: the project's pending sprint rituals. With it: the\nones that gate claiming or closing that ticket. Each has its `prompt`\n(what your note must answer), `approval_mode`, and any `attestation`.\n\n`approval_notes`, when present, is what people said when approving this\nticket's rituals, such as which option they picked: read it before you\ncarry on.",
+      "description": "Show which rituals are blocking you, and what each one asks.\n\nWithout `identifier`: the project's pending sprint rituals. With it: the\nones that gate claiming or closing that ticket. Each has its `prompt`\n(what your note must answer), `approval_mode`, and any `attestation`; a\nsprint ritual also has `claim`, whoever is answering it (ritual_claim).\n\n`approval_notes`, when present, is what people said when approving this\nticket's rituals, such as which option they picked: read it before you\ncarry on.",
       "inputSchema": {
         "properties": {
           "identifier": {

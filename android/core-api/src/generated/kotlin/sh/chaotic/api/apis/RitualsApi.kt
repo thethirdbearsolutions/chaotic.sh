@@ -32,11 +32,14 @@ import sh.chaotic.api.models.RitualAnsweredResponse
 import sh.chaotic.api.models.RitualApproveCreate
 import sh.chaotic.api.models.RitualAttestationCreate
 import sh.chaotic.api.models.RitualAttestationHistoryItem
+import sh.chaotic.api.models.RitualClaimCreate
+import sh.chaotic.api.models.RitualClaimedResponse
 import sh.chaotic.api.models.RitualGroupCreate
 import sh.chaotic.api.models.RitualGroupResponse
 import sh.chaotic.api.models.RitualGroupUpdate
 import sh.chaotic.api.models.RitualRejectCreate
 import sh.chaotic.api.models.RitualRejectionResponse
+import sh.chaotic.api.models.RitualReleasedResponse
 import sh.chaotic.api.models.RitualResponse
 import sh.chaotic.api.models.RitualUpdate
 import sh.chaotic.api.models.TicketLimboClearedResponse
@@ -188,6 +191,40 @@ import io.ktor.http.ParametersBuilder
             val localVariableConfig = RequestConfig<kotlin.Any?>(
             RequestMethod.POST,
             "/api/rituals/{ritual_id}/attest-issue/{issue_id}".replace("{" + "ritual_id" + "}", "$ritualId").replace("{" + "issue_id" + "}", "$issueId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return jsonRequest(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * POST /api/rituals/{ritual_id}/claim
+        * Claim Ritual
+        * Say that you are answering this ritual of the sprint in limbo, so that nobody else does. It holds for 30 minutes; claiming again renews it. While somebody holds it, an answer from anyone else is refused (409 &#x60;ritual_held&#x60;). With &#x60;to&#x60;, hand the one you hold to a teammate. A ritual nobody holds can be answered without claiming it.
+         * @param ritualId  
+         * @param ritualClaimCreate  
+         * @return RitualClaimedResponse
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun claimRitualApiRitualsRitualIdClaimPost(ritualId: kotlin.String, ritualClaimCreate: RitualClaimCreate): HttpResponse<RitualClaimedResponse> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = ritualClaimCreate
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.POST,
+            "/api/rituals/{ritual_id}/claim".replace("{" + "ritual_id" + "}", "$ritualId"),
             query = localVariableQuery,
             headers = localVariableHeaders,
             requiresAuthentication = true,
@@ -756,6 +793,42 @@ import io.ktor.http.ParametersBuilder
             )
 
             return jsonRequest(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * DELETE /api/rituals/{ritual_id}/claim
+        * Release Ritual
+        * Let go of a ritual you hold, so that anyone can take it. With &#x60;holder_id&#x60;, a team admin lets go of the claim that user holds.
+         * @param ritualId  
+         * @param holderId  (optional)
+         * @return RitualReleasedResponse
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun releaseRitualApiRitualsRitualIdClaimDelete(ritualId: kotlin.String, holderId: kotlin.String? = null): HttpResponse<RitualReleasedResponse> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = 
+                    io.ktor.client.utils.EmptyContent
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+            holderId?.apply { localVariableQuery["holder_id"] = listOf("$holderId") }
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.DELETE,
+            "/api/rituals/{ritual_id}/claim".replace("{" + "ritual_id" + "}", "$ritualId"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return request(
             localVariableConfig,
             localVariableBody,
             localVariableAuthNames

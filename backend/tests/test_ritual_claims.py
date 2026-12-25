@@ -1,0 +1,231 @@
+"""Claiming a sprint ritual, so the team can see who has it (CHT-2631)."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.enums import ApprovalMode, RitualTrigger, SprintStatus
+from app.oxyde_models.document import OxydeDocumentComment
+from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualClaim
+from app.oxyde_models.sprint import OxydeSprint
+from app.schemas.agent import AgentCreate
+from app.services import room_service
+from app.services.agent_service import AgentService
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+async def crew(test_user, test_team):
+    made = {}
+    for name in ("Tern", "Wren"):
+        agent, key, _ = await AgentService().create(AgentCreate(name=name), test_user, test_team.id)
+        made[name] = (agent, {"Authorization": f"Bearer {key}"})
+    return made
+
+
+@pytest.fixture
+def call(client, auth_headers):
+    async def _call(method, path, body=None, headers=auth_headers, status=200):
+        r = await client.request(method, f"/api{path}", json=body, headers=headers)
+        assert r.status_code == status, r.text
+        return r.json() if r.content else None
+    return _call
+
+
+@pytest.fixture
+async def rituals(test_project):
+    """Three sprint rituals: one of each mode."""
+    return {
+        mode.value: await OxydeRitual.objects.create(
+            project_id=test_project.id, name=mode.value, prompt="Why?", trigger=RitualTrigger.EVERY_SPRINT,
+            approval_mode=mode, note_required=False,
+        ) for mode in ApprovalMode
+    }
+
+
+@pytest.fixture
+async def limbo(call, rituals, test_project):
+    """The project's sprint in limbo, with a room."""
+    await OxydeProject.objects.filter(id=test_project.id).update(limbo_room=True)
+    sprint = await OxydeSprint.objects.create(project_id=test_project.id, name="Sprint 1", status=SprintStatus.ACTIVE)
+    assert (await call("POST", f"/sprints/{sprint.id}/close"))["limbo"]
+    return sprint
+
+
+@pytest.fixture
+def claims(call, test_project):
+    async def _claims():
+        status = await call("GET", f"/rituals/limbo?project_id={test_project.id}")
+        return {r["name"]: r["claim"] and r["claim"]["user"]["name"] for r in status["pending_rituals"]}
+    return _claims
+
+
+async def _lapse():
+    await OxydeRitualClaim.objects.filter(expires_at__isnull=False).update(
+        expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
+
+
+async def _said(sprint):
+    room = await room_service.of_limbo(sprint.id)
+    said = await OxydeDocumentComment.objects.filter(document_id=room).order_by("created_at").all()
+    return [(c.author_id, c.content) for c in said]
+
+
+async def test_the_team_sees_who_has_it(call, claims, crew, limbo, rituals, test_project, test_issue):
+    tern, headers = crew["Tern"]
+    assert await claims() == {"auto": None, "review": None, "gate": None}
+    got = await call("POST", f"/rituals/{rituals['auto'].id}/claim", {}, headers)
+    assert got["user"]["name"] == "Tern" and got["room_id"] == await room_service.of_limbo(limbo.id)
+    left = datetime.fromisoformat(got["expires_at"]) - datetime.now(timezone.utc)
+    assert timedelta(minutes=29) < left <= timedelta(minutes=30)
+    assert await claims() == {"auto": "Tern", "review": None, "gate": None}
+    assert await _said(limbo) == [(tern.id, "I've got **auto**.")]
+
+    refused = await call("PATCH", f"/issues/{test_issue.id}", {"status": "in_progress"}, status=409)
+    rows = {r["name"]: r["claim"] for r in refused["detail"]["pending_rituals"]}
+    assert rows["auto"]["user"]["name"] == "Tern" and rows["review"] is None
+
+
+@pytest.mark.parametrize("who", ["Wren", "a person"])
+async def test_nobody_else_can_answer_or_take_it(call, claims, crew, limbo, rituals, who):
+    path = f"/rituals/{rituals['auto'].id}"
+    await call("POST", f"{path}/claim", {}, crew["Tern"][1])
+    other = {"headers": crew["Wren"][1]} if who == "Wren" else {}
+    for action in ("attest", "claim"):
+        detail = (await call("POST", f"{path}/{action}", {}, status=409, **other))["detail"]
+        assert detail["error_code"] == "ritual_held" and detail["claim"]["user"]["name"] == "Tern"
+        assert "Tern is answering 'auto'" in detail["message"]
+    assert not await OxydeRitualAttestation.objects.all()
+
+    await call("POST", f"{path}/attest", {}, crew["Tern"][1])
+    assert not await OxydeRitualClaim.objects.all()
+    # Answered: another's answer gets the one there is, as before.
+    assert (await call("POST", f"{path}/attest", {}, **other))["attester"]["name"] == "Tern"
+
+
+async def test_unclaimed_needs_no_claim(call, crew, limbo, rituals):
+    assert (await call("POST", f"/rituals/{rituals['auto'].id}/attest", {}, crew["Wren"][1]))["approved_at"]
+
+
+async def test_it_opens_up_when_the_holder_vanishes(call, claims, crew, limbo, rituals):
+    path = f"/rituals/{rituals['auto'].id}"
+    await call("POST", f"{path}/claim", {}, crew["Tern"][1])
+    await _lapse()
+    assert (await claims())["auto"] is None
+    await call("POST", f"{path}/claim", {}, crew["Wren"][1])
+    assert (await claims())["auto"] == "Wren"
+    # Tern comes back and does not get it, nor can it be handed on or let go.
+    await call("POST", f"{path}/claim", {"to": crew["Tern"][0].id}, crew["Tern"][1], status=409)
+    assert await call("DELETE", f"{path}/claim", None, crew["Tern"][1]) == {"released": False}
+    assert (await claims())["auto"] == "Wren"
+    await _lapse()
+    await call("POST", f"{path}/attest", {}, crew["Tern"][1])
+
+
+async def test_renewing_says_nothing(call, crew, limbo, rituals):
+    path = f"/rituals/{rituals['auto'].id}/claim"
+    await call("POST", path, {}, crew["Tern"][1])
+    await OxydeRitualClaim.objects.filter(ritual_id=rituals["auto"].id).update(
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=1))
+    again = await call("POST", path, {}, crew["Tern"][1])
+    assert datetime.fromisoformat(again["expires_at"]) > datetime.now(timezone.utc) + timedelta(minutes=29)
+    assert again["room_id"] is None and len(await _said(limbo)) == 1
+
+
+async def test_handing_it_on_and_letting_go(call, claims, crew, limbo, rituals, test_team):
+    path = f"/rituals/{rituals['auto'].id}/claim"
+    (tern, terns), (wren, wrens) = crew["Tern"], crew["Wren"]
+    nobody = (await call("POST", path, {"to": wren.id}, terns, status=409))["detail"]
+    assert (nobody["error_code"], nobody["claim"]) == ("ritual_not_held", None)
+    await call("POST", path, {}, terns)
+    assert (await call("POST", path, {"to": wren.id}, terns))["user"]["name"] == "Wren"
+    assert (await claims())["auto"] == "Wren"
+    [line] = await call("GET", f"/inbox?team_id={test_team.id}", headers=wrens)
+    assert line["kind"] == "mention" and line["document_id"] == await room_service.of_limbo(limbo.id)
+
+    assert await call("DELETE", path, None, wrens) == {"released": True}
+    assert (await claims())["auto"] is None
+    assert await _said(limbo) == [
+        (tern.id, "I've got **auto**."), (tern.id, "**auto** is yours now, @wren."),
+        (wren.id, "I've let go of **auto**: anyone can take it."),
+    ]
+
+
+async def test_an_admin_can_let_go_of_somebody_elses(call, claims, crew, limbo, rituals, test_user):
+    path = f"/rituals/{rituals['auto'].id}/claim"
+    (tern, terns), (_, wrens) = crew["Tern"], crew["Wren"]
+    await call("POST", path, {}, terns)
+    await call("DELETE", f"{path}?holder_id={tern.id}", None, wrens, status=403)
+    # Their own, which they do not hold: Tern's stands.
+    assert await call("DELETE", path) == {"released": False}
+    assert (await claims())["auto"] == "Tern"
+    assert await call("DELETE", f"{path}?holder_id={tern.id}") == {"released": True}
+    assert (await claims())["auto"] is None
+    assert (await _said(limbo))[-1] == (test_user.id, "I've let go of **auto**, which Tern had: anyone can take it.")
+
+
+async def test_only_somebody_on_the_team_can_be_handed_it(call, crew, limbo, rituals, test_user2):
+    path = f"/rituals/{rituals['auto'].id}/claim"
+    await call("POST", path, {}, crew["Tern"][1])
+    said = {
+        (await call("POST", path, {"to": to}, crew["Tern"][1], status=400))["detail"] for to in (test_user2.id, "nobody")
+    }
+    assert len(said) == 1
+
+
+async def test_a_gate_is_for_a_person_who_is_an_admin(call, claims, crew, limbo, rituals):
+    path = f"/rituals/{rituals['gate'].id}"
+    await call("POST", f"{path}/claim", {}, crew["Tern"][1], status=400)
+    await call("POST", f"{path}/claim", {})
+    await call("POST", f"{path}/claim", {"to": crew["Tern"][0].id}, status=400)
+    assert (await claims())["gate"] == "Test User"
+    await call("POST", f"{path}/complete", {})
+    assert "gate" not in await claims() and not await OxydeRitualClaim.objects.all()
+
+
+async def test_an_answered_review_is_held_by_nobody(call, claims, crew, limbo, rituals):
+    path = f"/rituals/{rituals['review'].id}"
+    await call("POST", f"{path}/claim", {}, crew["Tern"][1])
+    await call("POST", f"{path}/attest", {}, crew["Tern"][1])
+    assert (await claims())["review"] is None
+    assert "waits for approval" in (await call("POST", f"{path}/claim", {}, crew["Wren"][1], status=400))["detail"]
+    assert (await call("POST", f"{path}/approve", {}))["approved_at"]
+
+
+async def test_only_what_a_limbo_waits_for(call, rituals, test_project):
+    ticket = await OxydeRitual.objects.create(
+        project_id=test_project.id, name="ticket", prompt="?", trigger=RitualTrigger.TICKET_CLOSE)
+    path = f"/rituals/{rituals['auto'].id}/claim"
+    assert "in limbo" in (await call("POST", path, {}, status=400))["detail"]
+    assert await call("DELETE", path) == {"released": False}
+    sprint = await OxydeSprint.objects.create(project_id=test_project.id, name="Sprint 1", status=SprintStatus.ACTIVE)
+    await call("POST", f"/sprints/{sprint.id}/close")
+    # No room here: it works the same, and says nobody was told.
+    assert (await call("POST", path, {}))["room_id"] is None
+    assert "not waiting for" in (await call("POST", f"/rituals/{ticket.id}/claim", {}, status=400))["detail"]
+
+
+async def test_two_at_once(client, crew, limbo, rituals):
+    got = await asyncio.gather(*(
+        client.post(f"/api/rituals/{rituals['auto'].id}/claim", json={}, headers=crew[n][1]) for n in ("Tern", "Wren")))
+    assert sorted(r.status_code for r in got) == [200, 409]
+
+
+async def test_an_answer_and_a_claim_at_once(client, crew, limbo, rituals):
+    path = f"/api/rituals/{rituals['review'].id}"
+    answer, claim = await asyncio.gather(
+        client.post(f"{path}/attest", json={}, headers=crew["Tern"][1]),
+        client.post(f"{path}/claim", json={}, headers=crew["Wren"][1]),
+    )
+    assert (answer.status_code, claim.status_code) in {(200, 400), (409, 200)}
+    assert await OxydeRitualAttestation.objects.count() + await OxydeRitualClaim.objects.count() == 1
+
+
+async def test_a_room_that_fails_costs_only_its_line(call, claims, crew, limbo, rituals, monkeypatch):
+    async def broken(*a, **k):
+        raise RuntimeError("no")
+    monkeypatch.setattr(room_service, "_say", broken)
+    await call("POST", f"/rituals/{rituals['auto'].id}/claim", {}, crew["Tern"][1])
+    assert (await claims())["auto"] == "Tern"

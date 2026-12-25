@@ -279,6 +279,24 @@ async def _open_for_limbo(sprint: OxydeSprint, project: OxydeProject, rituals: l
     await on_commit(show_it)
 
 
+async def say_in_limbo(sprint_id: str, user_id: str, text: str) -> str | None:
+    """Say `text`, as `user_id`, in the open room of the sprint's limbo, and
+    return its id; None when there is none. As with anything said in a room,
+    it brings them in. Never raises: a claim is one with or without it."""
+    try:
+        async with atomic():
+            room_id = await _of_limbo(sprint_id)
+            document = await DocumentService().get_by_id(room_id) if room_id else None
+            if document is None:
+                return None
+            await _come(room_id, user_id)
+            await _say(document, user_id, text)
+            return room_id
+    except Exception:
+        logger.exception("could not speak in the room of the limbo of sprint %s", sprint_id)
+        return None
+
+
 async def end_for_limbo(sprint: OxydeSprint) -> None:
     """In the transaction that ends the sprint's limbo. The next sprint
     opens whether or not this works: a room left open can then be ended by
