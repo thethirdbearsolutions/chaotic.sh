@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 import { expect, it } from 'vitest';
 import type { Line } from '../desk.ts';
 import type { Issue, Person } from '../types.ts';
+import '../commands.tsx';
+import { say } from '../going/going.tsx';
 import { around, left, lookAt } from '../going/look.ts';
 import { byCrew, byPart, standings, type Floor, type World } from './stand.ts';
 
@@ -57,4 +60,19 @@ it('says nobody has started only what nobody ever has', () => {
 it('knows work of theirs that has been put down', () => {
     const at = (status: Issue['status']) => look([theirs, done('b', 6, 5, { parent_id: 'theirs' }), issue({ id: 't', parent_id: 'theirs', creator_id: 'wren', status })]).pieces.map(left);
     expect([at('todo'), at('in_progress'), at('backlog')]).toEqual([[false], [false], [true]]);
+});
+it('says work has stopped before it says how well it went, over any span', () => {
+    const old = [goal, done('a', 60, 5, { parent_id: 'mine' }), done('b', 61, 1)], head = (i: Issue[], span: 'day' | 'week' | 'month', idle: boolean) => { const l = look(i, span); return say(l, 'App', idle, around(l, (s) => look(i, s)), ['Wren']); };
+    for (const span of ['day', 'week', 'month'] as const) {
+        expect(head(old, span, true).head).toMatch(/^Stopped for /);
+        expect(head(old, span, false).head).toMatch(/^Nothing finished for /);
+        expect(head(old, span, true).more).toContain('Wren is waiting on you.');
+        expect(head(old, span, true).more).toContain('5 of 6 points');
+    }
+    expect(head([goal, done('a', 3, 5, { parent_id: 'mine' })], 'day', false).head).toBe('All of it is what you asked for');
+    expect(head([goal, done('a', 3, 5, { parent_id: 'mine' }), done('b', 3, 1)], 'day', false).head).toBe('Mostly what you asked for');
+    expect(head([goal, done('a', 3, 1, { parent_id: 'mine' }), done('b', 3, 5)], 'day', false)).toMatchObject({ head: expect.stringMatching(/^Drifting/), more: expect.stringMatching(/^Only 1 of 6 points/) });
+    const loose = [goal, done('a', 3, 2, { parent_id: 'mine' }), done('c', 3, 5, { creator_id: 'ada' })];
+    expect(head(loose, 'day', false).more).toContain('mostly one-off things.');
+    expect(head([goal], 'week', true).head).toBe('Nothing has been finished yet');
 });

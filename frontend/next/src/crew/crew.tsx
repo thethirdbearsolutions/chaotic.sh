@@ -24,7 +24,7 @@ export function Who({ s, size = 18 }: { s: Stand; size?: number }) {
 /** What they're saying, asking or doing, in one line. */
 function words(s: Stand) {
     if (s.is === 'asks') { const text = s.ask!.words?.text ?? s.said?.content ?? s.ask!.title; return s.ask!.kind === 'approve' ? `Wants your approval: ${s.issue!.title}` : plain(text); }
-    return s.is === 'stopped' ? `Stopped halfway: ${s.issue!.title}` : s.is === 'works' ? s.issue!.title : '';
+    return s.is === 'stopped' ? `Stopped halfway, and nobody has it now: ${s.issue!.title}` : s.is === 'works' ? s.issue!.title : '';
 }
 
 // ---- down the side ------------------------------------------------------------
@@ -33,10 +33,10 @@ export function CrewSide() {
     useData();
     useEffect(watch, [data.ready]);
     if (!floor.ready) return null;
-    const on = where().view === 'crew' ? person()?.id : undefined, eye = wanting().length;
+    const on = where().view === 'crew' ? person()?.id : undefined, eye = wanting().filter((s) => s.is === 'asks').length;
     return (
         <section className="crewside" aria-label="Crew">
-            <a href="/next/crew" title={`Crew: ${keyOf('crew')?.toUpperCase().replace(' ', ' then ')}`} aria-current={(where().view === 'crew' && !where().key) || undefined} onClick={(e) => { e.preventDefault(); go('/next/crew'); }}><Icon is="person" /><span>Crew</span>{!!eye && <em data-warn>{eye}</em>}</a>
+            <a href="/next/crew" title={`Crew: ${keyOf('crew')?.toUpperCase().replace(' ', ' then ')}`} aria-current={(where().view === 'crew' && !where().key) || undefined} onClick={(e) => { e.preventDefault(); go('/next/crew'); }}><Icon is="person" /><span>Crew</span>{!!eye && <em data-warn title={`${eye} waiting on you`}>{eye}</em>}</a>
             {groups().map((g) => { const awake = g.people.filter((s) => s.is !== 'rests'), rest = g.people.filter((s) => s.is === 'rests'); return (
                 <div key={g.id} role="group" aria-label={g.name}>
                     <p><span>{g.name}</span><span className="faces" title={rest.length ? `Resting: ${rest.map((s) => s.name).join(', ')}` : undefined}>{rest.slice(0, 8).map((s) => <Who key={s.id} s={s} size={13} />)}</span></p>
@@ -65,7 +65,7 @@ export function CrewPage() {
             <div className="body">
                 <div className="floor" ref={box}>
                     <h2>{asks.length ? <><Names all={asks} /> {asks.length === 1 ? 'is' : 'are'} waiting on you.</> : 'Nobody is waiting on you.'}{half.length > 0 && <> <Names all={half} /> stopped halfway.</>}</h2>
-                    <p className="note">{worded(some('works').length)} at work. {some('rests').length} resting, with nothing on.</p>
+                    <p className="note">{worded(some('works').length)} {some('works').length === 1 ? 'agent' : 'agents'} at work. {some('rests').length} resting, with nothing to do.</p>
                     {groups().map((g) => <Bunch key={g.id} g={g} on={on?.id} />)}
                 </div>
                 {on ? <Person key={on.id} s={on} /> : <div className="person" />}
@@ -80,7 +80,7 @@ function Bunch({ g, on }: { g: Group; on?: string }) {
             <h3>{g.name}<span className="note">{g.people.length}</span></h3>
             {awake.map((s) => (
                 <button key={s.id} className="line" data-is={s.is} data-focus={s.id === on || undefined} onClick={() => openPerson(s.id, true)}>
-                    <Who s={s} size={26} /><b>{s.name}</b><span className="says">{words(s)}</span><time>{ago(s.at!)}</time>
+                    <Who s={s} size={26} /><b>{s.name}</b><span className="says">{words(s)}</span><time>{s.is === 'asks' ? `waiting ${ago(s.at!) === 'now' ? '' : ago(s.at!)}` : ago(s.at!) === 'now' || !/^\d/.test(ago(s.at!)) ? ago(s.at!) : `${ago(s.at!)} ago`}</time>
                 </button>))}
             {rest.length > 0 && <div className="resting" aria-label="Resting">{rest.map((s) => <button key={s.id} data-focus={s.id === on || undefined} onClick={() => openPerson(s.id, true)}><Who s={s} size={18} />{s.name}</button>)}</div>}
         </section>
@@ -120,7 +120,7 @@ function Person({ s }: { s: Stand }) {
             {s.is === 'stopped' && <p className="why">They started it, then went quiet. Their claim ran out {when(s.at!)}, and nobody has picked it up since.</p>}
             {quote && <blockquote><Prose md={quote.text} /><footer>{s.name}, {ago(quote.at) === 'now' ? 'just now' : `${lasting(quote.at)} ago`}{s.is === 'rests' && s.said && <> on <button className="name-of" onClick={() => openIssue(s.said!.issue_id)}>{data.issues.get(s.said.issue_id)?.title}</button></>}</footer></blockquote>}
             {mine && s.is !== 'asks' && <blockquote data-mine><Prose md={mine.content} /><footer>You, {ago(mine.created_at) === 'now' ? 'just now' : `${lasting(mine.created_at)} ago`}</footer></blockquote>}
-            {s.is === 'asks' && <div className="answers"><button className="main" onClick={() => agree(s)}>{approval ? 'Approve' : 'Yes, do that'} <Keys of="crew-yes" /></button>{!approval && <button onClick={() => reply(s, 'You decide.')}>You decide <Keys of="crew-you" /></button>}</div>}
+            {s.is === 'asks' && <div className="answers"><button className="main" onClick={() => agree(s)}>{approval ? 'Approve' : 'Yes, do that'} <Keys of="crew-yes" /></button>{!approval && <button onClick={() => reply(s, 'You decide.')}>Let {s.name} decide <Keys of="crew-you" /></button>}</div>}
             {s.is === 'stopped' && <div className="answers"><button className="main" onClick={() => show(handOver(s))}>Hand it to somebody… <Keys of="crew-hand" /></button></div>}
             {i ? <div className="write">
                 <textarea ref={field} rows={2} aria-label={`Write to ${s.name}`} placeholder={approval ? 'Or say what has to change first' : s.is === 'asks' ? 'Or answer in your own words' : s.is === 'stopped' ? 'Ask what happened' : `Write to ${s.name}`} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } if (e.key === 'Escape') { e.preventDefault(); field.current?.blur(); } }} />
@@ -143,7 +143,7 @@ export const CREW: Command[] = [
     { id: 'crew', title: 'Crew', keys: ['g c'], section: 'Go to', icon: <Icon is="person" />, run: () => go('/next/crew') },
     { id: 'crew-yes', title: 'Approve, or say yes', keys: ['y'], section: 'Crew', icon: <Icon is="check" />, line: () => (approvalOf(person()!) ? 'approve' : 'yes, do that'), when: on('asks'), run: () => agree(person()!) },
     { id: 'crew-no', title: 'Say what has to change', keys: ['n'], section: 'Crew', icon: <Icon is="x" />, line: 'say what’s wrong', when: () => on('asks')() && !!approvalOf(person()!), run: () => write.focus() },
-    { id: 'crew-you', title: 'Let them decide', keys: ['d'], section: 'Crew', icon: <Icon is="reply" />, line: 'you decide', when: () => on('asks')() && !approvalOf(person()!), run: () => reply(person()!, 'You decide.') },
+    { id: 'crew-you', title: 'Let them decide', keys: ['d'], section: 'Crew', icon: <Icon is="reply" />, line: () => `let ${person()!.name} decide`, when: () => on('asks')() && !approvalOf(person()!), run: () => reply(person()!, 'You decide.') },
     { id: 'crew-hand', title: 'Hand their ticket to somebody…', keys: ['h'], section: 'Crew', icon: <Icon is="right" />, line: 'hand it on', when: on('stopped'), run: () => handOver(person()!) },
     { id: 'crew-write', title: 'Write to them', keys: ['r'], section: 'Crew', icon: <Icon is="edit" />, line: () => { const s = person()!; return s.is === 'asks' && !approvalOf(s) ? `answer ${s.name}` : s.issue ? `write to ${s.name}` : 'give them work'; }, when: on(), run: () => { const s = person()!; if (s.issue) write.focus(); else give(s); } },
     { id: 'crew-ticket', title: 'Open what they’re on', keys: ['enter', 'o'], section: 'Crew', icon: <Icon is="list" />, line: 'their ticket', when: () => on()() && !!person()!.issue, run: () => openIssue(person()!.issue!.id) },
