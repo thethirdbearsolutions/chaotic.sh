@@ -117,7 +117,8 @@ class TestWho:
         began = time.process_time()
         found = rule.for_paths([*plain, hostile], files)
         rule.overlaps([*plain, hostile])
-        assert time.process_time() - began < 5, "half a second when written"
+        # Half a second when written, over 5 under coverage on CI's Python 3.10.
+        assert time.process_time() - began < 30, "a runaway match takes minutes"
         assert len(found["builds"]) == 20
 
     @pytest.mark.parametrize("given, name", [
@@ -137,7 +138,7 @@ class TestWho:
         crew = [_owner(f"O{n}", [], reviews=["d1/**/*.py"]) for n in range(owners)]
         began = time.process_time()
         rule.shortened(rule.for_paths(crew, files), files)
-        assert time.process_time() - began < 5
+        assert time.process_time() - began < 30
 
     def test_a_server_stops_before_it_takes_minutes(self):
         paths = [f"**/*{i}a*b*a*b*a*b" for i in range(100)]
