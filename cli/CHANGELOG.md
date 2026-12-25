@@ -8,6 +8,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 ## [Unreleased]
 
 - With `--json`, `chaotic await` and `chaotic mcp` keep their own exit code too when stderr can't be written to, and print only their JSON when stderr is closed and the command line is mistyped. `await` goes on waiting when it can't print a notice. (CHT-2651, CHT-2654)
+- Where a ritual lets a review through when there is nobody to ask (`--owner-review pass`), it now does so only when there never was anybody. If an owner or a reviewer was there and is gone, or the ticket came from another project, a team admin is asked. Nothing was recorded about owners and reviewers who were deleted or removed before this upgrade, so older tickets of theirs can still pass by themselves: check those before you rely on it. Whoever filed a ticket as already under way can't approve it after its claim has run out. (CHT-2659, CHT-2660)
 
 ## [0.2.1] - 2026-12-25
 
