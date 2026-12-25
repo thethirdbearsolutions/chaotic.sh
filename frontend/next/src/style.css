@@ -125,3 +125,8 @@ dialog.large footer { padding: 0 12px; display: flex; justify-content: center; a
 .says.news { flex: 1 0 auto; max-width: 620px; }
 /* Nobody has pressed a key yet: it says it's there, and no more. */
 .echo[data-quiet] .hints button { color: var(--faint, var(--quiet)); } .echo[data-quiet] kbd { background: none; border-color: transparent; }
+/* The list of keys stops above the line, and fades where there's more. */
+.help { bottom: 44px; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; } .help header, .help > input { flex: none; }
+.help .all { flex: 1; min-height: 0; overflow-y: scroll; margin-right: -12px; padding: 0 12px 40px 0; mask-image: linear-gradient(#000 calc(100% - 40px), transparent); } .help p > span:last-child { flex: none; display: inline-flex; align-items: center; gap: 4px; } .help small { color: var(--quiet); font-size: 11px; }
+.nearby { display: none; } .echo[data-beside] .nearby { display: inline; } .echo[data-wrap] { height: auto; min-height: 34px; padding-block: 5px; } .echo[data-wrap] .says { flex: none; min-width: 0; } .echo[data-wrap] .hints { flex: 1; flex-wrap: wrap; justify-content: flex-end; }
+.reply footer .note { flex: 0 1 auto; min-width: 0; height: 20px; overflow: hidden; white-space: nowrap; } .reply { container-type: inline-size; } @container (max-width: 440px) { .reply footer .note { display: none; } }
