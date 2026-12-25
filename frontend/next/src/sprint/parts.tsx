@@ -44,7 +44,7 @@ const nameOf = (id: string | null) => (id && data.known.get(id)?.name) || 'someb
 /** One finished thing, said in a line. */
 export function About({ p, open }: { p: Piece; open?: boolean }) {
     const own = p.asked === p.by;
-    return <div className="aboutit"><i style={{ background: paint(p.goal) }} /><div><b>{p.title}</b><span>{points(p.points)}, finished by {p.byName} {dayName(p.at)} at {clock(p.at)}. {own ? `Nobody asked for it: ${p.byName} found it.` : `${nameOf(p.asked)} asked for it.`} {p.goal.id ? `For ${p.goal.name}.` : ''}</span></div>{open !== false && <button className="quiet" onClick={() => openPiece(p.id)}>Open {p.key} <Keys of="open" /></button>}</div>;
+    return <div className="aboutit"><i style={{ background: paint(p.goal) }} /><div><b>{p.title}</b><span>{points(p.points)}, finished by {p.byName} {dayName(p.at)} at {clock(p.at)}. {own ? (p.goal.id ? `${p.byName} found it on the way.` : `Nobody asked for it: ${p.byName} found it.`) : `${nameOf(p.asked)} asked for it.`} {p.goal.id ? `For ${p.goal.name}.` : ''}</span></div>{open !== false && <button className="quiet" onClick={() => openPiece(p.id)}>Open {p.key} <Keys of="open" /></button>}</div>;
 }
 export const Promise_ = ({ m, now }: { m: Past['meant'][number]; now?: boolean }) => (
     <button className="meant" data-done={m.done || undefined} data-lost={(!m.done && !(now && m.issue.assignee_id)) || undefined} onClick={() => openPiece(m.issue.id)}><Icon is={m.done ? 'check' : 'right'} /><span>{m.issue.title}</span><small>{m.done ? `done in ${m.sprint ?? 'a later sprint'}` : now && m.issue.assignee_id ? `${nameOf(m.issue.assignee_id)} has it` : now ? 'nobody has it' : 'still not done'}</small></button>

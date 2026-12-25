@@ -123,7 +123,7 @@
     tell('sprint', live);
     dispatchEvent(new Event('story'));
   }
-  window.__story = { STEPS, to, get at() { return STEPS[at]; }, get paused() { return !!pause; }, /** The next thing under way gets finished. */ more() { const c = coming.find((x) => x.i.status !== 'done'); if (c && !live.limbo && live.status === 'active' && !live.in_arrears) { finish(c); at = live.in_arrears ? 2 : Math.max(at, 1); dispatchEvent(new Event('story')); } return !!c; } };
+  window.__story = { STEPS, to, get at() { return STEPS[at]; }, get room() { return pause?.id; }, get paused() { return !!pause; }, /** The next thing under way gets finished. */ more() { const c = coming.find((x) => x.i.status !== 'done'); if (c && !live.limbo && live.status === 'active' && !live.in_arrears) { finish(c); at = live.in_arrears ? 2 : Math.max(at, 1); dispatchEvent(new Event('story')); } return !!c; } };
 
   // ---- the addresses ----
   const shown = (a) => ({ ...a, attested_by_name: who(a.attested_by)?.name, attester: who(a.attested_by), approved_by_name: who(a.approved_by)?.name ?? null, approver: who(a.approved_by), artifact_ref: null, claimed_unapproved_at: null, asked: [], warnings: [] });
