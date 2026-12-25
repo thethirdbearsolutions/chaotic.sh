@@ -2,7 +2,7 @@
 """Ask everybody not to merge into main for a while (CHT-2702).
 
     just hold-main "the release, CHT-1234"            # for two hours
-    just hold-main "the release, CHT-1234" --hours 1  # again to hold it longer
+    just hold-main "the release, CHT-1234" --hours 4  # again to hold it longer
     just hold-main --lift
 
 `just before-merge` refuses until it ends. This is public: name the ticket,
@@ -11,6 +11,7 @@ which says who to ask, and nobody.
 import argparse
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 
 import main_state
 
@@ -31,6 +32,8 @@ def main() -> int:
         print(f"Lifting this: {before.why} (said {before.when})")
     elif before and before.why != why:
         sys.exit(f"{before}\nThere is one hold at a time. To hold it longer, give the same reason.")
+    elif before and before.until > datetime.now(timezone.utc) + timedelta(hours=args.hours):
+        sys.exit(f"{before}\nThat is later than you ask for. To end it sooner, --lift it first.")
     done = main_state.add(main_state.HOLDS, "lifted") if args.lift else main_state.hold(why, args.hours)
     if not done:
         sys.exit("That could not be pushed, so nobody else can see it.")
