@@ -149,6 +149,7 @@ def test_limbo_is_said_once_even_when_it_began_before_the_first_wait(run):
     limbo = lambda: Client(sprints=[sprint(1, limbo=True)], rituals=rituals)  # noqa: E731
     [said] = news(run(limbo(), "--json"))["sprints"]
     assert (said["event"], said["to_attest"], said["awaiting_approval"]) == ("limbo", ["retro"], ["sign-off"])
+    assert list(said["who_may_answer"]) == ["retro"]
     assert run(limbo()).exit_code == 124
 
 

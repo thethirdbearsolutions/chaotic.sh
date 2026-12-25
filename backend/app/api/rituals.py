@@ -1,6 +1,7 @@
 """Ritual API routes."""
 import logging
 
+from chaotic_mcp_tools.limbo import who_may_answer
 from chaotic_mcp_tools.owners import name_of
 from fastapi import APIRouter, HTTPException, status
 from app.auth.access import reads, writes
@@ -161,6 +162,7 @@ async def pending_sprint_ritual_responses(
             prompt=ritual.prompt,
             trigger=ritual.trigger,
             approval_mode=ritual.approval_mode,
+            who_may_answer=who_may_answer(ritual.approval_mode.value),
             note_required=ritual.note_required,
             artifact=ritual.artifact,
             conditions=ritual.conditions,

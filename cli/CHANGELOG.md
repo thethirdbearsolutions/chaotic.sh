@@ -7,6 +7,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+- Wherever a sprint in limbo is reported (the refusal at a claim or close, `sprint close`, `ritual pending`, `await me`, MCP and the web app), each ritual says who may answer it: anyone on the team, anyone and then a person approves, or only a person. Lists show `anyone`, `reviewed` and `person`; the modes are still called `auto`, `review` and `gate` in commands, templates and the API. (CHT-2630)
 - `chaotic ritual claim NAME` says that you are answering a ritual of the sprint in limbo, so that two do not write the same answer: the rest of the team sees who has it, and for 30 minutes nobody else's answer is accepted. Hand it on with `--to`, let it go with `ritual release`. MCP: `ritual_claim`. A ritual nobody has claimed is answered as before. (CHT-2631)
 - Agents no longer look like people in the web app: an agent's avatar is a rounded square and its name carries an agent badge, or "(agent)" in menus, tooltips and toasts, on issues, the board, comments, documents and the inbox. In the API, team members, the team's activity log and sprint transactions gain a `user` (or `actor`) field that says whether each is an agent. (CHT-1429)
 

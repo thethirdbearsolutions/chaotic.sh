@@ -470,6 +470,8 @@ class PendingRitualResponse(BaseModel):
     prompt: str
     trigger: RitualTrigger | None = None  # ticket_close, ticket_claim, or every_sprint (limbo rows)
     approval_mode: ApprovalMode
+    # The mode in words, for a sprint ritual (CHT-2630); None for a ticket's.
+    who_may_answer: str | None = None
     note_required: bool
     artifact: RitualArtifact | None = None  # What the attestation must carry (CHT-1359)
     claim_before_approval: bool = False  # Attested is enough to claim; the review comes after (CHT-1379)
