@@ -13,7 +13,8 @@ from app.services.team_service import TeamService
 
 
 async def attest(ritual, issue, answer: RitualAttestationCreate, user) -> RitualAnsweredResponse:
-    """Attest a ticket's ritual, for a caller who can see both."""
+    """Attest a ticket's ritual, for a caller who can see both. The
+    ritual is an active one."""
     await authorize("ritual.attest", issue)
 
     ritual_service = RitualService()
@@ -85,8 +86,8 @@ async def attest(ritual, issue, answer: RitualAttestationCreate, user) -> Ritual
 
 
 async def complete_gate(ritual, issue, project, answer: RitualAttestationCreate, user) -> RitualAnsweredResponse:
-    """Complete a ticket's GATE ritual, for a caller who can see it: a
-    person, and an admin of the ticket's team."""
+    """Complete a ticket's GATE ritual, for a caller who can see both: a
+    person, and an admin of the ticket's team. The ritual is an active one."""
     await authorize("ritual.approve", issue)
 
     if not await TeamService().is_team_admin(project.team_id, user.id):
