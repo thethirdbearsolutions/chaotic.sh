@@ -522,7 +522,7 @@ class TestTheLockOutlivesNoWork:
 
             def interrupted(signum, handler):
                 was = real(signum, handler)
-                os.kill(os.getpid(), signal.SIGINT)
+                signal.raise_signal(signal.SIGINT)  # to this thread: another would take it at once
                 return was
 
             with pytest.raises(KeyboardInterrupt), system._signals_held():
