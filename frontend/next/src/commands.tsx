@@ -335,11 +335,11 @@ export const COMMANDS: Command[] = [
     { id: 'goto', title: 'Go to…', keys: ['g'], section: 'Go to', hide: true, line: 'go to…', run: () => { prefix.on = 'g'; changed(); } },
     { ...nav('desk', 'Desk', 'g d', () => '/next', <Icon is="inbox" />), keys: ['g d', '1', 'g i'] },
     nav('mine', 'My issues', 'g m', () => '/next/mine', <Icon is="person" />, '2'),
-    nav('triage', 'Triage', 'g t', here('triage'), <Icon is="triage" />, '3'),
-    nav('active', 'Active issues', 'g a', here('active'), <Icon is="list" />, '4'),
+    nav('triage', 'Triage', 'g t', here('triage'), <Icon is="triage" />, '4'),
+    nav('active', 'Active issues', 'g a', here('active'), <Icon is="list" />, '5'),
     nav('backlog', 'Backlog', 'g b', here('backlog'), <Icon is="list" />),
     nav('all', 'All issues', 'g e', here('all'), <Icon is="list" />),
-    nav('current', 'Current sprint', 'g v', here('sprint'), <Icon is="sprint" />, '5'),
+    nav('current', 'Current sprint', 'g v', here('sprint'), <Icon is="sprint" />, '6'),
     { id: 'paper', title: 'Open a document…', keys: ['g o'], section: 'Go to', icon: <Icon is="page" />, run: papers },
     { id: 'project', title: 'Switch project…', keys: ['g p'], section: 'Go to', icon: <Icon is="list" />, run: () => ({ hint: 'Go to project…', items: () => data.projects.map((p) => ({ id: p.id, label: p.name, note: p.key, icon: <Dot c={p.color} />, checked: p.key === screen.project, run: () => go(`/next/${p.key}/active`) })) }) },
     { id: 'team', title: 'Switch team…', section: 'Go to', icon: <Icon is="person" />, when: () => data.teams.length > 1, run: () => ({ hint: 'Go to team…', items: () => data.teams.map((t) => ({ id: t.id, label: t.name, checked: t.id === data.team.id, run: () => { localStorage.setItem('chaotic_next_team', t.id); location.assign('/next'); } })) }) },
@@ -510,13 +510,13 @@ async function leave() {
 const NAMES: Record<string, string> = { ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'escape', Enter: 'enter', Backspace: 'backspace', Delete: 'backspace' };
 /** A key that waits for another. What may follow is on the bottom line until it comes. */
 export const prefix = { on: '' };
-export const followers = () => COMMANDS.flatMap((c) => { const k = c.keys?.find((x) => x.startsWith(`${prefix.on} `)); return k ? [{ key: k.slice(prefix.on.length + 1), word: c.title.replace('…', ''), short: c.keys!.find((x) => /^\d$/.test(x)), c }] : []; });
+export const followers = () => COMMANDS.flatMap((c) => { const k = c.keys?.find((x) => x.startsWith(`${prefix.on} `)); return k ? [{ key: k.slice(prefix.on.length + 1), word: c.title.replace('…', ''), short: c.keys!.find((x) => /^\d$/.test(x)), c }] : []; }).sort((a, b) => (a.short ?? '9').localeCompare(b.short ?? '9')); // as the sidebar has them
 let field: HTMLElement | null = null, typedAt = 0;
 /** A key that lets you write did nothing here. What you type on is that sentence, not a string of commands. */
 let unheard = 0;
 const WRITES = ['reply', 'second', 'edit', 'describe'];
 /** The mouse was used: whatever closed, closed on purpose. */
-export const onPointer = () => { field = null; hands.keys = false; if (prefix.on) { prefix.on = ''; changed(); } };
+export const onPointer = () => { field = null; hands.keys = false; if (echo.now && !echo.now.undo) { echo.now = null; changed(); } if (prefix.on) { prefix.on = ''; changed(); } };
 /**
  * The mouse leaves no focus behind on a button: you may be somewhere else when you
  * next press Enter or Space, and it would press that button again. A dialog keeps
@@ -554,7 +554,7 @@ export function onKey(e: KeyboardEvent) {
     if (!c) {
         // It's a key somewhere, so say why it does nothing here.
         const other = !typing && !screen.draft && full !== 'mod+a' && COMMANDS.find((x) => x.keys?.includes(full));
-        if (other) { e.preventDefault(); if (WRITES.includes(other.id)) unheard = Date.now(); toast(`${pretty(full)} does nothing here: ${plainer(other.title)}`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
+        if (other) { e.preventDefault(); if (WRITES.includes(other.id)) unheard = Date.now(); toast(`${pretty(full)} does nothing here${COMMANDS.filter((x) => x.keys?.includes(full)).length === 1 ? `: ${plainer(other.title)}` : ''}`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
         return;
     }
     e.preventDefault();

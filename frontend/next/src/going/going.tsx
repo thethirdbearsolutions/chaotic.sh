@@ -108,7 +108,7 @@ const focused = () => (where().view === 'going' && !screen.draft && project() ? 
 const turn = (d: number) => { const all = Object.keys(SPANS) as Span[]; state.span = all[Math.max(0, Math.min(2, all.indexOf(state.span) + d))]; changed(); };
 const there = () => where().view === 'going' && !screen.draft;
 export const GOING: Command[] = [
-    { id: 'going', title: 'How it’s going', keys: ['g h'], section: 'Go to', icon: <Icon is="going" />, run: () => go(`/next/${project()?.key}/going`) },
+    { id: 'going', title: 'How it’s going', keys: ['g h', '3'], section: 'Go to', icon: <Icon is="going" />, run: () => go(`/next/${project()?.key}/going`) },
     { id: 'going-next', title: 'Put this next', keys: ['p'], section: 'How it’s going', icon: <Icon is="up" />, line: 'put next', when: () => { const p = focused(); return !!p?.asked && !!p.epic && p.todo.length > 0; }, run: () => putNext(focused()!) },
     { id: 'going-yes', title: 'Tell them to carry on', keys: ['y'], section: 'How it’s going', icon: <Icon is="check" />, line: 'carry on', when: () => { const p = focused(); return !!p?.epic && !p.asked && !left(p); }, run: () => carryOn(focused()!) },
     { id: 'going-no', title: 'Tell them that’s enough', keys: ['n'], section: 'How it’s going', icon: <Icon is="x" />, line: 'that’s enough', when: () => { const p = focused(); return !!p?.epic && !p.asked && !left(p); }, run: () => enough(focused()!) },

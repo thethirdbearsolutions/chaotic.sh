@@ -1,6 +1,6 @@
 /** Who's here, what they're on, and whether anybody needs you. */
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { draft, current, keyOf, type Command } from '../commands.tsx';
+import { prefix, draft, current, keyOf, type Command } from '../commands.tsx';
 import { answerOn, change, data, decide, useData } from '../data.ts';
 import { Prose } from '../editor.tsx';
 import { Bar } from '../list.tsx';
@@ -36,7 +36,7 @@ export function CrewSide() {
     const on = where().view === 'crew' ? person()?.id : undefined, eye = wanting().filter((s) => s.is === 'asks').length;
     return (
         <section className="crewside" aria-label="Crew">
-            <a href="/next/crew" title={`Crew: ${keyOf('crew')?.toUpperCase().replace(' ', ' then ')}`} aria-current={(where().view === 'crew' && !where().key) || undefined} onClick={(e) => { e.preventDefault(); go('/next/crew'); }}><Icon is="person" /><span>Crew</span>{!!eye && <em data-warn title={`${eye} waiting on you`}>{eye}</em>}</a>
+            <a href="/next/crew" title={`Crew: ${keyOf('crew')?.toUpperCase().replace(' ', ' then ')}`} aria-current={(where().view === 'crew' && !where().key) || undefined} onClick={(e) => { e.preventDefault(); go('/next/crew'); }}><Icon is="person" /><span>Crew</span>{prefix.on ? <em><Keys k={keyOf('crew')!.slice(2)} /></em> : !!eye && <em data-warn title={`${eye} waiting on you`}>{eye}</em>}</a>
             {groups().map((g) => { const awake = g.people.filter((s) => s.is !== 'rests'), rest = g.people.filter((s) => s.is === 'rests'); return (
                 <div key={g.id} role="group" aria-label={g.name}>
                     <p><span>{g.name}</span><span className="faces" title={rest.length ? `Resting: ${rest.map((s) => s.name).join(', ')}` : undefined}>{rest.slice(0, 8).map((s) => <Who key={s.id} s={s} size={13} />)}</span></p>
@@ -140,7 +140,7 @@ const on = (...is: Stand['is'][]) => () => { const s = person(); return !!s && !
 const jump = (d: number) => { const g = groups(), n = g.findIndex((x) => x.people.some((s) => s.id === person()?.id)), to = g[Math.max(0, Math.min(g.length - 1, n + d))]?.people[0]; if (to) openPerson(to.id, true); };
 /** What you can do to whoever you're on. `line`: what the bottom line says for it. */
 export const CREW: Command[] = [
-    { id: 'crew', title: 'Crew', keys: ['g c'], section: 'Go to', icon: <Icon is="person" />, run: () => go('/next/crew') },
+    { id: 'crew', title: 'Crew', keys: ['g c', '7'], section: 'Go to', icon: <Icon is="person" />, run: () => go('/next/crew') },
     { id: 'crew-yes', title: 'Approve, or say yes', keys: ['y'], section: 'Crew', icon: <Icon is="check" />, line: () => (approvalOf(person()!) ? 'approve' : 'yes, do that'), when: on('asks'), run: () => agree(person()!) },
     { id: 'crew-no', title: 'Say what has to change', keys: ['n'], section: 'Crew', icon: <Icon is="x" />, line: 'say what’s wrong', when: () => on('asks')() && !!approvalOf(person()!), run: () => write.focus() },
     { id: 'crew-you', title: 'Let them decide', keys: ['d'], section: 'Crew', icon: <Icon is="reply" />, line: () => `let ${person()!.name} decide`, when: () => on('asks')() && !approvalOf(person()!), run: () => reply(person()!, 'You decide.') },

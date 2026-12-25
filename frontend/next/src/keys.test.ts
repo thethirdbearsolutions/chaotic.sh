@@ -23,3 +23,7 @@ it('knows every key that a button asks for, and no button spells one itself', ()
     }
     expect(Object.values(MODES).flat().every((m) => m.keys.length)).toBe(true);
 });
+it('numbers the places in the order the sidebar has them', () => {
+    const ids = [...COMMANDS].map((c) => ({ id: c.id, n: c.keys?.find((k) => /^\d$/.test(k)) })).filter((c) => c.n && COMMANDS.find((x) => x.id === c.id)!.section === 'Go to').sort((a, b) => Number(a.n) - Number(b.n));
+    expect(ids.map((c) => c.id)).toEqual(['desk', 'mine', 'going', 'triage', 'active', 'current', 'crew']);
+});
