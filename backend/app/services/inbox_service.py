@@ -192,8 +192,8 @@ class InboxService:
 
     async def announce(self, entry, event_type: str = "created") -> None:
         """Tell the recipient's sockets, once the entry is committed: a
-        client that refetches on the event must find it (a writer can run
-        inside a transaction, as the ritual mode change's carry does)."""
+        client that refetches on the event must find it (a writer runs
+        inside a transaction, as `notices.tell` does)."""
         from app.schemas.inbox import InboxEntryEvent
 
         payload = InboxEntryEvent.model_validate(entry).model_dump(mode="json")

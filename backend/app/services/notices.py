@@ -275,40 +275,49 @@ async def _entry_for(user_id: str, notice: Notice, again: Again) -> OxydeInboxEn
         return None
 
 
+def _words(notice: Notice) -> dict:
+    return {"source_user_id": notice.source_id, "title": notice.title, "body": notice.body}
+
+
 def _new_words(entry: OxydeInboxEntry, notice: Notice) -> dict:
-    now = {"source_user_id": notice.source_id, "title": notice.title, "body": notice.body}
-    return {name: value for name, value in now.items() if getattr(entry, name) != value}
+    return {name: value for name, value in _words(notice).items() if getattr(entry, name) != value}
 
 
-async def correct(waits: Sequence[Event], *, only: str | None = None, wake: bool = True) -> None:
+async def correct(
+    waits: Sequence[Event], *, only: str | None = None, wake: bool = True, asleep_as_asked: bool = False,
+) -> None:
     """These ``waits`` asked somebody to decide, and still wait, perhaps for
     others or under another name: whoever can't decide one now is not asked
     any more, and whoever wasn't asked is. Those who were are not told again:
-    their entry takes the new words and stays read, or put away. Where nobody
-    has been asked at all, as of a review older than the inbox, ``only``
-    limits who is, and wakes nobody. In the transaction that makes the change. The entries are
-    read at once, however many wait."""
-    from app.services.inbox_service import InboxService
+    their entry takes the new words and stays read, or put away. A client
+    sees those at its next sync or refetch. In the transaction that makes the
+    change. The entries are read at once, however many wait.
 
-    asking = [notice for wait in waits for notice in await wait.notices()]
+    ``only``: where nobody has been asked at all, as of a review older than
+    the inbox, nobody else is now. ``asleep_as_asked``: the change is no
+    reason to look again whether a ticket's owner is asleep, so the admins
+    are asked beside them only where they were."""
     entries = defaultdict(list)
-    for chunk in in_chunks({notice.ritual_id for notice in asking}):
+    for chunk in in_chunks({wait.ritual.id for wait in waits}):
         for e in await OxydeInboxEntry.objects.filter(
-            ritual_id__in=chunk, kind__in=list({notice.kind for notice in asking}), resolved_at=None,
+            ritual_id__in=chunk, kind__in=[*ASKS, InboxEntryKind.SPRINT_RITUAL], resolved_at=None,
         ).all():
-            entries[e.kind, e.project_id, e.issue_id, e.ritual_id].append(e)
-    for asks in asking:
-        wake_for = wake
-        standing = entries[asks.kind, asks.project_id, asks.issue_id, asks.ritual_id]
-        for entry in standing:
-            if entry.recipient_user_id in asks.to and (words := _new_words(entry, asks)):
-                await OxydeInboxEntry.objects.filter(id=entry.id).update(
-                    updated_at=datetime.now(timezone.utc), **words)
-                await InboxService().announce(await OxydeInboxEntry.objects.get(id=entry.id), "updated")
-        if only and not standing:
-            asks, wake_for = replace(asks, to=[i for i in asks.to if i == only]), False
-        if {e.recipient_user_id for e in standing} != set(asks.to):
-            await tell(_AsksOthers(asks=asks, standing=standing), wake=wake_for)
+            entries[e.kind, e.issue_id, e.ritual_id].append(e)
+    for wait in waits:
+        if asleep_as_asked and isinstance(wait, ReviewRequested) and wait.answers:
+            owners = {o.user_id for o in wait.answers.owners}
+            asked = {e.recipient_user_id for e in entries[InboxEntryKind.REVIEW_REQUESTED, wait.issue.id, wait.ritual.id]}
+            if owners and owners <= asked:
+                wait = replace(wait, admins_too=asked != owners)
+        for asks in await wait.notices():
+            standing = entries[asks.kind, asks.issue_id, asks.ritual_id]
+            if reworded := [e for e in standing if e.recipient_user_id in asks.to and _new_words(e, asks)]:
+                await OxydeInboxEntry.objects.filter(id__in=[e.id for e in reworded]).update(
+                    updated_at=datetime.now(timezone.utc), **_words(asks))
+            if only and not standing:
+                asks = replace(asks, to=[i for i in asks.to if i == only])
+            if {e.recipient_user_id for e in standing} != set(asks.to):
+                await tell(_AsksOthers(asks=asks, standing=standing), wake=wake)
 
 
 async def _ask_anew(entry: OxydeInboxEntry, notice: Notice) -> OxydeInboxEntry | None:
@@ -724,6 +733,7 @@ class ReviewRequested(Event):
     attestation: object
     answers: Answers | None = None  # worked out here when not given
     admins: Sequence[str] | None = None  # as above
+    admins_too: bool | None = None  # beside its owners; when not given, if they are all asleep
 
     async def notices(self) -> Sequence[Notice]:
         ritual, issue = self.ritual, self.issue
@@ -731,7 +741,7 @@ class ReviewRequested(Event):
         if ritual.owner_review:
             answers = self.answers or await who_answers(issue, ritual, attested_by=self.attestation.attested_by)
             to, why = [o.user_id for o in answers.owners], answers.why_nobody
-            if answers.all_asleep:
+            if answers.owners and (answers.all_asleep if self.admins_too is None else self.admins_too):
                 to = list(dict.fromkeys([*to, *await _the_admins(self)]))
                 names = " and ".join(name_of(o.model_dump()) for o in answers.owners)
                 why = f"{names} can answer it, but may be asleep"

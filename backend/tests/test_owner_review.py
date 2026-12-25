@@ -96,6 +96,27 @@ async def test_the_owner_answers(part, crew, ticket, attest, decide, client):
     assert not await _asked(ticket)
 
 
+@pytest.mark.asks_by_hand("who is asleep changes, and nothing asks again for it")
+async def test_an_edit_does_not_look_again_who_is_asleep(
+    part, crew, ticket, ritual, attest, client, web, test_user, test_team, user2_in_team, monkeypatch,  # noqa: F811
+):
+    from app.services import owner_service
+
+    async def rename_and_promote(name, role):
+        await client.patch(f"/api/rituals/{ritual.id}", headers=web, json={"name": name})
+        r = await client.patch(f"/api/teams/{test_team.id}/members/{user2_in_team.id}", headers=web, json={"role": role})
+        assert r.status_code == 200, r.text
+        return set(await _asked(ticket))
+    monkeypatch.setattr(owner_service, "is_asleep", lambda use: False)
+    await attest(crew["Ada"])
+    monkeypatch.setattr(owner_service, "is_asleep", lambda use: True)
+    assert await rename_and_promote("one", "admin") == {crew["Post"].id}
+    await RitualService.ask_again(ticket.project_id, issue_id=ticket.id)  # the ticket itself changed
+    assert set(await _asked(ticket)) == {crew["Post"].id, test_user.id, user2_in_team.id}
+    monkeypatch.setattr(owner_service, "is_asleep", lambda use: False)
+    assert await rename_and_promote("two", "member") == {crew["Post"].id, test_user.id}
+
+
 async def test_a_sleeping_owner_is_not_the_only_one_told(part, crew, ticket, attest, decide, test_user, monkeypatch):
     """An inbox entry wakes nobody."""
     from app.services import owner_service

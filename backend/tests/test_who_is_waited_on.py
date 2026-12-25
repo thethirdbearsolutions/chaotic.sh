@@ -6,6 +6,7 @@ Every other test with a database is held to the same thing when it ends
 write a test for: many small ones in a row, picked at random."""
 import random
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 import pytest_asyncio
@@ -16,10 +17,11 @@ from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
-from app.oxyde_models.team import OxydeTeamMember
+from app.oxyde_models.team import OxydeTeamInvitation, OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.services import sprint_rotation
 from app.services.inbox_service import InboxService
+from app.services.notices import ReviewRequested
 from app.services.team_service import TeamService
 
 from .test_claim_before_approval import _headers, web  # noqa: F401
@@ -234,6 +236,17 @@ async def waiting(client, web, make_ritual, test_project, test_issue):  # noqa: 
     return call
 
 
+@pytest.fixture
+def pushed(monkeypatch):
+    """The titles of what was sent to people's devices."""
+    titles = []
+
+    async def push(self, entries, by):
+        titles.extend(e.title for e in entries)
+    monkeypatch.setattr(InboxService, "push", push)
+    return titles
+
+
 async def test_a_new_admin_is_asked_and_one_no_more_is_not(waiting, test_team, test_user, user2_in_team):
     """CHT-2716."""
     member = f"/teams/{test_team.id}/members/{user2_in_team.id}"
@@ -244,6 +257,31 @@ async def test_a_new_admin_is_asked_and_one_no_more_is_not(waiting, test_team, t
     assert await _asked(user2_in_team) == []
     await waiting("POST", f"/teams/{test_team.id}/transfer-ownership", {"user_id": user2_in_team.id})
     assert (await _asked(test_user), await _asked(user2_in_team)) == (waiting.asks, waiting.asks)
+
+
+async def test_a_new_admin_is_woken_for_the_sprint_alone(waiting, test_team, user2_in_team, pushed):
+    await waiting("PATCH", f"/teams/{test_team.id}/members/{user2_in_team.id}", {"role": "admin"})
+    assert pushed == waiting.asks[1:] and await _asked(user2_in_team) == waiting.asks
+
+
+async def test_a_role_does_not_change_when_nobody_can_be_told(waiting, test_team, user2_in_team, monkeypatch):
+    async def broken(self):
+        raise RuntimeError("inbox down")
+    monkeypatch.setattr(ReviewRequested, "notices", broken)
+    member = await TeamService().get_member(test_team.id, user2_in_team.id)
+    with pytest.raises(RuntimeError, match="inbox down"):
+        await TeamService().update_member_role(member, TeamRole.ADMIN, actor_id=None)
+    monkeypatch.undo()
+    assert (await TeamService().get_member(test_team.id, user2_in_team.id)).role == TeamRole.MEMBER
+
+
+async def test_an_admin_who_joins_by_invitation_is_asked(waiting, client, test_team, test_user2, auth_headers2):
+    await OxydeUser.objects.filter(id=test_user2.id).update(email_verified_at=datetime.now(timezone.utc))
+    invitation = await waiting(
+        "POST", f"/teams/{test_team.id}/invitations", {"email": test_user2.email, "role": "admin"}, status=201)
+    row = await OxydeTeamInvitation.objects.get(id=invitation["id"])
+    await TeamService().accept_invitation(row, await OxydeUser.objects.get(id=test_user2.id))
+    assert await _asked(test_user2) == waiting.asks
 
 
 @pytest.mark.asks_by_hand("its entries are taken away by hand")
@@ -263,8 +301,8 @@ async def test_an_admin_who_is_removed_is_not_asked(waiting, test_team, user2_in
     assert await _asked(user2_in_team) == []
 
 
-async def test_new_words_reach_who_was_asked_and_tell_nobody_twice(waiting, test_user, test_issue):
-    """CHT-2717: an entry that was read stays read."""
+async def test_new_words_reach_who_was_asked_and_tell_nobody_twice(waiting, test_user, test_issue, pushed):
+    """CHT-2717: an entry that was read stays read, or put away."""
     rows = await OxydeInboxEntry.objects.filter(recipient_user_id=test_user.id, resolved_at=None).all()
     for row in rows:
         await waiting("POST", f"/inbox/{row.id}/read")
@@ -276,17 +314,11 @@ async def test_new_words_reach_who_was_asked_and_tell_nobody_twice(waiting, test
         (f"Review requested: second-look on {test_issue.identifier}", "Done."),
         ("Sign-off needed: look-back for The long one", "What went well?")]
     assert {e.id for e in now} == {e.id for e in rows} and all(e.read_at for e in now)
-
-
-@pytest.fixture
-def pushed(monkeypatch):
-    """The titles of what was sent to people's devices."""
-    titles = []
-
-    async def push(self, entries, by):
-        titles.extend(e.title for e in entries)
-    monkeypatch.setattr(InboxService, "push", push)
-    return titles
+    assert pushed == []
+    await OxydeInboxEntry.objects.filter(recipient_user_id=test_user.id).update(archived_at=now[0].read_at)
+    await waiting("PATCH", f"/rituals/{waiting.review.id}", {"name": "third-look"})
+    [again] = [e for e in await OxydeInboxEntry.objects.filter(ritual_id=waiting.review.id).all()]
+    assert again.title.startswith("Review requested: third-look") and again.archived_at
 
 
 @pytest.mark.asks_by_hand("its entries are taken away by hand")
@@ -335,15 +367,15 @@ async def test_an_edit_reads_as_much_for_many_tickets_as_for_few(waiting, web, c
         return await real(self, ir)
     monkeypatch.setattr(transaction.AsyncTransaction, "execute", counted)
 
-    async def edit(prompt):
+    async def edit(name):
         reads.clear()
-        await waiting("PATCH", f"/rituals/{waiting.review.id}", {"prompt": prompt})
+        await waiting("PATCH", f"/rituals/{waiting.review.id}", {"name": name})
         return len(reads)
-    few = await edit("One?")
+    few = await edit("one")
     for n in range(8):
         issue = await waiting("POST", f"/projects/{test_project.id}/issues", {"title": f"T{n}"}, status=201)
         await waiting("POST", f"/rituals/{waiting.review.id}/attest-issue/{issue['id']}", {"note": "Done."})
-    assert await edit("Many?") == few > 0
+    assert await edit("many") == few > 0
 
 
 async def test_attesting_what_a_group_did_not_draw_asks_nobody(client, web, make_ritual, test_project, test_user):  # noqa: F811

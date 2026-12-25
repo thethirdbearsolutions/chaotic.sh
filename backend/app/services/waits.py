@@ -51,18 +51,18 @@ class GateWaits(GateRequested):
 
 
 async def in_project(project: OxydeProject) -> list[SprintWaitsOn | ReviewRequested | GateRequested]:
-    rituals = {r.id: r for r in await OxydeRitual.objects.filter(project_id=project.id, is_active=True).all()}
-    if not rituals:
-        return []
-    return [*await _sprint(project), *await _tickets(project, rituals)]
+    return [*await _sprint(project), *await _tickets(project)]
 
 
 async def admin_changed(team_id: str, user_id: str) -> None:
     """``user_id`` became an admin of the team or stopped being one: correct
     whom everything that waits there asks (``notices.correct``). In the
-    transaction that makes the change."""
+    transaction that makes the change. A new admin is woken for a sprint,
+    which holds up everybody, and finds the tickets, which can be many, in
+    their inbox."""
     for project in await OxydeProject.objects.filter(team_id=team_id).order_by("id").all():
-        await correct(await in_project(project), only=user_id)
+        await correct(await _sprint(project), only=user_id)
+        await correct(await _tickets(project), only=user_id, wake=False, asleep_as_asked=True)
 
 
 async def sprint_renamed(sprint: OxydeSprint) -> None:
@@ -81,7 +81,7 @@ async def ritual_changed(ritual: OxydeRitual, *, waits_changed: bool) -> None:
     turned back on, is put in the inbox too, without waking anyone: there
     can be many, and nobody asked just now."""
     project = await OxydeProject.objects.get(id=ritual.project_id)
-    waiting = await _tickets(project, {ritual.id: ritual}) if ritual.is_active else []
+    waiting = await _tickets(project, ritual) if ritual.is_active else []
     kind = InboxEntryKind.GATE_PENDING if ritual.approval_mode == ApprovalMode.GATE else InboxEntryKind.REVIEW_REQUESTED
     still = {wait.issue.id for wait in waiting}
     entries = await OxydeInboxEntry.objects.filter(
@@ -91,7 +91,7 @@ async def ritual_changed(ritual: OxydeRitual, *, waits_changed: bool) -> None:
     await correct([
         *(wait for wait in waiting if wait.issue.id in asked),
         *(wait for wait in await _sprint(project) if wait.ritual.id == ritual.id),
-    ])
+    ], asleep_as_asked=True)
     if waits_changed:
         await correct([wait for wait in waiting if wait.issue.id not in asked], wake=False)
 
@@ -109,11 +109,13 @@ async def _sprint(project) -> list[SprintWaitsOn]:
     return waits
 
 
-async def _tickets(project, rituals: dict) -> list[ReviewRequested | GateRequested]:
+async def _tickets(project, only: OxydeRitual | None = None) -> list[ReviewRequested | GateRequested]:
     """A fixed number of queries, however many tickets wait, but for those a
     ticket's owner may answer (``who_answers``)."""
     from app.services.owner_service import OwnerService  # it imports what asks
 
+    rituals = {r.id: r for r in (
+        [only] if only else await OxydeRitual.objects.filter(project_id=project.id, is_active=True).all())}
     on_tickets = [r for r in rituals.values() if r.trigger != RitualTrigger.EVERY_SPRINT]
     reviews = [r.id for r in on_tickets if r.approval_mode == ApprovalMode.REVIEW]
     gates = [r.id for r in on_tickets if r.approval_mode == ApprovalMode.GATE]
