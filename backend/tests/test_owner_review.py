@@ -4,7 +4,7 @@ or, where the project says so, nobody."""
 import pytest
 import pytest_asyncio
 
-from app.enums import ApprovalMode, InboxEntryKind, OwnerReview, RitualTrigger
+from app.enums import ApprovalMode, InboxEntryKind, IssueStatus, IssueType, OwnerReview, RitualTrigger
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.project_owner import OxydeProjectOwner
@@ -368,6 +368,43 @@ async def test_whoever_can_answer_now_is_asked(
     assert set(await _asked(ticket)) == post
     await edit(test_user, assignee_id=crew["Post"].id)
     assert set(await _asked(ticket)) == admin
+
+
+@pytest.mark.parametrize("waits", [False, True])
+async def test_whoever_can_answer_is_asked_however_it_starts(part, crew, ticket, attest, edit, make_ritual, client, waits):
+    """Also when the start goes through by itself, once its ritual is answered (CHT-2607)."""
+    await part("Bea", reviews=["src"])
+    await OxydeIssue.objects.filter(id=ticket.id).update(assignee_id=None)
+    await attest(crew["Ada"])
+    assert set(await _asked(ticket)) == {crew["Post"].id}
+    post = _headers(crew["Post"])
+    plan = await make_ritual(name="plan", trigger=RitualTrigger.TICKET_CLAIM) if waits else None
+    r = await client.patch(
+        f"/api/issues/{ticket.id}", headers=post, json={"status": "in_progress", "assignee_id": crew["Post"].id})
+    assert r.status_code == (409 if waits else 200), r.text
+    if waits:
+        r = await client.post(f"/api/rituals/{plan.id}/attest-issue/{ticket.id}", headers=post, json={"note": "Plan."})
+        assert r.status_code == 200, r.text
+    assert (await OxydeIssue.objects.get(id=ticket.id)).assignee_id == crew["Post"].id
+    assert set(await _asked(ticket)) == {crew["Bea"].id}
+    assert (await client.get("/api/inbox", headers=post)).json() == []
+
+
+async def test_starting_a_ticket_under_an_epic_asks_again_about_the_epic(
+    part, crew, ritual, ticket, client, test_project, test_user,
+):
+    """It starts the epic too, and whoever did that no longer answers its reviews (CHT-2607)."""
+    await part("Bea", reviews=["src"])
+    epic = await OxydeIssue.objects.create(
+        project_id=test_project.id, identifier=f"{test_project.key}-900", number=900, title="Epic",
+        issue_type=IssueType.EPIC, status=IssueStatus.TODO, creator_id=test_user.id, owner_id=crew["Post"].id)
+    await OxydeIssue.objects.filter(id=ticket.id).update(assignee_id=None, parent_id=epic.id, status=IssueStatus.TODO)
+    r = await client.post(
+        f"/api/rituals/{ritual.id}/attest-issue/{epic.id}", headers=_headers(crew["Ada"]), json={"note": "Done."})
+    assert r.status_code == 200 and set(await _asked(epic)) == {crew["Post"].id}
+    r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(crew["Post"]), json={"status": "in_progress"})
+    assert r.status_code == 200 and (await OxydeIssue.objects.get(id=epic.id)).status == IssueStatus.IN_PROGRESS
+    assert set(await _asked(epic)) == {crew["Bea"].id}
 
 
 async def test_a_part_an_admin_set_is_for_them_or_its_owner_to_change(part, crew, client, test_project):

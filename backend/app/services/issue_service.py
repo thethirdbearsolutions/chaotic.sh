@@ -35,7 +35,7 @@ from app.oxyde_models.user import OxydeUser
 from app.enums import CLOSED_STATUSES, IssueStatus, IssueType, ActivityType
 from app.enums import LimboType
 from app.enums import RitualTrigger
-from app.services import claim_review, epics, issue_history, issue_lookup, issue_pointers, issue_responses, ready_rules, sprint_gate, start_and_close, waiting_move
+from app.services import claim_review, epics, issue_history, issue_lookup, issue_pointers, ready_rules, sprint_gate, start_and_close, ticket_changed, waiting_move
 from app.services.issue_errors import (
     CannotPointAtError, LabelNotReadyError,
     NotChosenError, ParentProjectChangedError, RequirementMissingError,
@@ -240,6 +240,7 @@ class _Change:
     # The ticket as it was read. `issue` has the new values once `update`
     # has set them, before its transaction.
     old_status: IssueStatus = field(init=False)
+    old_work: tuple = field(init=False)  # its owner, its holder and its status
     old_parent_id: str | None = field(init=False)
     old_assignee_id: str | None = field(init=False)
     was_claimed: bool = field(init=False)
@@ -275,6 +276,7 @@ class _Change:
         self.final_type = self.final("issue_type")
         self.follow_children = bool(self.asked.status_follows_children) and self.final_type == IssueType.EPIC
         self.old_status, self.old_parent_id = issue.status, issue.parent_id
+        self.old_work = (issue.owner_id, issue.assignee_id, issue.status)
         self.old_assignee_id, self.was_claimed = issue.assignee_id, issue.claimed_at is not None
 
     def final(self, name: str):
@@ -478,7 +480,6 @@ class IssueService:
             starter_id=requester,
         )
 
-        await issue_responses.broadcast_issue_updated(updated_issue)
         if new_status == IssueStatus.DONE:
             # Nobody is waiting on this response to ask "close the
             # parent, or add more?", so its owner's inbox asks (CHT-1909).
@@ -652,8 +653,11 @@ class IssueService:
                 await epics.rederive_parents([issue.parent_id], creator_id)
                 if warnings is not None:
                     warnings.extend(said)
+                await ticket_changed.link_named(issue.id, issue_in.description, creator_id)
                 # Reload with relations
-                return await issue_lookup.get_by_id(issue.id)
+                created = await issue_lookup.get_by_id(issue.id)
+                await ticket_changed.follow(created, reviewers=False, event="created")
+                return created
 
             except IntegrityError as e:
                 last_error = e
@@ -723,9 +727,13 @@ class IssueService:
         await self._follow_up(change)
         if warnings is not None:
             warnings.extend(change.said)
+        await ticket_changed.link_named(issue.id, issue_in.description, user_id)
 
         # Reload with relations
-        return await issue_lookup.get_by_id(issue.id)
+        saved = await issue_lookup.get_by_id(issue.id)
+        await ticket_changed.follow(
+            saved, reviewers=(saved.owner_id, saved.assignee_id, saved.status) != change.old_work)
+        return saved
 
     @staticmethod
     def _pin_or_follow(change: _Change) -> None:
