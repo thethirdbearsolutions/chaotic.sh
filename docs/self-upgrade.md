@@ -43,6 +43,13 @@ output is on the server: `journalctl --user -u chaotic-upgrade`.
   migration's reason and the command that goes ahead. It holds back every
   night until you run that command. Added tables, columns and indexes do not
   count.
+- **The disk is too full.** An upgrade can need up to five times the
+  database's size, for putting the old version back if the new one fails, and
+  600 MB to build and install the new version. It needs less when the new
+  version doesn't change the database. An upgrade by hand stops too, before
+  anything is touched, and says how much to free and where. If an
+  upgrade was cut short, or the server doesn't answer although nobody stopped
+  it, it only warns.
 - **This version already failed here.** It is not tried again every night. The
   next version is, or run the command it gives to retry this one.
 
@@ -127,7 +134,8 @@ chaotic system start
   puts the old version and its data back if the new one does not work. The
   next nightly run does the same, except that it does not start a version
   again that was already running when the last run died, unless it answers
-  by now: it goes back.
+  by now: it goes back. If you put the old version and its backup back by hand
+  instead, `status` says nothing more once that server works.
 - **Nothing written after such a cut is thrown away.** The server may start by
   itself and be used before anyone repairs it. A server removes
   `chaotic.db.not-served` from beside the database before its first request,

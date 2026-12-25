@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 
 from app.enums import (
     OwnerReview,
@@ -502,7 +502,7 @@ class RitualService:
                 percentage=ritual_in.percentage,
             )
             # In a group that draws one, a new member can change the draw.
-            await sprint_rotation.authorize_moving_on(project_id)
+            await sprint_rotation.rituals_changed(project_id)
         return ritual
 
     async def get_by_id(self, ritual_id: str, include_inactive: bool = False) -> OxydeRitual | None:
@@ -611,12 +611,8 @@ class RitualService:
         # A mode change moves what each issue waits on (CHT-1626).
         mode_changed = update_data.get("approval_mode", ritual.approval_mode) != ritual.approval_mode
         owners_changed = update_data.get("owner_review", ritual.owner_review) != ritual.owner_review
-        # A sprint ritual's entries (CHT-2032) follow its mode and trigger,
-        # and its coming back: a limbo may now wait on it, or no longer.
         was_sprint = ritual.trigger == RitualTrigger.EVERY_SPRINT
         is_sprint = update_data.get("trigger", ritual.trigger) == RitualTrigger.EVERY_SPRINT
-        activating = update_data.get("is_active") is True and not ritual.is_active
-        sprint_moved = (was_sprint or is_sprint) and (mode_changed or was_sprint != is_sprint or activating)
 
         # What it decided may stand no more, or again, or under another name.
         renews = {"name", "trigger", "approval_mode", "is_active"} & set(update_data)
@@ -635,14 +631,16 @@ class RitualService:
                 await self._carry_decisions_to_mode(ritual)
             elif owners_changed and ritual.is_active:
                 await self.ask_again(ritual.project_id, ritual=ritual)
-            if sprint_moved and not deactivating:
-                await self._resync_sprint_ritual_entries(ritual)
-            await sprint_rotation.authorize_moving_on(ritual.project_id)
+            if mode_changed and was_sprint:
+                # What its entries offer fits no more: a gate is signed off,
+                # a review approved. Asked again below, in the new mode.
+                await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
+            if deactivating:
+                await tell(RitualGone(ritual_id=ritual.id))
+            await sprint_rotation.rituals_changed(ritual.project_id)
 
         stands = await decided.standing(ritual.id) if renews else set()
         await self._show_again(sorted({*let_go, *stood, *stands}))
-        if deactivating:
-            await try_to_tell(RitualGone(ritual_id=ritual.id))
         if was_sprint or is_sprint:
             await self._recheck_limbo(ritual.project_id)
 
@@ -757,12 +755,12 @@ class RitualService:
             ritual.is_active = False
             await ritual.save(update_fields={"is_active"})
             let_go = await self._let_claims_go(ritual)
-            await sprint_rotation.authorize_moving_on(ritual.project_id)
+            await sprint_rotation.rituals_changed(ritual.project_id)
 
             await waiting_move.ritual_deleted(ritual, deleted_by_id)
+            await tell(RitualGone(ritual_id=ritual.id))
 
         await self._show_again(sorted({*let_go, *stood}))
-        await try_to_tell(RitualGone(ritual_id=ritual.id))
 
     async def list_by_project(self, project_id: str, include_inactive: bool = False) -> list[OxydeRitual]:
         """List all rituals for a project."""
@@ -826,7 +824,7 @@ class RitualService:
             for field, value in update_data.items():
                 setattr(group, field, value)
             await group.save(update_fields=set(update_data.keys()))
-            await sprint_rotation.authorize_moving_on(group.project_id)
+            await sprint_rotation.rituals_changed(group.project_id)
         await self._recheck_limbo(group.project_id)
         return await self.get_group_by_id(group.id)
 
@@ -835,7 +833,7 @@ class RitualService:
         project_id = group.project_id
         async with atomic():
             await group.delete()
-            await sprint_rotation.authorize_moving_on(project_id)
+            await sprint_rotation.rituals_changed(project_id)
         await self._recheck_limbo(project_id)
 
     # =========================================================================
@@ -1004,21 +1002,15 @@ class RitualService:
         group.last_selected_ritual_id = pointer_after_removal(siblings, ritual)
         await group.save(update_fields={"last_selected_ritual_id"})
 
-    async def _resync_sprint_ritual_entries(self, ritual: OxydeRitual) -> None:
-        """A sprint ritual changed mode: what its entries offer no longer
-        fits (a gate is signed off, a review approved). Settle them, and
-        if the project is in limbo on it, ask again in the new mode. In
-        the transaction that saves the change, so that the admins are not
-        left with neither (CHT-2497)."""
-        await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
-        sprint = await sprint_rotation.limbo_sprint(ritual.project_id)
-        if sprint is None:
-            return
-        pending = await self.get_pending_rituals(ritual.project_id, sprint.id)
-        if any(r.id == ritual.id for r in pending):
-            project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
-            if project is not None:
-                await sprint_rotation.ask_admins_about(ritual, sprint, project)
+    @staticmethod
+    async def _answered_for_sprint(ritual: OxydeRitual, sprint_id: str) -> None:
+        """``ritual`` is answered for that sprint, so nobody need be asked.
+        Unless the sprint has moved on meanwhile: what is open then is the
+        next one's (CHT-2677)."""
+        await take_writer_lock()
+        waiting = await sprint_rotation.limbo_sprint(ritual.project_id)
+        if waiting is None or waiting.id == sprint_id:
+            await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
 
     async def _recheck_limbo(self, project_id: str) -> None:
         """The project's sprint rituals, or the groups that choose among
@@ -1481,33 +1473,46 @@ class RitualService:
         """Who may answer the reviews that wait may have changed (CHT-2456):
         a ticket's owner or holder, what somebody looks after, or
         ``ritual`` itself. Whoever can answer now is asked, and whoever no
-        longer can is not. The rituals that only admins answer are left alone,
-        unless ``of_admins``."""
+        longer can is not. A canceled ticket asks nobody anew, unless
+        somebody asked to start or close it (CHT-2678). The rituals that only
+        admins answer are left alone, unless ``of_admins``."""
         only = {} if of_admins else {"owner_review__isnull": False}
-        rituals = [ritual] if ritual else await OxydeRitual.objects.filter(
+        if ritual:
+            only = {"id": ritual.id}
+        by_id = {r.id: r for r in await OxydeRitual.objects.filter(
             project_id=project_id, is_active=True, approval_mode=ApprovalMode.REVIEW, **only,
-        ).all()
-        by_id = {r.id: r for r in rituals if r.trigger != RitualTrigger.EVERY_SPRINT}
+        ).all() if r.trigger != RitualTrigger.EVERY_SPRINT}
         if not by_id:
             return
         about = {"issue_id": issue_id} if issue_id else {"issue_id__isnull": False}
-        waiting = await OxydeRitualAttestation.objects.filter(
-            ritual_id__in=list(by_id), approved_at__isnull=True, **about).all()
-        project = await OxydeProject.objects.get_or_none(id=project_id) if waiting else None
-        if project is None:
-            return
+        waiting = OxydeRitualAttestation.objects.filter(ritual_id__in=list(by_id), approved_at__isnull=True, **about)
+        if not await waiting.exists():
+            return  # as a rule, and without waiting for the lock
         from app.services.owner_service import OwnerService  # it imports this module's callers
 
-        everyone = await OwnerService().in_project(project)
-        for attestation in waiting:
-            issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id)
-            if issue is None:
-                continue
-            ritual = by_id[attestation.ritual_id]
-            answers = await owner_review.who_answers(
-                issue, ritual, attested_by=attestation.attested_by, everyone=everyone) if ritual.owner_review else None
-            await tell(AnswerersChanged(
-                ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers))
+        async with atomic():
+            # Everything is read again: a review may have been approved
+            # since, a ticket canceled, a part given to somebody else.
+            await take_writer_lock()
+            project = await OxydeProject.objects.get_or_none(id=project_id)
+            if project is None:
+                return
+            by_id = {r.id: r for r in await OxydeRitual.objects.filter(
+                id__in=list(by_id), is_active=True, approval_mode=ApprovalMode.REVIEW,
+            ).all()}
+            everyone = await OwnerService().in_project(project)
+            for attestation in await waiting.all():
+                ritual = by_id.get(attestation.ritual_id)
+                issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id, project_id=project_id)
+                if ritual is None or issue is None:
+                    continue
+                if issue.status == IssueStatus.CANCELED and not await waiting_move.is_asked(issue.id, ritual.id):
+                    continue
+                answers = await owner_review.who_answers(
+                    issue, ritual, attested_by=attestation.attested_by, everyone=everyone,
+                ) if ritual.owner_review else None
+                await tell(AnswerersChanged(
+                    ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers))
 
     async def complete_gate_ritual_for_issue(
         self,
@@ -1719,9 +1724,8 @@ class RitualService:
 
         async with atomic():
             await self._approve_atomic(attestation, approver_id, note)
+            await self._answered_for_sprint(ritual, attestation.sprint_id)
             await sprint_rotation.authorize_moving_on(ritual.project_id)
-
-        await sprint_rotation.settle_ritual_entries(ritual.project_id, ritual.id)
 
         _say(warnings, await sprint_rotation.finish_after_answer(attestation.sprint_id))
 
@@ -2063,6 +2067,7 @@ class RitualService:
                         note=note,
                         artifact_ref=artifact_ref,
                     )
+                await self._answered_for_sprint(ritual, sprint_id)
                 await sprint_rotation.authorize_moving_on(ritual.project_id)
         except IntegrityError:
             existing = await self.get_attestation(ritual_id, sprint_id)
@@ -2070,8 +2075,6 @@ class RitualService:
                 _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
                 return existing
             raise
-
-        await sprint_rotation.settle_ritual_entries(ritual.project_id, ritual_id)
 
         _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
 
