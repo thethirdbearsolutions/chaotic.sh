@@ -323,18 +323,20 @@ def find(ops: ServerOps, current_commit: str | None) -> Unfinished | None:
     entry.silent = not _is_up(ops)
     if entry.silent or not current_commit or not _may_be(ops, current_commit) or not _checkout_is_whole(ops):
         return entry
-    if current_commit == entry.from_commit and entry.earlier:
-        # Put back by hand to a version whose own upgrade was never finished.
-        # That one is open again, and has the way back to the last that
-        # worked (CHT-2722).
-        end(undone=True)
-        earlier = read()
-        if earlier == entry:
-            return None  # it could not be written: all stays as it was
-        if earlier is not None and earlier.phase == CHANGING and current_commit != earlier.from_commit:
-            return earlier
-    end()
-    return None
+    if not reopens(entry, current_commit):
+        end()
+        return None
+    end(undone=True)
+    earlier = read()
+    return earlier if earlier != entry else None  # it could not be written: all stays as it was
+
+
+def reopens(entry: Unfinished, current_commit: str | None) -> bool:
+    """`entry` is over, but was put back by hand to a version whose own
+    upgrade was never finished. That one is open again, and has the way back
+    to the last that worked (CHT-2722)."""
+    earlier = _parse(entry.earlier)
+    return current_commit == entry.from_commit and earlier is not None and earlier.phase == CHANGING
 
 
 def should_undo(ops: ServerOps, entry: Unfinished) -> bool:

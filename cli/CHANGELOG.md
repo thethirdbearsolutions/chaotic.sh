@@ -13,7 +13,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- If two upgrades in a row were cut short and you go back to the version between them by hand, the next `chaotic system upgrade` finishes that version's own upgrade. It took everything for done instead, and the backup of the last version known to work could be cleaned up. (CHT-2722)
+- If two upgrades in a row were cut short and you go back to the version between them by hand, the next `chaotic system upgrade` finishes that version's own upgrade, if it was cut short before that version was started. It took everything for done instead, and the backup of the last version known to work could be cleaned up. (CHT-2722)
 - Two tickets can no longer each be marked as a duplicate of the other, nor more of them in a circle. Two people doing it at once were both told it worked, and nothing open was left for the work. The second is now refused, and told which ticket to keep open. Older versions of the command line and connected agents show it too, once the server is up to date. (CHT-2718)
 - `chaotic system status` no longer says that an upgrade was cut short once you've put the old version and its backup back by hand and the server works. It told you to upgrade again. (CHT-2664)
 - `chaotic system upgrade` checks for free disk space before it touches anything, and says how much it needs and how much there is. It asks for enough to put the old version back if the new one fails: up to five times the database's size, plus 600 MB to build the new version. Running out at that point could leave the server down. A nightly upgrade holds back and records why. (CHT-2695)
