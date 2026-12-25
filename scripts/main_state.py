@@ -115,7 +115,10 @@ def held() -> Hold | None:
         if subject == "lifted":
             return None
         if found := re.fullmatch(r"held until (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)Z", subject):
-            until = datetime.fromisoformat(found[1]).replace(tzinfo=timezone.utc)
+            try:
+                until = datetime.fromisoformat(found[1]).replace(tzinfo=timezone.utc)
+            except ValueError:  # no such day; one bad entry must not stop everybody
+                continue
             if until > datetime.now(timezone.utc):
                 return Hold(until, when, why)
     return None
