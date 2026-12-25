@@ -63,8 +63,15 @@ On a route marked ``@idempotent``, sent with the header:
    * A request cancelled at any point from the claim on, short of its
      commit, releases its claim the same way (CHT-2435).
 
+A route with slow work that needs no lock (an upload receives and checks
+its file) names it in ``@idempotent(before=...)``: a context manager
+entered between the claim and the write, and left after it, whichever way
+the write went. What it refuses is answered, and kept or not, as if the
+endpoint had. A replayed request never enters it (CHT-2712).
+
 A request without the header is untouched: no transaction is opened
-around it, and nothing is stored.
+around it, nothing is stored, and ``before`` is not entered: the endpoint
+does that work itself.
 
 Keys are scoped to the principal user, the identity the write is done
 as: a person (whichever of their sessions or API keys sent it), or an
@@ -107,8 +114,11 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
@@ -161,16 +171,29 @@ _NOT_STORED = frozenset({
 })
 
 _ATTR = "chaotic_idempotent"
+_BEFORE = "chaotic_idempotent_before"
 _RESPONSE = "idempotent_response"
 
 _next_sweep = 0.0
 
+# What a route does before its transaction: before(request, user).
+Before = Callable[[Request, Any], AbstractAsyncContextManager[None]]
 
-def idempotent(fn):
-    """Mark an endpoint as honouring ``Idempotency-Key``. Its router
+
+def idempotent(fn=None, *, before: Before | None = None):
+    """Mark an endpoint as honouring ``Idempotency-Key``, with the work to
+    do ``before`` its transaction, if any (module docstring). Its router
     must use ``IdempotentRoute`` (``tests/test_idempotency.py`` checks)."""
+    if fn is None:
+        return partial(idempotent, before=before)
     setattr(fn, _ATTR, True)
+    setattr(fn, _BEFORE, before)
     return fn
+
+
+def _before(request: Request, user) -> AbstractAsyncContextManager[None]:
+    before: Before | None = getattr(request.scope["endpoint"], _BEFORE, None)
+    return before(request, user) if before is not None else nullcontext()
 
 
 def is_idempotent(fn) -> bool:
@@ -393,6 +416,21 @@ async def _settle_refusal(claim: _Claim, exc: HTTPException) -> None:
         raise _ClaimLost(claim.token) from exc
 
 
+async def _refused_before(claim: _Claim, exc: HTTPException) -> None:
+    """``_settle_refusal`` for a refusal that came before the write's
+    transaction. If it cannot be kept, a resend asks again."""
+    try:
+        async with atomic():
+            await _settle_refusal(claim, exc)
+    except _ClaimLost as lost:
+        raise _in_flight() from lost
+    except BaseException as failed:
+        await _release_after_rollback(claim)
+        if isinstance(failed, Exception) and write_queue.is_busy(failed):
+            raise _busy() from failed
+        raise
+
+
 @system_work("an Idempotency-Key's own record")
 async def _release(claim: _Claim) -> bool:
     """Drop this request's claim (a resend is then a fresh attempt).
@@ -472,32 +510,41 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
         raise
 
     refusal: HTTPException | None = None
+    entered = False
+    started = time.monotonic()
     try:
-        async with atomic(wait=max(wait_until - time.monotonic(), MIN_WAIT_SECONDS)):
-            try:
-                yield
-            except HTTPException as exc:
-                if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
-                    raise
-                await _settle_refusal(claim, exc)
-                refusal = exc
-            else:
-                response: Response | None = getattr(request.state, _RESPONSE, None)
-                if response is None:
-                    raise RuntimeError(f"{request.url.path}: an @idempotent route must be an IdempotentRoute")
-                if response.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
-                    raise RuntimeError(f"{request.url.path} answered {response.status_code}; not stored")
-                content_type = response.headers.get("content-type")
-                await _answer(
-                    claim, status_code=response.status_code, refused=False,
-                    body=bytes(response.body).decode("utf-8"),
-                    headers={"content-type": content_type} if content_type else {},
-                )
+        async with _before(request, principal.user):
+            entered = True
+            # What came before was not a wait in line.
+            wait_until += time.monotonic() - started
+            async with atomic(wait=max(wait_until - time.monotonic(), MIN_WAIT_SECONDS)):
+                try:
+                    yield
+                except HTTPException as exc:
+                    if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+                        raise
+                    await _settle_refusal(claim, exc)
+                    refusal = exc
+                else:
+                    response: Response | None = getattr(request.state, _RESPONSE, None)
+                    if response is None:
+                        raise RuntimeError(f"{request.url.path}: an @idempotent route must be an IdempotentRoute")
+                    if response.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+                        raise RuntimeError(f"{request.url.path} answered {response.status_code}; not stored")
+                    content_type = response.headers.get("content-type")
+                    await _answer(
+                        claim, status_code=response.status_code, refused=False,
+                        body=bytes(response.body).decode("utf-8"),
+                        headers={"content-type": content_type} if content_type else {},
+                    )
     except _ClaimLost as exc:
         # Another resend took the claim over and may have done the write:
         # this one rolled back. Its retry gets that one's answer.
         raise _in_flight() from exc
     except BaseException as exc:
+        if not entered and isinstance(exc, HTTPException) and exc.status_code < status.HTTP_500_INTERNAL_SERVER_ERROR:
+            await _refused_before(claim, exc)
+            raise
         await _release_after_rollback(claim)
         if isinstance(exc, Exception) and write_queue.is_busy(exc):
             raise _busy() from exc
