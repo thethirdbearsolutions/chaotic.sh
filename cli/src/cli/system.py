@@ -4150,7 +4150,7 @@ def _print_unfinished_upgrade() -> None:
     commit = get_current_commit()
     if commit and commit not in (entry.from_commit, entry.to_commit):
         return  # moved on by hand since
-    if entry.phase != upgrade_journal.CHANGING and upgrade_journal.answers(server_ops.for_command(), commit):
+    if upgrade_journal.is_over(server_ops.for_command(), entry, commit):
         return
     console.print("[red]An upgrade was cut short and left the server between two versions. "
                   "To put it right: chaotic system upgrade --yes[/red]")
@@ -4211,6 +4211,7 @@ def system_start():
         if health_check(port, host=host):
             console.print("[green]OK[/green]")
             console.print(f"\n[green]Server started at http://{esc(_display_host(host))}:{esc(port)}[/green]")
+            upgrade_journal.put_right_by_hand(server_ops.for_command())
         else:
             console.print("[yellow]TIMEOUT[/yellow]")
             console.print("Server may still be starting. Check 'chaotic system status'.")
@@ -4994,6 +4995,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
             console.print("Waiting for health check...", end=" ")
             if health_check(port, host=host):
                 console.print("[green]OK[/green]")
+                upgrade_journal.put_right_by_hand(server_ops.for_command())
             else:
                 console.print("[yellow]TIMEOUT[/yellow]")
                 if not _print_service_state(server_ops.for_command(), port, host):

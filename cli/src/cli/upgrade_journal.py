@@ -318,13 +318,30 @@ def find(ops: ServerOps, current_commit: str | None) -> Unfinished | None:
                       "since, so that one is left at that.[/yellow]")
         end()
         return None
-    if entry.phase == CHANGING and current_commit != entry.from_commit:
-        return entry
-    entry.silent = not _is_up(ops)
-    if entry.silent or not current_commit or not _may_be(ops, current_commit) or not _checkout_is_whole(ops):
+    if not is_over(ops, entry, current_commit):
         return entry
     end()
     return None
+
+
+def is_over(ops: ServerOps, entry: Unfinished, current_commit: str | None) -> bool:
+    """Whether the server works, as one whole version, for all that the
+    journal is still there: see find(). Also so once somebody put the old
+    version and its backup back by hand (CHT-2664)."""
+    if entry.phase == CHANGING and current_commit != entry.from_commit:
+        return False
+    entry.silent = not _is_up(ops)
+    return bool(not entry.silent and current_commit and _may_be(ops, current_commit) and _checkout_is_whole(ops))
+
+
+def put_right_by_hand(ops: ServerOps) -> None:
+    """The server was started by hand, and answers. If it is over, so is the
+    journal: else `status` would tell of it again at the next stop, and to
+    upgrade again (CHT-2664). Only with the upgrade lock held: another run's
+    journal looks the same."""
+    entry = read()
+    if entry is not None and is_over(ops, entry, ops.git.get_current_commit()):
+        end()
 
 
 def should_undo(ops: ServerOps, entry: Unfinished) -> bool:
