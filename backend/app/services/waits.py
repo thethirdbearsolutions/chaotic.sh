@@ -125,6 +125,12 @@ async def _tickets(project, rituals: dict) -> list[ReviewRequested | GateRequest
         ritual_id__in=gates, superseded_at=None,
     ).all() if gates else []
 
+    # Signed off already, though a request that also names it is still open:
+    # that is tidied up when somebody next looks (`waiting_move`).
+    signed_off = {(a.issue_id, a.ritual_id) for a in await OxydeRitualAttestation.objects.filter(
+        ritual_id__in=gates, issue_id__in=[issue_id for issue_id, _ in asked], approved_at__isnull=False,
+    ).all()} if asked and gates else set()
+
     ids = {issue_id for issue_id, _ in asked} | {a.issue_id for a in attested}
     issues = {i.id: i for i in await OxydeIssue.objects.filter(
         id__in=list(ids), project_id=project.id,
@@ -139,7 +145,7 @@ async def _tickets(project, rituals: dict) -> list[ReviewRequested | GateRequest
         return []
     asks = {"team_id": project.team_id, "admins": await admins_of(project.team_id)}
     everyone = await OwnerService().in_project(project) if any(rituals[i].owner_review for i in reviews) else None
-    waits, gated = [], {(issue_id, ritual_id) for issue_id, ritual_id in asked if ritual_id in gates}
+    waits, gated = [], {(issue_id, ritual_id) for issue_id, ritual_id in asked - signed_off if ritual_id in gates}
     for a in attested:
         issue = issues.get(a.issue_id)
         if issue and (
