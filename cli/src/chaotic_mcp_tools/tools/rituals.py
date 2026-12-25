@@ -309,7 +309,7 @@ async def ritual_claim(
     It holds for 30 minutes, and claiming again renews it. Until then only
     you can answer it. ritual_pending shows who has which, under `claim`.
 
-    `claim.room_id`, when set, is the limbo's room, where the others were told.
+    `claim.room_id`, when set, is the limbo's room (see `room`), where the others were told.
     """
     if to and release:
         raise ToolInputError("Pass `to` or `release`, not both.")

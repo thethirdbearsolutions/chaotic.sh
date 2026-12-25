@@ -1866,6 +1866,7 @@ class TestSweepCoverage:
         "profile_update",  # swept via team_member, and for fields in TestNoLeakedInternalFields
         # read tools whose shape is asserted in their own tests
         "issue_view", "sprint_transactions",
+        "room",  # test_mcp_room.py; it picks each field by hand: names, times and what was said
     }
 
     def test_every_tool_is_swept_or_explicitly_excluded(self):
