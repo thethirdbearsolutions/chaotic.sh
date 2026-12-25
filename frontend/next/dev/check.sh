@@ -14,7 +14,7 @@ one() { # name port
     node "$here/seed.mjs" "$base" 200 > "$work/$1.json" && python3 "$here/age.py" "$work/$1.db" \
         && BASE="$base" timeout 600 node "$here/$1.mjs" "$work/$1.json" > "$work/$1.out" 2>&1
 }
-runs=(); names=(writing undo ten desk gone unseen several words recall decided epics); bad=0
+runs=(); names=(writing undo ten desk gone unseen several words recall decided epics pictures); bad=0
 for name in "${names[@]}"; do
     DATABASE_URL="sqlite+aiosqlite:///$work/$name.db" SECRET_KEY=demo-only-not-a-secret BCRYPT_ROUNDS=4 \
         uv run uvicorn app.main:app --host 127.0.0.1 --port "$port" --log-level warning > "$work/$name.log" 2>&1 &
