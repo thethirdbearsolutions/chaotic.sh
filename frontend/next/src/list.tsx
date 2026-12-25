@@ -84,6 +84,10 @@ export function List({ version }: { version: number }) {
     const { lines, ids, fit, odd, total } = useLines(w, version);
     const { ref, from, to, onScroll } = useWindow(lines.length, tall, p.scroll);
     const [byKey, setByKey] = useState(true);
+    // Placed by somebody else while you were on it, as on the desk: it stays under your eyes until you go on.
+    const onto = split && p.focus ? data.issues.get(p.focus) : null;
+    if (onto && p.acts === data.acts && data.caught > 0 && !belongs(w, p.stay)(onto)) p.hold = p.focus;
+    p.acts = data.acts;
     // An issue that left the list hands its place to the one that took its spot.
     const held = (split || screen.peek) && !!p.focus && p.hold === p.focus && !ids.includes(p.focus) && data.issues.has(p.focus);
     if (p.focus && !ids.includes(p.focus) && !held) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
