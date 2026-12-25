@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, memo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -34,6 +34,23 @@ it('still does after the ticket was taken off them and given back', async () => 
     // An undo puts back the id alone.
     await put({ assignee: null, updated_at: '2026-01-03T00:00:00Z' });
     expect(face()).toEqual(['F', 'true', 'Finch (agent of Ada)']);
+});
+it('forgets them in another team', async () => {
+    await put({ updated_at: '2026-01-03T12:00:00Z' });
+    expect(data.known.has('finch')).toBe(true);
+    await put({ assignee_id: null, assignee: null, updated_at: '2026-01-03T13:00:00Z' });
+    expect(data.known.has('finch')).toBe(true);
+    data.team = { id: 'another', name: 'Another' };
+    await put({ assignee_id: null, assignee: null, title: 'Two', updated_at: '2026-01-03T14:00:00Z' });
+    expect(data.known.has('finch')).toBe(false);
+});
+it('draws them again in a row that stays as it was', async () => {
+    const Still = memo(() => <Face id="kestrel" />);
+    await put({ assignee_id: 'kestrel', assignee: null, updated_at: '2026-01-03T15:00:00Z' });
+    await draw(() => <Still />);
+    expect(face()).toEqual(['?', undefined, 'Someone']);
+    await put({ assignee_id: 'kestrel', assignee: { ...finch, id: 'kestrel', name: 'Kestrel' }, updated_at: '2026-01-03T16:00:00Z' });
+    expect(face()).toEqual(['K', 'true', 'Kestrel (agent of Ada)']);
 });
 it('draws them again once it’s known who they are', async () => {
     await put({ assignee_id: 'robin', assignee: null, updated_at: '2026-01-04T00:00:00Z' });

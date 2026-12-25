@@ -30,6 +30,9 @@ it('judges an agent the same when it has dropped off the roster', () => {
     expect(lines(off)).toEqual(lines(on));
     expect(at(off, a.id)).toMatchObject({ who: 'wren', line: 'Wren is stopped until you decide' });
     expect(at(off, b.id)).toMatchObject({ part: 'look', kind: 'told' });
+    // A notice may leave the name out.
+    const nameless = [entry('mention', b, '@ada is this safe?', { source_user_name: null })];
+    expect(at({ ...off, inbox: nameless }, b.id)!.line).toMatch(/^Wren: /);
     // Its notice says what it is, even where nothing else does.
     expect(at({ ...off, known: off.people }, b.id)!.part).toBe('look');
 });

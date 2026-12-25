@@ -1,6 +1,6 @@
 /** The few parts everything is made of. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { changed, data, dismiss, gate, toasts, undo } from './data.ts';
+import { changed, data, dismiss, gate, toasts, undo, useData } from './data.ts';
 import { called } from './known.ts';
 import { screen, show, type Item, type MenuSpec } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
@@ -40,9 +40,10 @@ export const Icon = ({ is, c }: { is: keyof typeof LINES; c?: string }) => <Svg 
 
 /** People are round, agents are square. That is the only difference drawn. */
 export function Face({ id, size = 18 }: { id: string | null; size?: number }) {
+    // Who it is can become known later, while the row it's in stays as it was.
+    useData();
     if (!id) return <Svg c="var(--faint)" label="No assignee"><circle cx="8" cy="8" r="6" strokeDasharray="1.6 2.17" /></Svg>;
     const p = data.known.get(id);
-    // Who it is can become known later, so that's what decides whether to draw it again.
     return <Drawn name={p?.name ?? '?'} title={p ? called(p) : 'Someone'} agent={p?.is_agent} size={size} />;
 }
 const Drawn = memo(({ name, title, agent, size }: { name: string; title: string; agent?: boolean; size: number }) => {
