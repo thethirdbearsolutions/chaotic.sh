@@ -88,16 +88,20 @@ export function List({ version }: { version: number }) {
     const [byKey, setByKey] = useState(true);
     // It left the list. Its place is that of the first one under it that's still here.
     const now = p.focus ? data.issues.get(p.focus) : undefined, left = !!p.focus && !ids.includes(p.focus), yours = p.acts !== data.acts;
-    if (left && p.was) { const here = new Set(ids), next = p.was.ids.slice(p.was.at + 1).find((id) => here.has(id)); p.at = next ? ids.indexOf(next) : ids.length; }
+    // You may have gone through others on their own pages since.
+    const same = p.was?.id === p.focus;
+    if (left && p.was) { const here = new Set(ids), next = p.was.ids.slice((same ? p.was.at : p.was.ids.indexOf(p.focus!)) + 1).find((id) => here.has(id)); p.at = next ? ids.indexOf(next) : ids.length; }
     // In triage what's in front of you changes only when you go on, deal with it, or look for something else:
     // whatever else took it away, and even if that was you, the next click is about this one.
-    const held = left && (split ? !other && p.acts !== undefined && !(yours && now && now.status !== p.was?.status) && (yours || data.caught > 0 || p.hold === p.focus)
+    const dealt = !!now && now.status !== 'backlog' && ((yours && now.status !== p.was?.status) || (same && !!p.was?.dealt));
+    const held = left && (split ? !other && p.acts !== undefined && !dealt && (yours || data.caught > 0 || p.hold === p.focus)
         : screen.peek && p.hold === p.focus && !!now);
     if (held) p.hold = p.focus;
     else if (left) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
     if (split && !p.focus) p.focus = ids[0] ?? null;
     if (p.focus && !held) p.at = ids.indexOf(p.focus);
-    p.was = held ? { ...p.was!, status: now?.status } : { ids, at: p.at, status: data.issues.get(p.focus ?? '')?.status };
+    const front = data.issues.get(p.focus ?? '');
+    p.was = { ...(held && p.was ? { ids: p.was.ids, at: same ? p.was.at : p.was.ids.indexOf(p.focus!) } : { ids, at: p.at }), id: p.focus, status: front?.status, dealt: !left && dealt, name: front ? nameOf(front.id) : same ? p.was?.name : undefined };
     p.acts = data.acts;
     if (p.picked.size) {
         // Deleted. If none are left, the next key must not be about whichever ticket is nearest.
@@ -107,7 +111,7 @@ export function List({ version }: { version: number }) {
     const title = w.view === 'sprint' ? activeSprint(project()?.id ?? '')?.name ?? 'Sprint' : w.view === 'search' ? `“${w.key}”` : TITLES[w.view];
     current.ids = ids; current.fit = fit; current.title = title;
     current.move = (d, grow) => {
-        if (!ids.length) return;
+        if (!ids.length) { if (held) { p.focus = null; changed(); } return; }
         const was = p.focus ? ids.indexOf(p.focus) : -1;
         const next = ids[Math.max(0, Math.min(ids.length - 1, held ? p.at + Math.min(d, 0) : was < 0 ? (d > 0 ? 0 : ids.length - 1) : was + d))];
         if (grow) { p.picked = new Set(p.picked); if (p.picked.has(next) && p.focus) p.picked.delete(p.focus); else { if (p.focus) p.picked.add(p.focus); p.picked.add(next); } }
@@ -160,7 +164,7 @@ export function List({ version }: { version: number }) {
                 {!split && <><Tool id="filter" icon="filter" name="Filter" k="f" /><Tool id="display" icon="sliders" name="Group and order" k="shift+v" /></>}
                 {w.view === 'sprint' && <Tool id="details" icon="side" name="Details" k="mod+i" />}
             </Bar>
-            <div className="body">{rows}{split && (focus ? <IssueView issue={focus} /> : <div className="issue">{p.focus && <div className="empty"><b>{nameOf(p.focus)} isn’t there any more</b><p>{ids.length ? 'J goes on to the next one.' : 'Nothing else is waiting here.'}</p></div>}</div>)}{w.view === 'sprint' && screen.details && <SprintSide />}</div>
+            <div className="body">{rows}{split && (focus ? <IssueView issue={focus} /> : <div className="issue">{p.focus && <div className="empty"><b>{p.was?.name ?? 'This one'} isn’t there any more</b><p>{ids.length ? 'J goes on to the next one.' : 'Nothing else is waiting here.'}</p></div>}</div>)}{w.view === 'sprint' && screen.details && <SprintSide />}</div>
             {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{odd > 0 && <span className="note">{odd} no longer {odd === 1 ? 'fits' : 'fit'} this list</span>}{fit.some((id) => !p.picked.has(id)) ? <button onClick={() => { p.picked = new Set(fit); changed(); }}>Select all {fit.length} <Keys k="mod+a" /></button> : ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}{split && <><button onClick={once(() => first())}>Accept <Keys k="1" /></button><button onClick={once(() => second())}>Cancel <Keys k="2" /></button></>}<button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
             {screen.peek && focus && <div className="peek float"><IssueView issue={focus} /></div>}
         </main>

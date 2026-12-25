@@ -123,17 +123,17 @@ async def issue_list(
     backend: Backend,
     status: Annotated[
         list[STATUS_VALUES] | None,
-        Field(description="Filter by one or more statuses (OR'd together).")
+        Field(description="Any of these statuses.")
     ] = None,
     priority: Annotated[
         list[PRIORITY_VALUES] | None,
-        Field(description="Filter by one or more priorities (OR'd together).")
+        Field(description="Any of these priorities.")
     ] = None,
     assignee: Annotated[
         str | None,
-        Field(description="Filter by assignee: 'me', a user/agent id, or a name/email.")
+        Field(description="'me', a user/agent id, or a name/email.")
     ] = None,
-    label: Annotated[str | None, Field(description="Filter by label name.")] = None,
+    label: Annotated[str | None, Field(description="Label name.")] = None,
     search: Annotated[
         str | None,
         Field(description="Free-text search over title, description, and identifier.")
@@ -144,21 +144,21 @@ async def issue_list(
     ] = None,
     sprint: Annotated[
         str | None,
-        Field(description="Filter by sprint: a sprint name, 'current', 'next', or a sprint id.")
+        Field(description="Sprint name or id, 'current' or 'next'.")
     ] = None,
     epic: Annotated[
         str | None,
-        Field(description="Filter to sub-issues of this epic/parent issue identifier (e.g. CHT-12).")
+        Field(description="Only sub-issues of this epic/parent identifier (e.g. CHT-12).")
     ] = None,
     all_projects: Annotated[
         bool,
-        Field(description="List across every project in the team instead of just the current project. "
+        Field(description="Every project in the team, not just the current one. "
                           "Ignored when `project` is passed explicitly; cannot be combined with `sprint`.")
     ] = False,
     project: Annotated[
         str | None,
-        Field(description="Project id, key, or name to list in. Defaults to the configured current project. "
-                          "Passing this always scopes to that one project, even if all_projects is also set.")
+        Field(description="Project id, key, or name. Defaults to the current project. "
+                          "Wins over all_projects.")
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
     limit: Annotated[int, Field(description="Maximum number of issues to return.", ge=1, le=500)] = 50,
@@ -327,7 +327,7 @@ async def issue_create(
     project: Annotated[
         str | None,
         Field(description="Project id, key, or name. Defaults to the parent's project when `parent` "
-                          "is given, else the configured current project.")
+                          "is given, else the current project.")
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
     parent: Annotated[
@@ -550,8 +550,7 @@ async def issue_update(
         str | None,
         Field(description=(
             "Parent issue identifier (e.g. CHT-12): moves this issue under "
-            "it as a sub-issue, replacing any current parent. Works on "
-            "existing issues, not only at creation."
+            "it as a sub-issue, replacing any current parent."
         ))
     ] = None,
     no_parent: Annotated[

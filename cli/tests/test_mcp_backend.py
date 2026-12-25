@@ -109,6 +109,9 @@ class TestScope:
         assert await backend.resolve_named_team("Engineering") == "test-team-123"
         with pytest.raises(ToolInputError, match="'NOPE' not found"):
             await backend.resolve_named_team("NOPE")
+        teams.return_value.append({"id": "t-ops-2", "key": "OPT", "name": "operations"})
+        with pytest.raises(ToolInputError, match="Ambiguous team name 'Operations'.*t-ops.*t-ops-2"):
+            await backend.resolve_named_team("Operations")
 
     async def test_resolve_assignee_uses_the_team_it_is_given(self, backend, monkeypatch):
         from cli.main import client

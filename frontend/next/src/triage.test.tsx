@@ -3,11 +3,11 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { current, decisionOn, first, targets } from './commands.tsx';
+import { current, decisionOn, first, real, targets } from './commands.tsx';
 import { change, undo } from './acts.ts';
 import { changes, data } from './data.ts';
 import { List } from './list.tsx';
-import { go, listKey, place, screen, where } from './screen.ts';
+import { arrive, go, leaveIssue, listKey, openIssue, place, screen, step, where } from './screen.ts';
 import type { Issue } from './types.ts';
 
 // The panel without the thread and the editors: what it says, its choices, and its properties.
@@ -16,7 +16,7 @@ vi.mock('./issue.tsx', async (real) => {
     return { ...all, IssueView: ({ issue }: { issue: Issue }) => <div className="front"><h2>{issue.title}</h2><all.Properties issue={issue} /><all.Place issue={issue} /></div> };
 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-let root: Root, box: HTMLElement, version = 0, clock = Date.now(), server: Map<string, Issue>, tick = 0;
+let root: Root, box: HTMLElement, version = 0, clock = Date.now(), server: Map<string, Issue>, tick = 0, slow: Promise<void> | undefined;
 const stamp = () => new Date(Date.UTC(2026, 0, 1) + ++tick * 1000).toISOString();
 const ticket = (id: string, more: Partial<Issue> = {}) => ({ id, identifier: `ENG-${id}`, number: Number(id), title: `Ticket ${id}`, status: 'backlog', priority: 'no_priority', issue_type: 'task', assignee_id: null, creator_id: 'bob', project_id: 'p', created_at: `2026-01-01T00:00:0${9 - Number(id)}Z`, updated_at: stamp(), labels: [], label_ids: [], estimate: null, sprint_id: null, parent_id: null, completed_at: null, ...more }) as unknown as Issue;
 const draw = () => act(async () => { root.render(<List version={++version} />); });
@@ -40,11 +40,12 @@ beforeEach(async () => {
         const id = /\/issues\/([^/?]+)$/.exec(path)?.[1], i = id && server.get(id);
         if (path.includes('/batch')) return new Response('', { status: 404 });
         if (i && init.method === 'PATCH') server.set(id, { ...i, ...JSON.parse(init.body as string), updated_at: stamp() });
+        if (init.method === 'POST' && /\/issues(\?|$)/.test(path)) { await slow; server.set('8', ticket('8', { ...JSON.parse(init.body as string), created_at: '2026-01-03T00:00:00Z' })); return new Response(JSON.stringify(server.get('8'))); }
         return new Response(JSON.stringify(i ? server.get(id) : []));
     });
     data.me = 'ada'; data.team = { id: 't', name: 'T' }; data.projects = [{ id: 'p', key: 'ENG', name: 'Engine', color: '' }, { id: 'q', key: 'OPS', name: 'Operations', color: '' }] as typeof data.projects; data.caught = 1;
     changes.takeAll('issue', [...server.values()], changes.ask(), () => true); changes.begin();
-    go('/next/ENG/triage'); Object.assign(at(), { focus: null, filters: [], under: undefined, was: undefined, hold: null, acts: undefined }); at().picked.clear(); at().stay.clear(); at().mine.clear();
+    screen.list = null; go('/next/ENG/triage'); Object.assign(at(), { focus: null, filters: [], under: undefined, was: undefined, hold: null, acts: undefined }); at().picked.clear(); at().stay.clear(); at().mine.clear();
     box = document.body.appendChild(document.createElement('div')); box.className = 'issue'; root = createRoot(box); await draw(); await open('2');
 });
 afterEach(async () => { act(() => root.unmount()); box.remove(); await settle(); go('/next'); vi.useRealTimers(); });
@@ -94,6 +95,36 @@ it('stays though you did something else at that moment, or do now', async () => 
 it('lets yesterday’s copy make room for today’s, but keeps what you’re at', async () => {
     data.caught = 0; await theirs('2', { priority: 'low' }); expect(front()).toBe('Ticket 3');
     await filter({ field: 'priority', id: 'no_priority' }); await pick('priority', 'low'); await draw(); expect(front()).toBe('Ticket 3');
+});
+it('a look at its own page isn’t leaving, whoever places it there', async () => {
+    const look = () => openIssue(at().focus!, { ids: current.ids, title: current.title });
+    look(); await settle(); await theirs('2', { priority: 'low' }); leaveIssue(); await draw(); expect([front(), rows()]).toEqual(['Ticket 2', ['1', '3', '4', '5']]);
+    await accept(); expect([status('2'), status('3'), front()]).toEqual(['todo', 'backlog', 'Ticket 3']);
+    look(); step(1); expect(where().key).toBe('ENG-4'); change(['4'], { priority: 'low' }, 'set to Low'); leaveIssue(); await draw(); expect(front()).toBe('Ticket 4');
+    act(() => current.move(1)); await draw(); expect(front()).toBe('Ticket 5');
+    look(); change(['5'], { status: 'todo' }, 'accepted'); leaveIssue(); await draw(); expect([front(), rows()]).toEqual(['Ticket 3', ['1', '3']]);
+});
+it('goes on from the one you came back from, not the one you opened', async () => {
+    await open('1'); openIssue('1', { ids: current.ids, title: current.title }); step(1); step(1); await theirs('3', { priority: 'low' }); leaveIssue(); await draw(); expect(front()).toBe('Ticket 3');
+    act(() => current.move(1)); await draw(); expect(front()).toBe('Ticket 4');
+});
+it('putting it back in the backlog isn’t dealing with it', async () => {
+    await filter({ field: 'priority', id: 'no_priority' }); await theirs('2', { status: 'in_progress', priority: 'low' }); await pick('status', 'backlog'); expect(front()).toBe('Ticket 2');
+});
+it('nor with the browser’s Back', async () => {
+    openIssue('2', { ids: current.ids, title: current.title }); await theirs('2', { priority: 'low' }); history.back(); await settle(); arrive(true); await draw(); expect([where().view, front()]).toEqual(['triage', 'Ticket 2']);
+});
+it('goes on after those you dealt with together', async () => {
+    at().picked = new Set(['1', '2']); await draw(); act(() => { real(['1', '2']).apply({ status: 'todo' }, 'moved to Todo'); }); await draw(); expect(front()).toBe('Ticket 2');
+    at().picked = new Set(); await draw(); expect(front()).toBe('Ticket 3');
+});
+it('lets go of the last one when you go on', async () => {
+    await filter({ field: 'title', id: '2' }); await theirs('2', { priority: 'low' }); expect([front(), rows()]).toEqual(['Ticket 2', []]); act(() => current.move(1)); await draw(); expect(front()).toBeNull();
+});
+it('names what went, though nobody said it was deleted', async () => { await deleted('2'); expect(box.textContent).toContain('ENG-2 isn’t there any more'); });
+it('keeps the row of one just written when it gets its number', async () => {
+    let id = '', answer = () => {}; slow = new Promise((r) => { answer = r; }); act(() => { id = changes.act('“New one” created', [{ kind: 'issue', make: { title: 'New one', project_id: 'p' } }])!.changes[0].ref; }); await draw(); await open(id); expect(front()).toBe('New one'); changes.hurry(); await settle(); await pick('priority', 'low'); expect(at().focus).toBe(id);
+    answer(); slow = undefined; await settle(); await draw(); changes.hurry(); await settle(); await draw(); expect([at().focus, data.issues.get('8')?.priority, [...at().stay]]).toEqual(['8', 'low', ['8']]); expect([front(), rows().includes('8')]).toEqual(['New one', true]);
 });
 it('starts afresh when you come back, from another project’s too', async () => {
     await pick('priority', 'low'); go('/next/OPS/triage'); await draw(); go('/next/ENG/triage'); await draw(); expect([front(), rows()]).toEqual(['Ticket 3', ['1', '3', '4', '5']]);
