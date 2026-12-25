@@ -132,11 +132,18 @@ def test_the_cure_for_a_version_that_does_not_work_is_let_through(size, backup, 
     assert result.exit_code == 0 and _checkouts(m) == ["fixed"], result.output
 
 
-@pytest.mark.parametrize("state, code", [("failed", 0), ("activating", 0), ("inactive", 1)])
-def test_a_server_that_keeps_failing_is_not_kept_down(size, state, code):
-    """This may be what mends it. One that was stopped is as good as up."""
-    result, _ = _try(MB, is_service_running=dict(return_value=False), service_state=dict(return_value=state))
+@pytest.mark.parametrize("state, answers, marked, code", [
+    ("active", False, False, 0),  # between two crashes
+    ("failed", False, False, 0), ("failed", False, True, 1),  # systemd calls some that were stopped failed, too
+    ("inactive", False, False, 1), ("active", True, False, 1)])
+def test_a_server_that_is_down_is_not_kept_down(size, monkeypatch, state, answers, marked, code):
+    """This may be what mends it. One that somebody stopped is as good as up."""
+    monkeypatch.setattr(auto_upgrade, "_marked_since_boot", lambda: marked)
+    health = iter([answers])
+    result, m = _try(MB, service_state=dict(return_value=state), health_check=dict(side_effect=lambda *a, **k: next(health, True)),
+                     socket_active=dict(return_value=False), socket_mode_installed=dict(return_value=False))
     assert result.exit_code == code, result.output
+    assert m["stop_service"].called is (code == 0)
 
 
 def test_finishing_one_that_looks_done_only_warns(size, monkeypatch):
@@ -173,21 +180,48 @@ def test_a_build_that_is_there_is_not_asked_for_again(size, tmp_path, monkeypatc
     assert 497 * MB < disk_space._for_build() <= 498 * MB
 
 
-def test_counts_what_the_upgrade_removes_itself(size, tmp_path, monkeypatch):
+def test_a_linked_file_is_counted_once(tmp_path):
+    os.link(_file(tmp_path / "a", MB), tmp_path / "b")
+    assert disk_space._bytes([tmp_path / "a", tmp_path / "b"]) < 1.1 * MB
+
+
+def test_what_killed_backups_left_is_as_good_as_free(size, tmp_path, monkeypatch):
     size(3 * MB)
     monkeypatch.setattr(disk_space, "_copies", lambda *a: 5)
     monkeypatch.setattr(system, "DATA_DIR", tmp_path)
-    need = lambda: round(disk_space._for_copies(None, NEW, False) / MB)  # noqa: E731
-    assert need() == 15
-    for n in range(system.MAX_BACKUPS + 1):
-        os.utime(_file(tmp_path / f"chaotic.db.backup-2026010{n + 1}-000000", MB), (n, n))
-    assert need() == 13  # the two oldest go once there is a new one
+    need = lambda no_backup=False: round(disk_space._for_copies(None, NEW, no_backup) / MB)  # noqa: E731
     _file(tmp_path / f"{system._UNFINISHED_BACKUP}20260201-000000", 4 * MB)
-    assert need() == 9
-    monkeypatch.setattr(disk_space, "_copies", lambda *a: 1)
-    assert need() == 0  # the leftovers go first
+    assert need() == 11 and need(no_backup=True) == 15  # which leaves them
     system._clear_unfinished_backups()
-    assert need() == 3  # but no other goes before the backup is made
+    assert need() == 15
+
+
+def test_moving_a_backup_away_helps(size, tmp_path, monkeypatch):
+    """The upgrade removes the oldest itself, but then would not."""
+    monkeypatch.setattr(system, "DATA_DIR", tmp_path)
+    need = disk_space._for_copies(MagicMock(), NEW, False)
+    for n in range(system.MAX_BACKUPS):
+        _file(tmp_path / f"chaotic.db.backup-2026010{n + 1}-000000", MB)
+    assert disk_space._for_copies(MagicMock(), NEW, False) == need
+    size(200 * MB)
+    assert "moved to another disk" in _flat(_try(MB)[0].output)
+
+
+def test_what_to_free_is_rounded_up(size):
+    said = _flat(_try(1100 * MB - 1)[0].output)
+    assert "1099 MB is free" in said and "Free at least 1 MB more" in said
+
+
+def test_a_nightly_run_that_went_ahead_and_failed_says_so(size, monkeypatch):
+    run = auto_upgrade.UnattendedRun()
+    monkeypatch.setattr(auto_upgrade, "_run", run)
+    assert disk_space.enough(MagicMock(probe=MagicMock(free_space=lambda path: MB)), NEW, no_backup=False, build=True,
+                             go_on=lambda: True)
+    monkeypatch.setattr(auto_upgrade, "_state_after", lambda *a: "It is down.")
+    run.stopped, written = True, {}
+    monkeypatch.setattr(auto_upgrade, "write_record", lambda *a, **k: written.update(k))
+    auto_upgrade._finish(None, run, 1)
+    assert written["reason"].endswith("It is down. There may not have been enough free disk space.")
 
 
 def test_a_nightly_run_asks_before_it_hands_over(size, monkeypatch):

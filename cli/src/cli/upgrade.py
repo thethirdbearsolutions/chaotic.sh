@@ -8,6 +8,7 @@ auto_upgrade.py.
 from __future__ import annotations
 
 import contextlib
+import functools
 import signal
 import time
 from dataclasses import dataclass, field
@@ -623,9 +624,9 @@ def _refuse_if_disk_is_short(ops: ServerOps, target_commit: str, **how) -> None:
         raise SystemExit(1)
 
 
-def _keeps_failing(ops: ServerOps) -> bool:
-    """The server is down, and nobody stopped it."""
-    return ops.service.service_state() in ("failed", "activating")
+def _is_down(ops: ServerOps) -> bool:
+    """The server does not answer, and nobody stopped it."""
+    return not auto_upgrade._stopped_by_hand(ops, died=False) and not upgrade_journal._is_up(ops)
 
 
 def _cli_state(progress: dict) -> str:
@@ -648,8 +649,6 @@ def _opens_gate_on_handled_exit(func):
     mid-window is not a handled exit and keeps the hold; Ctrl-C, a hang-up
     or SIGTERM there is, since the upgrade restarts or rolls back first
     (CHT-2054). Only an interrupted repair keeps it shut."""
-    import functools
-
     @functools.wraps(func)
     def wrapper(ops, *args, **kwargs):
         try:
@@ -825,7 +824,9 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     if unfinished is None:  # else it passed when it began
         auto_upgrade.check_holds(ops, target_commit)
     builds = not already_current and unfinished is None
-    room = dict(no_backup=no_backup, finishing=bool(unfinished or superseded or missing) or _keeps_failing(ops))
+    # Asked once: one that crashes over and over may answer the next time.
+    down = functools.cache(lambda: bool(unfinished or superseded or missing) or _is_down(ops))
+    room = dict(no_backup=no_backup, go_on=down)
     if auto_upgrade.unattended():  # the hand-over builds the new CLI
         _refuse_if_disk_is_short(ops, target_commit, build=builds, **room)
     auto_upgrade.phase("preparing the new version")

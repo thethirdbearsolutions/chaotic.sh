@@ -73,6 +73,7 @@ class UnattendedRun:
         self.outcome: str | None = None
         self.reason: str | None = None
         self.notes: list[str] = []  # what a finished upgrade left undone
+        self.short_of_disk = False  # and went on: the server was down
         self.stopped = False  # the server was taken down
         self.blame = False  # the new version ran, so a failure is its own
         self.intact = True  # the old version and its data are as they were
@@ -330,6 +331,11 @@ def not_enough_space() -> None:
         _stop("held", "There is not enough free disk space on the server to upgrade it safely.")
 
 
+def going_on_short_of_disk() -> None:
+    if _run is not None:
+        _run.short_of_disk = True
+
+
 def check_holds(ops: ServerOps, target_commit: str) -> None:
     """Whether an unattended upgrade to `target_commit` may go ahead. Runs
     before anything is prepared or stopped."""
@@ -525,6 +531,8 @@ def _finish(ops: ServerOps, run: UnattendedRun, code: int) -> int:
             reason += " The server was not stopped." if run.answering else f" {_NOT_ANSWERING}"
         else:
             reason += f" {_state_after(ops, run)}"
+        if run.short_of_disk:
+            reason += " There may not have been enough free disk space."
         if run.blame and interrupted:
             failed = {}  # being told to stop is not the version's fault
         console.print(f"[red]{esc(reason)}[/red]")

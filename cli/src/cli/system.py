@@ -2530,18 +2530,18 @@ def cleanup_old_backups(keep: int = MAX_BACKUPS):
     This is best-effort cleanup - individual file deletion failures
     (permissions, file in use, etc.) are silently ignored.
     """
-    for path in rotated_out(keep):
+    needed = upgrade_journal.backups_needed()
+    for old in list_replaced()[keep:]:
         with contextlib.suppress(OSError):
-            path.unlink(missing_ok=True)
-
-
-def rotated_out(keep: int, coming: int = 0) -> list[Path]:
-    """The files cleanup_old_backups removes, once there are `coming` more
-    backups than now."""
-    needed = upgrade_journal.backups_needed()  # one may be the only way back (CHT-2369)
-    replaced = [path.with_name(path.name + end) for path in list_replaced()[keep:] for end in ("", *_SQLITE_COMPANIONS)]
-    return replaced + [path for old in list_backups()[max(0, keep - coming):] if old not in needed
-                       for path in (old, attachments_backup_for(old))]
+            _remove_database(old)
+    for old_backup in list_backups()[keep:]:
+        if old_backup in needed:
+            continue  # it may be the only way back (CHT-2369)
+        for path in (old_backup, attachments_backup_for(old_backup)):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # Best-effort cleanup, ignore failures
 
 
 def get_current_version() -> str | None:

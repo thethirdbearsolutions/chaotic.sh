@@ -7,6 +7,7 @@ down. So the upgrade asks before it changes anything.
 """
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from . import auto_upgrade, upgrade_journal
@@ -25,13 +26,15 @@ CHANGES = 100 * MB
 
 
 def _bytes(paths) -> int:
-    total = 0
+    """What they take up. uv links one file into several places."""
+    files = {}
     for path in paths:
         try:
-            total += path.lstat().st_blocks * 512
+            stat = path.lstat()
+            files[stat.st_dev, stat.st_ino] = stat.st_blocks * 512
         except OSError:
             pass
-    return total
+    return sum(files.values())
 
 
 def _database_size() -> int:
@@ -58,13 +61,12 @@ def _copies(ops: ServerOps, target_commit: str, no_backup: bool) -> int:
 
 
 def _for_copies(ops: ServerOps, target_commit: str, no_backup: bool) -> int:
-    size = _database_size()
-    need = _copies(ops, target_commit, no_backup) * size
-    if no_backup:
-        return need
-    # The backup is made first; then the oldest go, before anything else is written.
-    need = max(size, need - _bytes(_system.rotated_out(_system.MAX_BACKUPS, coming=1)))
-    return max(0, need - _bytes(_system.unfinished_backups()))  # these go before the backup
+    """Less what killed backups left, which making a new one removes first.
+    That the oldest backup goes too is not counted: moving a backup away
+    would then keep that one, and what is asked for would grow as much as
+    was freed."""
+    need = _copies(ops, target_commit, no_backup) * _database_size()
+    return need if no_backup else max(0, need - _bytes(_system.unfinished_backups()))
 
 
 def _for_build() -> int:
@@ -110,17 +112,22 @@ def _short(ops: ServerOps, copies: int, build: int) -> list[tuple[Path, int, int
 
 
 def enough(ops: ServerOps, target_commit: str, *, no_backup: bool, build: bool, built: bool = False,
-           finishing: bool = False) -> bool:
+           go_on: Callable[[], bool] = lambda: False) -> bool:
     """Says so if there is not. `build`: the new version is still to be
     built. `built`: it just was, so a next run asks for that again.
-    `finishing` an upgrade that was cut short, or mending a server that is
-    down: that goes on all the same, as it is the way up."""
+    `go_on`, asked if there is not: whether it only warns, as this may be
+    what brings a server that is down back up."""
     copies = _for_copies(ops, target_commit, no_backup)
     short = _short(ops, copies, _for_build() if build else 0)
-    if short and built:
-        short = _short(ops, copies, _for_build()) or short
-    _say(short, finishing)
-    return not short or finishing
+    if not short:
+        return True
+    goes_on = go_on()
+    if built and not goes_on:
+        short = _short(ops, copies, _for_build())
+    if goes_on:
+        auto_upgrade.going_on_short_of_disk()
+    _say(short, goes_on)
+    return goes_on
 
 
 def warn_before_going_back(ops: ServerOps) -> None:
@@ -144,8 +151,9 @@ def _say(short, go_on: bool) -> None:
         if copies > build:
             console.print("If the new version fails, putting the old one back copies the database, and if the disk "
                           "filled up then, the server would stay down.")
-            console.print("Old backups are files in that folder ('chaotic system backup --list' names them). "
-                          "They can be moved to another disk. Keep the newest.")
+            if len(_system.list_backups()) > 1:
+                console.print("Old backups are files in that folder ('chaotic system backup --list' names them). "
+                              "They can be moved to another disk. Keep the newest.")
 
 
 # Last, as in auto_upgrade.py: system.py imports upgrade.py at its top.
