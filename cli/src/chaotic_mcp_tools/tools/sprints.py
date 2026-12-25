@@ -23,7 +23,7 @@ async def sprint_current(
 
     A project has one active sprint, shared by everyone in it: not one per
     agent or lane. It measures change, not time: nothing schedules it, and it
-    ends when somebody closes it, which a spent budget forces. How fast to
+    ends when somebody closes it, which going over budget forces. How fast to
     work is pace (pace_set), which is separate.
 
     Call this when a write is refused with `sprint_in_arrears` or
@@ -54,8 +54,7 @@ async def sprint_list(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """List a project's sprints, with each one's budget state. They follow
-    one another, one active at a time for the whole project; none is scheduled.
+    """List a project's sprints, with each one's budget state.
 
     A planned sprint's `budget_follows_default` says whether its budget
     follows the project's default_sprint_budget (true) or was set by
@@ -81,7 +80,7 @@ async def sprint_close(
 ) -> dict:
     """Close a sprint and rotate to the next planned one. It is the whole
     project's sprint, so this changes everyone's budget accounting: look at
-    sprint_current first. Its rituals are answered after the close, not before.
+    sprint_current first.
 
     It is the remedy for `sprint_in_arrears`. Pass the refusal's
     `project_id` as `project`, its `team_id` as `team` and its `sprint_id` as
@@ -89,7 +88,7 @@ async def sprint_close(
     the sprint makes a repeated close fail instead of closing the fresh one.
 
     If the project has per-sprint rituals, the sprint enters LIMBO instead of
-    rotating: `entered_limbo` is true, `now_active` null, `limbo_pending`
+    rotating, and they are answered then, not before the close: `entered_limbo` is true, `now_active` null, `limbo_pending`
     lists the rituals and `unattested` the ones to attest next. Check
     `entered_limbo` rather than assume it rotated. With `lookup_error`, the
     close went through and only the report after it failed.
