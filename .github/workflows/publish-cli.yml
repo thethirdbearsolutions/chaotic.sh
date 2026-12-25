@@ -21,6 +21,8 @@ name: Publish CLI to PyPI
 #        workflow: publish-cli.yml      environment: pypi
 # The token path has no safety net: a secret that is SET but invalid or
 # expired fails the upload outright; only an empty secret falls back to OIDC.
+# Every publish so far used the token. OIDC has never worked here: its one try
+# on PyPI (July 2026) was refused as "invalid-publisher".
 
 on:
   push:
