@@ -90,26 +90,27 @@ class _Tee:
             with contextlib.suppress(OSError):
                 self._stream.flush()
 
-    def finish(self):
-        """What stderr refused stays in its buffer, and Python tries it once
-        more as it exits: failing then turns our exit code into 120. So
-        point a descriptor that still refuses at nothing (CHT-2651)."""
-        try:
-            if self._stream:
-                self._stream.flush()
-        except (OSError, ValueError):  # ValueError: the command closed it
-            with contextlib.suppress(OSError, ValueError):
-                null = os.open(os.devnull, os.O_WRONLY)
-                try:
-                    os.dup2(null, self._stream.fileno())
-                finally:
-                    os.close(null)
-
     def isatty(self):
         return bool(self._stream) and self._stream.isatty()
 
     def __getattr__(self, name):
         return getattr(self._stream, name)
+
+
+def _let_go_of(stderr):
+    """What stderr refused stays in its buffer, and Python tries it once
+    more as it exits: failing then turns our exit code into 120. So point
+    a descriptor that still refuses at nothing (CHT-2651)."""
+    try:
+        if stderr:
+            stderr.flush()
+    except (OSError, ValueError):  # ValueError: the command closed it
+        with contextlib.suppress(OSError, ValueError):
+            fd = stderr.fileno()
+            null = os.open(os.devnull, os.O_WRONLY)
+            if null != fd:
+                os.dup2(null, fd)
+                os.close(null)
 
 
 def _isatty(stream) -> bool:
@@ -193,7 +194,7 @@ def json_run(invoke, error_fields) -> int:
             return code
     finally:
         _run = before
-        run.tee.finish()
+        _let_go_of(sys.stderr)
 
 
 def own_contract_run(invoke, error_fields) -> int:
@@ -203,12 +204,18 @@ def own_contract_run(invoke, error_fields) -> int:
         value = invoke()
     except click.ClickException as e:
         output_json(error_fields(e))
-        e.show()
+        if sys.stderr:  # None when the caller closed it: Click would use stdout
+            with contextlib.suppress(OSError):
+                e.show()
         return e.exit_code
     except click.exceptions.Abort:
         output_json({"error": "Aborted.", "error_code": "aborted"})
-        click.echo("Aborted!", err=True)
+        if sys.stderr:
+            with contextlib.suppress(OSError):
+                click.echo("Aborted!", err=True)
         return 1
+    finally:
+        _let_go_of(sys.stderr)
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 

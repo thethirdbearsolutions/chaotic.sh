@@ -385,7 +385,12 @@ def test_stderr_closed_or_reader_gone(tmp_path):
     assert gone.stderr == ""
 
 
-def test_stderr_that_refuses_writes(tmp_path):
+# Open for reading only: refuses writes where there is no /dev/full too.
+NO_STDERR = ["2</dev/null", "2>&-", *(["2>/dev/full"] if Path("/dev/full").exists() else [])]
+
+
+@pytest.mark.parametrize("stderr", NO_STDERR)
+def test_stderr_that_refuses_writes(tmp_path, stderr):
     import subprocess
     import sys
 
@@ -394,12 +399,21 @@ def test_stderr_that_refuses_writes(tmp_path):
                       "def ok():\n    click.echo('a note', err=True)\n    return {'a': 1}\n"
                       "def bad():\n    click.echo('a note', err=True)\n    raise Fail('No.', 'nope')\n"
                       "sys.exit(json_run(ok if sys.argv[1] == 'ok' else bad, error_fields))\n")
-    for name, field in (("ok", "a"), ("bad", "error_code")):
-        # Open for reading only: refuses writes where there is no /dev/full too.
-        for stderr in ("2</dev/null", "2>&-", *(["2>/dev/full"] if Path("/dev/full").exists() else [])):
-            done = subprocess.run(f"{sys.executable} {script} {name} {stderr}", shell=True, capture_output=True, text=True)
-            assert field in json.loads(done.stdout), (name, stderr)
-            assert (done.returncode == 0) == (name == "ok"), (name, stderr, done.returncode)
+    for name, field, code in (("ok", "a", 0), ("bad", "error_code", 1)):
+        done = subprocess.run(f"{sys.executable} {script} {name} {stderr}", shell=True, capture_output=True, text=True)
+        assert field in json.loads(done.stdout), name
+        assert done.returncode == code, name
+
+
+@pytest.mark.parametrize("stderr", NO_STDERR)
+def test_so_does_one_that_writes_its_own_stdout(stderr):
+    import subprocess
+    import sys
+
+    done = subprocess.run(f"{sys.executable} -c 'from cli.main import cli; cli()' await issue --json {stderr}",
+                          shell=True, capture_output=True, text=True)
+    assert json.loads(done.stdout)["error_code"] == "usage_error"
+    assert done.returncode == 2
 
 
 def test_system_never_prompts_under_json(cli_runner):
