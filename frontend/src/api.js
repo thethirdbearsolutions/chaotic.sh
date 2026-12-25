@@ -347,7 +347,7 @@ export class ApiClient {
     }
 
     async searchIssues(teamId, query, projectId = null, skip = 0, limit = 50) {
-        let url = `/issues/search?team_id=${teamId}&q=${encodeURIComponent(query)}&skip=${skip}&limit=${limit}`;
+        let url = `/issues/search?team_id=${teamId}&q=${encodeURIComponent(query)}&skip=${skip}&limit=${limit}&loose=true`;
         if (projectId) {
             url += `&project_id=${projectId}`;
         }

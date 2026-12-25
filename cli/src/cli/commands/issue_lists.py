@@ -552,7 +552,10 @@ def register(issue):
     def issue_search(query, status, search_all, limit):
         """Search issues.
 
-        Searches issue titles, descriptions, and identifiers.
+        Searches issue titles, descriptions, and identifiers. Issues that share
+        only some of the words are listed apart, under those that have the query
+        as typed. --json gives just the latter, so an empty list means that no
+        issue has it.
         If a project is selected (via 'chaotic project use'), searches only that project.
         Use --all to search across all projects in the team.
         """
@@ -562,7 +565,7 @@ def register(issue):
         team_id = m.get_current_team()
 
         def search(confined_to):
-            return _client().search_issues(team_id, query, confined_to or project_id, limit=limit, status=status)
+            return _client().search_issues(team_id, query, confined_to or project_id, limit=limit, status=status, loose=not m.is_json_output())
 
         # Without a project the search is team-wide; a project-scoped
         # agent gets its own project (CHT-1955).
@@ -575,24 +578,36 @@ def register(issue):
             console.print(f"[yellow]No issues found matching '{esc(query)}'{esc(scope)}.[/yellow]")
             return
 
-        title = f"Search Results: '{query}'" + (" (all projects)" if search_all else "")
-        table = Table(title=title)
-        table.add_column("ID")
-        table.add_column("Title")
-        table.add_column("Project")
-        table.add_column("Status")
-        table.add_column("Priority")
+        # An older server sends no `match`: all it finds has the phrase.
+        loose = [i for i in issues if i.get("match", "phrase") != "phrase"]
+        exact = [i for i in issues if i.get("match", "phrase") == "phrase"]
 
-        for i in issues:
-            table.add_row(
-                i["identifier"],
-                i["title"][:50] + ("..." if len(i["title"]) > 50 else ""),
-                i.get("project_key", "-"),
-                i["status"].replace("_", " ").title(),
-                i["priority"].replace("_", " ").title()
-            )
+        def show_table(found, title):
+            table = Table(title=title)
+            for column in ("ID", "Title", "Project", "Status", "Priority"):
+                table.add_column(column)
+            for i in found:
+                table.add_row(
+                    i["identifier"],
+                    i["title"][:50] + ("..." if len(i["title"]) > 50 else ""),
+                    i.get("project_key", "-"),
+                    i["status"].replace("_", " ").title(),
+                    i["priority"].replace("_", " ").title()
+                )
+            console.print(table)
 
-        console.print(table)
+        if exact:
+            show_table(exact, f"Search Results: '{query}'" + (" (all projects)" if search_all else ""))
+        else:
+            scope = " in current project" if project_id else ""
+            console.print(f"[yellow]No issue has '{esc(query)}' as typed{esc(scope)}.[/yellow]")
+        if loose:
+            console.print()
+            show_table(loose, "These share some of the words, best first")
+            # Under the table, so that it isn't cut.
+            for i in loose:
+                if i.get("excerpt"):
+                    console.print(f"[dim]{esc(i['identifier'])}:[/dim] {esc(i['excerpt'])}")
 
         # Truncation warning for search results (CHT-948)
         if len(issues) >= limit:

@@ -213,7 +213,9 @@ def clear_db():
     async def _clear_data():
         from oxyde import execute_raw
         rows = await execute_raw(
-            "SELECT name FROM sqlite_master WHERE type='table' "
+            # Not a "shadow" table: SQLite keeps the search index in those, and
+            # emptying one breaks it. The index empties with the tickets.
+            "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' "
             "AND name NOT LIKE 'sqlite_%' AND name != 'oxyde_migrations'"
         )
         await execute_raw("PRAGMA foreign_keys = OFF")

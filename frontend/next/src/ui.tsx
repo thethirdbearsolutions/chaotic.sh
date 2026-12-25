@@ -130,7 +130,20 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
         return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body && on() === then) was.focus(); });
     }, []);
     useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(Math.max(0, on)); }, [spec.hint, spec.about]);
-    useLayoutEffect(() => { box.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }); }, [at, items]);
+    // Only when you move: lines that join don't pull you back from where you've scrolled.
+    useLayoutEffect(() => { box.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }); }, [at, q, spec]);
+    // Whatever joins, above or below, you stay on your line; and what slid under your mouse a moment ago isn't what you clicked.
+    const lit = useRef<{ q: string; spec: MenuSpec; items: Item[]; id?: string; joined: number }>({ q, spec, items, joined: 0 });
+    useLayoutEffect(() => {
+        const was = lit.current, same = was.q === q && was.spec === spec;
+        if (same && was.items !== items && !spec.many) {
+            if (was.items.length && was.items.map((i) => i.id).join() !== items.map((i) => i.id).join()) was.joined = Date.now();
+            const now = items.findIndex((i) => i.id === was.id);
+            if (now >= 0 && now !== at && items[at]?.id !== was.id && was.items !== items) { was.items = items; return setAt(now); }
+        }
+        lit.current = { q, spec, items, id: items[at]?.id, joined: was.joined };
+    }, [q, spec, items, at]);
+    const slid = () => Date.now() - lit.current.joined < 350;
     const found = spec.list && q.trim() ? spec.list.count(q) : 0;
     const pick = (item?: Item) => {
         if (!item) return;
@@ -153,7 +166,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
         else if (spec.numbers !== undefined && !q && /^\d$/.test(e.key)) { const item = items[Number(e.key) - spec.numbers]; if (item) { e.preventDefault(); pick(item); } }
     };
     const w = spec.wide ? 640 : 260, r = spec.at;
-    const style: React.CSSProperties = r && !spec.wide ? { left: Math.max(8, Math.min(r.left, innerWidth - w - 8)), width: w, ...(r.bottom > innerHeight * 0.6 ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }) } : { left: `calc(50% - ${(spec.wide ? 640 : 480) / 2}px)`, width: spec.wide ? 640 : 480, top: '16vh' };
+    const style: React.CSSProperties = r && !spec.wide ? { left: Math.max(8, Math.min(r.left, innerWidth - w - 8)), width: w, ...(r.bottom > innerHeight * 0.6 ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }) } : { left: `max(8px, 50% - ${(spec.wide ? 640 : 480) / 2}px)`, width: `min(${spec.wide ? 640 : 480}px, 100% - 16px)`, top: '16vh' };
     let section: string | undefined;
     return (
         <div className="veil" data-clear={!!r || undefined} onMouseDown={once(() => show(null))}>
@@ -167,9 +180,9 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
                         return (
                             <div key={item.id}>
                                 {head && <div className="head">{head}</div>}
-                                <div className="item" id={`item-${n}`} role="option" aria-selected={n === at} data-on={n === at || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => pick(item)}>
+                                <div className="item" id={`item-${n}`} role="option" aria-selected={n === at} data-on={n === at || undefined} data-why={!!item.why || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => { if (!slid()) pick(item); }}>
                                     {spec.many && <span className="tick" data-checked={item.checked || undefined}>{item.checked === 'some' ? '–' : item.checked ? <Icon is="check" /> : null}</span>}
-                                    {item.icon}<span className="label">{item.label}</span>
+                                    {item.icon}<span className="label">{item.label}{item.why && <small>{item.why}</small>}</span>
                                     {item.note && <span className="note">{item.note}</span>}
                                     {!spec.many && item.checked && <Icon is="check" />}
                                     {spec.numbers !== undefined && n + spec.numbers < 10 && !q ? <Keys k={String(n + spec.numbers)} /> : <Keys k={item.keys} />}
@@ -179,7 +192,8 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
                     })}
                     {!items.length && <div className="none">{spec.none?.(q) ?? 'Nothing matches'}</div>}
                 </div>
-                {found > 0 && <button className="found" tabIndex={-1} onClick={() => spec.list!.open(q)}>{found === 1 ? 'Open it as a list' : `Open all ${found} as a list, to change them together`}<span className="gap" /><Keys k="shift+enter" /></button>}
+                {spec.list && q.trim() && <p className="unseen" role="status">{found ? `${found} found` : items.length ? '' : spec.none?.(q) ?? 'Nothing matches'}</p>}
+                {found > 0 && <button className="found" tabIndex={-1} onClick={() => { if (!slid()) spec.list!.open(q); }}>{found === 1 ? 'Open it as a list' : `Open all ${found} as a list, to change them together`}<span className="gap" /><Keys k="shift+enter" /></button>}
             </div>
         </div>
     );

@@ -2,7 +2,7 @@
 import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { activeSprint, changed, data, isOpen, openBlockers, decided } from './data.ts';
 import { unplaced as isNew } from './desk.ts';
-import { COMMANDS, current, find, first, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
+import { COMMANDS, current, find, first, listedFurther, listedLooking, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
 import { IssueView } from './issue.tsx';
 import { isMine, go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
 import type { Issue } from './types.ts';
@@ -39,7 +39,7 @@ export function useLines(w: Where, version: number) {
     const found = w.view === 'search', group: Grouping = w.view === 'triage' ? 'none' : p.group ?? (found ? 'none' : 'status'), order = w.view === 'triage' ? 'created' : p.order ?? (found ? 'match' : 'priority');
     return useMemo(() => {
         // What it found stays in its place while you work on it; what fits only now goes last.
-        if (found) { const hits = find(w.key!, Infinity, p.ids.length > 0).map((i) => i.id), had = new Set(p.ids); p.ids = [...p.ids, ...hits.filter((id) => !had.has(id))]; p.stay = new Set(p.ids); }
+        if (found) { const hits = find(w.key!, Infinity).map((i) => i.id), had = new Set(p.ids); p.ids = [...p.ids, ...hits.filter((id) => !had.has(id))]; const more = p.asked ? null : listedFurther(w.key!); if (more) { p.asked = true; p.unheard = !!listedLooking(w.key!); p.ids.push(...more.map((x) => x.issue.id).filter((id) => !p.ids.includes(id))); } p.stay = new Set(p.ids); }
         const at = found ? new Map(p.ids.map((id, n) => [id, n])) : null;
         const fits = belongs(w, p.stay), pass = passes(p.filters);
         const list = [...data.issues.values()].filter((i) => p.picked.has(i.id) || (fits(i) && pass(i)));
@@ -133,7 +133,7 @@ export function List({ version }: { version: number }) {
                         : head(l))}
                 </div>
             </div>
-            {!ids.length && !lines.length && <div className="empty">{w.view === 'triage' ? <><b>Nothing new</b><p>Tickets with no priority and no owner wait here until someone places them.</p></> : w.view === 'search' && !p.filters.length ? <><b>Nothing matches “{w.key}”</b><p>Search again with <Keys k="/" /></p></> : p.filters.length ? <><b>Nothing matches these filters</b><p>Clear them with <Keys k="shift+f" /></p></> : <><b>Nothing here yet</b><p>Write the first one with <Keys k="c" /></p></>}</div>}
+            {!ids.length && !lines.length && <div className="empty">{w.view === 'triage' ? <><b>Nothing new</b><p>Tickets with no priority and no owner wait here until someone places them.</p></> : w.view === 'search' && !p.filters.length ? <><b>{p.asked && !p.unheard ? `Nothing matches “${w.key}”` : listedLooking(w.key!) ?? `Nothing matches “${w.key}”`}</b><p>Search again with <Keys k="/" /></p></> : p.filters.length ? <><b>Nothing matches these filters</b><p>Clear them with <Keys k="shift+f" /></p></> : <><b>Nothing here yet</b><p>Write the first one with <Keys k="c" /></p></>}</div>}
         </div>
     );
     return (
