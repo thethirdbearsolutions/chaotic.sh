@@ -1,0 +1,56 @@
+import { expect, it } from 'vitest';
+import type { Line } from '../desk.ts';
+import type { Comment, Issue, Person } from '../types.ts';
+import { around, lookAt } from '../going/look.ts';
+import { byCrew, byPart, standings, type Floor, type World } from './stand.ts';
+
+const T = Date.parse('2030-03-06T12:00:00Z'), ago = (h: number) => new Date(T - h * 36e5).toISOString();
+const issue = (o: Partial<Issue>): Issue => ({ id: 'i', project_id: 'p', identifier: 'APP-1', number: 1, title: 'A thing', description: null, status: 'todo', priority: 'medium', issue_type: 'task', estimate: null, assignee_id: null, creator_id: 'ada', creator_name: 'Ada', sprint_id: null, parent_id: null, labels: [], created_at: ago(200), updated_at: ago(5), completed_at: null, ...o });
+const bot = (id: string, asleep = false) => ({ user_id: id, name: id, is_agent: true, asleep }) as unknown as Person;
+const world = (o: Partial<Omit<World, 'floor'>> & { floor?: Partial<Floor>; list?: Issue[] }): World => ({ people: [bot('wren'), bot('moss')], comments: new Map(), needs: [], now: T, ...o, issues: new Map((o.list ?? []).map((i) => [i.id, i])), floor: { seen: new Map(), owners: [], crews: [], ranOut: [], ...o.floor } });
+const seen = (h: number) => new Map([['wren', { user_id: 'wren', seen_at: ago(h), kind: 'project', issue_id: null, issue_identifier: null }]]);
+const is = (w: World) => standings(w).get('wren')!.is;
+
+it('rests whoever has nothing on, asleep or not', () => {
+    expect(is(world({}))).toBe('rests');
+    expect(standings(world({ people: [bot('wren', true)] })).get('wren')!.hears).toBe('asleep');
+    expect(standings(world({ floor: { seen: seen(0.01) } })).get('wren')!.hears).toBe('now');
+});
+it('says stopped only where a claim ran out and nobody has gone on with it', () => {
+    const left = issue({ assignee_id: 'wren' }), ranOut = [{ issue_id: 'i', at: ago(3) }];
+    expect(is(world({ list: [left], floor: { ranOut } }))).toBe('stopped');
+    expect(is(world({ list: [left], floor: { ranOut, seen: seen(1) } }))).toBe('rests'); // they've been back since
+    expect(is(world({ list: [{ ...left, assignee_id: 'moss' }], floor: { ranOut } }))).toBe('rests');
+    expect(is(world({ list: [{ ...left, status: 'done' }], floor: { ranOut } }))).toBe('rests');
+    expect(is(world({ list: [left] }))).toBe('rests'); // only given to them, never begun
+});
+it('puts waiting on you before whatever else they do', () => {
+    const on = issue({ status: 'in_progress', assignee_id: 'wren' }), ask = issue({ id: 'q' });
+    expect(is(world({ list: [on] }))).toBe('works');
+    expect(is(world({ list: [on, ask], needs: [{ id: 'q', who: 'wren', issue: ask, at: ago(1), kind: 'question' } as Line] }))).toBe('asks');
+});
+it('has a place for everybody, with crews and without', () => {
+    const w = world({ floor: { crews: [{ id: 'c', name: 'night-watch', page: null, people: [{ user_id: 'wren', asleep: false }] }], owners: [{ user_id: 'moss', project_id: 'p', project_key: 'APP', rule: null, builds: [], reviews: [], asleep: false }] } }), all = standings(w);
+    expect(byCrew(all, w.floor).map((g) => g.people.map((p) => p.id))).toEqual([['wren'], ['moss']]);
+    expect(byPart(all, w.floor, [{ id: 'p', name: 'App' }]).map((g) => g.people.map((p) => p.id))).toEqual([['moss'], ['wren']]);
+});
+
+const isAgent = (id: string | null) => id === 'wren', look = (issues: Issue[], span: 'day' | 'week' | 'month' = 'week', adopted = new Set<string>()) => lookAt({ issues, isAgent, adopted, now: T }, 'p', span);
+const goal = issue({ id: 'mine', issue_type: 'epic', status: 'in_progress' }), theirs = issue({ id: 'theirs', issue_type: 'epic', creator_id: 'wren', status: 'in_progress' });
+const done = (id: string, h: number, points: number, o: Partial<Issue> = {}) => issue({ id, status: 'done', completed_at: ago(h), estimate: points, creator_id: 'wren', ...o });
+it('counts what serves your epic as asked for, whoever filed it, and points rather than tickets', () => {
+    const l = look([goal, theirs, done('a', 5, 2, { parent_id: 'mine' }), done('b', 6, 5, { parent_id: 'theirs' }), done('c', 7, 1, { creator_id: 'ada' })]);
+    expect([l.verdict, l.share]).toEqual(['drift', 3 / 8]);
+    expect(look([theirs, done('b', 6, 5, { parent_id: 'theirs' })], 'week', new Set(['theirs'])).verdict).toBe('yours');
+});
+it('is quiet over a day nothing was finished in, and shows the week around it', () => {
+    const all = [goal, done('a', 50, 2, { parent_id: 'mine' })], l = look(all, 'day');
+    expect([l.verdict, l.last?.id]).toEqual(['quiet', 'a']);
+    expect(around(l, (s) => look(all, s)).span).toBe('week');
+    expect(around(look([goal]), (s) => look([goal], s)).verdict).toBe('quiet');
+});
+it('says nobody has started only what nobody ever has', () => {
+    const todo = issue({ id: 't', parent_id: 'mine' });
+    expect(look([goal, todo]).waiting.map((p) => p.id)).toEqual(['mine']);
+    expect(look([goal, todo, done('old', 900, 3, { parent_id: 'mine' })]).waiting).toEqual([]);
+});

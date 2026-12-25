@@ -1,5 +1,5 @@
 /** What is on the screen: where you are, what is open over it, and what each list remembers. */
-import { changed, changes, data, isNew, issueOf, toast } from './data.ts';
+import { changed, changes, data, hands, isNew, issueOf, toast } from './data.ts';
 import type { Line } from './desk.ts';
 import type { Issue, Patch } from './types.ts';
 
@@ -16,12 +16,12 @@ export interface Item {
     run: () => MenuSpec | void;
 }
 export interface MenuSpec {
-    hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean; /** What to say when nothing matches. */ none?: (q: string) => string | undefined;
+    hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean; /** On the bottom line, because a key asked for it. */ low?: boolean; /** What to say when nothing matches. */ none?: (q: string) => string | undefined;
     /** What it found is a list too: Shift+Enter opens it, and Shift+Down with the item you're on and the next one selected. `count`: how many there are. */
     list?: { count: (q: string) => number; open: (q: string, from?: string) => void };
 }
 export interface Subject { issues: Issue[]; apply: (patch: Patch | ((i: Issue) => Patch), label: string) => void }
-export interface Prompt { /** Where its words are kept, until they're sent. */ slot: string; issue: string; /** Closed without an answer. */ left?: (text: string) => void; /** Why there's nothing to ask any more. */ over?: () => string | null; title: string; hint: string; action: string; need: boolean; done: (text: string) => void }
+export interface Prompt { /** On the bottom line, because a key asked for it. */ low?: boolean; /** Where its words are kept, until they're sent. */ slot: string; issue: string; /** Closed without an answer. */ left?: (text: string) => void; /** Why there's nothing to ask any more. */ over?: () => string | null; title: string; hint: string; action: string; need: boolean; done: (text: string) => void }
 
 export const screen = {
     path: '', /** Goes up when a reply is put back to be edited. */ redraw: 0, menu: null as MenuSpec | null, draft: null as (Issue & { slot: string }) | null, prompt: null as Prompt | null,
@@ -194,7 +194,7 @@ export const swapped = () => Date.now() - since < 800;
 export const writing = () => { const el = document.activeElement as HTMLElement | null; return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName)); };
 const queue: Prompt[] = [];
 /** Ask for words you're about to give: you pressed the key for it, so it's there at once. */
-export function askNow(p: Prompt) { screen.prompt = p; screen.menu = null; changed(); }
+export function askNow(p: Prompt) { screen.prompt = { ...p, low: hands.keys }; screen.menu = null; changed(); }
 /**
  * Ask for words when the server turns out to want them. That comes some time
  * after you did it, so: one question at a time, and none while you're busy with
@@ -219,6 +219,6 @@ export function nextAsk() {
     if (left > 0) { later = window.setTimeout(nextAsk, left); return; }
     const p = queue.shift()!, over = p.over?.();
     if (over) { toast(over); return nextAsk(); }
-    screen.prompt = p;
+    screen.prompt = { ...p, low: hands.keys };
     changed();
 }

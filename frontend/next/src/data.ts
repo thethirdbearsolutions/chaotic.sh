@@ -614,17 +614,26 @@ export function strays(open?: string) {
 // ---- saying what happened ----------------------------------------------------
 export interface Toast { id: string; text: string; detail?: string; bad?: boolean; undo?: boolean; /** Tickets it's about, to go on with. */ these?: string[] }
 export const toasts: Toast[] = [];
+/** Whether the last thing you did was with a key or with the mouse. News is said where you're looking: on the bottom line, or in the corner. */
+export const hands = { keys: false };
+/** What the bottom line says just now. */
+export const echo: { now: (Toast & { at: number }) | null; tip: { key: string; does: string } | null } = { now: null, tip: null };
+const known = new Set<string>();
+/** You did it the long way: say the key once. */
+export function taught(key: string, does: string) { if (known.has(key)) return; known.add(key); echo.tip = { key, does: does.replace('…', '') }; changed(); }
 const fading = new Map<string, number>();
 export function toast(text: string, more: Partial<Omit<Toast, 'text'>> = {}) {
     const t: Toast = { id: String(Math.random()), text, ...more };
     // One piece of news at a time; a refusal stays until it has been read.
     for (const old of [...toasts]) if (old.id === t.id || !old.bad) toasts.splice(toasts.indexOf(old), 1);
-    toasts.push(t); changed();
+    echo.tip = null;
+    if (hands.keys && !t.bad && !t.these) echo.now = { ...t, at: Date.now() }; else { echo.now = null; toasts.push(t); }
+    changed();
     clearTimeout(fading.get(t.id));
-    fading.set(t.id, window.setTimeout(() => dismiss(t.id), t.these ? 30_000 : t.bad ? 9000 : 5000));
+    fading.set(t.id, window.setTimeout(() => dismiss(t.id), t.these ? 30_000 : t.bad ? 9000 : hands.keys ? 12_000 : 5000));
     return t.id;
 }
-export function dismiss(id: string) { fading.delete(id); const at = toasts.findIndex((t) => t.id === id); if (at >= 0) { toasts.splice(at, 1); changed(); } }
+export function dismiss(id: string) { fading.delete(id); if (echo.now?.id === id) { echo.now = null; changed(); } const at = toasts.findIndex((t) => t.id === id); if (at >= 0) { toasts.splice(at, 1); changed(); } }
 
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s);
 /** What a deleted ticket or document was called. */
@@ -707,6 +716,7 @@ export function act(label: string, parts: Part[], say = true, detail?: string) {
     if (!step) return null;
     // An Undo button only ever means the last thing you did.
     for (const old of toasts.filter((t) => t.undo)) dismiss(old.id);
+    if (echo.now?.undo) echo.now = null;
     if (say) toast(label, { id: step.id, undo: true, detail });
     return step;
 }
@@ -739,7 +749,7 @@ export function create(project: string, fields: Patch & { title: string }) {
     const label = `“${short(fields.title)}” created`, step = act(label, [{ kind: 'issue', make: { ...fields, project_id: project } }])!;
     // Its number comes from the server, a moment later.
     const early = step.changes[0]?.ref;
-    void step.settled.then(() => { const id = step.changes[0]?.ref; if (early && id && id !== early) renamed(early, id); const t = toasts.find((x) => x.id === step.id && x.text === label); if (t && id && !isNew(id)) { t.text = `${nameOf(id)} created`; t.detail = fields.title; changed(); } });
+    void step.settled.then(() => { const id = step.changes[0]?.ref; if (early && id && id !== early) renamed(early, id); const t = [...toasts, ...(echo.now ? [echo.now] : [])].find((x) => x.id === step.id && x.text === label); if (t && id && !isNew(id)) { t.text = `${nameOf(id)} created`; t.detail = fields.title; changed(); } });
     return step;
 }
 

@@ -9,42 +9,44 @@ import { go, openIssue, project, screen, where } from '../screen.ts';
 import type { Issue } from '../types.ts';
 import { Face, Icon, Keys } from '../ui.tsx';
 import { count, lasting, points, when } from '../words.ts';
-import { SPANS, lookAt, sum, worth, type Look, type Piece, type Span } from './look.ts';
+import { SPANS, around, lookAt, sum, worth, type Look, type Piece, type Span } from './look.ts';
 
 const state = { span: 'week' as Span, focus: null as string | null, /** Found by agents, and you said to carry on. The server has no word for it yet. */ adopted: new Set<string>() };
 const look = (span = state.span) => lookAt({ issues: data.issues.values(), isAgent: (id, as) => !!id && (data.known.get(id)?.is_agent ?? !!as?.is_agent), adopted: state.adopted, now: Date.now() }, project()!.id, span);
 const called = (p: Piece) => p.epic?.title ?? (p.asked ? 'One-off things' : 'Odds and ends');
 const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-const during = { day: 'the last day', week: 'the last week', month: 'the last month' };
+const during = { day: 'the last 24 hours', week: 'the last 7 days', month: 'the last 30 days' };
 
 /** The answer in a sentence, and what's behind it in one or two more. */
-export function say(l: Look, name: string, idle: boolean): { head: string; more: string } {
+export function say(l: Look, name: string, idle: boolean, before: Look = l): { head: string; more: string } {
     const all = sum(l.asked) + sum(l.found), most = l.pieces.filter((p) => p.asked === (l.verdict !== 'drift') && p.done.length && p.epic).slice(0, 2).map(called);
     const none = l.waiting.length ? ` Nobody has started ${list(l.waiting.slice(0, 2).map(called))}.` : '';
     if (l.verdict === 'quiet') return {
         head: l.last ? `Quiet for ${lasting(l.last.completed_at!)}` : 'Nothing has been finished yet',
-        more: `${l.last ? `The last thing finished was “${l.last.title}”, ${when(l.last.completed_at!)}. ` : ''}${idle ? `Nobody is at work on the ${name}.` : `${worded(l.doing.length)} ${l.doing.length === 1 ? 'thing is' : 'things are'} under way.`}${none || (idle ? ' Nothing you asked for is waiting.' : '')}`,
+        more: `${l.last ? `The last thing finished was “${l.last.title}”, ${when(l.last.completed_at!)}. ` : ''}${idle ? `Nobody is at work on the ${name}.` : `${worded(l.doing.length)} ${l.doing.length === 1 ? 'thing is' : 'things are'} under way.`}${before !== l ? ` Before that it was ${before.verdict === 'yours' ? 'going where you asked' : before.verdict === 'half' ? 'about half what you asked for' : 'drifting from what you asked for'}: ${sum(before.asked)} of ${points(sum(before.asked) + sum(before.found))}.` : ''}${none}`,
     };
-    const of = `${sum(l.asked)} of ${points(all)} in ${during[l.span]} went on things you asked for`;
-    return l.verdict === 'yours' ? { head: 'Yes, it’s going where you asked', more: `${of}${most.length ? `, mostly ${list(most)}` : ''}.${none}` }
-        : l.verdict === 'half' ? { head: 'About half of it is what you asked for', more: `${of}.${none}` }
-        : { head: 'It’s drifting from what you asked for', more: `Only ${of}. More went on things agents found for themselves${most.length ? `, mostly ${list(most)}` : ''}.${none}` };
+    const of = sum(l.asked) === all ? `All ${points(all)} in ${during[l.span]} went on things you asked for` : `${sum(l.asked)} of ${points(all)} in ${during[l.span]} went on things you asked for`;
+    const still = l.last && l.now - Date.parse(l.last.completed_at!) > 30 * 36e5 ? ` Nothing has been finished since ${when(l.last.completed_at!)}${idle ? ', and nobody is at work on it now' : ''}.` : '';
+    return l.verdict === 'yours' ? { head: 'Yes, it’s going where you asked', more: `${of}${most.length ? `, mostly ${list(most)}` : ''}.${still}${none}` }
+        : l.verdict === 'half' ? { head: 'About half of it is what you asked for', more: `${of}.${still}${none}` }
+        : { head: 'It’s drifting from what you asked for', more: `Only ${of}. More went on things agents found for themselves${most.length ? `, mostly ${list(most)}` : ''}.${still}${none}` };
 }
 
 export function GoingPage() {
     useData();
     useEffect(watch, [data.ready]);
-    const p = project(), l = p && look(), sprint = p && activeSprint(p.id), pieces = l ? inOrder(l) : [];
+    const p = project(), told = p && look(), l = told && around(told, look), sprint = p && activeSprint(p.id), pieces = l ? inOrder(l) : [];
     current.ids = []; current.title = p?.name ?? '';
     current.move = (d) => { const side = pieces.filter((x) => x.asked === (pieces.find((y) => y.id === state.focus)?.asked ?? true)), n = side.findIndex((x) => x.id === state.focus); state.focus = side[Math.max(0, Math.min(side.length - 1, n + d))]?.id ?? null; changed(); };
+    current.stride = (d) => { const to = pieces.find((x) => x.asked === d < 0); if (to) { state.focus = to.id; changed(); } };
     if (!p || !l) return <main className="panel"><Bar title="How it’s going" /></main>;
-    const here = [...everyone().values()].filter((s) => s.issue?.project_id === p.id), eye = wanting().filter((s) => s.issue?.project_id === p.id), idle = !here.some((s) => s.is === 'works'), words = say(l, p.name, idle);
+    const here = [...everyone().values()].filter((s) => s.issue?.project_id === p.id), eye = wanting().filter((s) => s.issue?.project_id === p.id), idle = !here.some((s) => s.is === 'works'), words = say(told!, p.name, idle, l);
     const side = (asked: boolean) => pieces.filter((x) => x.asked === asked);
     return (
         <main className="panel">
             <Bar title={`How the ${p.name} is going`}><span className="gap" /><div className="tabs" role="group" aria-label="How far back">{(Object.keys(SPANS) as Span[]).map((s) => <button key={s} aria-current={s === state.span || undefined} onClick={() => { state.span = s; changed(); }}>{SPANS[s].name}</button>)}</div></Bar>
             <div className="body"><div className="going">
-                <h2 data-is={l.verdict}>{words.head}</h2>
+                <h2 data-is={told!.verdict}>{words.head}</h2>
                 <p className="lede">{words.more}</p>
                 {sprint && (sprint.limbo
                     ? <button className="strip" data-warn onClick={() => go(`/next/${p.key}/sprint`)}><Icon is="sprint" /><b>{sprint.name} is full, and everything has paused.</b><span>Nothing can start or finish until its questions are answered.</span><Icon is="right" /></button>
@@ -55,7 +57,7 @@ export function GoingPage() {
                     {[true, false].map((asked) => <section key={String(asked)} aria-label={asked ? 'What you asked for' : 'What agents found for themselves'}>
                         <h3><i data-side={asked ? 'asked' : 'found'} />{asked ? 'You asked for' : 'They found for themselves'}<span className="note">{points(sum(asked ? l.asked : l.found))}</span></h3>
                         {side(asked).map((x) => <PieceRow key={x.id} p={x} most={Math.max(1, ...l.pieces.map((y) => sum(y.done)))} />)}
-                        {!side(asked).length && <p className="note">{asked ? 'Nothing is open. File an epic, and it shows here.' : 'Nothing. Everything finished was yours.'}</p>}
+                        {!side(asked).length && <p className="note">{asked ? 'Nothing is open. File an epic, and it shows here.' : 'Nothing.'}</p>}
                     </section>)}
                 </div>
                 <p className="note foot">Asked for means a person filed it, or made the epic it’s for.</p>
@@ -74,10 +76,10 @@ function PieceRow({ p, most }: { p: Piece; most: number }) {
         <div ref={box} className="piece" data-focus={on || undefined} data-still={still || undefined} onMouseEnter={() => { if (state.focus !== p.id) { state.focus = p.id; changed(); } }}>
             <button className="what" onClick={() => p.epic && openIssue(p.epic.id)}><b>{called(p)}</b><span className="faces">{who.map((id) => <Face key={id} id={id} size={16} />)}</span></button>
             {p.done.length > 0 && <span className="amount"><i data-side={p.asked ? 'asked' : 'found'} style={{ width: `${(100 * sum(p.done)) / most}%` }} /></span>}
-            <p>{still ? `Nobody has started. You asked ${lasting(p.epic!.created_at)} ago.` : facts}</p>
+            <p>{!still ? facts : p.before ? `Nobody is on it. ${points(p.before)} done before, ${count(p.todo.length, 'ticket')} not started.` : `Nobody has started. You asked ${lasting(p.epic!.created_at)} ago.`}</p>
             {!p.asked && p.epic?.description && <p className="reason">{p.epic.description}</p>}
-            {p.asked && p.epic && p.todo.length > 0 && !p.doing.length && <div className="answers"><button onClick={() => putNext(p)}>Put this next <Keys k="p" /></button></div>}
-            {!p.asked && p.epic && <div className="answers"><button onClick={() => carryOn(p)}>Carry on <Keys k="y" /></button><button onClick={() => enough(p)}>That’s enough <Keys k="n" /></button></div>}
+            {p.asked && p.epic && p.todo.length > 0 && !p.doing.length && <div className="answers" data-quiet={(!still || p.before > 0) || undefined}><button onClick={() => putNext(p)}>Put this next <Keys of="going-next" /></button></div>}
+            {!p.asked && p.epic && p.todo.length + p.doing.length > 0 && <div className="answers"><button onClick={() => carryOn(p)}>Carry on <Keys of="going-yes" /></button><button onClick={() => enough(p)}>That’s enough <Keys of="going-no" /></button></div>}
         </div>
     );
 }
@@ -96,18 +98,17 @@ function enough(p: Piece) {
     act(label, [{ kind: 'comment', make: { issue_id: p.epic!.id, content: 'That’s enough of this for now. Finish what’s under way, and leave the rest.' }, line: `issue:${p.epic!.id}` }, ...p.todo.map((i) => ({ kind: 'issue', ref: i.id, set: { status: 'backlog' as const, assignee_id: null } }))], true,
         `They’re told.${p.todo.length ? ` ${count(p.todo.length, 'ticket')} not started ${p.todo.length === 1 ? 'goes' : 'go'} to the backlog.` : ''}${p.doing.length ? ' What’s under way gets finished.' : ''}`);
 }
-const focused = () => (where().view === 'going' && !screen.draft && project() ? look().pieces.find((p) => p.id === state.focus) : undefined);
+const focused = () => (where().view === 'going' && !screen.draft && project() ? around(look(), look).pieces.find((p) => p.id === state.focus) : undefined);
 const turn = (d: number) => { const all = Object.keys(SPANS) as Span[]; state.span = all[Math.max(0, Math.min(2, all.indexOf(state.span) + d))]; changed(); };
 const there = () => where().view === 'going' && !screen.draft;
-export const GOING: (Command & { line?: string })[] = [
-    { id: 'going', title: 'How it’s going', keys: ['g h'], section: 'Go to', icon: <Icon is="going" />, line: 'how it’s going', run: () => go(`/next/${project()?.key}/going`) },
+export const GOING: Command[] = [
+    { id: 'going', title: 'How it’s going', keys: ['g h'], section: 'Go to', icon: <Icon is="going" />, run: () => go(`/next/${project()?.key}/going`) },
     { id: 'going-next', title: 'Put this next', keys: ['p'], section: 'How it’s going', icon: <Icon is="up" />, line: 'put next', when: () => { const p = focused(); return !!p?.asked && !!p.epic && p.todo.length > 0; }, run: () => putNext(focused()!) },
-    { id: 'going-yes', title: 'Tell them to carry on', keys: ['y'], section: 'How it’s going', icon: <Icon is="check" />, line: 'carry on', when: () => { const p = focused(); return !!p?.epic && !p.asked; }, run: () => carryOn(focused()!) },
-    { id: 'going-no', title: 'Tell them that’s enough', keys: ['n'], section: 'How it’s going', icon: <Icon is="x" />, line: 'that’s enough', when: () => { const p = focused(); return !!p?.epic && !p.asked; }, run: () => enough(focused()!) },
+    { id: 'going-yes', title: 'Tell them to carry on', keys: ['y'], section: 'How it’s going', icon: <Icon is="check" />, line: 'carry on', when: () => { const p = focused(); return !!p?.epic && !p.asked && p.todo.length + p.doing.length > 0; }, run: () => carryOn(focused()!) },
+    { id: 'going-no', title: 'Tell them that’s enough', keys: ['n'], section: 'How it’s going', icon: <Icon is="x" />, line: 'that’s enough', when: () => { const p = focused(); return !!p?.epic && !p.asked && p.todo.length + p.doing.length > 0; }, run: () => enough(focused()!) },
     { id: 'going-open', title: 'Open it', keys: ['enter', 'o'], section: 'How it’s going', hide: true, line: 'open', when: () => !!focused()?.epic, run: () => openIssue(focused()!.epic!.id) },
-    { id: 'going-across', title: 'Between what you asked for and what they found', keys: ['right', 'left'], section: 'How it’s going', hide: true, line: 'other side', when: there, run: () => { const l = look(), on = focused(); state.focus = (l.pieces.find((p) => p.asked !== (on?.asked ?? false)) ?? on)?.id ?? null; changed(); } },
-    { id: 'going-back', title: 'Look less far back', keys: ['['], section: 'How it’s going', line: 'less', when: there, run: () => turn(-1) },
-    { id: 'going-more', title: 'Look further back', keys: [']'], section: 'How it’s going', line: 'further back', when: there, run: () => turn(1) },
+    { id: 'going-back', title: 'Look less far back', keys: ['<'], section: 'How it’s going', line: 'less far back', when: () => there() && state.span !== 'day', run: () => turn(-1) },
+    { id: 'going-more', title: 'Look further back', keys: ['>'], section: 'How it’s going', line: 'further back', when: () => there() && state.span !== 'month', run: () => turn(1) },
 ];
 
 // ---- the picture ------------------------------------------------------------------------
@@ -117,13 +118,13 @@ function Chart({ l }: { l: Look }) {
     const [on, setOn] = useState<number | null>(null), top = Math.max(4, ...l.bars.flatMap((b) => [sum(b.asked), sum(b.found)])), b = on == null ? null : l.bars[on];
     const part = (list: Issue[], name: string) => list.length > 0 && <><b>{points(sum(list))} {name}</b>{list.slice(0, 5).map((i) => <span key={i.id}>{i.title}<em>{worth(i)}</em></span>)}{list.length > 5 && <span>and {list.length - 5} more</span>}</>;
     // A day is named under its own middle, a date under each fifth.
-    const labels = l.span === 'day' ? l.bars.filter((_, n) => n % 4 === 0).map((x) => [x.from, TIME.format(x.from)] as const)
+    const labels = l.span === 'day' ? Array.from({ length: 6 }, (_, n) => { const d = new Date(l.from); d.setHours(d.getHours() + 1, 0, 0, 0); d.setHours(Math.ceil(d.getHours() / 4) * 4 + n * 4); return [+d, TIME.format(d)] as const; })
         : Array.from({ length: l.span === 'week' ? 8 : 6 }, (_, n) => { const d = new Date(l.from); d.setHours(l.span === 'week' ? 12 : 0, 0, 0, 0); d.setDate(d.getDate() + n * (l.span === 'week' ? 1 : 5) + (l.span === 'week' ? 0 : 1)); return [+d, (l.span === 'week' ? DAY : DATE).format(d)] as const; }).filter(([t]) => t >= l.from && t <= l.now);
     const x = (t: number) => (100 * (t - l.from)) / (l.now - l.from);
     return (
-        <figure className="flow" aria-label={`Points finished over ${during[l.span]}: ${sum(l.asked)} asked for, ${sum(l.found)} found`} onMouseLeave={() => setOn(null)}>
+        <figure className="flow" data-span={l.span} aria-label={`Points finished over ${during[l.span]}: ${sum(l.asked)} asked for, ${sum(l.found)} found`} onMouseLeave={() => setOn(null)}>
             <div className="plot">
-                <span className="side-of" data-side="asked">You asked for</span><span className="side-of" data-side="found">They found</span>
+                <span className="side-of" data-side="asked">You asked for</span><span className="side-of" data-side="found">They found</span>{l.span !== state.span && <span className="side-of" data-side="span">{SPANS[l.span].name}</span>}
                 {l.bars.map((x, n) => <span key={n} className="bar-of" data-on={n === on || undefined} onMouseEnter={() => setOn(x.asked.length || x.found.length ? n : null)}>
                     <span><i data-side="asked" style={{ height: `${(100 * sum(x.asked)) / top}%` }} /></span><span><i data-side="found" style={{ height: `${(100 * sum(x.found)) / top}%` }} /></span>
                 </span>)}

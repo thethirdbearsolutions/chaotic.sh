@@ -1,6 +1,6 @@
 /** Who's here, what they're on, and whether anybody needs you. */
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { draft, current, type Command } from '../commands.tsx';
+import { draft, current, keyOf, type Command } from '../commands.tsx';
 import { answerOn, change, data, decide, useData } from '../data.ts';
 import { Prose } from '../editor.tsx';
 import { Bar } from '../list.tsx';
@@ -36,7 +36,7 @@ export function CrewSide() {
     const on = where().view === 'crew' ? person()?.id : undefined, eye = wanting().length;
     return (
         <section className="crewside" aria-label="Crew">
-            <a href="/next/crew" title="Crew: G then C" aria-current={(where().view === 'crew' && !where().key) || undefined} onClick={(e) => { e.preventDefault(); go('/next/crew'); }}><Icon is="person" /><span>Crew</span>{!!eye && <em data-warn>{eye}</em>}</a>
+            <a href="/next/crew" title={`Crew: ${keyOf('crew')?.toUpperCase().replace(' ', ' then ')}`} aria-current={(where().view === 'crew' && !where().key) || undefined} onClick={(e) => { e.preventDefault(); go('/next/crew'); }}><Icon is="person" /><span>Crew</span>{!!eye && <em data-warn>{eye}</em>}</a>
             {groups().map((g) => { const awake = g.people.filter((s) => s.is !== 'rests'), rest = g.people.filter((s) => s.is === 'rests'); return (
                 <div key={g.id} role="group" aria-label={g.name}>
                     <p><span>{g.name}</span><span className="faces" title={rest.length ? `Resting: ${rest.map((s) => s.name).join(', ')}` : undefined}>{rest.slice(0, 8).map((s) => <Who key={s.id} s={s} size={13} />)}</span></p>
@@ -56,6 +56,7 @@ export function CrewPage() {
     const on = person(), list = inOrder(), box = useRef<HTMLDivElement>(null);
     current.ids = on?.issue ? [on.issue.id] : []; current.title = 'Crew';
     current.move = (d) => { const n = list.findIndex((s) => s.id === on?.id), to = list[Math.max(0, Math.min(list.length - 1, n + d))]; if (to) openPerson(to.id, true); };
+    current.stride = jump;
     useLayoutEffect(() => { box.current?.querySelector('[data-focus]')?.scrollIntoView({ block: 'nearest' }); }, [on?.id]);
     if (!floor.ready) return <main className="panel"><Bar title="Crew" /></main>;
     return (
@@ -86,7 +87,7 @@ function Bunch({ g, on }: { g: Group; on?: string }) {
     );
 }
 
-const HEARS = { now: 'Listening now, so they’ll see it in seconds.', later: 'Not listening just now. They’ll see it when they’re next here.', asleep: 'Asleep. It waits until somebody wakes them.' };
+const HEARS = { now: 'Listening now, so they’ll see it in seconds.', later: 'Not here now. They’ll see it when they’re back.', asleep: 'Asleep. They’ll see it when somebody wakes them.' };
 const approvalOf = (s: Stand) => (s.issue ? data.approvals.get(s.issue.id)?.[0] : undefined);
 const reply = (s: Stand, text: string) => {
     // An answer hands the ticket back; anything else is only said.
@@ -119,12 +120,12 @@ function Person({ s }: { s: Stand }) {
             {s.is === 'stopped' && <p className="why">They started it, then went quiet. Their claim ran out {when(s.at!)}, and nobody has picked it up since.</p>}
             {quote && <blockquote><Prose md={quote.text} /><footer>{s.name}, {ago(quote.at) === 'now' ? 'just now' : `${lasting(quote.at)} ago`}{s.is === 'rests' && s.said && <> on <button className="name-of" onClick={() => openIssue(s.said!.issue_id)}>{data.issues.get(s.said.issue_id)?.title}</button></>}</footer></blockquote>}
             {mine && s.is !== 'asks' && <blockquote data-mine><Prose md={mine.content} /><footer>You, {ago(mine.created_at) === 'now' ? 'just now' : `${lasting(mine.created_at)} ago`}</footer></blockquote>}
-            {s.is === 'asks' && <div className="answers"><button className="main" onClick={() => agree(s)}>{approval ? 'Approve' : 'Yes, do that'} <Keys k="y" /></button>{!approval && <button onClick={() => reply(s, 'You decide.')}>You decide <Keys k="d" /></button>}</div>}
-            {s.is === 'stopped' && <div className="answers"><button className="main" onClick={() => show(handOver(s))}>Hand it to somebody… <Keys k="h" /></button></div>}
+            {s.is === 'asks' && <div className="answers"><button className="main" onClick={() => agree(s)}>{approval ? 'Approve' : 'Yes, do that'} <Keys of="crew-yes" /></button>{!approval && <button onClick={() => reply(s, 'You decide.')}>You decide <Keys of="crew-you" /></button>}</div>}
+            {s.is === 'stopped' && <div className="answers"><button className="main" onClick={() => show(handOver(s))}>Hand it to somebody… <Keys of="crew-hand" /></button></div>}
             {i ? <div className="write">
                 <textarea ref={field} rows={2} aria-label={`Write to ${s.name}`} placeholder={approval ? 'Or say what has to change first' : s.is === 'asks' ? 'Or answer in your own words' : s.is === 'stopped' ? 'Ask what happened' : `Write to ${s.name}`} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } if (e.key === 'Escape') { e.preventDefault(); field.current?.blur(); } }} />
-                <p className="note"><span>{HEARS[s.hears]}</span><span className="gap" />{text.trim() ? <button className="main" onClick={send}>{approval ? 'Send back' : 'Send'} <Keys k="mod+enter" /></button> : <Keys k={approval ? 'n' : 'r'} />}</p>
-            </div> : <div className="answers"><button onClick={() => give(s)}>Give them something to do <Keys k="r" /></button><p className="note">{HEARS[s.hears].replace('see it', 'get it')}</p></div>}
+                <p className="note"><span>{HEARS[s.hears]}</span><span className="gap" />{text.trim() ? <button className="main" onClick={send}>{approval ? 'Send back' : 'Send'} <Keys of="send" /></button> : (approval ? <Keys of="crew-no" /> : <Keys of="crew-write" />)}</p>
+            </div> : <div className="answers"><button onClick={() => give(s)}>Give them something to do <Keys of="crew-write" /></button><p className="note">{HEARS[s.hears].replace('see it', 'get it')}</p></div>}
             {parts.length > 0 && <section><h3>Looks after</h3>{parts.map((o) => <p key={o.project_id}>{o.rule}{o.builds.length > 0 && <small>{o.builds.join('  ')}</small>}</p>)}</section>}
             {done.length > 0 && <section><h3>Finished lately</h3>{done.map((x) => <button key={x.id} className="did" onClick={() => openIssue(x.id)}><span>{x.title}</span><time>{ago(x.completed_at!)}</time></button>)}</section>}
             {s.is !== 'asks' && s.is !== 'stopped' && next && <button className="quiet next" onClick={() => openPerson(next.id, true)}>Next who needs you: {next.name} <Icon is="right" /></button>}
@@ -138,15 +139,13 @@ const give = (s: Stand) => draft({ assignee_id: s.id, status: 'todo', project_id
 const on = (...is: Stand['is'][]) => () => { const s = person(); return !!s && !screen.draft && (!is.length || is.includes(s.is)); };
 const jump = (d: number) => { const g = groups(), n = g.findIndex((x) => x.people.some((s) => s.id === person()?.id)), to = g[Math.max(0, Math.min(g.length - 1, n + d))]?.people[0]; if (to) openPerson(to.id, true); };
 /** What you can do to whoever you're on. `line`: what the bottom line says for it. */
-export const CREW: (Command & { line?: string })[] = [
-    { id: 'crew', title: 'Crew', keys: ['g c'], section: 'Go to', icon: <Icon is="person" />, line: 'crew', run: () => go('/next/crew') },
-    { id: 'crew-yes', title: 'Approve, or say yes', keys: ['y', '1'], section: 'Crew', icon: <Icon is="check" />, line: 'yes', when: on('asks'), run: () => agree(person()!) },
-    { id: 'crew-no', title: 'Say what has to change', keys: ['n', '2'], section: 'Crew', icon: <Icon is="x" />, line: 'no, because', when: on('asks'), run: () => write.focus() },
+export const CREW: Command[] = [
+    { id: 'crew', title: 'Crew', keys: ['g c'], section: 'Go to', icon: <Icon is="person" />, run: () => go('/next/crew') },
+    { id: 'crew-yes', title: 'Approve, or say yes', keys: ['y'], section: 'Crew', icon: <Icon is="check" />, line: () => (approvalOf(person()!) ? 'approve' : 'yes, do that'), when: on('asks'), run: () => agree(person()!) },
+    { id: 'crew-no', title: 'Say what has to change', keys: ['n'], section: 'Crew', icon: <Icon is="x" />, line: 'say what’s wrong', when: () => on('asks')() && !!approvalOf(person()!), run: () => write.focus() },
     { id: 'crew-you', title: 'Let them decide', keys: ['d'], section: 'Crew', icon: <Icon is="reply" />, line: 'you decide', when: () => on('asks')() && !approvalOf(person()!), run: () => reply(person()!, 'You decide.') },
     { id: 'crew-hand', title: 'Hand their ticket to somebody…', keys: ['h'], section: 'Crew', icon: <Icon is="right" />, line: 'hand it on', when: on('stopped'), run: () => handOver(person()!) },
-    { id: 'crew-write', title: 'Write to them', keys: ['r'], section: 'Crew', icon: <Icon is="edit" />, line: 'write', when: on(), run: () => { const s = person()!; if (s.issue) write.focus(); else give(s); } },
+    { id: 'crew-write', title: 'Write to them', keys: ['r'], section: 'Crew', icon: <Icon is="edit" />, line: () => { const s = person()!; return s.is === 'asks' && !approvalOf(s) ? `answer ${s.name}` : s.issue ? `write to ${s.name}` : 'give them work'; }, when: on(), run: () => { const s = person()!; if (s.issue) write.focus(); else give(s); } },
     { id: 'crew-ticket', title: 'Open what they’re on', keys: ['enter', 'o'], section: 'Crew', icon: <Icon is="list" />, line: 'their ticket', when: () => on()() && !!person()!.issue, run: () => openIssue(person()!.issue!.id) },
-    { id: 'crew-need', title: 'Next who needs you', keys: ['tab'], section: 'Crew', icon: <Icon is="bell" />, line: 'next who needs you', when: () => on()() && wanting().length > 0, run: () => { const w = wanting(), n = w.findIndex((s) => s.id === person()?.id); openPerson(w[(n + 1) % w.length].id, true); } },
-    { id: 'crew-right', title: 'Next crew', keys: ['right', 'l'], section: 'Crew', hide: true, line: 'next crew', when: on(), run: () => jump(1) },
-    { id: 'crew-left', title: 'Previous crew', keys: ['left'], section: 'Crew', hide: true, when: on(), run: () => jump(-1) },
+    { id: 'crew-need', title: 'Next who needs you', keys: ['w'], section: 'Crew', icon: <Icon is="bell" />, line: 'next who needs you', when: () => on()() && wanting().length > 0, run: () => { const w = wanting(), n = w.findIndex((s) => s.id === person()?.id); openPerson(w[(n + 1) % w.length].id, true); } },
 ];

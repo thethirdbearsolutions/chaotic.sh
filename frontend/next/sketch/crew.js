@@ -70,6 +70,7 @@
   for (const [h, points, under, by, title, from] of T2) { const i = ticket({ title, points, under, by, from, done: h }); did(i, agent(by), h, 'status_changed', 'status', 'in_progress', 'done'); }
   for (const [title, points, priority] of [['Ask somebody to take a shift', 5, 'high'], ['See who’s free that day', 3, 'high'], ['Tell the depot who’s really coming', 3, 'medium'], ['Take back a swap', 2, 'low']]) ticket({ title, points, priority, under: swap, status: 'todo', filed: 24 * 9 });
   ticket({ title: 'Warn when the phone is nearly full', points: 2, under: offline, status: 'todo', filed: 24 * 6 });
+  ticket({ title: 'Start the test phone only once', points: 3, under: tests, from: 'Finch', status: 'todo', filed: 24 * 6 });
   ticket({ title: 'Delete the old map’s tiles', points: 2, under: oldmap, from: 'Kestrel', status: 'todo', filed: 24 * 5 });
 
   // Stopped in the middle: their claim ran out, and the ticket is still theirs.
@@ -98,6 +99,9 @@
     const theirs = D.comments.filter((c) => c.issue_id === i.id).sort((a, b) => a.created_at.localeCompare(b.created_at)), h = (i.number % 5) * 0.35 + 0.1;
     theirs.forEach((c, n) => { c.created_at = c.updated_at = ago(h + (theirs.length - 1 - n)); }); i.updated_at = ago(h);
   }
+
+  // They asked when their notice says they did.
+  for (const a of D.asks) { const e = D.inbox.find((x) => x.issue_id === a.issue_id); if (e) a.at = e.created_at; }
 
   // Listening: a minute ago at most. Others were here and have gone; the asleep never are.
   const listening = {}, hears = (name, kind, issue) => { listening[agent(name)] = { kind, issue_id: issue?.id ?? null }; };

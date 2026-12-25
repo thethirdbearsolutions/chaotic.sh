@@ -28,7 +28,7 @@ export function PaperPage({ id }: { id: string }) {
     return (
         <main className="panel">
             <Bar title=""><button className="quiet crumb" title="Back ( Escape )" onClick={leavePaper}>{called(cameFrom())}</button><span className="note">›</span><span className="crumb">Document</span><span className="gap" />
-                {!!paper && contents(body(paper)) && <Tool id="details" icon="side" name="Contents" k="mod+i" />}
+                {!!paper && contents(body(paper)) && <Tool id="details" icon="side" name="Contents" />}
             </Bar>
             <div className="body">{paper ? <Read key={screen.redraw} paper={paper} lost={lost} /> : <div className="empty">{paper === null ? <><b>There is no document here</b><p>It may have been deleted, or be somewhere you cannot see.</p></> : lost ? <p role="alert">This document could not be loaded. Trying again…</p> : <p className="loading">Loading…</p>}</div>}</div>
         </main>
@@ -81,7 +81,7 @@ function Answer({ id }: { id: string }) {
     return (
         <div className="reply" ref={end}>
             <Writing value={text} label="Comment" hint="Leave a comment…" into={(e) => { editor.current = e; }} onChange={(md) => { setText(md); remark.set(id, md); }} onSend={send} />
-            <footer>{!text.trim() && <span className="note"><Keys k="r" /> to comment</span>}<button className="main" disabled={!text.trim()} onClick={send}>Comment <Keys k="mod+enter" /></button></footer>
+            <footer>{!text.trim() && <span className="note"><Keys of="reply" /> to comment</span>}<button className="main" disabled={!text.trim()} onClick={send}>Comment <Keys of="send" /></button></footer>
         </div>
     );
 }

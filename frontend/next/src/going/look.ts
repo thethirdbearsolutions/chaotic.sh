@@ -6,7 +6,7 @@
 import type { Issue, Principal } from '../types.ts';
 
 export type Span = 'day' | 'week' | 'month';
-export const SPANS: Record<Span, { name: string; hours: number; bar: number }> = { day: { name: 'Today', hours: 24, bar: 1 }, week: { name: 'This week', hours: 168, bar: 6 }, month: { name: 'This month', hours: 720, bar: 24 } };
+export const SPANS: Record<Span, { name: string; hours: number; bar: number }> = { day: { name: '24 hours', hours: 24, bar: 1 }, week: { name: '7 days', hours: 168, bar: 6 }, month: { name: '30 days', hours: 720, bar: 24 } };
 const HOUR = 36e5;
 export const worth = (i: Issue) => i.estimate ?? 1;
 export const sum = (all: Issue[]) => all.reduce((n, i) => n + worth(i), 0);
@@ -20,6 +20,11 @@ export interface Look {
 }
 interface World { issues: Iterable<Issue>; isAgent: (id: string | null, as?: Principal | null) => boolean; /** What you've said yes to since. */ adopted: ReadonlySet<string>; now: number }
 
+/** Nothing happened in it: the shortest longer one that says something, so the page isn't a blank. */
+export function around(l: Look, look: (s: Span) => Look): Look {
+    for (const s of (['week', 'month'] as const)) if (l.verdict === 'quiet' && SPANS[s].hours > SPANS[l.span].hours) { const wider = look(s); if (wider.verdict !== 'quiet') return wider; }
+    return l;
+}
 export function lookAt(w: World, project: string, span: Span): Look {
     const all = [...w.issues].filter((i) => i.project_id === project && i.status !== 'canceled'), epics = new Map(all.filter((i) => i.issue_type === 'epic').map((i) => [i.id, i]));
     const byPerson = (i: Issue) => !w.isAgent(i.creator_id, i.creator), yours = (e: Issue) => byPerson(e) || w.adopted.has(e.id);
@@ -40,5 +45,5 @@ export function lookAt(w: World, project: string, span: Span): Look {
     const bars = Array.from({ length: hours / bar }, (_, n) => ({ from: from + n * bar * HOUR, to: from + (n + 1) * bar * HOUR, asked: [] as Issue[], found: [] as Issue[] }));
     for (const [list, side] of [[asked, 'asked'], [found, 'found']] as const) for (const i of list) bars[Math.min(bars.length - 1, Math.floor((at(i) - from) / (bar * HOUR)))]?.[side].push(i);
     const total = sum(over), share = total ? sum(asked) / total : 0;
-    return { span, from, now: w.now, asked, found, share, verdict: !over.length ? 'quiet' : share >= 2 / 3 ? 'yours' : share >= 0.5 ? 'half' : 'drift', last: finished[0], pieces: shown, bars, doing, waiting: shown.filter((p) => open(p) && !p.doing.length && !p.done.length) };
+    return { span, from, now: w.now, asked, found, share, verdict: !over.length ? 'quiet' : share >= 2 / 3 ? 'yours' : share >= 0.5 ? 'half' : 'drift', last: finished[0], pieces: shown, bars, doing, waiting: shown.filter((p) => open(p) && !p.doing.length && !p.done.length && !p.before) };
 }

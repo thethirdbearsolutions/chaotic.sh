@@ -55,11 +55,11 @@ const order = (a: Stand, b: Stand) => RANK[a.is] - RANK[b.is] || (a.is === 'rest
 export function byCrew(all: Map<string, Stand>, f: Floor): Group[] {
     const placed = new Set<string>(), groups = f.crews.map((c) => ({ id: c.id, name: c.name, page: c.page?.title, people: c.people.flatMap((p) => { const s = all.get(p.user_id); if (s) placed.add(s.id); return s ? [s] : []; }).sort(order) }));
     const rest = [...all.values()].filter((s) => !placed.has(s.id)).sort(order);
-    return [...groups.filter((g) => g.people.length), ...(rest.length ? [{ id: 'none', name: 'in no crew', people: rest }] : [])];
+    return [...groups.filter((g) => g.people.length), ...(rest.length ? [{ id: 'none', name: 'on their own', people: rest }] : [])];
 }
 /** By the project whose parts they look after: what there is to go by where nobody has named a crew. */
 export function byPart(all: Map<string, Stand>, f: Floor, projects: { id: string; name: string }[]): Group[] {
     const of = new Map(f.owners.map((o) => [o.user_id, o.project_id]));
     const group = (id: string, name: string, some: Stand[]) => (some.length ? [{ id, name, people: some.sort(order) }] : []);
-    return [...projects.flatMap((p) => group(p.id, `look after the ${p.name}`, [...all.values()].filter((s) => of.get(s.id) === p.id))), ...group('none', 'look after nothing in particular', [...all.values()].filter((s) => !of.has(s.id)))];
+    return [...projects.flatMap((p) => group(p.id, p.name, [...all.values()].filter((s) => of.get(s.id) === p.id))), ...group('none', 'Everything else', [...all.values()].filter((s) => !of.has(s.id)))];
 }

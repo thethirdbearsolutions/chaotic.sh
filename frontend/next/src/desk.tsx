@@ -6,7 +6,7 @@ import { Prose } from './editor.tsx';
 import { current, putAway } from './commands.tsx';
 import { Choice, IssueView, Row as Kid } from './issue.tsx';
 import { Bar } from './list.tsx';
-import { openIssue, openPaper, place } from './screen.ts';
+import { openIssue, openPaper, place, screen } from './screen.ts';
 import { Face, Icon, Keys, StatusIcon, once, useLetGo } from './ui.tsx';
 import { ago, count, when } from './words.ts';
 
@@ -38,8 +38,9 @@ export function Desk() {
     const under = gone && movedTo(gone, all), line = now ?? gone, shown = line?.issue && data.issues.get(line.issue.id), list = gone ? [...all.slice(0, p.at), gone, ...all.slice(p.at)] : all;
     current.ids = all.flatMap((l) => (l.issue ? [l.issue.id] : [])); current.title = 'Desk';
     current.move = move;
+    current.stride = (d) => { const heads = all.flatMap((l, n) => (n === 0 || all[n - 1].part !== l.part ? [n] : [])), n = all.findIndex((l) => l.id === p.focus), to = d > 0 ? heads.find((h) => h > n) ?? all.length - 1 : heads.findLast((h) => h < n) ?? 0; if (all[to]) move(to - n); };
     const rows = useRef<HTMLDivElement>(null);
-    useLayoutEffect(() => { rows.current?.querySelector('[data-focus]')?.scrollIntoView({ block: 'nearest' }); }, [p.focus]);
+    useLayoutEffect(() => { rows.current?.querySelector('[data-focus]')?.scrollIntoView({ block: 'nearest' }); }, [p.focus, screen.menu?.low, screen.prompt?.low]);
     // Reading it is what marks it read; passing over it is not.
     useEffect(() => { if (!now?.fresh) return; const t = setTimeout(() => markRead(now.entries), 700); return () => clearTimeout(t); }, [p.focus, now?.fresh]);
     // Only the team's newest words are here from the start. Yours may hide a question, or your answer to one.
@@ -50,7 +51,7 @@ export function Desk() {
             <Bar title="Desk"><span className="note">since {when(data.since)}</span><span className="gap" /></Bar>
             <div className="body">
                 <div className="rows letters" ref={rows} role="listbox" aria-label="Desk" data-split>
-                    {!needs && <div className="clear"><Icon is="check" /><span><b>Nothing needs you</b><small>{all.length ? 'The rest is there if you have time.' : data.projects.length ? <>Go to what is active with <Keys k="g a" /></> : 'There are no projects here yet. Make one in the current app first.'}</small></span></div>}
+                    {!needs && <div className="clear"><Icon is="check" /><span><b>Nothing needs you</b><small>{all.length ? 'The rest is there if you have time.' : data.projects.length ? <>Go to what is active with <Keys of="active" /></> : 'There are no projects here yet. Make one in the current app first.'}</small></span></div>}
                     {PARTS.map(([part, name]) => { const some = list.filter((l) => l.part === part); return some.length > 0 && <section key={part} role="group" aria-label={name}>
                         <div className="group"><b>{name}</b>{part !== 'rest' && <span className="note">{some.filter((l) => l !== gone).length}</span>}</div>
                         {some.map((l) => (
@@ -87,15 +88,15 @@ function Several({ line: l }: { line: Line }) {
                 <p className="lede">{count(n, 'ticket')} finished since {when(data.since)}{r.unasked.length ? `: ${r.asked.length} asked for, ${r.unasked.length} that agents found for themselves.` : ', all asked for.'}</p>
                 <p className="note">Asked for means a person filed it, or made the epic it belongs to.</p>
             </>}
-            {l.kind === 'skip' && <p className="lede">Tickets handed to you and closed since, mentions you’ve answered, and what has been settled. <Keys k="backspace" /> puts them all away.</p>}
+            {l.kind === 'skip' && <p className="lede">Tickets handed to you and closed since, mentions you’ve answered, and what has been settled. <Keys of="archive" /> puts them all away.</p>}
             {l.said?.map((x) => <section key={x.issue.id} className="decide"><header><Face id={x.by} /><b>{data.known.get(x.by ?? '')?.name}</b><button className="quiet" onClick={() => openIssue(x.issue.id, { ids, title: l.title })}>{x.issue.identifier} {x.issue.title}</button><span className="gap" /><time>{ago(x.at)}</time></header><Prose md={x.text} /></section>)}
             {l.kind === 'told' && !l.paper && <p className="note">None of them seems to ask you anything. That’s a guess from the words.</p>}
             {l.kind === 'limbo' && <><p className="lede">{l.line}.</p><p className="note">Finish them in the current app: there’s no page for them here yet.</p></>}
-            {l.kind === 'new' && <p className="lede">Filed by others since you were last here. <Keys k="enter" /> goes through them one by one.</p>}
+            {l.kind === 'new' && <p className="lede">Filed by others since you were last here. <Keys of="open" /> goes through them one by one.</p>}
             {l.sections?.map((s) => <section className="kids" key={s.name}>{s.name && <h2>{s.name} <span className="note">{s.issues.length}</span></h2>}
                 {s.issues.map((i) => <Kid key={i.id} issue={i} note={s.note?.(i)} onClick={() => openIssue(i.id, { ids, title: l.title })} />)}</section>)}
             {l.kind === 'skip' && l.entries.filter((e) => !data.issues.has(e.issue_id ?? '')).map((e) => <p key={e.id} className="event"><span>{e.body || e.title}</span><time>{ago(e.created_at)}</time></p>)}
-            {(l.asides || l.entries.length > 0) && l.kind !== 'stopped' && <footer className="end-of">{l.paper && <button onClick={once(() => openPaper(l.paper!))}>Open the document <Keys k="enter" /></button>}<button onClick={once(putAway)}>Put away <Keys k="backspace" /></button></footer>}
+            {(l.asides || l.entries.length > 0) && l.kind !== 'stopped' && <footer className="end-of">{l.paper && <button onClick={once(() => openPaper(l.paper!))}>Open the document <Keys of="open" /></button>}<button onClick={once(putAway)}>Put away <Keys of="archive" /></button></footer>}
         </div></div></article>
     );
 }
