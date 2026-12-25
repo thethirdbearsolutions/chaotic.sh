@@ -16,10 +16,19 @@ export interface Bar { from: number; to: number; asked: Issue[]; found: Issue[] 
 export type Verdict = 'yours' | 'half' | 'drift' | 'quiet';
 export interface Look {
     span: Span; from: number; now: number; asked: Issue[]; found: Issue[]; verdict: Verdict; /** How much of it was asked for, 0 to 1. */ share: number;
-    /** What was finished last, whenever that was. */ last?: Issue; pieces: Piece[]; bars: Bar[]; doing: Issue[]; /** You asked for it, it matters, and nobody has begun. */ waiting: Piece[];
+    /** What was finished last, whenever that was. */ last?: Issue; pieces: Piece[]; bars: Bar[]; doing: Issue[]; /** You asked for it, it matters, and nobody has begun. */ waiting: Piece[]; /** Urgent, and nobody has it. Oldest first. */ urgent: Issue[];
 }
 interface World { issues: Iterable<Issue>; isAgent: (id: string | null, as?: Principal | null) => boolean; /** What you've said yes to since. */ adopted: ReadonlySet<string>; now: number }
 
+/** The stretches where nothing was finished, if they're long enough to wonder about: a quarter of the span. */
+export function gaps(l: Look): [number, number][] {
+    const out: [number, number][] = []; let from: number | null = null;
+    for (const b of [...l.bars, null]) {
+        if (b && !b.asked.length && !b.found.length) from ??= b.from;
+        else if (from != null) { const to = b ? b.from : l.now; if (to - from >= (l.now - l.from) / 4) out.push([from, to]); from = null; }
+    }
+    return out;
+}
 /** Theirs, and nobody means to go on with it: what's left is in the backlog, where "That's enough" puts it. */
 export const left = (p: Piece) => !p.asked && !p.doing.length && p.todo.every((i) => i.status === 'backlog');
 
@@ -48,5 +57,6 @@ export function lookAt(w: World, project: string, span: Span): Look {
     const bars = Array.from({ length: hours / bar }, (_, n) => ({ from: from + n * bar * HOUR, to: from + (n + 1) * bar * HOUR, asked: [] as Issue[], found: [] as Issue[] }));
     for (const [list, side] of [[asked, 'asked'], [found, 'found']] as const) for (const i of list) bars[Math.min(bars.length - 1, Math.floor((at(i) - from) / (bar * HOUR)))]?.[side].push(i);
     const total = sum(over), share = total ? sum(asked) / total : 0;
-    return { span, from, now: w.now, asked, found, share, verdict: !over.length ? 'quiet' : share >= 2 / 3 ? 'yours' : share >= 0.5 ? 'half' : 'drift', last: finished[0], pieces: shown, bars, doing, waiting: shown.filter((p) => open(p) && !p.doing.length && !p.done.length && !p.before) };
+    const urgent = work.filter((i) => i.priority === 'urgent' && !i.assignee_id && (i.status === 'todo' || i.status === 'backlog')).sort((a, b) => a.created_at.localeCompare(b.created_at));
+    return { urgent, span, from, now: w.now, asked, found, share, verdict: !over.length ? 'quiet' : share >= 2 / 3 ? 'yours' : share >= 0.5 ? 'half' : 'drift', last: finished[0], pieces: shown, bars, doing, waiting: shown.filter((p) => open(p) && !p.doing.length && !p.done.length && !p.before) };
 }
