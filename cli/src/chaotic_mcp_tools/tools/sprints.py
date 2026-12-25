@@ -21,6 +21,11 @@ async def sprint_current(
 ) -> dict:
     """Show the active sprint: budget, points spent, limbo and arrears state.
 
+    A project has one active sprint, shared by everyone in it: not one per
+    agent or lane. It measures change, not time: nothing schedules it, and it
+    ends when somebody closes it, which a spent budget forces. How fast to
+    work is pace (pace_set), which is separate.
+
     Call this when a write is refused with `sprint_in_arrears` or
     `sprint_in_limbo` -- it reports what's actually blocking, which
     nothing else on this surface does. Pass the refusal's `project_id`
@@ -49,7 +54,8 @@ async def sprint_list(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """List a project's sprints, with each one's budget state.
+    """List a project's sprints, with each one's budget state. They follow
+    one another, one active at a time for the whole project; none is scheduled.
 
     A planned sprint's `budget_follows_default` says whether its budget
     follows the project's default_sprint_budget (true) or was set by
@@ -73,8 +79,9 @@ async def sprint_close(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Close a sprint and rotate to the next planned one. This changes
-    everyone's budget accounting: look at sprint_current first.
+    """Close a sprint and rotate to the next planned one. It is the whole
+    project's sprint, so this changes everyone's budget accounting: look at
+    sprint_current first. Its rituals are answered after the close, not before.
 
     It is the remedy for `sprint_in_arrears`. Pass the refusal's
     `project_id` as `project`, its `team_id` as `team` and its `sprint_id` as
