@@ -1,0 +1,115 @@
+"""What was last decided on a ticket, wherever it's shown (CHT-2567)."""
+import pytest
+
+from app.enums import ApprovalMode, IssueStatus, RitualTrigger
+from app.oxyde_models.issue import OxydeIssue
+from app.oxyde_models.ritual import OxydeRitual
+from app.schemas.issue import IssueUpdate
+from app.services import issue_responses
+from app.services.issue_service import IssueService, TicketRitualsError
+from app.services.ritual_service import RitualService
+from tests.test_ritual_reject import _approve, _headers, _reject, _try_close, agent, owner  # noqa: F401
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+def ritual(db, test_project):
+    async def make(name="look-it-over", mode=ApprovalMode.REVIEW, trigger=RitualTrigger.TICKET_CLOSE):
+        return await OxydeRitual.objects.create(
+            project_id=test_project.id, name=name, prompt="Say what changed.", trigger=trigger, approval_mode=mode)
+    return make
+
+
+@pytest.fixture
+def seen(client, auth_headers, test_issue, test_team):
+    async def seen():
+        """As the ticket and as its list say it, which is the same."""
+        one = (await client.get(f"/api/issues/{test_issue.id}", headers=auth_headers)).json()["last_decision"]
+        many = (await client.get(f"/api/issues?team_id={test_team.id}", headers=auth_headers)).json()
+        assert [i["last_decision"] for i in many if i["id"] == test_issue.id] == [one]
+        return one
+    return seen
+
+
+@pytest.fixture
+def told(monkeypatch):
+    """What open pages are told of the ticket."""
+    out = []
+
+    async def tell(_team, _type, data, **_):
+        out.append(data["last_decision"] and data["last_decision"]["verdict"])
+    monkeypatch.setattr(issue_responses.websocket, "broadcast_issue_event", tell)
+    return out
+
+
+async def _attest(ritual, issue, agent, note="Done."):  # noqa: F811
+    return await RitualService().attest_for_issue(ritual, issue.id, agent.id, note)
+
+
+async def _move(issue, status, by):
+    await IssueService().update(await OxydeIssue.objects.get(id=issue.id), IssueUpdate(status=status), user_id=by.id, is_human_request=True)
+
+
+async def test_approved_until_the_status_moves(client, auth_headers, ritual, seen, told, test_issue, test_user, agent):  # noqa: F811
+    r = await ritual()
+    await _move(test_issue, IssueStatus.IN_REVIEW, test_user)
+    assert await seen() is None
+    await _attest(r, test_issue, agent)
+    assert await seen() is None
+    told.clear()
+    answer = await client.post(f"/api/rituals/{r.id}/approve-issue/{test_issue.id}", json={"note": "Good."}, headers=auth_headers)
+    assert answer.status_code == 200
+    said = await seen()
+    assert {k: v for k, v in said.items() if k != "at"} == {
+        "verdict": "approved", "ritual_id": r.id, "ritual_name": "look-it-over", "by_id": test_user.id, "by_name": test_user.name, "note": "Good."}
+    assert said["at"].endswith("Z") or "+00:00" in said["at"]
+    assert told[-1] == "approved"
+    await _move(test_issue, IssueStatus.TODO, test_user)
+    assert await seen() is None
+
+
+async def test_sent_back_until_asked_again(client, auth_headers, ritual, seen, told, test_issue, test_user, agent):  # noqa: F811
+    r, other = await ritual(), await ritual("second")
+    await _attest(r, test_issue, agent)
+    await _attest(other, test_issue, agent)
+    assert (await _reject(client, auth_headers, r, test_issue)).status_code == 200
+    assert told[-1] == "sent_back"
+    await _approve(client, auth_headers, other, test_issue)
+    said = await seen()
+    assert (said["verdict"], said["note"], said["ritual_id"]) == ("sent_back", "Tests are missing", r.id), "it still needs work"
+    await _move(test_issue, IssueStatus.IN_PROGRESS, test_user)
+    assert (await seen())["verdict"] == "sent_back", "whoever took it up is still answering it"
+    await _attest(r, test_issue, agent, "With tests now.")
+    assert await seen() is None and told[-1] is None
+
+
+async def test_a_gate(client, auth_headers, ritual, seen, told, test_issue, agent):  # noqa: F811
+    r = await ritual(mode=ApprovalMode.GATE)
+    with pytest.raises(TicketRitualsError):
+        await _try_close(test_issue, agent.id)
+    assert (await _reject(client, auth_headers, r, test_issue)).status_code == 200
+    assert (await seen())["verdict"] == "sent_back"
+    with pytest.raises(TicketRitualsError):
+        await _try_close(test_issue, agent.id)
+    assert await seen() is None and told[-1] is None, "asked again"
+
+
+async def test_a_gate_passed_ahead_of_the_move(client, auth_headers, ritual, seen, told, test_issue):
+    r = await ritual(mode=ApprovalMode.GATE)
+    assert (await client.post(f"/api/rituals/{r.id}/complete-issue/{test_issue.id}", json={"note": "Fine."}, headers=auth_headers)).status_code == 200
+    assert (await seen())["verdict"] == "approved" and told[-1] == "approved"
+
+
+async def test_nothing_that_nobody_decided_or_that_is_over(client, auth_headers, ritual, seen, test_issue, test_user, agent):  # noqa: F811
+    auto, r = await ritual("auto", ApprovalMode.AUTO), await ritual()
+    await _attest(auto, test_issue, agent)
+    assert await seen() is None
+    await _attest(r, test_issue, agent)
+    await _approve(client, auth_headers, r, test_issue)
+    assert (await seen())["verdict"] == "approved"
+    await OxydeRitual.objects.filter(id=r.id).update(is_active=False)
+    assert await seen() is None
+    await OxydeRitual.objects.filter(id=r.id).update(is_active=True)
+    await OxydeIssue.objects.filter(id=test_issue.id).update(status=IssueStatus.DONE)
+    assert await seen() is None

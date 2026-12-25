@@ -10,7 +10,7 @@ from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueResponse, LabelResponse
-from app.services import claim_review, issue_lookup
+from app.services import claim_review, decided, issue_lookup
 from app.services.principals import load_principals
 from app.utils import ensure_utc
 
@@ -82,6 +82,7 @@ async def issues_to_responses(issues) -> list[IssueResponse]:
     parents = await _lookup(OxydeIssue, {i.parent_id for i in issues}, "identifier")
     projects = await _lookup(OxydeProject, {i.project_id for i in issues}, "key")
     pending_review = await claim_review.waiting_issue_ids(i.id for i in issues)
+    decisions = await decided.last_decisions(i.id for i in issues)
 
     return [
         issue_to_response(issue).model_copy(update={
@@ -94,6 +95,7 @@ async def issues_to_responses(issues) -> list[IssueResponse]:
             "parent_identifier": parents.get(issue.parent_id),
             "project_key": projects.get(issue.project_id),
             "claim_pending_review": issue.id in pending_review,
+            "last_decision": decisions.get(issue.id),
         })
         for issue in issues
     ]

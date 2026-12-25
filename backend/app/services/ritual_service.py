@@ -633,7 +633,7 @@ class RitualService:
                 await self._resync_sprint_ritual_entries(ritual)
             await sprint_rotation.authorize_moving_on(ritual.project_id)
 
-        await self._announce_let_go(let_go)
+        await self._show_again(let_go)
         if deactivating:
             await try_to_tell(RitualGone(ritual_id=ritual.id))
         if was_sprint or is_sprint:
@@ -706,7 +706,7 @@ class RitualService:
     async def _let_claims_go(ritual: OxydeRitual) -> list[str]:
         """Nobody decides this ritual now, so no claim waits for it. For
         good: changing it back must not hold them again, with nothing in
-        any inbox to say so. The tickets let go, for _announce_let_go."""
+        any inbox to say so. The tickets let go, for _show_again."""
         waiting = await OxydeRitualAttestation.objects.filter(
             ritual_id=ritual.id, approved_at=None, claimed_unapproved_at__isnull=False,
         ).all()
@@ -716,14 +716,15 @@ class RitualService:
         return [a.issue_id for a in waiting if a.issue_id]
 
     @staticmethod
-    async def _announce_let_go(issue_ids: list[str]) -> None:
-        """Tell open pages, whose tickets say they wait for approval
-        (CHT-2429). After the commit, best effort."""
+    async def _show_again(issue_ids: list[str]) -> None:
+        """Tell open pages, whose tickets say that they wait for approval
+        (CHT-2429) or what was decided (CHT-2567). After the commit, best
+        effort."""
         for issue_id in issue_ids:
             try:
                 await issue_responses.show(issue_id)
             except Exception:
-                logger.exception("Failed to announce that issue=%s no longer waits for approval", issue_id)
+                logger.exception("Failed to show what was decided on issue=%s", issue_id)
 
     async def delete(
         self, ritual: OxydeRitual, deleted_by_id: str | None = None, *, by_person: bool = False,
@@ -752,7 +753,7 @@ class RitualService:
 
             await waiting_move.ritual_deleted(ritual, deleted_by_id)
 
-        await self._announce_let_go(let_go)
+        await self._show_again(let_go)
         await try_to_tell(RitualGone(ritual_id=ritual.id))
 
     async def list_by_project(self, project_id: str, include_inactive: bool = False) -> list[OxydeRitual]:
@@ -1215,13 +1216,6 @@ class RitualService:
                 return False
         return True
 
-    async def _claim_review_answered(self, attestation: OxydeRitualAttestation) -> None:
-        """A person approved the attestation a ticket was claimed on: tell
-        open pages, whose ticket says it waits for review. Best effort."""
-        if attestation.claimed_unapproved_at is None:
-            return
-        await self._announce_let_go([attestation.issue_id])
-
     async def get_issue_attestation(
         self, ritual_id: str, issue_id: str
     ) -> OxydeRitualAttestation | None:
@@ -1443,7 +1437,7 @@ class RitualService:
                 new_value=note,
             )
             # A re-attest answers an earlier rejection (CHT-1606).
-            await waiting_move.supersede_rejections(ritual_id, issue_id)
+            answered_no = await waiting_move.supersede_rejections(ritual_id, issue_id)
             if passes:
                 await OxydeIssueActivity.objects.create(
                     issue_id=issue_id, user_id=None, activity_type=ActivityType.RITUAL_APPROVED,
@@ -1467,6 +1461,8 @@ class RitualService:
         # refuses the move (arrears, say) does not undo the attestation.
         await waiting_move.go_on(issue_id, cleared, user_id, warnings)
 
+        if answered_no:
+            await self._show_again([issue_id])
         return attestation
 
     @staticmethod
@@ -1565,7 +1561,7 @@ class RitualService:
 
         await waiting_move.go_on(issue_id, cleared, user_id, warnings)
 
-        await self._claim_review_answered(attestation)
+        await self._show_again([issue_id])
         return attestation
 
     async def _write_gate_completion(
@@ -1776,7 +1772,7 @@ class RitualService:
 
         await waiting_move.go_on(issue_id, cleared, approver_id, warnings)
 
-        await self._claim_review_answered(attestation)
+        await self._show_again([issue_id])
 
         return attestation
 
@@ -1992,6 +1988,8 @@ class RitualService:
 
         if undone is not None:
             await waiting_move.after_claim_undone(undone, rejecter_id)
+        else:
+            await self._show_again([issue_id])
         return rejection
 
     async def complete_gate_ritual(

@@ -600,6 +600,8 @@ async def ask(
         await announce(
             issue, user_id, limbo_type, ActivityType.INTENT_OPENED,
         )
+    if answered_rejection_ids:
+        await issue_responses.show(issue.id)  # it isn't sent back any more
 
     raise error_class(
         issue.identifier, rituals=pending_rituals, issue_pk=issue.id,
