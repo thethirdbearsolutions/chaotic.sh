@@ -375,8 +375,11 @@ class Routes:
 
     def search_issues(
         self, team_id: str, query: str, project_id: str = None, limit: int = None, status: str = None,
-        skip: int | None = None,
+        skip: int | None = None, loose: bool = False,
     ) -> list:
+        """The issues that hold ``query`` as typed. With ``loose``, those
+        that share some of its words follow, their ``match`` being
+        ``words``; an older server ignores it."""
         url = f"/issues/search?team_id={team_id}&q={quote(query)}"
         if project_id:
             url += f"&project_id={project_id}"
@@ -386,6 +389,8 @@ class Routes:
             url += f"&issue_status={quote(status)}"
         if skip is not None:
             url += f"&skip={skip}"
+        if loose:
+            url += "&loose=true"
         return self._request("GET", url)
 
     def update_issue(self, issue_id: str, *, attest: dict[str, str] | None = None, **kwargs) -> dict:
