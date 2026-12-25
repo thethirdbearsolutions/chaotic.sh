@@ -174,7 +174,7 @@ async def close_sprint(sprint_id: str, current_user: CurrentUser) -> SprintRespo
     if sprint.limbo:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Sprint is already in limbo. Complete its pending rituals first (`chaotic ritual pending`), or an admin can clear them with `chaotic ritual force-clear`.",
+            detail="Sprint is already in limbo. Each of its rituals needs one answer, for the whole team (`chaotic ritual pending`), or an admin can clear them with `chaotic ritual force-clear`.",
         )
 
     sprint = await sprint_service.close_sprint(sprint)

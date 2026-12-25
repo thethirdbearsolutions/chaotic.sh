@@ -111,8 +111,10 @@ async def ritual_pending(
 
     Without `identifier`: the project's pending sprint rituals. With it: the
     ones that gate claiming or closing that ticket. Each has its `prompt`
-    (what your note must answer), `approval_mode`, and any `attestation`; a
-    sprint ritual also has `claim`, whoever is answering it (ritual_claim).
+    (what your note must answer), `approval_mode`, and any `attestation`.
+
+    A sprint ritual takes one answer, for the whole team. `who_may_answer`
+    says from whom, and `claim` who is answering it (ritual_claim).
 
     `approval_notes`, when present, is what people said when approving this
     ticket's rituals, such as which option they picked: read it before you
@@ -236,9 +238,9 @@ async def ritual_attest(
     Pass `identifier` for a ticket's close or claim ritual; omit it for a
     sprint ritual. By approval_mode (see ritual_list):
 
-    - `auto`: attesting clears it.
-    - `review`: attesting asks a human to approve it, so don't wait for a
-      sign-off first; write an honest note.
+    - `auto`: anyone on the team may answer, and attesting clears it.
+    - `review`: anyone on the team may answer, and somebody else then approves
+      it, so don't wait for a sign-off first; write an honest note. `next` says who.
     - `gate`: refused. Only a human can clear it, with ritual_complete.
 
     `approved` says which happened and `next` what comes next.

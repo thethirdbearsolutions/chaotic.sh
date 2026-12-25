@@ -105,6 +105,18 @@ class IssueUpdate(PartialUpdate):
         return self
 
 
+class IssueDecision(BaseModel):
+    """What a person decided about a ticket's work (CHT-2567)."""
+
+    verdict: str = Field(description="`approved` or `sent_back`. There may be more kinds later.")
+    ritual_id: str
+    ritual_name: str
+    by_id: str | None = Field(description="Who decided. Null if their account is gone.")
+    by_name: str | None
+    at: DateTimeUTC
+    note: str | None = Field(description="What they said with it: always there when they sent it back.")
+
+
 class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     """Schema for issue response."""
 
@@ -152,6 +164,10 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     # cannot close until a person approves, and a rejection undoes the
     # claim. Filled in by app.services.issue_responses.issues_to_responses.
     claim_pending_review: bool = False
+    last_decision: IssueDecision | None = Field(default=None, description=(
+        "What was last decided about the work, while it's news: sent back, until somebody asks for approval again or it's finished; "
+        "or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
+    ))
     created_at: DateTimeUTC
     updated_at: DateTimeUTC
     labels: list["LabelResponse"] = []

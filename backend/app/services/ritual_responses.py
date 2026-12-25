@@ -1,5 +1,6 @@
 """What a ritual, its answer and its rejection look like in an answer from
 the server, with the people in them by name."""
+from chaotic_mcp_tools.limbo import who_may_answer
 from chaotic_mcp_tools.owners import name_of
 
 from app.enums import RitualTrigger
@@ -121,6 +122,7 @@ async def pending_sprint_ritual_responses(
             prompt=ritual.prompt,
             trigger=ritual.trigger,
             approval_mode=ritual.approval_mode,
+            who_may_answer=who_may_answer(ritual.approval_mode.value),
             note_required=ritual.note_required,
             artifact=ritual.artifact,
             conditions=ritual.conditions,

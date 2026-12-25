@@ -1,12 +1,12 @@
 /** Every list of issues: active, backlog, everything, mine, a sprint, an epic, triage. */
 import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { activeSprint, changed, data, isOpen, openBlockers } from './data.ts';
+import { activeSprint, changed, data, isOpen, openBlockers, decided } from './data.ts';
 import { unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, find, first, listedFurther, listedLooking, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
 import { IssueView } from './issue.tsx';
 import { isMine, go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
 import type { Issue } from './types.ts';
-import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, once, useWindow } from './ui.tsx';
+import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, Verdict, once, useWindow } from './ui.tsx';
 import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
 
 export const TALL = 32;
@@ -127,8 +127,8 @@ export function List({ version }: { version: number }) {
             <div style={{ height: lines.length * TALL + (split ? 0 : 48), position: 'relative' }}>
                 <div style={{ transform: `translateY(${from * TALL}px)` }}>
                     {lines.slice(from, to).map((l) => 'issue' in l
-                        ? split ? <button key={l.issue.id} className="row slim" data-id={l.issue.id} data-picked={p.picked.has(l.issue.id) || undefined} aria-pressed={p.picked.size ? p.picked.has(l.issue.id) : undefined} data-focus={l.issue.id === p.focus || undefined} onClick={(e) => on('open', l.issue.id, e.currentTarget)}>{p.picked.size > 0 && <span className="box">{p.picked.has(l.issue.id) && <Icon is="check" />}</span>}<PriorityIcon is={l.issue.priority} /><span className="title">{l.issue.title}</span><span className="gap" />{l.issue.assignee_id && <Face id={l.issue.assignee_id} />}<span className="key">{l.issue.identifier}</span></button>
-                            : <Row key={l.issue.id} issue={l.issue} focused={l.issue.id === p.focus} picked={p.picked.has(l.issue.id)} on={on} blocked={isOpen(l.issue) && openBlockers(l.issue.id).length > 0} asks={!!data.approvals.get(l.issue.id)?.length}
+                        ? split ? <button key={l.issue.id} className="row slim" data-id={l.issue.id} data-picked={p.picked.has(l.issue.id) || undefined} aria-pressed={p.picked.size ? p.picked.has(l.issue.id) : undefined} data-focus={l.issue.id === p.focus || undefined} onClick={(e) => on('open', l.issue.id, e.currentTarget)}>{p.picked.size > 0 && <span className="box">{p.picked.has(l.issue.id) && <Icon is="check" />}</span>}<PriorityIcon is={l.issue.priority} /><span className="title">{l.issue.title}</span><span className="gap" />{decided(l.issue) && !data.approvals.get(l.issue.id)?.length && <Verdict is={decided(l.issue)!.verdict} />}{l.issue.assignee_id && <Face id={l.issue.assignee_id} />}<span className="key">{l.issue.identifier}</span></button>
+                            : <Row key={l.issue.id} issue={l.issue} focused={l.issue.id === p.focus} picked={p.picked.has(l.issue.id)} on={on} blocked={isOpen(l.issue) && openBlockers(l.issue.id).length > 0} asks={!!data.approvals.get(l.issue.id)?.length} said={decided(l.issue)?.verdict}
                                 parent={(p.group ?? 'status') !== 'epic' && w.view !== 'epic' && l.issue.parent_id ? data.issues.get(l.issue.parent_id)?.title : undefined} />
                         : head(l))}
                 </div>
@@ -178,6 +178,7 @@ function SprintSide() {
         <aside className="details sprint">
             <h2>{word}</h2><p className="why">{why}</p>
             <div className="budget" role="img" aria-label={`${s.points_spent} of ${s.budget ?? 'no'} points spent`}><i style={{ width: part(s.points_spent) }} /><i style={{ width: part(moving) }} />{s.budget !== null && whole > s.budget && <b title={`Budget: ${s.budget}`} style={{ left: part(s.budget) }} />}</div>
+            {s.budget !== null && whole > s.budget && <p className="budget-is" style={{ '--at': part(s.budget) } as CSSProperties}>Budget: {s.budget}</p>}
             <dl><dt><Dot c="var(--done)" />Finished</dt><dd>{points(s.points_spent)}{s.budget !== null && <span className="note"> of {s.budget}</span>}</dd><dt><Dot c="var(--in-progress)" />Under way</dt><dd>{points(moving)}</dd><dt><Dot c="var(--faint)" />Not started</dt><dd>{points(sum(open) - moving)}</dd></dl>
             {!asks.length && !stuck.length && <p className="note">Nothing is in the way.</p>}
             {block('Waiting on you', asks, (i) => `${data.approvals.get(i.id)![0].requested_by_name} asks for approval`)}

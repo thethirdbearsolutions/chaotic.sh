@@ -938,7 +938,7 @@ function showLimboModal(sprint) {
                 </svg>
                 <div>
                     <strong>Sprint "${escapeHtml(sprint.name)}" is now in limbo.</strong>
-                    <p>Complete all pending rituals to activate the next sprint.</p>
+                    <p>Each ritual needs one answer, for the whole team. Then the next sprint opens.</p>
                 </div>
             </div>
             <div id="limbo-rituals-list" class="limbo-rituals">
@@ -972,7 +972,8 @@ async function loadLimboRituals(projectId) {
                         '<span class="ritual-todo">\u25CB</span>'}
                 </div>
                 <div class="ritual-info">
-                    <div class="ritual-name">${escapeHtml(r.name)} <span class="ritual-mode">(${escapeHtml(r.approval_mode)})</span></div>
+                    <div class="ritual-name">${escapeHtml(r.name)} <span class="ritual-mode">(${escapeHtml(whoLabel(r.approval_mode))})</span></div>
+                    ${renderWhoMayAnswer(r)}
                     ${renderWhoHasIt(r)}
                     <div class="ritual-prompt markdown-body">${renderMarkdown(r.prompt)}</div>
                     ${renderAttestationNote(r.attestation)}
@@ -993,7 +994,7 @@ export function showLimboDetailsModal() {
     document.querySelector('.modal')?.classList.add('modal-wide');
     document.getElementById('modal-content').innerHTML = `
         <div class="limbo-details">
-            <p>Complete all pending rituals to exit limbo and activate the next sprint.</p>
+            <p>Each ritual needs one answer, for the whole team. Then the next sprint opens.</p>
             <div class="limbo-rituals-detail">
                 ${limboStatus.pending_rituals.map(r => `
                     <div class="limbo-ritual-detail-item">
@@ -1004,8 +1005,9 @@ export function showLimboDetailsModal() {
                                     '\u25CB'}
                             </span>
                             <strong>${escapeHtml(r.name)}</strong>
-                            <span class="badge badge-ritual-${escapeAttr(r.approval_mode)}">${escapeHtml(r.approval_mode)}</span>
+                            <span class="badge badge-ritual-${escapeAttr(r.approval_mode)}">${escapeHtml(whoLabel(r.approval_mode))}</span>
                         </div>
+                        ${renderWhoMayAnswer(r)}
                         ${renderWhoHasIt(r)}
                         <div class="ritual-prompt markdown-body">${renderMarkdown(r.prompt)}</div>
                         ${renderAttestationNote(r.attestation)}
@@ -1027,6 +1029,17 @@ export function showLimboDetailsModal() {
         </div>
     `;
     showModal();
+}
+
+// `auto` reads as automated, so limbo shows who may answer (CHT-2630).
+function whoLabel(mode) {
+    return { auto: 'anyone', review: 'reviewed', gate: 'person' }[mode] || mode;
+}
+
+function renderWhoMayAnswer(ritual) {
+    if (ritual.attestation || !ritual.who_may_answer) return '';
+    const said = ritual.who_may_answer;
+    return `<div class="text-muted">${escapeHtml(said[0].toUpperCase() + said.slice(1))}</div>`;
 }
 
 // Who is answering it (CHT-2631), until somebody has.
@@ -1082,7 +1095,7 @@ function renderRitualActions(ritual, projectId) {
         `;
     }
 
-    return '<div class="ritual-actions"><span class="text-muted">Awaiting agent attestation</span></div>';
+    return '<div class="ritual-actions"><span class="text-muted">Not answered yet</span></div>';
 }
 
 // ============================================================================
