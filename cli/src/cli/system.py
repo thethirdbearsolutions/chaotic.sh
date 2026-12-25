@@ -2119,9 +2119,18 @@ def _cut_off(backup_path: Path) -> bool:
         return False
 
 
-def _clear_unfinished_backups() -> None:
-    """Remove what killed backups left: they can be as big as the database.
-    Only with UPGRADE_LOCK held, as every command that makes a backup does:
+def free_space(path: Path) -> int | None:
+    """Bytes this user may still write where `path` is, or None if that
+    cannot be told."""
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def unfinished_backups() -> list[Path]:
+    """What killed backups left: it can be as big as the database.
+    To be removed only with UPGRADE_LOCK held, as every command that makes a backup does:
     without it, one of these could be another command's, being written."""
     cut_off = [path for path in DATA_DIR.glob("chaotic.db.backup-*")
                if not path.name.endswith(_SQLITE_COMPANIONS) and _cut_off(path)]
@@ -2130,9 +2139,12 @@ def _clear_unfinished_backups() -> None:
     # name (CHT-2507). The archive first: a kill in here must not lose track of it.
     named = [get_backup_path(path.name.removeprefix(_UNFINISHED_BACKUP)) for path in unfinished]
     archives = [attachments_backup_for(backup) for backup in named if not os.path.lexists(backup)]
-    leftovers = [*archives, *unfinished, *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
-                 *(path.with_name(path.name + "-journal") for path in cut_off)]
-    for path in leftovers:
+    return [*archives, *unfinished, *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
+            *(path.with_name(path.name + "-journal") for path in cut_off)]
+
+
+def _clear_unfinished_backups() -> None:
+    for path in unfinished_backups():
         try:
             path.unlink(missing_ok=True)
         except OSError:

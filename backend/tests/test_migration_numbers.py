@@ -10,6 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check-merge.py"
+sys.path.insert(0, str(SCRIPT.parent))
 _spec = importlib.util.spec_from_file_location("check_merge", SCRIPT)
 check_merge = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check_merge)
