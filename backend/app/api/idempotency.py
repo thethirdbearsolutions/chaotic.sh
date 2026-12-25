@@ -416,11 +416,11 @@ async def _settle_refusal(claim: _Claim, exc: HTTPException) -> None:
         raise _ClaimLost(claim.token) from exc
 
 
-async def _refused_before(claim: _Claim, exc: HTTPException) -> None:
+async def _refused_before(claim: _Claim, exc: HTTPException, wait: float) -> None:
     """``_settle_refusal`` for a refusal that came before the write's
     transaction. If it cannot be kept, a resend asks again."""
     try:
-        async with atomic():
+        async with atomic(wait=wait):
             await _settle_refusal(claim, exc)
     except _ClaimLost as lost:
         raise _in_flight() from lost
@@ -543,7 +543,8 @@ async def _idempotency_scope(request: Request, principal: CurrentPrincipal):
         raise _in_flight() from exc
     except BaseException as exc:
         if not entered and isinstance(exc, HTTPException) and exc.status_code < status.HTTP_500_INTERNAL_SERVER_ERROR:
-            await _refused_before(claim, exc)
+            wait_until += time.monotonic() - started
+            await _refused_before(claim, exc, max(wait_until - time.monotonic(), MIN_WAIT_SECONDS))
             raise
         await _release_after_rollback(claim)
         if isinstance(exc, Exception) and write_queue.is_busy(exc):

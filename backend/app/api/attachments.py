@@ -12,6 +12,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, Response
 
 from app.api.deps import CurrentUser, body_of
@@ -138,6 +139,12 @@ _RECEIVED = "received_file"
 async def _receive_first(request: Request, user) -> AsyncIterator[None]:
     """A keyed upload runs in one transaction, and everybody else who
     writes waits for that: receive the file before it (CHT-2712)."""
+    # FastAPI answers a query it does not accept only after this.
+    if len(name := request.query_params.get("filename", "")) > _FILENAME_QUERY_MAX:
+        raise RequestValidationError([{
+            "type": "string_too_long", "loc": ("query", "filename"), "input": name,
+            "msg": f"String should have at most {_FILENAME_QUERY_MAX} characters", "ctx": {"max_length": _FILENAME_QUERY_MAX},
+        }])
     allowed = _allowed(user, request.path_params["issue_id"], request.query_params.get("comment_id"))
     try:
         async with AttachmentService().received(body_of(request), allowed=allowed) as staged:

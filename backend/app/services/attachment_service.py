@@ -281,7 +281,12 @@ class BlobStore:
 
     @staticmethod
     def discard(staged: StagedBlob) -> None:
-        staged.temp_path.unlink(missing_ok=True)
+        """Whatever became of the upload is done by now, so a file that
+        will not go is left for the sweep."""
+        try:
+            staged.temp_path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("could not delete an upload's temporary file")
 
     def blobs_older_than(self, cutoff: float) -> list[tuple[str, Path]]:
         """``(sha256, path)`` of every blob last written before ``cutoff``

@@ -24,6 +24,7 @@ from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.agent import AgentCreate
 from app.services import issue_comments
 from app.services.agent_service import AgentService
+from app.api import idempotency
 from app.db import transactions, write_queue
 from app.services.attachment_service import (
     ORPHAN_GRACE_SECONDS,
@@ -748,6 +749,43 @@ class TestIdempotency:
         assert busy.status_code == 503 and busy.json()["detail"]["error_code"] == "idempotency_busy"
         assert await OxydeIdempotencyRecord.objects.count() == 0
 
+    @pytest.mark.parametrize("data", [PNG, b"<svg/>"], ids=["a good file", "a refused one"])
+    async def test_a_name_far_too_long_is_refused_as_without_a_key(self, client, auth_headers, test_issue, data):
+        with patch.object(BlobStore, "stage", side_effect=AssertionError("received")):
+            keyed = await _upload(client, self._keyed(auth_headers), test_issue.id, data, filename="x" * 5000)
+        plain = await _upload(client, auth_headers, test_issue.id, data, filename="x" * 5000)
+
+        assert keyed.status_code == plain.status_code == 422 and keyed.json() == plain.json()
+        assert await OxydeIdempotencyRecord.objects.count() == 0
+
+    @pytest.mark.parametrize("data,answer", [(PNG, 201), (b"<svg/>", 415)], ids=["saved", "refused"])
+    async def test_receiving_is_not_waiting_in_line(
+        self, client, auth_headers, test_issue, monkeypatch, data, answer,
+    ):
+        """A file that took longer than a writer may wait still gets its
+        turn; nor does it wait longer than others for it."""
+        monkeypatch.setattr(write_queue, "MAX_WAIT_SECONDS", 0.6)
+        monkeypatch.setattr(idempotency, "MIN_WAIT_SECONDS", 0.0)
+        waits, atomic, stage = [], idempotency.atomic, BlobStore.stage
+
+        def noted(**kwargs):
+            waits.append(kwargs.get("wait"))
+            return atomic(**kwargs)
+
+        async def slow(self, chunks, max_bytes):
+            waits.clear()
+            await asyncio.sleep(0.8)
+            return await stage(self, chunks, max_bytes)
+
+        monkeypatch.setattr(idempotency, "atomic", noted)
+        monkeypatch.setattr(BlobStore, "stage", slow)
+
+        assert (await _upload(client, self._keyed(auth_headers), test_issue.id, data)).status_code == answer
+        assert 0.2 < waits[0] <= 0.6
+
+    async def test_a_temporary_file_that_will_not_go_fails_nothing(self, client, auth_headers, test_issue):
+        with patch("pathlib.Path.unlink", side_effect=PermissionError("no")):
+            assert (await _upload(client, auth_headers, test_issue.id, PNG)).status_code == 201
 
 
 def _age(path, seconds):
