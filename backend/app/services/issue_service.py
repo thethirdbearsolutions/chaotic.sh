@@ -60,6 +60,7 @@ from app.services.waiting_move import (
 )
 from app.schemas.issue import (
     IssueCreate,
+    IssueResponse,
     IssueUpdate,
 )
 
@@ -543,9 +544,11 @@ class IssueService:
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
         is_human_request: bool = True, warnings: list[str] | None = None,
+        shown: list[IssueResponse] | None = None,
     ) -> OxydeIssue:
         """Create a new issue. `warnings`, when given, gets what the author
-        should know about @handles in the description (CHT-2270)."""
+        should know about @handles in the description (CHT-2270), and
+        `shown` the response that open pages were told (CHT-2696)."""
         project_id = project.id
         project_key = project.key
         await issue_pointers.check(issue_in, project, creator_id)
@@ -657,7 +660,7 @@ class IssueService:
                 await ticket_changed.link_named(issue.id, issue_in.description, creator_id)
                 # Reload with relations
                 created = await issue_lookup.get_by_id(issue.id)
-                await ticket_changed.follow(created, reviewers=False, event="created")
+                await ticket_changed.follow(created, reviewers=False, event="created", shown=shown)
                 return created
 
             except IntegrityError as e:
@@ -677,10 +680,12 @@ class IssueService:
         gate_intent_id: str | None = None,
         warnings: list[str] | None = None,
         starter_id: str | None = None,
+        shown: list[IssueResponse] | None = None,
     ) -> OxydeIssue:
         """Update an issue and log activity. `warnings`, when given, gets
         what the editor should know about @handles they added to the
-        description (CHT-2270).
+        description (CHT-2270). `shown`, when given, gets the response
+        that open pages were told, to answer with (CHT-2696).
 
         skip_ritual_check is used by the one-step intent transition: once
         an intent's limbo has fully cleared (rituals satisfied by
@@ -738,7 +743,7 @@ class IssueService:
         if saved is None:
             return None  # deleted meanwhile
         await ticket_changed.follow(
-            saved, reopened=change.reopens,
+            saved, reopened=change.reopens, shown=shown,
             reviewers=change.reopens or (saved.owner_id, saved.assignee_id, saved.status) != change.old_work)
         return saved
 

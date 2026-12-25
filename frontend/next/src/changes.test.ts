@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOutbox } from './outbox.ts';
 import { api, stillMe, token } from './server.ts';
+import { expectKeepsPace } from '../../../testdata/run-away.ts';
 import { Refusal, createChanges, same, type Change, type Changes, type Fields, type Moved, type Step } from './changes.ts';
 
 interface Note { id: string; title: string; mood: string; text: string; tags: string[]; author: string; updated_at: string }
@@ -65,8 +66,6 @@ const no = (why = 'The budget is spent.', status = 409, code = '') => new Refusa
 let server: Server, app: Changes, news: Step[], disk: string, commented: string | null, about: { once: boolean; wait: boolean; live: boolean; together: boolean };
 /** What `send` is given for these waits, as it does while other requests are out. */
 const holding = new Set<string>();
-/** Taken before the clock is faked, which stops this one too. */
-const clock = performance.now.bind(performance);
 /** A page. Give it what an earlier one left on disk and it carries on from there. */
 function page() {
     news = [];
@@ -575,17 +574,23 @@ describe('something made here', () => {
     });
 });
 
-it('changes two thousand things in one step without stalling the page', async () => {
-    const ids = Array.from({ length: 2000 }, (_, n) => `m${n}`);
-    const asked = app.ask(), notes = ids.map((id) => server.add({ id }));
-    app.takeAll('note', notes, asked, () => false);
-    const t = clock();
-    app.act('many', ids.map((id) => ({ kind: 'note', ref: id, set: { mood: 'glad' } })));
-    // About 50 on a quiet machine. This is for the day it's a thousand times that.
-    expect(clock() - t).toBeLessThan(1000);
-    await after(20_000);
-    expect(server.writes).toHaveLength(2000);
-    expect(app.status().waiting).toBe(0);
+describe('two thousand things in one step', () => {
+    function many(count: number) {
+        const ids = Array.from({ length: count }, (_, n) => `m${n}`);
+        const asked = app.ask(), notes = ids.map((id) => server.add({ id }));
+        app.takeAll('note', notes, asked, () => false);
+        return () => app.act('many', ids.map((id) => ({ kind: 'note', ref: id, set: { mood: 'glad' } })));
+    }
+
+    it('all change', async () => {
+        many(2000)(); await after(20_000);
+        expect(server.writes).toHaveLength(2000);
+        expect(app.status().waiting).toBe(0);
+    });
+
+    it("don't stall the page", () => {
+        expectKeepsPace((count) => { vi.clearAllTimers(); server = new Server(); app = page(); return many(count); }, 20, 2000);
+    });
 });
 
 it('sees no change between what was sent and what a server tidies', () => {

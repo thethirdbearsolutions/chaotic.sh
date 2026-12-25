@@ -94,7 +94,7 @@ check-main *args:
 # Pyflakes-rule lint for backend, CLI and e2e (what CI runs; CHT-1362, CHT-1382)
 lint:
     cd backend && uv run ruff check .
-    cd cli && uv run ruff check .
+    cd cli && uv run ruff check . ../testdata
     cd e2e && uv run ruff check .
 
 # Run backend tests

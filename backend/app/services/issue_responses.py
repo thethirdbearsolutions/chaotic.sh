@@ -111,16 +111,21 @@ async def issue_response(issue: OxydeIssue) -> IssueResponse:
     return (await issues_to_responses([issue]))[0]
 
 
-async def broadcast_issue(issue, event: str = "updated") -> str | None:
+async def broadcast_issue(
+    issue, event: str = "updated", *, shown: list[IssueResponse] | None = None,
+) -> str | None:
     """Tell open pages how a ticket reads now (CHT-1225), and return the
     team told. A failure is logged; the change has already been saved.
     After a change to a ticket call `ticket_changed.follow`, which does
-    the rest too."""
+    the rest too. ``shown``, when given, gets what they were told, so that
+    whoever asked for the change needn't build it again (CHT-2696)."""
     try:
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if project is None:
             return None
         response = await issue_response(issue)
+        if shown is not None:
+            shown.append(response)
         await websocket.broadcast_issue_event(
             project.team_id, event, response.model_dump(mode="json"),
             project_id=project.id,
