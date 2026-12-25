@@ -8,7 +8,7 @@ import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -654,6 +654,49 @@ class TestAStuckVersion:
         _killed(STARTING, backup, served=True, failed=[NEW, "fixed"])
         _, m = self._upgrade_by_hand()
         assert _checkouts(m) == ["fixed"]
+
+    # The upgrade to NEW was killed, and so was the one to "newest" on top of
+    # it. Then somebody checked NEW out again, and it answers (CHT-2722).
+    def _killed_twice(self, phase, backup, **more):
+        first = Unfinished(OLD, NEW, backup, phase, 0, failed=[NEW])
+        upgrade_journal._write(Unfinished(NEW, "newest", None, CHANGING, 0, earlier=upgrade_journal._as_json(first),
+                                          failed=[NEW, "newest"], **more))
+
+    def _find(self, monkeypatch, current=NEW):
+        monkeypatch.setattr(upgrade_journal, "_checkout_is_whole", lambda ops: True)
+        monkeypatch.setattr(upgrade_journal, "_is_up", lambda ops: True)
+        monkeypatch.setattr(upgrade_journal, "_may_be", lambda ops, commit: True)
+        return upgrade_journal.find(None, current)
+
+    def test_going_back_to_it_by_hand_opens_its_own_upgrade_again(self, backup, monkeypatch):
+        self._killed_twice(CHANGING, backup)
+        found = self._find(monkeypatch)
+        assert found == upgrade_journal.read()
+        assert (found.from_commit, found.to_commit, found.phase) == (OLD, NEW, CHANGING)
+        assert found.failed == [NEW, "newest"]
+        assert upgrade_journal.backups_needed() == [backup]
+
+    @pytest.mark.parametrize("phase, current", [(STARTING, NEW), (CHANGING, "elsewhere")])
+    def test_unless_that_one_is_over_too(self, backup, monkeypatch, phase, current):
+        self._killed_twice(phase, backup)
+        assert self._find(monkeypatch, current) is None
+        assert not system.UPGRADE_JOURNAL.exists()
+
+    def test_nothing_is_lost_if_that_cannot_be_written(self, backup, monkeypatch):
+        self._killed_twice(CHANGING, backup)
+        before = system.UPGRADE_JOURNAL.read_text()
+        monkeypatch.setattr(upgrade_journal, "_write", MagicMock(side_effect=OSError("disk full")))
+        assert self._find(monkeypatch) is None
+        assert system.UPGRADE_JOURNAL.read_text() == before
+
+    def test_that_upgrade_is_then_finished(self, database, backup):
+        database("0001", "0002")
+        self._killed_twice(CHANGING, backup)
+        result, m = _again(health_check=dict(return_value=True))
+        assert result.exit_code == 0, result.output
+        assert "An earlier upgrade to ab71cd5 was cut short. Finishing it." in _flat(result.output)
+        m["run_migrations"].assert_called_once()
+        assert not system.UPGRADE_JOURNAL.exists()  # it answers, checked
 
     def test_without_one_it_is_tried_again(self, database, backup):
         database("0001", "0002")
