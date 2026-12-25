@@ -110,38 +110,50 @@ RITUAL = {
 }
 
 
-def old_refusal(code, message):
+def old_refusal(code, message, pending):
     return {"detail": {
-        "error_code": code, "message": message, "issue_id": "APP-1", "pending_rituals": [RITUAL],
-        "unattested": ["run-tests"], "awaiting_approval": [], "gate": [], "rejections": [],
+        "error_code": code, "message": message, "issue_id": "APP-1", "pending_rituals": pending,
+        "unattested": [r["name"] for r in pending], "awaiting_approval": [], "gate": [], "rejections": [],
     }}
 
 
 class OlderServer:
-    """Answers over HTTP, so the error is the one the client really makes."""
+    """Answers over HTTP, so the error is the one the client really makes.
+    As those servers did, it finishes a refused close or claim once the
+    last ritual in its way is attested."""
 
-    def __init__(self, code):
-        self.code, self.seen, self.notes = code, [], []
+    def __init__(self, code, rituals):
+        self.code, self.rituals = code, rituals
+        self.seen, self.notes, self.status, self.wanted = [], {}, "backlog", None
+
+    def _pending(self):
+        return [r for r in self.rituals if r["name"] not in self.notes]
 
     def __call__(self, request):
         path = request.url.path.removeprefix("/api")
         body = json.loads(request.content) if request.content else None
         self.seen.append((request.method, path, body))
         if request.method == "PATCH":
-            if "status" in body and not self.notes:
-                return httpx.Response(409, json=old_refusal(self.code, "Ticket has pending rituals"))
-            return httpx.Response(200, json={"id": "i1", "identifier": "APP-1", "status": body.get("status", "todo")})
-        if path == "/rituals/r-1/attest-issue/i1":
-            self.notes.append(body["note"])
-            return httpx.Response(200, json={"id": "a-1", "ritual_id": "r-1", "note": body["note"]})
-        pending = [] if self.notes else [RITUAL]
-        return httpx.Response(200, json={"issue_id": "i1", "pending_rituals": pending, "completed_rituals": []})
+            if "status" in body and self._pending():
+                self.wanted = body["status"]
+                return httpx.Response(409, json=old_refusal(self.code, "Ticket has pending rituals", self._pending()))
+            self.status = body.get("status", self.status)
+            return httpx.Response(200, json={"id": "i1", "identifier": "APP-1", "status": self.status})
+        for ritual in self.rituals:
+            if path == f"/rituals/{ritual['id']}/attest-issue/i1":
+                self.notes[ritual["name"]] = body["note"]
+                if self.wanted and not self._pending():
+                    self.status = self.wanted
+                return httpx.Response(200, json={"id": "a-1", "ritual_id": ritual["id"], "note": body["note"]})
+        return httpx.Response(200, json={
+            "issue_id": "i1", "pending_rituals": self._pending(), "completed_rituals": [],
+        })
 
 
 @pytest.fixture
 def older_server(monkeypatch):
-    def start(code="ticket_rituals_pending"):
-        server = OlderServer(code)
+    def start(code="ticket_rituals_pending", rituals=(RITUAL,)):
+        server = OlderServer(code, rituals)
         real = httpx.Client
         monkeypatch.setattr("cli.client.httpx.Client", lambda *a, **kw: real(transport=httpx.MockTransport(server)))
         monkeypatch.setattr("cli.client.get_api_url", lambda: "http://test/api")
@@ -156,7 +168,7 @@ def older_server(monkeypatch):
 def test_an_older_server_records_the_note_and_the_gated_status(older_server, code, status):
     server = older_server(code)
     result = Client().update_issue("i1", status=status, attest={"run-tests": "all green"})
-    assert server.notes == ["all green"]
+    assert server.notes == {"run-tests": "all green"}
     assert result["status"] == status
     assert result["attested"] == ["run-tests"]
     assert [body for method, _, body in server.seen if method == "PATCH"] == [
@@ -168,8 +180,25 @@ def test_an_older_server_records_the_note_and_the_gated_status(older_server, cod
 def test_an_older_server_records_the_note_without_a_gated_status(older_server, fields):
     server = older_server()
     result = Client().update_issue("i1", attest={"run-tests": "all green"}, **fields)
-    assert server.notes == ["all green"]
+    assert server.notes == {"run-tests": "all green"}
     assert result["attested"] == ["run-tests"]
+
+
+def test_a_wrong_name_after_a_right_one_changes_nothing_on_an_older_server(older_server):
+    server = older_server()
+    with pytest.raises(APIError, match="ritual: typo. Pending: run-tests") as caught:
+        Client().update_issue("i1", status="done", attest={"run-tests": "n", "typo": "n"})
+    assert (server.notes, server.status) == ({}, "backlog")
+    assert "Recorded" not in str(caught.value)
+
+
+def test_a_refusal_after_a_note_was_kept_says_which(older_server):
+    server = older_server(rituals=[RITUAL, {**RITUAL, "id": "r-2", "name": "docs"}])
+    with pytest.raises(APIError, match="Pending ritual: docs(.|\n)*Recorded: run-tests") as caught:
+        Client().update_issue("i1", status="done", attest={"run-tests": "n"})
+    assert (server.notes, server.status) == ({"run-tests": "n"}, "backlog")
+    assert caught.value.detail["attested"] == ["run-tests"]
+    assert caught.value.error_code == "ticket_rituals_pending"
 
 
 def test_the_servers_code_is_the_errors_code():
