@@ -13043,6 +13043,16 @@
           "sprint_name": {
             "type": "string",
             "title": "Sprint Name"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -13059,7 +13069,7 @@
           "sprint_name"
         ],
         "title": "BudgetTransactionResponse",
-        "description": "Response schema for budget transactions."
+        "description": "Response schema for budget transactions. ``user`` is whoever closed\nthe ticket, as a principal summary (CHT-1429)."
       },
       "ChangedFiles": {
         "properties": {
@@ -23391,6 +23401,26 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -23401,7 +23431,7 @@
           "created_at"
         ],
         "title": "TeamActivityResponse",
-        "description": "One row of a team's administrative log (CHT-1843, CHT-1845).\n\n``actor_*`` did it, ``target_user_*`` it concerns (the same user when\na member left on their own). ``email`` is the invited address on\ninvitation rows. ``role`` is the role granted (the new one on\nrole_changed, the one held on member_removed, owner on\nownership_transferred), or on invitation_created,\ninvitation_cancelled and invitation_invalidated the role offered\n(on invitation_invalidated never granted: the admin or owner\ninvitation was voided, CHT-1868); ``old_role`` only on role_changed and\nownership_transferred (the new owner's role before it). Names are\nnull for a user since deleted."
+        "description": "One row of a team's administrative log (CHT-1843, CHT-1845).\n\n``actor_*`` did it, ``target_user_*`` it concerns (the same user when\na member left on their own). ``email`` is the invited address on\ninvitation rows. ``role`` is the role granted (the new one on\nrole_changed, the one held on member_removed, owner on\nownership_transferred), or on invitation_created,\ninvitation_cancelled and invitation_invalidated the role offered\n(on invitation_invalidated never granted: the admin or owner\ninvitation was voided, CHT-1868); ``old_role`` only on role_changed and\nownership_transferred (the new owner's role before it). Names are\nnull for a user since deleted. ``actor`` and ``target_user`` are the\nsame two as principal summaries, null for a user since deleted\n(CHT-1429)."
       },
       "TeamCommentResponse": {
         "properties": {
@@ -23770,6 +23800,16 @@
               }
             ],
             "title": "Mention Handle"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -23781,7 +23821,7 @@
           "joined_at"
         ],
         "title": "TeamMemberResponse",
-        "description": "Schema for team member response."
+        "description": "Schema for team member response.\n\n``user`` is the member as a principal summary, so a client can tell a\nperson from an agent without a second lookup (CHT-1429)."
       },
       "TeamOwnershipTransfer": {
         "properties": {

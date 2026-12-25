@@ -4,6 +4,7 @@
  * Extracted from app.js to decouple assignee logic from the main application module.
  */
 
+import { principalLabel } from './principal.js';
 import { escapeHtml, escapeAttr } from './utils.js';
 
 let assignees = [];
@@ -15,10 +16,12 @@ function normalizeMemberAssignee(member) {
         name,
         email: member.user_email || member.email || null,
         mention_handle: member.mention_handle || null,
-        is_agent: false,
+        // A member may be an agent (CHT-1429): the member row's summary says.
+        is_agent: !!member.user?.is_agent,
         is_active: member.is_active !== false,
-        parent_user_id: null,
-        parent_user_name: null,
+        parent_user_id: member.user?.owner_id || null,
+        parent_user_name: member.user?.owner_name || null,
+        kind: member.user?.kind || null,
     };
 }
 
@@ -49,7 +52,10 @@ function normalizeAgentAssignee(agent) {
 export function buildAssignees(getMembers, getAgents) {
     const memberAssignees = getMembers().map(normalizeMemberAssignee);
     const agentAssignees = getAgents().map(normalizeAgentAssignee);
-    assignees = [...memberAssignees, ...agentAssignees];
+    // One row per principal: an agent that also holds a membership keeps
+    // its agent row, which knows its owner and kind (CHT-1429 review).
+    const agentIds = new Set(agentAssignees.map(a => a.id));
+    assignees = [...memberAssignees.filter(m => !agentIds.has(m.id)), ...agentAssignees];
     markNamesakes();
     // Views that show assignees (board, issue list) re-render on this, so
     // members or agents that load late or change live show up (CHT-2002).
@@ -170,12 +176,13 @@ export async function canBeAssignedNow(assigneeId) {
     return await unknownAssigneeHandler() !== true || canBeAssigned(assigneeId);
 }
 
+/**
+ * An assignee as plain text: "Name", or "Name (agent)" for an agent
+ * (CHT-1429). Not escaped. A wrapper of `principalLabel`.
+ */
 export function formatAssigneeName(assignee) {
     if (!assignee) return null;
-    if (assignee.is_agent) {
-        return assignee.name || 'Agent';
-    }
-    return assignee.name || assignee.email || 'User';
+    return principalLabel(assignee, { fallback: assignee.is_agent ? 'Agent' : 'User' });
 }
 
 export function formatAssigneeOptionLabel(assignee, indentAgent = false) {
@@ -188,8 +195,10 @@ export function formatAssigneeOptionLabel(assignee, indentAgent = false) {
     if (!assignee.is_agent) {
         return `${base}${apart}`;
     }
+    // An agent says it is one (CHT-1429), and whose.
+    const what = assignee.kind === 'session' ? 'session' : 'agent';
     const parent = apart
-        || (assignee.parent_user_name ? ` (${escapeHtml(assignee.parent_user_name)})` : ' (agent)');
+        || (assignee.parent_user_name ? ` (${what} of ${escapeHtml(assignee.parent_user_name)})` : ` (${what})`);
     // `indentAgent`: false, true (under its person) or 2 (a session
     // identity under its registrar, CHT-1501).
     const depth = indentAgent === true ? 1 : Number(indentAgent) || 0;

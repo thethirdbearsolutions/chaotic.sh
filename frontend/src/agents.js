@@ -3,8 +3,9 @@
  * Handles AI agent management (create, list, delete, registrar toggle)
  */
 
+import { principalInitial } from './principal.js';
 import { api } from './api.js';
-import { escapeHtml, escapeAttr, formatDate, isImageAvatar, shownAvatar, avatarInitial } from './utils.js';
+import { escapeHtml, escapeAttr, formatDate, isImageAvatar, shownAvatar } from './utils.js';
 import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getCurrentTeam, getCurrentUser } from './state.js';
 import { registerActions } from './event-delegation.js';
@@ -53,7 +54,7 @@ export function renderAgentAvatar(agent) {
   return `
     <div class="agent-avatar agent-avatar-purple">
       <span class="agent-emoji">🤖</span>
-      <span class="agent-initial">${avatarInitial(agent?.name, 'A')}</span>
+      <span class="agent-initial">${principalInitial({ ...agent, is_agent: true }, { fallback: 'A' }).initial}</span>
     </div>
   `;
 }

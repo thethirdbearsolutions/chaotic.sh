@@ -15,8 +15,9 @@
  * only register the view, its route and its nav item.
  */
 
+import { renderPrincipal, principalAvatar } from './principal.js';
 import { api } from './api.js';
-import { escapeHtml, escapeAttr, renderAvatar, UPLOADED_AVATAR_RE } from './utils.js';
+import { escapeHtml, escapeAttr, UPLOADED_AVATAR_RE } from './utils.js';
 import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
 import { getCurrentTeam, getCurrentUser, setCurrentUser, setCurrentView, getCurrentView, getCurrentProject, subscribe } from './state.js';
 import { registerActions } from './event-delegation.js';
@@ -294,7 +295,7 @@ function rosterRow(entry) {
     return `
         <a class="list-row-2line person-row${entry.idle ? ' person-row-idle' : ''}"
            href="/people/${id}" data-action="view-person" data-user-id="${id}">
-            <span class="person-row-avatar" aria-hidden="true">${renderAvatar(entry, `avatar person-avatar${entry.is_agent ? ' person-avatar-agent' : ''}`)}</span>
+            <span class="person-row-avatar" aria-hidden="true">${principalAvatar(entry, { size: `avatar person-avatar${entry.is_agent ? ' person-avatar-agent' : ''}` })}</span>
             <span class="list-row-main">
                 <span class="list-row-title">${escapeHtml(entry.name)}${handle}</span>
                 <span class="list-row-sub">${rowSub(entry)}</span>
@@ -500,7 +501,7 @@ function offRosterSection() {
         <div class="people-rows">${missing.map(m => `
             <div class="list-row-2line">
                 <div class="list-row-main">
-                    <div class="list-row-title">${escapeHtml(m.user_name || 'Unknown')}</div>
+                    <div class="list-row-title">${renderPrincipal(m.user, { name: m.user_name, nameClass: '' })}</div>
                     <div class="list-row-sub">${escapeHtml(m.user_email || '')}${m.user_email ? ' · ' : ''}deactivated account, ${escapeHtml(m.role || 'member')}</div>
                 </div>
                 ${m.user_id !== me && m.role !== 'owner' ? `<div class="list-row-right"><button class="btn btn-danger-outline btn-small" data-action="remove-member" data-user-id="${escapeAttr(m.user_id)}">Remove from team</button></div>` : ''}
@@ -655,7 +656,7 @@ export function renderPerson(entry, { withIssues = true } = {}) {
             </div>
         </div>
         <div class="person-profile">
-            ${renderAvatar(entry, 'avatar person-avatar-large')}
+            ${principalAvatar(entry, { size: 'avatar person-avatar-large' })}
             <div class="person-profile-body">
                 <h2 class="person-profile-name" tabindex="-1">${escapeHtml(entry.name)}${entry.pronouns ? `<span class="person-pronouns">${escapeHtml(entry.pronouns)}</span>` : ''}</h2>
                 ${entry.mention_handle ? `<div class="person-handle">@${escapeHtml(entry.mention_handle)}</div>` : ''}

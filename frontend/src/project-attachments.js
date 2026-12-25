@@ -4,6 +4,7 @@
  * the ticket it is on.
  */
 
+import { principalLabel } from './principal.js';
 import { api } from './api.js';
 import { formatFileSize } from './attachments.js';
 import { escapeHtml, escapeAttr, formatTimeAgo, formatStatus } from './utils.js';
@@ -23,7 +24,7 @@ function draw(html) {
 }
 
 function renderFile(a) {
-    const meta = [formatFileSize(a.size), a.uploader_name || 'Unknown', formatTimeAgo(a.created_at)];
+    const meta = [formatFileSize(a.size), principalLabel(a.uploader, { name: a.uploader_name, fallback: 'Unknown' }), formatTimeAgo(a.created_at)];
     return `
         <li class="space-file" tabindex="-1">
             <div class="space-file-name">${escapeHtml(a.filename)}</div>

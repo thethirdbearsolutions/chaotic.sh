@@ -2,9 +2,10 @@
  * Epics module - Epics list view: progress toward each goal (CHT-831, CHT-1902)
  */
 
+import { principalAvatar, principalLabel } from './principal.js';
 import { api } from './api.js';
-import { escapeHtml, escapeAttr, formatTimeAgo, renderAvatar } from './utils.js';
-import { getAssigneeById, formatAssigneeName } from './assignees.js';
+import { escapeHtml, escapeAttr, formatTimeAgo } from './utils.js';
+import { getAssigneeById } from './assignees.js';
 import { navigateToEpicByIdentifier } from './router.js';
 import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
 import { getProjects } from './projects.js';
@@ -309,8 +310,8 @@ function renderRow(node, { grouped, depth, shownSubs }) {
     // The epic's assignee as /issues draws one: an avatar, named on hover,
     // or the empty-person mark (CHT-2097 review).
     const who = e.owner ? (getAssigneeById(e.owner.id) || e.owner) : null;
-    const owner = `<span class="epic-assignee" title="${escapeAttr(who ? formatAssigneeName(who) : 'Unassigned')}">${who
-        ? renderAvatar(who, 'avatar-small')
+    const owner = `<span class="epic-assignee" title="${escapeAttr(who ? principalLabel(who, { fallback: 'User' }) : 'Unassigned')}">${who
+        ? principalAvatar(who)
         : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>'}</span>`;
     const empty = rolledTotal(children) <= 0;
 

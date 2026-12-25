@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.PrincipalSummary
 import sh.chaotic.api.models.TeamRole
 
 import kotlinx.serialization.Serializable
@@ -35,7 +36,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * Schema for team member response.
+ * Schema for team member response.  ``user`` is the member as a principal summary, so a client can tell a person from an agent without a second lookup (CHT-1429).
  *
  * @param id 
  * @param userId 
@@ -46,6 +47,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param userEmail 
  * @param isActive 
  * @param mentionHandle 
+ * @param user 
  */
 @Serializable
 
@@ -76,7 +78,10 @@ data class TeamMemberResponse (
     val isActive: kotlin.Boolean? = true,
 
     @SerialName(value = "mention_handle")
-    val mentionHandle: kotlin.String? = null
+    val mentionHandle: kotlin.String? = null,
+
+    @SerialName(value = "user")
+    val user: PrincipalSummary? = null
 
 ) {
 

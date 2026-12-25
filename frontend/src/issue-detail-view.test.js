@@ -1643,7 +1643,7 @@ describe('issue-detail-view', () => {
 
             // CHT-2020: rituals render into the gate panel under the title.
             const ritualsHtml = document.getElementById('ticket-gate').innerHTML;
-            expect(ritualsHtml).toContain('Alice attested');
+            expect(document.getElementById('ticket-gate').textContent).toContain('Alice attested');
             expect(ritualsHtml).toContain('All files reviewed');
             // No signed-in admin here, so it waits on one.
             expect(ritualsHtml).toContain('Waiting on an admin');

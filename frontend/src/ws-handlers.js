@@ -5,6 +5,8 @@
  * Each handler is self-contained and subscribes to specific events.
  */
 
+import { getAssigneeById } from './assignees.js';
+import { principalLabel } from './principal.js';
 import { upsertIssue, removeIssue } from './issue-store.js';
 import { subscribe } from './ws.js';
 import { getIssues, setIssues, getDetailNavContext, setDetailNavContext, getCurrentUser, setCurrentUser, setCurrentTeam, getCurrentView, getCurrentDetailIssue } from './state.js';
@@ -156,9 +158,11 @@ function handleLiveFeedForbidden() {
 /**
  * "You" for the signed-in user, else the name the event carries.
  */
-function actorName(id, name) {
+function actorName(id, name, principal = null) {
     if (id && id === getCurrentUser()?.id) return 'You';
-    return name || 'Someone';
+    // A broadcast may carry only the id and name: the team directory
+    // still knows whether it is an agent (CHT-1429).
+    return principalLabel(principal || (id ? getAssigneeById(id) : null), { name, fallback: 'Someone' });
 }
 
 /**
@@ -167,7 +171,7 @@ function actorName(id, name) {
  * "New issue: CHT-N", which said that something happened and nothing else.
  */
 export function describeCreatedIssue(data) {
-    const who = actorName(data.creator_id, data.creator_name);
+    const who = actorName(data.creator_id, data.creator_name, data.creator);
     const head = data.title
         ? `${who} created ${data.identifier}: ${data.title}`
         : `${who} created ${data.identifier}`;
@@ -180,7 +184,7 @@ export function describeCreatedIssue(data) {
     if (data.assignee_id) {
         facts.push(data.assignee_id === getCurrentUser()?.id
             ? 'assigned to you'
-            : `assigned to ${data.assignee_name || 'someone'}`);
+            : `assigned to ${principalLabel(data.assignee, { name: data.assignee_name })}`);
     }
     if (data.parent_identifier) facts.push(`under ${data.parent_identifier}`);
     return facts.length ? [head, facts.join(' · ')] : [head];
@@ -190,7 +194,8 @@ export function describeCreatedIssue(data) {
 export function describeDeletedIssue(data, title) {
     const label = title ? `${data.identifier}: ${title}` : data.identifier;
     if (data.deleted_by_id || data.deleted_by_name) {
-        return [`${actorName(data.deleted_by_id, data.deleted_by_name)} deleted ${label}`];
+        const who = actorName(data.deleted_by_id, data.deleted_by_name, data.deleted_by);
+        return [`${who} deleted ${label}`];
     }
     return [`Issue ${label} was deleted`];
 }

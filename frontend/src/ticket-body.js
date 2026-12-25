@@ -19,7 +19,8 @@
  * Pure render functions; issue-detail-view.js owns the data and wiring.
  */
 
-import { escapeHtml, escapeAttr, formatTimeAgo, avatarInitial } from './utils.js';
+import { renderPrincipal, principalInitial, principalTitle } from './principal.js';
+import { escapeHtml, escapeAttr, formatTimeAgo } from './utils.js';
 import { getStatusIcon } from './issue-list.js';
 import { renderCommentContent } from './rich-text.js';
 
@@ -110,20 +111,16 @@ export function renderRelatedWork(issue, subIssues = [], relations = [], { forma
         </section>`;
 }
 
-// No agent/session chip on the timeline: the name is enough here
-// (CHT-2026). Whose agent it is stays on hover.
-const authorTitle = (author) => (author && author.is_agent
-    ? ` title="${escapeAttr(author.owner_name ? `AI agent of ${author.owner_name}` : 'AI agent')}"`
-    : '');
-
+// No agent/session chip on the timeline (CHT-2026): an agent's avatar is
+// square instead, and whose agent it is stays on hover (CHT-1429).
 function renderComment(comment) {
-    const initial = avatarInitial(comment.author_name);
+    const face = principalInitial(comment.author, { name: comment.author_name });
     return `
         <li class="comment timeline-comment">
-            <div class="comment-avatar">${initial}</div>
+            <div class="comment-avatar${face.cls}"${face.title}>${face.initial}</div>
             <div class="comment-body">
                 <div class="comment-header">
-                    <span class="comment-author"${authorTitle(comment.author)}>${escapeHtml(comment.author_name || 'User')}</span>
+                    ${renderPrincipal(comment.author, { name: comment.author_name, fallback: 'User', nameClass: 'comment-author', badge: false, avatarElsewhere: true })}
                     <span class="comment-date">${escapeHtml(formatTimeAgo(comment.created_at))}</span>
                 </div>
                 <div class="comment-content markdown-body">${renderCommentContent(comment.content).trim()}</div>
@@ -164,7 +161,7 @@ function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingR
             <span class="timeline-dot" aria-hidden="true"></span>
             <div class="timeline-event-body">
                 <span class="timeline-text">${text}</span>${inline}
-                <span class="timeline-meta">· ${escapeHtml(formatActor(activity))} · ${escapeHtml(formatTimeAgo(activity.created_at))}</span>
+                <span class="timeline-meta">· <span${activity.user?.is_agent ? ` title="${escapeAttr(principalTitle(activity.user))}"` : ''}>${escapeHtml(formatActor(activity))}</span> · ${escapeHtml(formatTimeAgo(activity.created_at))}</span>
                 ${below}
             </div>
         </li>`;
