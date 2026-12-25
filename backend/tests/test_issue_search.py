@@ -69,6 +69,7 @@ async def test_signing_out_is_logging_out_and_nothing_else(find, file, test_proj
     await file(test_project, "The log file fills the disk")
     await file(test_project, "Sign the contract")
     await file(test_project, "Users are logged out at night")
+    await file(test_project, "The log says we are out of paper in the printer")
     await file(test_project, "Logout button is hidden")
     await file(test_project, "Login page is slow")
     assert sorted(titles(await find("sign out"))) == ["Logout button is hidden", "Users are logged out at night"]
@@ -162,13 +163,62 @@ async def test_the_query_syntax_means_nothing(find, file, test_project):
     assert titles(await find('"lamps" -blue*')) == ["Blue lamp, not a red one"]
 
 
+async def test_pages_hold_still_when_all_changed_at_once(find, file, test_project):
+    for n in range(12):
+        await file(test_project, f"Blue lamp {n}" if n % 2 else f"Lamp, painted blue, {n}")
+    await execute_raw("UPDATE issues SET updated_at = '2026-10-01 00:00:00'")
+    ids = [f["id"] for f in await find("blue lamp")]
+    assert ids == sorted(ids[:6]) + sorted(ids[6:]) and len(set(ids)) == 12
+    assert [(await find("blue lamp", skip=n, limit=1))[0]["id"] for n in range(12)] == ids
+
+
+async def test_accents_do_not_matter(find, file, test_project):
+    await file(test_project, "The caf\u00e9 menu")
+    await file(test_project, "\u1ed5 bi menu")
+    for q in ("cafe menus", "caf\u00e9 menus", "cafe\u0301 menus"):
+        assert "The caf\u00e9 menu" == titles(await find(q))[0], q
+    assert issue_search.terms("cafe\u0301 menu")[0] == '"caf\u00e9"'
+    assert titles(await find("o bi"))[0] == "\u1ed5 bi menu"
+
+
+async def test_an_excerpt_is_short_and_harmless(find, file, test_project):
+    for n, text in enumerate(("lamp" + "-" * 200_000 + "zebra", "zebra lamp " + "x" * 200_000, "\u6a2a" * 200_000 + " zebra")):
+        await file(test_project, f"Pasted {n}", text)
+    found = await find("crossing zebra")
+    assert len(found) == 3
+    for f in found:
+        assert "zebra" in f["excerpt"] and len(f["excerpt"]) < 400
+    await file(test_project, "Window", "\x1b]0;mine\x07 the \x1b[2Jcurtain\u202e rail")
+    for q in ("curtain rails", "curtain"):
+        [one] = await find(q)
+        assert one["excerpt"] == "]0;mine the [2Jcurtain rail"
+    await file(test_project, "Purple curtains rod", "nothing \x02 here \x03")
+    assert [f["excerpt"] for f in await find("purple rods")] == [None]
+
+
+async def test_a_ticket_changed_between_the_two_queries_is_there_once(file, test_project, test_team, monkeypatch):
+    one = await file(test_project, "Blue lamp")
+    real, asked = issue_search.execute_raw, []
+
+    async def between(sql, params=None):
+        if "WITH hits" in sql:
+            await real("UPDATE issues SET title = 'Lamp that is blue' WHERE id = ?", [one.id])
+        asked.append(sql)
+        return await real(sql, params)
+    monkeypatch.setattr(issue_search, "execute_raw", between)
+    found = await issue_search.search(test_team.id, "blue lamp", loose=True)
+    assert [f.issue.id for f in found] == [one.id] and len(asked) >= 2
+
+
 async def test_the_words_searched_for():
     assert issue_search.terms("the log file is full") == ['"log"', '"file"', '"full"*']
-    assert issue_search.terms("signed out while paying") == [issue_search._GOING, '"paying"*']
+    assert issue_search.terms("signed out while paying") == [issue_search._GOING, '"paying"']
     assert issue_search.terms("log-in") == issue_search.terms("signed on") == issue_search.terms("logins") == [issue_search._COMING]
+    assert issue_search.terms("lamp lamps zebra quartz") == ['"lamp"', '"zebra"', '"quartz"*']
+    assert issue_search.terms("is used")[-1] == '"used"'  # not all that begins with "us"
     assert issue_search.terms("login then logout") == [issue_search._COMING, issue_search._GOING]
     assert issue_search.terms("sign the contract") == ['"sign"', '"contract"*']
-    assert issue_search.terms("which of these") == ['"which"', '"of"', '"these"*']  # nothing else to go by
+    assert issue_search.terms("which of these") == ['"which"', '"of"', '"these"']  # nothing else to go by
     assert issue_search.terms("lamp ") == ['"lamp"']  # a finished word
     assert issue_search.terms("ENG-12") == issue_search.terms("#12") == issue_search.terms("ENG-") == []
     assert len(issue_search.terms(" ".join(f"w{n}" for n in range(60)))) == 12
@@ -204,6 +254,11 @@ async def test_the_table_stays_in_step(client, auth_headers, file, test_team, fi
         assert (await client.patch(f"/api/issues/{made['id']}", json=change, headers=auth_headers)).status_code == 200
         assert await _in_step(), change
     assert await find("kettles") == [] and titles(await find("teapots")) == ["A teapot"]
+    # Saving a ticket writes every column; what's unchanged isn't written again.
+    await execute_raw("UPDATE issue_search SET title = 'Untouched'")
+    await execute_raw("UPDATE issues SET title = title, description = description")
+    assert await execute_raw("SELECT DISTINCT title FROM issue_search") == [{"title": "Untouched"}]
+    await execute_raw("UPDATE issue_search SET title = (SELECT i.title FROM issues i JOIN issue_search_rows r ON r.issue_id = i.id WHERE r.id = issue_search.rowid)")
     await execute_raw("UPDATE issues SET title = 'Raw' WHERE id = ?", [made["id"]])
     assert await _in_step()
     gone = await file(kept, "Gone")

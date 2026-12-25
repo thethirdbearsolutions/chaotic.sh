@@ -129,6 +129,8 @@ def _trigger_writes(connection, name, table, before) -> set[str]:
     if any(re.search(r"\bRAISE\s*\(", sql, re.I) for sql, in connection.execute(
             "SELECT sql FROM sqlite_master WHERE name = ? UNION SELECT sql FROM sqlite_temp_master WHERE name = ?", (name, name))):
         return {f"adds a trigger that can stop a write: {name}"}
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE name = ? AND sql LIKE '%BEFORE%'", (name,)).fetchone():
+        return {f"adds a trigger that runs before a write, which can change it: {name}"}
     writes = {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE}
     return {f"adds a trigger that writes to {t}" for action, t in actions if action in writes and t in before}
 
@@ -140,6 +142,7 @@ def _found_by_running(path, statements) -> set[str]:
     found: set[str] = set()
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         before = _columns(connection)
+        there, made = _triggers(connection), set()
         actions = []
 
         def authorize(action, first, second, _database, _trigger):
@@ -167,6 +170,8 @@ def _found_by_running(path, statements) -> set[str]:
                 found.add(f"replaces rows: {sql[:80]}")
             if _EDITS_SCHEMA.search(sql):
                 found.add("edits the stored schema by hand")
+            made |= _triggers(connection) - triggers
+            found.update(f"drops the trigger {name}" for name, _ in there - _triggers(connection))
             for name, table in _triggers(connection) - triggers:
                 found.update(_trigger_writes(connection, name, table, before))
             now = _columns(connection)
@@ -175,6 +180,11 @@ def _found_by_running(path, statements) -> set[str]:
                     found.add(f"drops {table}")
                 else:
                     found.update(f"drops {table}.{column}" for column in columns - now[table])
+        for name, table in made & _triggers(connection):
+            try:
+                _trigger_writes(connection, name, table, before)
+            except sqlite3.Error as e:
+                found.add(f"leaves a trigger that fails: {name}: {e}")
     return found
 
 
@@ -333,6 +343,11 @@ def _check(tmp_path, current, body, declaration="changes_existing_data = False",
     ('ctx.execute("CREATE TRIGGER tidy AFTER INSERT ON labels BEGIN DELETE FROM issues; END")',
      "adds a trigger that writes to issues"),
     ('ctx.execute("CREATE TRIGGER keep BEFORE DELETE ON labels BEGIN SELECT RAISE(IGNORE); END")', "can stop a write"),
+    ('ctx.execute("CREATE TABLE copies (name TEXT)")\nctx.execute("CREATE TRIGGER tidy BEFORE DELETE ON labels BEGIN '
+     'DELETE FROM copies; END")', "runs before a write"),
+    ('ctx.execute("CREATE TABLE copies (name TEXT)")\nctx.execute("CREATE TRIGGER tidy AFTER DELETE ON labels BEGIN '
+     'DELETE FROM copies; END")\nctx.execute("DROP TABLE copies")', "leaves a trigger that fails"),
+    ('ctx.execute("DROP TRIGGER issue_search_update")', "drops the trigger issue_search_update"),
     ('ctx.execute("CREATE TABLE copies (name TEXT)")\nctx.execute("CREATE TRIGGER tidy AFTER DELETE ON labels BEGIN '
      'INSERT INTO copies VALUES (OLD.name); UPDATE issues SET title = 1; END")', "adds a trigger that writes to issues"),
     ('import shutil\nshutil.rmtree("/nowhere", ignore_errors=True)', "imports shutil"),

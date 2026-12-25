@@ -2387,15 +2387,20 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
     return True
 
 
+# SQLite 3.44.0 to 3.45.0 can't check a full-text table in a file opened
+# read-only, and says so as if it were damage (CHT-2566).
+_NOT_CHECKED = re.compile(r"unable to validate the inverted index for FTS\d table .*: attempt to write a readonly database")
+
+
 def _damage(db_path: Path) -> str | None:
     """What SQLite finds wrong with a database file that nothing has open,
     or None. Leaves no -wal or -shm beside it."""
     try:
         with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
-            found = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+            found = [str(row[0]) for row in conn.execute("PRAGMA quick_check(20)")]
     except sqlite3.Error as e:
         return str(e)
-    return None if found == "ok" else str(found)
+    return next((line for line in found if line != "ok" and not _NOT_CHECKED.search(line)), None)
 
 
 def _fsync_dir(directory: Path) -> None:

@@ -9,6 +9,7 @@ those that share as many, rare words and words in the title count for more. The 
 from __future__ import annotations
 
 import re
+import secrets
 import unicodedata
 from dataclasses import dataclass
 
@@ -34,11 +35,17 @@ _COMMON = frozenset(
     "me my not of on or our she so some that the their them then there these they this those to too us was we were "
     "what when where which while who whoever will with would you your".split()
 )
-# "Signed out" and "logged out" are the same event. Only with "in" or "out"
-# beside it: a log is also a file, and a sign is also a sign.
+# "Signed out" and "logged out" are the same event, and so are the two "in"s.
+# Only with the "in" or "out" beside it, in the query and in the ticket: a log
+# is also a file, and a sign is also a sign. "Log the customer out" is near enough.
 _ACCOUNT = re.compile(r"\b(?:sign|signed|signing|signs|log|logged|logging|logs)[\s-]+(in|on|out|off)\b|\b(?:sign|log)(in|out)s?\b")
-_COMING = '("log" OR "sign") AND ("in" OR "on") OR "login" OR "signin"'
-_GOING = '("log" OR "sign") AND ("out" OR "off") OR "logout" OR "signout"'
+_COMING = '"log in" OR "sign in" OR "log on" OR "sign on" OR "login" OR "signin"'
+_GOING = 'NEAR("log" "out", 2) OR NEAR("sign" "out", 2) OR "log off" OR "sign off" OR "logout" OR "signout"'
+# What the full-text table may cut off a word. What's left of "used" would
+# begin "user" as well.
+_ENDING = re.compile(r"(?:s|e|y|ed|er|al|ic|ing|ion|ive|ful|ment|ness)$")
+# Not shown: they'd move the cursor, or turn the text around.
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
 @dataclass(frozen=True)
@@ -64,28 +71,41 @@ def terms(query: str) -> list[str]:
     words = _WORD.findall(text)
     counting = [w for w in words if w not in _COMMON] or ([] if out else words)
     unfinished = words[-1] if words and re.search(r"[^\W_]$", text) else None
-    for word in dict.fromkeys(counting):
+    seen = set()
+    for word in counting:
+        # "Lamp" and "lamps" are one word.
+        root = re.sub(r"(?:ing|ed|es|s|e)$", "", word) if len(word) > 4 else word
+        if root in seen or word in seen:
+            continue
+        seen |= {root, word}
         # The last one may still be being typed.
-        out.append(f'"{word}"' + ("*" if word == unfinished and len(word) > 2 else ""))
+        out.append(f'"{word}"' + ("*" if word == unfinished and len(word) > 2 and not _ENDING.search(word) else ""))
     return out[:_MOST_WORDS]
 
 
+def _cut(text: str, at: int, end: int) -> str:
+    """`text` around what's between `at` and `end`, on one line and not in
+    the middle of a word where that can be helped."""
+    spare = max(0, _EXCERPT_CHARS - (end - at)) // 2
+    left, right = max(0, at - spare), min(len(text), end + spare, at + 2 * _EXCERPT_CHARS)
+    if left > 0:
+        space = text.find(" ", left, at)
+        left = space + 1 if space >= 0 else left
+    if right < len(text):
+        space = text.rfind(" ", end, right)
+        right = space if space >= 0 else right
+    shown = " ".join(_CONTROL.sub("", text[left:right]).split())
+    return ("…" if left > 0 and not shown.startswith("…") else "") + shown + ("…" if right < len(text) and not shown.endswith("…") else "")
+
+
 def _phrase_excerpt(description: str | None, query: str) -> str | None:
+    """The line that has the query as typed."""
     found = re.search(re.escape(query), description or "", re.I)
     if not found:
         return None
     start = description.rfind("\n", 0, found.start()) + 1
     end = description.find("\n", found.end())
-    end = len(description) if end < 0 else end
-    spare = max(0, _EXCERPT_CHARS - (found.end() - found.start())) // 2
-    left, right = max(start, found.start() - spare), min(end, found.end() + spare)
-    if left > start:  # not in the middle of a word
-        space = description.find(" ", left, found.start())
-        left = space + 1 if space >= 0 else left
-    if right < end:
-        space = description.rfind(" ", found.end(), right)
-        right = space if space >= 0 else right
-    return ("…" if left > start else "") + " ".join(description[left:right].split()) + ("…" if right < end else "")
+    return _cut(description[start:end if end >= 0 else None], found.start() - start, found.end() - start)
 
 
 async def search(
@@ -148,6 +168,8 @@ async def search(
                 f"ORDER BY COUNT(*) DESC, SUM(hits.score) DESC, i.updated_at DESC, i.id LIMIT ? OFFSET ?",
                 [*words, *scope_params, *phrase_params, len(words), room, before],
             )
+            # A ticket may have changed between the two queries.
+            sharing = [r for r in sharing if r["id"] not in exact]
             order += [r["id"] for r in sharing]
             excerpts = await _loose_excerpts({r["row"]: r["id"] for r in sharing}, words)
     if not order:
@@ -167,14 +189,20 @@ async def _loose_excerpts(ids: dict[int, str], words: list[str]) -> dict[str, st
     only the title has them."""
     if not ids:
         return {}
+    # Around each word found; never in a description, whatever is in it.
+    mark = f"\x02{secrets.token_hex(8)}\x03"
     # raw: a full-text table, which the ORM can't query
     rows = await execute_raw(
-        f"SELECT rowid AS row, snippet(issue_search, 1, char(2), char(3), '…', {_EXCERPT_WORDS}) AS text "
+        f"SELECT rowid AS row, snippet(issue_search, 1, ?, ?, '…', {_EXCERPT_WORDS}) AS text "
         f"FROM issue_search WHERE issue_search MATCH ? AND rowid IN ({', '.join('?' * len(ids))})",
-        [" OR ".join(f"({w})" for w in words), *ids],
+        [mark, mark, " OR ".join(f"({w})" for w in words), *ids],
     )
-    # The marks say whether the description has any of them, and are not shown.
-    return {
-        ids[r["row"]]: " ".join(r["text"].replace("\x02", "").replace("\x03", "").split())
-        for r in rows if r["text"] and "\x02" in r["text"]
-    }
+    # No mark: the description has none of them.
+    return {ids[r["row"]]: _marked(r["text"], mark) for r in rows if r["text"] and mark in r["text"]}
+
+
+def _marked(text: str, mark: str) -> str:
+    """A snippet without its marks. It's so many words long, and a word
+    can be a whole pasted file."""
+    before, found, *rest = text.split(mark)
+    return _cut(before + found + "".join(rest), len(before), len(before) + len(found))
