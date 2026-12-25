@@ -31,10 +31,17 @@ it('says what somebody is', () => {
     expect(of({ ...finch, owner_name: null })).toBe('Finch (agent)');
     expect(of({ id: 'bob', name: 'Bob', is_agent: false })).toBe('Bob');
 });
-it('finds one of them by name, and nobody when two are called that', () => {
-    const all = everybody(new Map(), { ...none, issues: [{ assignee: finch }] as Issue[] });
-    expect(byName(all, 'Finch')).toBe('finch');
-    all.set('other', { ...all.get('finch')! });
-    expect(byName(all, 'Finch')).toBeNull();
-    expect(byName(all, 'Finch', 'other')).toBe('other');
+it('remembers who was known a moment ago, and takes newer word over that', () => {
+    const before = everybody(new Map(), { ...none, issues: [{ assignee: finch }] as Issue[] });
+    expect(everybody(new Map(), none, before).get('finch')!.name).toBe('Finch');
+    expect(everybody(new Map(), { ...none, issues: [{ assignee: { ...finch, name: 'Finch II' } }] as Issue[] }, before).get('finch')!.name).toBe('Finch II');
+});
+it('finds one of them by name, the ticket’s own first, then the roster’s, and nobody when two are called that', () => {
+    const known = everybody(new Map(), { ...none, issues: [{ assignee: finch }] as Issue[] }), people = new Map<string, Person>();
+    expect(byName({ people, known }, 'Finch')).toBe('finch');
+    known.set('other', { ...known.get('finch')! });
+    expect(byName({ people, known }, 'Finch')).toBeNull();
+    people.set('other', { ...ada, user_id: 'other', name: 'Finch' });
+    expect(byName({ people, known }, 'Finch')).toBe('other');
+    expect(byName({ people, known }, 'Finch', 'finch')).toBe('finch');
 });

@@ -39,12 +39,15 @@ const LINES = {
 export const Icon = ({ is, c }: { is: keyof typeof LINES; c?: string }) => <Svg c={c}><path d={LINES[is]} /></Svg>;
 
 /** People are round, agents are square. That is the only difference drawn. */
-export const Face = memo(({ id, size = 18 }: { id: string | null; size?: number }) => {
-    const p = id ? data.known.get(id) : null;
+export function Face({ id, size = 18 }: { id: string | null; size?: number }) {
     if (!id) return <Svg c="var(--faint)" label="No assignee"><circle cx="8" cy="8" r="6" strokeDasharray="1.6 2.17" /></Svg>;
-    const name = p?.name ?? '?';
+    const p = data.known.get(id);
+    // Who it is can become known later, so that's what decides whether to draw it again.
+    return <Drawn name={p?.name ?? '?'} title={p ? called(p) : 'Someone'} agent={p?.is_agent} size={size} />;
+}
+const Drawn = memo(({ name, title, agent, size }: { name: string; title: string; agent?: boolean; size: number }) => {
     const hue = [...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7);
-    return <span className="face" data-agent={p?.is_agent || undefined} title={p ? called(p) : 'Someone'} style={{ width: size, height: size, fontSize: size * 0.5, '--hue': hue } as React.CSSProperties}>{name[0]}</span>;
+    return <span className="face" data-agent={agent || undefined} title={title} style={{ width: size, height: size, fontSize: size * 0.5, '--hue': hue } as React.CSSProperties}>{name[0]}</span>;
 });
 export const Dot = ({ c }: { c: string }) => <span className="dot" style={{ background: c }} />;
 export const Keys = ({ k }: { k?: string }) => k ? <span className="keys">{k.split(' ').map((part, i) => <kbd key={i}>{pretty(part)}</kbd>)}</span> : null;

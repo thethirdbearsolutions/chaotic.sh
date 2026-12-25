@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from 'react';
 import { Refusal, createChanges, type Change, type Fields, type Kind, type Left, type Moved, type Part, type Step } from './changes.ts';
 import { desk, life } from './desk.ts';
-import { everybody } from './known.ts';
+import { everybody, type Known } from './known.ts';
 import { patch as send, read, recall } from './batch.ts';
 import { each, later as soon } from './later.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
@@ -195,6 +195,9 @@ const views = {
     entry: changes.of<Entry>('entry'), sprint: changes.of<Sprint>('sprint'), aside: changes.of<Aside>('aside'),
 };
 
+/** Everybody met on this visit, in this team. */
+const met = { team: '', who: new Map<string, Known>(), of(team: string, all: (before: Map<string, Known>) => Map<string, Known>) { return met.who = all(met.team === team ? met.who : (met.team = team, new Map())); } };
+
 // ---- the data ---------------------------------------------------------------
 export const data = {
     ready: false, live: false, signedOut: false, /** How many changes the server has turned down. */ refused: 0,
@@ -204,7 +207,7 @@ export const data = {
     blockers: new Map<string, string[]>(), activity: new Map<string, Activity[]>(), relations: new Map<string, Relation[]>(),
     issues: views.issue.view,
     /** Everybody to show by name, those no longer on the roster too. */
-    get known() { return derive('known', () => everybody(data.people, { issues: views.issue.view.values(), comments: views.comment.view.values(), activity: data.activity.values(), entries: views.entry.view.values() })); },
+    get known() { return derive('known', () => met.of(data.team.id, (before) => everybody(data.people, { issues: views.issue.view.values(), comments: views.comment.view.values(), activity: data.activity.values(), entries: views.entry.view.values() }, before))); },
     get byKey() { return derive('byKey', () => new Map([...views.issue.view.values()].map((i) => [i.identifier, i.id]))); },
     get sprints() { return derive('sprints', () => [...views.sprint.view.values()]); },
     get comments() { return derive('comments', () => groupBy(views.comment.view.values(), (c) => c.issue_id)); },
