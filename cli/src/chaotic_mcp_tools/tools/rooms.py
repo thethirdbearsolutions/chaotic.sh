@@ -5,7 +5,7 @@ Opening and ending a room stay on the command line.
 from __future__ import annotations
 
 import contextlib
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Annotated
 
 from pydantic import Field
@@ -13,7 +13,7 @@ from pydantic import Field
 from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
 from ..errors import BackendError, ToolInputError, TransportError, backend_error_payload
-from ..shapes import listing
+from ..shapes import as_time, listing
 
 # The most comments one answer holds.
 MOST = 50
@@ -108,12 +108,11 @@ def _shown(found: dict, me: str, about: bool = False) -> dict:
 
 def _time(value: str) -> datetime:
     try:
-        at = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        return as_time(value)
     except ValueError:
         raise ToolInputError(
             f"`after` is a time, as an earlier answer gave it, not '{value}'. Omit it for the latest comments."
         ) from None
-    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
 async def _read(backend: Backend, found: dict, since: datetime | None) -> dict:

@@ -858,6 +858,7 @@ class TestIssueViewBody:
     async def test_caps_comments_and_reports_counts(self, fake):
         result = await _tools(fake)["issue_view"]("CHT-1")
         assert result["comment_count"] == 25
+        assert result["earlier_comments"] == 5
         assert len(result["comments"]) == RESPONSE_SHAPES["issue_view_comment_cap"]
         assert result["comments"][-1] == {"id": "c24"}  # newest kept
         assert fake.calls_to("list_comments") == [(("i1", RESPONSE_SHAPES["issue_view_fetch_limit"]), {})]

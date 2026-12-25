@@ -45,6 +45,7 @@ from ..estimates import off_scale_warning
 from ..quota import ASK_AGENT, quota_line
 from ..ready import count_wheres, keeps_labels_out, labels_message, nothing_ready_message, todo_only
 from ..shapes import (
+    as_time,
     COMPACT_ISSUE_FIELDS,
     DETAIL_ISSUE_DESC,
     ISSUE_VIEW_COMMENT_CAP,
@@ -161,7 +162,7 @@ async def issue_list(
                           "Wins over all_projects.")
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
-    limit: Annotated[int, Field(description="Maximum number of issues to return.", ge=1, le=500)] = 50,
+    limit: Annotated[int, Field(description="Most issues to return.", ge=1, le=500)] = 50,
     sort_by: Annotated[SORT_FIELDS, Field(description="Sort field.")] = "updated",
     order: Annotated[SORT_ORDER, Field(description="Sort direction.")] = "desc",
     detail: Annotated[bool, Field(description=DETAIL_ISSUE_DESC)] = False,
@@ -169,7 +170,7 @@ async def issue_list(
     """List issues in a project (or team-wide with all_projects=true), with filters.
 
     Compact rows plus `count` and `truncated`; truncated=true means `limit`
-    cut the list: narrow the filter rather than assume you saw everything.
+    cut the list: narrow the filter.
     With `where` there is also `total` (every match) and `where` (the query
     as the server read it).
     """
@@ -279,14 +280,29 @@ async def _all_comments(backend: Backend, issue_id: str) -> list:
 async def issue_view(
     backend: Backend,
     identifier: Annotated[str, Field(description="Issue identifier, e.g. CHT-123.")],
+    before: Annotated[str | None, Field(description="Only the 20 comments before this `created_at`.")] = None,
 ) -> dict:
-    """Show full issue detail: fields, description, the newest comments
-    (up to 20, with `comment_count`), and compact rows for its sub-issues
-    (with `sub_issue_count`)."""
+    """Show full issue detail: fields, description, the newest 20 comments
+    (`earlier_comments` more: see `before`), and compact rows for its
+    sub-issues (with `sub_issue_count`)."""
+    try:
+        until = as_time(before) if before is not None else None
+    except ValueError:
+        raise ToolInputError(
+            f"`before` is a time, such as the first comment's `created_at`, not '{before}'. "
+            "Omit it for the newest comments."
+        ) from None
     iss = dict(await backend.get_issue(identifier))
     comments = await _all_comments(backend, iss["id"])
-    iss["comment_count"] = len(comments)
-    iss["comments"] = list(comments[-ISSUE_VIEW_COMMENT_CAP:])
+    count = len(comments)
+    if until is not None:
+        comments = [c for c in comments if as_time(c["created_at"]) < until]
+    shown = comments[-ISSUE_VIEW_COMMENT_CAP:]
+    said = {"comment_count": count, "earlier_comments": len(comments) - len(shown), "comments": shown}
+    if until is not None:
+        # Not the ticket again with every page: a description can be long.
+        return {"identifier": iss["identifier"], **said}
+    iss |= said
     try:
         subs = await backend.list_sub_issues(iss["id"], ISSUE_VIEW_FETCH_LIMIT) or []
     except BackendError:
@@ -781,7 +797,7 @@ async def issue_comment(
 ) -> dict:
     """Add a comment to an issue, optionally assigning it in the same call.
 
-    `url` is the issue's page, for telling a person where you replied.
+    `url` is the issue's page, to give a person.
     `warnings` names an @handle that reached nobody, with the handles to use
     instead when it was ambiguous.
 
@@ -970,7 +986,7 @@ async def issue_ready(
         Field(description="Query across every project in the team instead of just the current/given one.")
     ] = False,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
-    limit: Annotated[int, Field(description="Maximum number of issues to return.", ge=1, le=500)] = 20,
+    limit: Annotated[int, Field(description="Most issues to return.", ge=1, le=500)] = 20,
     detail: Annotated[bool, Field(description=DETAIL_ISSUE_DESC)] = False,
 ) -> dict:
     """List issues that are open, unblocked, and unclaimed: what you can start now.
@@ -1072,7 +1088,7 @@ async def _nothing_ready(
 async def issue_revisions(
     backend: Backend,
     identifier: Annotated[str, Field(description="Issue identifier, e.g. CHT-123.")],
-    limit: Annotated[int, Field(description="Maximum number of revisions to return.", ge=1, le=500)] = 20,
+    limit: Annotated[int, Field(description="Most revisions to return.", ge=1, le=500)] = 20,
 ) -> dict:
     """List an issue's earlier descriptions, newest first.
 

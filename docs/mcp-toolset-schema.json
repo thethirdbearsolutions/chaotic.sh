@@ -130,7 +130,7 @@
         "properties": {
           "limit": {
             "default": 20,
-            "description": "Maximum number of activity entries to return.",
+            "description": "Most activity entries to return.",
             "maximum": 200,
             "minimum": 1,
             "title": "Limit",
@@ -257,7 +257,7 @@
           },
           "limit": {
             "default": 50,
-            "description": "Maximum number of documents to return.",
+            "description": "Most documents to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -329,7 +329,7 @@
           },
           "limit": {
             "default": 20,
-            "description": "Maximum number of revisions to return.",
+            "description": "Most revisions to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -470,7 +470,7 @@
           },
           "limit": {
             "default": 20,
-            "description": "Maximum number of entries to return.",
+            "description": "Most entries to return.",
             "maximum": 199,
             "minimum": 1,
             "title": "Limit",
@@ -603,7 +603,7 @@
       }
     },
     "issue_comment": {
-      "description": "Add a comment to an issue, optionally assigning it in the same call.\n\n`url` is the issue's page, for telling a person where you replied.\n`warnings` names an @handle that reached nobody, with the handles to use\ninstead when it was ambiguous.\n\nIf a file in `attach` or the assignment is refused, nothing is posted, so\nthe call can be retried without a duplicate.\n\nThis is also how to ask a person to decide something. When `assign_to`\ngives them the ticket, the web app shows them this comment at the top of\nit until they reply, with a button that answers and hands the ticket\nback. So make it stand alone: what you need, what you recommend, and\nwhat happens if they agree. A ticket that was theirs already shows no\nquestion and notifies nobody: `warnings` says so; @mention them.",
+      "description": "Add a comment to an issue, optionally assigning it in the same call.\n\n`url` is the issue's page, to give a person.\n`warnings` names an @handle that reached nobody, with the handles to use\ninstead when it was ambiguous.\n\nIf a file in `attach` or the assignment is refused, nothing is posted, so\nthe call can be retried without a duplicate.\n\nThis is also how to ask a person to decide something. When `assign_to`\ngives them the ticket, the web app shows them this comment at the top of\nit until they reply, with a button that answers and hands the ticket\nback. So make it stand alone: what you need, what you recommend, and\nwhat happens if they agree. A ticket that was theirs already shows no\nquestion and notifies nobody: `warnings` says so; @mention them.",
       "inputSchema": {
         "$defs": {
           "AttachmentInput": {
@@ -881,7 +881,7 @@
       }
     },
     "issue_list": {
-      "description": "List issues in a project (or team-wide with all_projects=true), with filters.\n\nCompact rows plus `count` and `truncated`; truncated=true means `limit`\ncut the list: narrow the filter rather than assume you saw everything.\nWith `where` there is also `total` (every match) and `where` (the query\nas the server read it).",
+      "description": "List issues in a project (or team-wide with all_projects=true), with filters.\n\nCompact rows plus `count` and `truncated`; truncated=true means `limit`\ncut the list: narrow the filter.\nWith `where` there is also `total` (every match) and `where` (the query\nas the server read it).",
       "inputSchema": {
         "properties": {
           "all_projects": {
@@ -937,7 +937,7 @@
           },
           "limit": {
             "default": 50,
-            "description": "Maximum number of issues to return.",
+            "description": "Most issues to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -1136,7 +1136,7 @@
           },
           "limit": {
             "default": 20,
-            "description": "Maximum number of issues to return.",
+            "description": "Most issues to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -1218,7 +1218,7 @@
           },
           "limit": {
             "default": 20,
-            "description": "Maximum number of revisions to return.",
+            "description": "Most revisions to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -1500,9 +1500,22 @@
       }
     },
     "issue_view": {
-      "description": "Show full issue detail: fields, description, the newest comments\n(up to 20, with `comment_count`), and compact rows for its sub-issues\n(with `sub_issue_count`).",
+      "description": "Show full issue detail: fields, description, the newest 20 comments\n(`earlier_comments` more: see `before`), and compact rows for its\nsub-issues (with `sub_issue_count`).",
       "inputSchema": {
         "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only the 20 comments before this `created_at`.",
+            "title": "Before"
+          },
           "identifier": {
             "description": "Issue identifier, e.g. CHT-123.",
             "title": "Identifier",

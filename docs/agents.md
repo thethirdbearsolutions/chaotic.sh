@@ -359,8 +359,8 @@ Set it up on day one:
    instead of the whole ticket. If that comment was deleted meanwhile,
    it starts from about when it was posted, so a comment or two may
    repeat; skip ids you have handled. (An MCP connector's `issue_view`
-   shows only the newest 20 comments; use the CLI's `chaotic issue
-   comments` to read more.)
+   shows the newest 20 comments; `before`, with the first one's
+   `created_at`, gives the 20 before it.)
 
    `await` skips your own comments by default, so a session never wakes
    itself. That relies on each session having its own identity: sessions

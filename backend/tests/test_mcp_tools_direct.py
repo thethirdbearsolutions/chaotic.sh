@@ -2182,6 +2182,28 @@ class TestCompactListing:
         assert [c["content"] for c in view["comments"]][-1] == "c104"
         assert len(view["comments"]) == tools.ISSUE_VIEW_COMMENT_CAP
 
+    async def test_every_comment_of_a_long_ticket_can_be_read(self, test_project):
+        """Only the newest 20 could be (CHT-2754)."""
+        iss = await tools.issue_create(title="Chatty", description="Long.")
+        for i in range(45):
+            await tools.issue_comment(iss["identifier"], content=f"c{i}")
+        page = await tools.issue_view(iss["identifier"])
+        read, pages = page["comments"], 1
+        while page["earlier_comments"]:
+            page = await tools.issue_view(iss["identifier"], before=page["comments"][0]["created_at"])
+            # Without the rest of the ticket, which would come again each time.
+            assert set(page) == {"identifier", "comment_count", "earlier_comments", "comments"}
+            assert page["comment_count"] == 45
+            read, pages = page["comments"] + read, pages + 1
+        assert [c["content"] for c in read] == [f"c{i}" for i in range(45)]
+        assert pages == 3
+        assert (await tools.issue_view(iss["identifier"], before=read[0]["created_at"]))["comments"] == []
+
+    async def test_before_must_be_a_time(self, test_project):
+        iss = await tools.issue_create(title="Chatty")
+        refused = await tools.issue_view(iss["identifier"], before="the start")
+        assert refused["error"]["error_code"] == "tool_input" and "created_at" in refused["error"]["message"]
+
     async def test_python_sorted_keys_probe_by_offset(self, test_project):
         """priority/status are re-sorted in Python after SQL LIMIT; the page
         must be the same rows as before the truncation probe existed."""

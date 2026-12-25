@@ -1289,6 +1289,7 @@ MCP_NOT_ROW_KEYED = {
         "status", "priority", "estimate", "title", "description", "issue_type", "no_parent",
         "follow_children")},
     ("issue_comment", "content"): _MCP_VALUE,
+    ("issue_view", "before"): _MCP_VALUE,
     **{("room", a): _MCP_VALUE for a in ("say", "after", "leave")},
     ("issue_comment", "attach"): "files the tool uploads (CHT-1996), names no row",
     **{("issue_attach", a): "the file the tool uploads (CHT-1996), names no row" for a in (
