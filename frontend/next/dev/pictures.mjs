@@ -64,7 +64,7 @@ const v = await call('POST', `/projects/${seed.project}/issues`, { title: 'A who
 const tall = await put(v, `${'a long name '.repeat(15)}.png`, await q.screenshot()); await q.close();
 await call('PATCH', `/issues/${v.id}`, { description: `![the page](${tall.url})` });
 // The page before may still be asking for a picture, and would take the one refusal.
-await p.goto('about:blank');
+await p.goto(`${base}/next/ENG/active`); await p.waitForSelector('.row');
 await p.route('**/api/attachments/*/content', (r) => r.fulfill({ status: 503, body: '{}' }), { times: 1 });
 await p.goto(`${base}/next/issue/${v.identifier}`); await want('busy, it says so', async () => /could not be loaded Try again/.test(await p.locator('.description').innerText()));
 await p.locator('.description button', { hasText: 'Try again' }).click(); await want('and can be asked for again', async () => is([await loaded('.description img'), await p.locator('textarea.plain').count()], [[900], 0]));
