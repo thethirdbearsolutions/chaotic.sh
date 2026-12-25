@@ -153,8 +153,14 @@ class TestResolveProject:
             await resolve_project(test_user, test_project.name)
         assert exc.value.error_code == "ambiguous_project"
         assert test_project.key in str(exc.value) and "TWIN" in str(exc.value)
-        for says_which in (twin.id, "twin", twin.id[:13]):
+        for says_which in (twin.id, "twin", twin.id[:8]):
             assert (await resolve_project(test_user, says_which))[0] == twin.id
+
+    async def test_a_few_characters_are_not_the_start_of_an_id(self, test_user, test_project):
+        """CHT-2487: "4" would be whichever project's id starts with it."""
+        for short in (test_project.id[:1], test_project.id[:7]):
+            with pytest.raises(ToolContextError, match="not found in this team"):
+                await resolve_project(test_user, short)
 
     async def test_a_hidden_namesake_is_not_mentioned(self, project_scoped_agent, test_team, test_project):
         """A key confined to one project isn't told of another by the same name."""

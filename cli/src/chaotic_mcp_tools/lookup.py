@@ -15,6 +15,11 @@ import re
 # How many rows one refusal lists.
 MAX_LISTED = 20
 
+# How much of a project's or team's id names it: what the CLI's tables show.
+# Any less is more likely another one's key or a slip, and work would go to
+# the wrong place (CHT-2487).
+MIN_ID_PREFIX = 8
+
 
 class LookupFailed(Exception):
     """Nothing, or more than one thing, is meant by the value."""
@@ -121,12 +126,12 @@ def _by_id_key_or_name(rows, value: str, what: str):
         _only(_by_id(rows, value), f"{what} ID", value, "name")
         or _only(_called(rows, value, "key"), f"{what} key", value, "name")
         or _only(_called(rows, value, "name"), f"{what} name", value, "name")
-        or _only(_by_prefix(rows, value), f"{what} ID prefix", value, "name")
+        or _only(_by_prefix(rows, value) if len(value) >= MIN_ID_PREFIX else [], f"{what} ID prefix", value, "name")
     )
 
 
 def find_team(teams, value: str):
-    """By id, key, name, then the start of an id."""
+    """By id, key, name, then the start of an id (`MIN_ID_PREFIX` or more)."""
     found = _by_id_key_or_name(teams, value, "team")
     if found is None:
         raise NotFound(f"Team '{value}' not found or not accessible. Accessible teams: {projects_shown(teams)}.")
@@ -134,7 +139,7 @@ def find_team(teams, value: str):
 
 
 def find_project(projects, value: str):
-    """By id, key, name, then the start of an id."""
+    """By id, key, name, then the start of an id (`MIN_ID_PREFIX` or more)."""
     found = _by_id_key_or_name(projects, value, "project")
     if found is None:
         raise NotFound(f"Project '{value}' not found in this team. Available: {projects_shown(projects)}.")
