@@ -1,10 +1,10 @@
 import '@fontsource-variable/inter/wght.css';
 import './style.css';
 import './crew/style.css';
-import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Refusal, hands, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, taught, toast, token, useData, write } from './data.ts';
-import { COMMANDS, MODES, keyOf, prefix, matter, current, draft, keepDraft, onKey, onPointer, onRelease, targets } from './commands.tsx';
+import { usable, COMMANDS, MODES, keyOf, prefix, matter, current, draft, keepDraft, onKey, onPointer, onRelease, targets } from './commands.tsx';
 import { Writing } from './editor.tsx';
 import { Desk } from './desk.tsx';
 import { IssueView, Properties } from './issue.tsx';
@@ -157,12 +157,16 @@ function Help() {
     const [q, setQ] = useState('');
     const shut = () => { screen.help = false; changed(); };
     const fit = COMMANDS.filter((c) => c.keys && c.title.toLowerCase().includes(q.toLowerCase()));
+    // What you can do where you are comes first, then the places, then what's for other screens.
+    const far = (s: string) => (s === 'Go to' ? 1 : COMMANDS.some((c) => c.section === s && c.when && c.line && usable(c)) ? 0 : COMMANDS.some((c) => c.section === s && usable(c)) ? 2 : 3);
     return (
         <aside className="help float" role="dialog" aria-label="Keyboard shortcuts" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); shut(); } }}>
             <header><b>Keyboard shortcuts</b><span className="gap" /><button className="quiet" aria-label="Close" onClick={shut}><Icon is="x" /></button></header>
             <input autoFocus placeholder="Search shortcuts" value={q} onChange={(e) => setQ(e.target.value)} />
-            {[...new Set(fit.map((c) => c.section))].map((s) => <section key={s}><h3>{s}</h3>{fit.filter((c) => c.section === s).map((c) => <p key={c.id}><span>{c.title}</span><span>{c.keys!.slice(0, 2).map((k) => <Keys key={k} k={k} />)}</span></p>)}</section>)}
+            <div className="all">
+            {[...new Set(fit.map((c) => c.section))].sort((a, b) => far(a) - far(b)).map((s) => <section key={s}><h3>{s}</h3>{fit.filter((c) => c.section === s).map((c) => <p key={c.id}><span>{c.title}</span><span>{c.keys!.slice(0, 2).map((k, n) => <Fragment key={k}>{n > 0 && <small>or</small>}<Keys k={k} /></Fragment>)}</span></p>)}</section>)}
             {([['writing', 'While you write'], ['talking', 'In a room'], ['choosing', 'In a box'], ['filing', 'In a new issue']] as const).map(([m, name]) => { const some = MODES[m].filter((c) => c.title.toLowerCase().includes(q.toLowerCase())); return some.length > 0 && <section key={m}><h3>{name}</h3>{some.map((c) => <p key={c.id}><span>{c.title}</span><span>{c.keys.map((k) => <Keys key={k} k={k} />)}</span></p>)}</section>; })}
+            </div>
         </aside>
     );
 }
