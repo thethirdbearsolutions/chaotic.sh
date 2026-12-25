@@ -299,6 +299,10 @@ the backend's), e2e about two, frontend about one; all of `just ci` takes about 
 
 ## Releasing the CLI
 
+Number it roughly by semver: anything new that people can use moves the middle
+number (0.2.1 to 0.3.0), and a release of only fixes moves the last (0.3.0 to
+0.3.1).
+
 Merging a new version in `cli/pyproject.toml` to main is the release
 (CHT-2657): `publish-cli.yml` runs the tests, uploads to PyPI, then makes the
 `v*` tag and the GitHub release. Nobody pushes a tag. In the same PR, move
