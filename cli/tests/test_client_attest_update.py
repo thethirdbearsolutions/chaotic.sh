@@ -1,7 +1,9 @@
 """Client.update_issue(attest=...): one request on a server that takes it,
 the old sequence on one that does not (CHT-1472)."""
+import json
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
 from cli.client import APIError, Client
@@ -17,8 +19,9 @@ PENDING = {
 
 
 def refusal(**detail):
+    """The error `Client._request` raises: the code is in the detail only."""
     detail = {"error_code": "ticket_rituals_pending", "message": "pending", **detail}
-    return APIError("pending", status_code=409, detail=detail, error_code=detail["error_code"])
+    return APIError("pending", status_code=409, detail=detail)
 
 
 @pytest.fixture
@@ -96,3 +99,80 @@ def test_an_unknown_name_after_an_applied_update_says_so(client):
     client._request.return_value = {"id": "i1", "title": "x"}
     with pytest.raises(APIError, match="nope.*The other changes were saved"):
         client.update_issue("i1", title="x", attest={"nope": "a"})
+
+
+# What a server from before CHT-1472 answered (0.1.3, and the commit just
+# before the change): it knows no `attest`, so it neither records it nor
+# says `attested`.
+RITUAL = {
+    "id": "r-1", "name": "run-tests", "prompt": "Run them", "trigger": "ticket_close", "approval_mode": "auto",
+    "note_required": True, "artifact": None, "conditions": None, "attestation": None, "last_rejection": None,
+}
+
+
+def old_refusal(code, message):
+    return {"detail": {
+        "error_code": code, "message": message, "issue_id": "APP-1", "pending_rituals": [RITUAL],
+        "unattested": ["run-tests"], "awaiting_approval": [], "gate": [], "rejections": [],
+    }}
+
+
+class OlderServer:
+    """Answers over HTTP, so the error is the one the client really makes."""
+
+    def __init__(self, code):
+        self.code, self.seen, self.notes = code, [], []
+
+    def __call__(self, request):
+        path = request.url.path.removeprefix("/api")
+        body = json.loads(request.content) if request.content else None
+        self.seen.append((request.method, path, body))
+        if request.method == "PATCH":
+            if "status" in body and not self.notes:
+                return httpx.Response(409, json=old_refusal(self.code, "Ticket has pending rituals"))
+            return httpx.Response(200, json={"id": "i1", "identifier": "APP-1", "status": body.get("status", "todo")})
+        if path == "/rituals/r-1/attest-issue/i1":
+            self.notes.append(body["note"])
+            return httpx.Response(200, json={"id": "a-1", "ritual_id": "r-1", "note": body["note"]})
+        pending = [] if self.notes else [RITUAL]
+        return httpx.Response(200, json={"issue_id": "i1", "pending_rituals": pending, "completed_rituals": []})
+
+
+@pytest.fixture
+def older_server(monkeypatch):
+    def start(code="ticket_rituals_pending"):
+        server = OlderServer(code)
+        real = httpx.Client
+        monkeypatch.setattr("cli.client.httpx.Client", lambda *a, **kw: real(transport=httpx.MockTransport(server)))
+        monkeypatch.setattr("cli.client.get_api_url", lambda: "http://test/api")
+        monkeypatch.setattr("cli.client.get_api_key", lambda: "test-key")
+        return server
+    return start
+
+
+@pytest.mark.parametrize("code, status", [
+    ("ticket_rituals_pending", "done"), ("claim_rituals_pending", "in_progress"),
+])
+def test_an_older_server_records_the_note_and_the_gated_status(older_server, code, status):
+    server = older_server(code)
+    result = Client().update_issue("i1", status=status, attest={"run-tests": "all green"})
+    assert server.notes == ["all green"]
+    assert result["status"] == status
+    assert result["attested"] == ["run-tests"]
+    assert [body for method, _, body in server.seen if method == "PATCH"] == [
+        {"status": status, "attest": {"run-tests": "all green"}}, {"status": status},
+    ]
+
+
+@pytest.mark.parametrize("fields", [{"title": "New"}, {}])
+def test_an_older_server_records_the_note_without_a_gated_status(older_server, fields):
+    server = older_server()
+    result = Client().update_issue("i1", attest={"run-tests": "all green"}, **fields)
+    assert server.notes == ["all green"]
+    assert result["attested"] == ["run-tests"]
+
+
+def test_the_servers_code_is_the_errors_code():
+    assert APIError("m", detail={"error_code": "server_said"}, error_code="cli_said").error_code == "server_said"
+    assert APIError("m", detail="plain", error_code="cli_said").error_code == "cli_said"
+    assert APIError("m", detail={"message": "no code"}).error_code is None
