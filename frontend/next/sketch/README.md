@@ -26,10 +26,10 @@ handed the shop and answers with routes, which come before the ones here:
 
 Made-up names and words only.
 
-## Other days in the shop
+## A week that drifts
 
-`?day=good` is a day when the Web shop finished plenty, and `?day=drift` a week
-when most of it was the agents' own ideas. Look at How it's going (`G H`).
+`?day=drift` is a week when most of what the Web shop finished was the agents'
+own ideas. Look at How it's going (`G H`).
 
 ## The crew without crews
 
