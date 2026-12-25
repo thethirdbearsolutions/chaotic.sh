@@ -24,7 +24,7 @@ export interface Line {
     who: string | null; issue?: Issue; entries: Entry[]; fresh: boolean;
     /** Said to you: shown first, in full. */ words?: Words; said?: (Words & { issue: Issue })[];
     /** Remembered when it's put away, for it stays away until it would be about something else. */ asides?: string[]; /** When it was last about something new. */ news?: string;
-    project?: Project; sprint?: Sprint; report?: Report; sections?: Section[];
+    /** The document it's about. */ paper?: string; project?: Project; sprint?: Sprint; report?: Report; sections?: Section[];
 }
 export interface Words { by: string | null; text: string; at: string; asks: boolean }
 
@@ -145,7 +145,7 @@ export function desk(w: World): Line[] {
     }
     // Every notice about one ticket is one line.
     const by = new Map<string, Entry[]>();
-    for (const e of w.inbox) { const k = (e.issue_id && w.issues.has(e.issue_id) ? e.issue_id : e.id); (by.get(k) ?? by.set(k, []).get(k)!).push(e); }
+    for (const e of w.inbox) { const k = (e.issue_id && w.issues.has(e.issue_id) ? e.issue_id : e.document_id && e.document_title ? e.document_id : e.id); (by.get(k) ?? by.set(k, []).get(k)!).push(e); }
     for (const all of by.values()) all.sort((a, b) => b.created_at.localeCompare(a.created_at));
     // What waits for your approval, whether or not you were ever told.
     for (const [id, [a]] of w.approvals) {
@@ -158,7 +158,7 @@ export function desk(w: World): Line[] {
         if (had.has(id)) continue;
         const issue = w.issues.get(id), mine = !!issue && issue.assignee_id === w.me && open(issue);
         const said = (e: Entry): Words => ({ by: e.source_user_id, text: e.body ?? '', at: e.created_at, asks: asks(e.body) }), who = (e: Entry) => nameOf(w, e.source_user_id, e.source_user_name);
-        const line = (e: Entry, more: Pick<Line, 'part' | 'kind' | 'line'> & Partial<Line>, to = lines) => add({ id, issue, entries, who: e.source_user_id, at: e.created_at, title: issue?.title ?? e.title, ...more }, to);
+        const line = (e: Entry, more: Pick<Line, 'part' | 'kind' | 'line'> & Partial<Line>, to = lines) => add({ id, issue, entries, who: e.source_user_id, at: e.created_at, title: issue?.title ?? e.document_title ?? e.title, paper: !issue && e.document_title ? e.document_id! : undefined, ...more }, to);
         const speaks = (e: Entry) => ({ kind: 'question', line: `${who(e)}: ${plain(e.body ?? '')}`, words: said(e), asides: mine ? heardOut(id) : [] }) as const;
         const mentions = entries.filter((e) => e.kind === 'mention' && !answered(w, id, e.created_at)), mention = mentions.find((e) => mine || asks(e.body) || !agent(w, e.source_user_id, e.source_user));
         let e: Entry | undefined;

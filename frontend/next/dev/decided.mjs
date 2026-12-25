@@ -11,12 +11,14 @@ const call = async (who, method, path, body) => {
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 let bad = 0;
 const want = async (what, f, tries = 25) => { let got; for (let n = 0; n < tries; n++) { got = await f(); if (got === true) break; await wait(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
+/** The first load of a page can be slow on a busy machine. What the app does itself has the short limit. */
+const OPENING = { timeout: 30_000 };
 const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
-const p = await ctx.newPage(); p.setDefaultTimeout(4000);
+const p = await ctx.newPage(); p.setDefaultTimeout(4000); p.setDefaultNavigationTimeout(OPENING.timeout);
 p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
 const shot = async (name) => { if (shots) for (const t of ['dark', 'light']) { await p.evaluate((x) => { document.documentElement.dataset.theme = x; }, t); await p.screenshot({ path: `${shots}/${name}-${t}.png` }); } };
 const press = async (...ks) => { for (const k of ks) { await p.keyboard.press(k); await wait(80); } };
-const go = async (path) => { await p.goto(base + path); await p.waitForSelector('.app'); await wait(1200); };
+const go = async (path) => { await p.goto(base + path); await p.waitForSelector('.app', OPENING); await wait(1200); };
 const said = () => p.locator('.verdict').first().innerText({ timeout: 300 }).catch(() => null);
 const has = (re, f = said) => async () => re.test((await f()) ?? '') || ((await f()) ?? 'nothing');
 const row = (id) => () => p.locator(`.row[data-id="${id}"]`).first().innerText({ timeout: 300 }).catch(() => null);

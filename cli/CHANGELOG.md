@@ -7,6 +7,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Changes
+
+- Searching documents finds those whose title has all the words you give, in any order: `chaotic doc list --search "spring release"` finds "Release plan for the spring". It used to want them side by side, as typed. MCP's `doc_list` too. Needs an up-to-date server. (CHT-2676)
+
 ### Fixed
 
 - `chaotic system status` no longer says that an upgrade was cut short once you've put the old version and its backup back by hand and the server works. It told you to upgrade again. (CHT-2664)

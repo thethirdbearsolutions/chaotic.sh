@@ -12,6 +12,8 @@ const seed = JSON.parse(readFileSync(process.argv[2], 'utf8')), film = process.a
 const base = process.env.BASE ?? 'http://127.0.0.1:24399', slow = film ? 1 : 0;
 const get = async (path) => (await fetch(`${base}/api${path}`, { headers: { Authorization: `Bearer ${seed.tok.ada}` } })).json();
 const issue = (key) => get(`/issues/identifier/${key}`);
+/** The first load of a page can be slow on a busy machine. What the app does itself has the short limit. */
+const OPENING = { timeout: 30_000 };
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ...(film ? { recordVideo: { dir: film, size: { width: 1440, height: 900 } } } : {}) });
 await ctx.addInitScript((t) => { localStorage.setItem('chaotic_token', t); localStorage.setItem('chaotic_next_theme', 'dark'); }, seed.tok.ada);
@@ -22,7 +24,7 @@ if (film) await ctx.addInitScript(() => addEventListener('DOMContentLoaded', () 
     window.caption = (t) => { el.textContent = t; };
 }));
 const p = await ctx.newPage();
-p.setDefaultTimeout(3000);
+p.setDefaultTimeout(3000); p.setDefaultNavigationTimeout(OPENING.timeout);
 const errors = [];
 p.on('pageerror', (e) => errors.push(e.message));
 let keys = 0, chars = 0, name = '', n = 0, t0 = 0;
@@ -42,7 +44,7 @@ const until = async (f, ms = 13000) => { const end = Date.now() + ms; for (;;) {
 const text = (sel) => p.locator(sel).first().innerText();
 const toFocus = async (title) => { for (let k = 0; k < 12; k++) { if ((await text('.issue .name').catch(() => '') || await p.locator('.issue textarea.name').inputValue()) === title) return; await press('j'); } };
 
-await p.goto(`${base}/next`); await p.waitForSelector('.letter'); await wait(1200);
+await p.goto(`${base}/next`); await p.waitForSelector('.letter', OPENING); await wait(1200);
 await thing('See what needs you, and why', async () => { await wait(slow ? 1500 : 0); }, async () => (await text('.letters .group')).includes('Needs you'));
 await thing('Approve one, turn another down', async () => {
     await toFocus('Stream large CSV exports instead of building them in memory');

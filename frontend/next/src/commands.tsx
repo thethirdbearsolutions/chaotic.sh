@@ -5,13 +5,13 @@
 import { flushSync } from 'react-dom';
 import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
 import { movedTo, unplaced } from './desk.ts';
-import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
-import { recaller, type Hit } from './recall.ts';
+import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
+import { plainly, recaller, type Hit } from './recall.ts';
 import { api } from './server.ts';
 import { say, type Part, type Said, type Word } from './say.ts';
-import type { Approval, Issue, Patch, Priority, Status } from './types.ts';
+import type { Approval, Issue, Paper, Patch, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
-import { KIND, PRIORITY, STATUS, match, points, statusName, kindName, plain } from './words.ts';
+import { KIND, PRIORITY, STATUS, ago, match, points, statusName, kindName, plain } from './words.ts';
 
 // ---- the thing in front of you -----------------------------------------------
 /** What a list tells us about itself while it is on the screen. */
@@ -21,6 +21,8 @@ const at = () => place(listKey(where()));
 export function targets(): string[] {
     const w = where();
     if (w.view === 'issue') { const i = issueOf(w.key!); return i ? [i.id] : []; }
+    // A document may be on the way back to a ticket. It isn't in front of you.
+    if (w.view === 'document') return [];
     const p = at();
     // Looking at one, that's the one you mean.
     if (p.picked.size && !screen.peek) return [...p.picked];
@@ -120,13 +122,30 @@ const listOf = (all: (q: string) => Issue[]): MenuSpec['list'] => ({
 });
 const both = (q: string) => [...find(q, Infinity), ...(further(q) ?? []).map((x) => x.issue)];
 const search = (): MenuSpec => {
-    recalled.forget();
+    recalled.forget(); shelved.forget();
     return { hint: data.projects.length > 1 ? 'Search issues in every project…' : 'Search issues…', wide: true, ranked: true, list: listOf(both), none: looking, items: (q) => {
         const hits = find(q), more = further(q) ?? [], ids = [...hits, ...more.map((x) => x.issue)].map((i) => i.id);
         const item = (i: Issue, section?: string) => issueItem(i, () => openIssue(i.id, { ids, title: 'Search' }), section);
-        return [...hits.map((i) => item(i, q ? undefined : 'Recently changed')), ...more.map((x) => ({ ...item(x.issue, 'Shares some of the words'), why: x.why }))];
+        return [...hits.map((i) => item(i, q ? undefined : 'Recently changed')), ...more.map((x) => ({ ...item(x.issue, 'Shares some of the words'), why: x.why })), ...(plainly(q).length > 2 ? (shelved.of(q)?.hits ?? []).map((h) => paperItem(h.id, 'Documents')) : [])];
     } };
 };
+
+/** Documents are asked for by title. They aren't kept here, so the server finds them. */
+const titles = new Map<string, Paper>();
+let recent: string[] | null = null;
+const listPapers = async (search: string) => { const some = await api<Paper[]>('GET', `/teams/${data.team.id}/documents?limit=12${search && `&search=${encodeURIComponent([...search].slice(0, 200).join(''))}`}`); for (const p of some) titles.set(p.id, p); return some.map(({ id }) => ({ id })); };
+const shelved = recaller(listPapers, changed, 1);
+const paperItem = (id: string, section?: string): Item => { const p = titles.get(id)!; return { id, label: p.title, note: `${data.known.get(p.author_id ?? '')?.name ?? p.author_name ?? ''} · ${ago(p.updated_at)}`, icon: p.icon ? <span>{p.icon}</span> : <Icon is="page" />, section, run: () => openPaper(id) }; };
+function papers(): MenuSpec {
+    let failed = false;
+    shelved.forget();
+    void listPapers('').then((l) => { recent = l.map((x) => x.id); }, () => { failed = true; }).then(changed);
+    // Those changed last are here already, and stay on top when the server's come in under them.
+    const here = (q: string) => (recent ?? []).filter((id) => { const t = titles.get(id)!.title.toLowerCase(); return plainly(q).split(' ').every((w) => t.includes(w)); });
+    return { hint: 'Open a document: any words of its title…', wide: true, ranked: true,
+        none: (q) => (!plainly(q) ? (failed ? 'The server can’t be asked just now' : !recent ? 'Looking…' : 'There are no documents yet') : !shelved.of(q) ? 'Looking…' : shelved.of(q)!.failed ? 'The server can’t be asked just now' : 'No document has these words in its title'),
+        items: (q) => { const near = here(q); return !plainly(q) ? near.map((id) => paperItem(id, 'Recently changed')) : [...near, ...(shelved.of(q)?.hits ?? []).map((h) => h.id).filter((id) => !near.includes(id))].map((id) => paperItem(id)); } };
+}
 
 const toggle = (field: string, label: string, v: { id: string; label: string }) => {
     const p = at(), now = p.filters.find((x) => x.field === field), had = now?.values.some((x) => x.id === v.id);
@@ -164,10 +183,10 @@ const display = (): MenuSpec => ({ hint: 'Group or order by…', at: document.qu
 
 // ---- commands ----------------------------------------------------------------------
 export interface Command { id: string; title: string; keys?: string[]; section: string; icon?: React.ReactNode; when?: () => boolean; run: () => MenuSpec | void; typing?: boolean; hide?: boolean }
-const inList = () => !['issue', 'desk'].includes(where().view);
-const onIssue = () => where().view === 'issue';
+const inList = () => !['issue', 'desk', 'document'].includes(where().view);
+const onIssue = () => where().view === 'issue', onPaper = () => where().view === 'document';
 /** By part of a screenful, or by that many pixels. */
-const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
+export const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
 const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text).then(() => toast(`${what} copied`, { detail: text.length < 80 ? text : undefined }), () => toast('The browser would not copy', { bad: true })); };
 const only = () => (targets().length === 1 ? data.issues.get(targets()[0]) : undefined);
 
@@ -258,6 +277,7 @@ function openLine() {
     const l = line(), ids = [...(l?.sections?.flatMap((s) => s.issues) ?? []), ...(l?.said?.map((x) => x.issue) ?? [])].map((i) => i.id);
     if (l?.kind === 'new') go(`/next/${l.project!.key}/triage`);
     else if (ids.length) openIssue(ids[0], { ids, title: l!.title });
+    else if (l?.paper) openPaper(l.paper);
     else toast('Nothing to open', { detail: 'All there is to it is on the right.' });
 }
 const triaging = () => where().view === 'triage' && targets().length > 0;
@@ -278,11 +298,12 @@ export const COMMANDS: Command[] = [
     prop('epic', 'Set epic…', ['mod+shift+p'], <Icon is="parent" />, pickEpic),
     prop('sprint', 'Move to sprint…', ['shift+c'], <Icon is="sprint" />, pickSprint),
     prop('kind', 'Change type…', ['shift+t'], <Icon is="kind" />, pickKind),
-    { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => !!only() && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
+    { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => (!!only() || (onPaper() && !!document.querySelector('.issue .reply'))) && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
     { id: 'edit', title: 'Edit title', keys: ['e'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.issue textarea.name'), run: () => current.editTitle() },
     { id: 'describe', title: 'Edit description', keys: ['shift+d'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.description'), run: () => { current.describe(); } },
     { id: 'copyid', title: 'Copy issue ID', keys: ['mod+.'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => data.issues.get(t)!.identifier).join(', '), 'ID') },
     { id: 'copyurl', title: 'Copy issue link', keys: ['mod+shift+c'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => `${location.origin}/next/issue/${data.issues.get(t)!.identifier}`).join('\n'), 'Link') },
+    { id: 'copypaper', title: 'Copy document link', keys: ['mod+shift+c'], section: 'Document', icon: <Icon is="link" />, when: onPaper, run: () => copy(`${location.origin}${screen.path}`, 'Link') },
     { id: 'parent', title: 'Open its epic', keys: ['mod+shift+up'], section: 'Issue', icon: <Icon is="up" />, when: () => !!only()?.parent_id, run: () => openIssue(only()!.parent_id!) },
     { id: 'sub', title: 'New issue under this one', keys: ['mod+shift+o'], section: 'Issue', icon: <Icon is="plus" />, when: () => !!only() && !screen.draft, run: () => { draft({ parent_id: only()!.id }, `new:under:${only()!.id}`); } },
 
@@ -300,14 +321,15 @@ export const COMMANDS: Command[] = [
     nav('backlog', 'Backlog', 'g b', here('backlog'), <Icon is="list" />),
     nav('all', 'All issues', 'g e', here('all'), <Icon is="list" />),
     nav('current', 'Current sprint', 'g v', here('sprint'), <Icon is="sprint" />),
+    { id: 'paper', title: 'Open a document…', keys: ['g o'], section: 'Go to', icon: <Icon is="page" />, run: papers },
     { id: 'project', title: 'Switch project…', keys: ['g p'], section: 'Go to', icon: <Icon is="list" />, run: () => ({ hint: 'Go to project…', items: () => data.projects.map((p) => ({ id: p.id, label: p.name, note: p.key, icon: <Dot c={p.color} />, checked: p.key === screen.project, run: () => go(`/next/${p.key}/active`) })) }) },
     { id: 'team', title: 'Switch team…', section: 'Go to', icon: <Icon is="person" />, when: () => data.teams.length > 1, run: () => ({ hint: 'Go to team…', items: () => data.teams.map((t) => ({ id: t.id, label: t.name, checked: t.id === data.team.id, run: () => { localStorage.setItem('chaotic_next_team', t.id); location.assign('/next'); } })) }) },
 
     { id: 'archive', title: 'Put away', keys: ['backspace'], section: 'Desk', icon: <Icon is="trash" />, when: () => where().view === 'desk' && !!at().focus, run: () => putAway() },
     { id: 'readall', title: 'Mark everything read', keys: ['alt+u'], section: 'Desk', icon: <Icon is="inbox" />, when: () => where().view === 'desk', run: () => markRead(data.inbox) },
 
-    { id: 'line', title: 'Scroll down a little', keys: ['down'], section: 'Moving', hide: true, when: onIssue, run: () => scroll(80) },
-    { id: 'lineup', title: 'Scroll up a little', keys: ['up'], section: 'Moving', hide: true, when: onIssue, run: () => scroll(-80) },
+    { id: 'line', title: 'Scroll down a little', keys: ['down'], section: 'Moving', hide: true, when: () => onIssue() || onPaper(), run: () => scroll(80) },
+    { id: 'lineup', title: 'Scroll up a little', keys: ['up'], section: 'Moving', hide: true, when: () => onIssue() || onPaper(), run: () => scroll(-80) },
     { id: 'down', title: 'Next', keys: ['j', 'down'], section: 'Moving', hide: true, run: () => (onIssue() ? step(1) : current.move(1)) },
     { id: 'up', title: 'Previous', keys: ['k', 'up'], section: 'Moving', hide: true, run: () => (onIssue() ? step(-1) : current.move(-1)) },
     { id: 'page', title: 'Read on', keys: ['space', 'pagedown'], section: 'Moving', hide: true, when: () => !inList() || where().view === 'triage', run: () => scroll(0.8) },
@@ -324,6 +346,7 @@ export const COMMANDS: Command[] = [
         if (screen.help) screen.help = false;
         else if (screen.peek) screen.peek = false;
         else if (onIssue()) return leaveIssue();
+        else if (onPaper()) return leavePaper();
         else if (at().picked.size) at().picked = new Set();
         // Where you searched from.
         else if (where().view === 'search') { const from = at().origin ?? toldFrom(); screen.list = from.list; go(from.path); return; }

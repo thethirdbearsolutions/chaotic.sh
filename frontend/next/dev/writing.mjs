@@ -9,19 +9,21 @@ const call = async (who, method, path, body) => {
     return r.status === 204 ? null : r.json();
 };
 const get = (path) => call('ada', 'GET', path), make = (title, more = {}, by = 'ada') => call(by, 'POST', `/projects/${seed.project}/issues`, { title, status: 'todo', estimate: 1, ...more });
+/** The first load of a page can be slow on a busy machine. What the app does itself has the short limit. */
+const OPENING = { timeout: 30_000 };
 const browser = await chromium.launch(), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 let bad = 0, pages = [];
 async function open(path, { ctx, who = 'ada', before } = {}) {
     ctx ??= await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const p = await ctx.newPage();
-    p.setDefaultTimeout(4000);
+    p.setDefaultTimeout(4000); p.setDefaultNavigationTimeout(OPENING.timeout);
     p.on('crash', () => { bad++; console.log('BAD  the page crashed'); });
     pages.push(p);
     p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
     // The team is named, because some checks give people a second one, and a new browser opens the first listed.
     await p.goto(`${base}/health`); await p.evaluate(([t, team]) => { localStorage.setItem('chaotic_token', t); localStorage.setItem('chaotic_next_team', team); }, [seed.tok[who], seed.team]);
     await before?.(p);
-    await p.goto(base + path); await p.waitForSelector('.app'); await wait(1200);
+    await p.goto(base + path); await p.waitForSelector('.app', OPENING); await wait(1200);
     return p;
 }
 const press = async (p, ...ks) => { for (const k of ks) { await p.keyboard.press(k); await wait(80); } };
@@ -147,7 +149,7 @@ const checks = {
         await want('a table somebody adds under your cursor survives', async () => is((await get(`/issues/${j.id}`)).description, md));
     },
     async reloaded() {
-        const i = await make('Reloaded'), p = await open(`/next/issue/${i.identifier}`); await press(p, 'r'); await type(p, 'A long answer'); await p.reload(); await p.waitForSelector('.reply .prose'); await wait(800);
+        const i = await make('Reloaded'), p = await open(`/next/issue/${i.identifier}`); await press(p, 'r'); await type(p, 'A long answer'); await p.reload(); await p.waitForSelector('.reply .prose', OPENING); await wait(800);
         const q = await open(`/next/issue/${i.identifier}`, { ctx: p.context() });
         await want('a second tab doesn’t take a reply after a reload either', async () => is((await text(q, '.reply .prose'))?.trim(), ''));
     },
@@ -175,8 +177,8 @@ const checks = {
     async offline() {
         const i = await make('Old name'), p = await open(`/next/issue/${i.identifier}`); await wait(2500);
         await p.close(); await call('bob', 'PATCH', `/issues/${i.id}`, { title: 'New name' });
-        const q = await p.context().newPage(); q.setDefaultTimeout(4000); await q.addInitScript(() => { window.WebSocket = class extends EventTarget { constructor() { super(); setTimeout(() => this.onclose?.({ code: 1006 }), 50); } close() {} static OPEN = 1; readyState = 3; }; });
-        await q.goto(`${base}/next/issue/${i.identifier}`); await q.waitForSelector('.app');
+        const q = await p.context().newPage(); q.setDefaultTimeout(4000); q.setDefaultNavigationTimeout(OPENING.timeout); await q.addInitScript(() => { window.WebSocket = class extends EventTarget { constructor() { super(); setTimeout(() => this.onclose?.({ code: 1006 }), 50); } close() {} static OPEN = 1; readyState = 3; }; });
+        await q.goto(`${base}/next/issue/${i.identifier}`); await q.waitForSelector('.app', OPENING);
         await want('without a live line, what’s new comes all the same', async () => is(await q.locator('textarea.name').inputValue().catch(() => null), 'New name'));
         await call('bob', 'PATCH', `/issues/${i.id}`, { title: 'Newer name' });
         await want('and goes on coming', async () => is(await q.locator('textarea.name').inputValue(), 'Newer name'));
@@ -186,7 +188,7 @@ const checks = {
         const q = await open('/next/ENG/active', { ctx: p.context() }); await press(q, 'c'); await wait(200);
         await want('a second tab doesn’t take a draft that’s being written', async () => is(await q.locator('.draft textarea').first().inputValue(), ''));
         await type(q, 'From tab two'); await press(q, 'Control+Enter'); await wait(500);
-        await p.reload(); await p.waitForSelector('.app'); await wait(1000); await press(p, 'c'); await wait(200);
+        await p.reload(); await p.waitForSelector('.app', OPENING); await wait(1000); await press(p, 'c'); await wait(200);
         await want('and the first is still there after a reload', async () => is(await p.locator('.draft textarea').first().inputValue(), 'From tab one'));
         await p.close(); await q.bringToFront(); await wait(300); await q.evaluate(() => dispatchEvent(new Event('focus'))); await wait(200); await press(q, 'c'); await wait(200);
         await want('once its tab is closed, the other goes on with it', async () => is(await q.locator('.draft textarea').first().inputValue(), 'From tab one'));

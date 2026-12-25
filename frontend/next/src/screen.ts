@@ -43,28 +43,63 @@ export function place(key: string): Place {
     return p;
 }
 
-export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue'; project?: string; key?: string }
+export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue' | 'document'; project?: string; key?: string }
 export function where(path = screen.path): Where {
     // An address somebody typed may have a % in it that means nothing.
     const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
     if (a === 'issue' && b) return { view: 'issue', key: b };
+    if (a === 'document' && b) return { view: 'document', key: b };
     if (a === 'search' && b) return { view: 'search', key: b };
     if (a === 'mine') return { view: 'mine' };
     if (!a || a === 'inbox' || a === 'search') return { view: 'desk' };
     return { view: (b as Where['view']) || 'active', project: a, key: c };
 }
-export function go(path: string, replace = false) {
-    if (path === screen.path) return;
-    history[replace ? 'replaceState' : 'pushState']({ depth: (history.state?.depth ?? 0) + (replace ? 0 : 1) }, '', path);
-    arrive();
+/** The list each page in the browser's history was opened from, for its Back and Forward. */
+const lists = new Map<number, Origin['list']>();
+const depth = (): number => history.state?.depth ?? 0;
+/** `back`: to where you were, and as far down the page. */
+export function go(path: string, replace = false, back = false) {
+    if (path.split('#')[0] === screen.path) return;
+    history[replace ? 'replaceState' : 'pushState']({ depth: depth() + (replace ? 0 : 1) }, '', path);
+    lists.set(depth(), screen.list);
+    arrive(back);
 }
-export function arrive() {
+/** How far down each page you were, and on what. */
+const spots = new Map<string, { what: string | null; top: number }>();
+let landing: { what: string | null; top: number } | undefined;
+const called = (el?: Element | null) => el?.getAttribute('data-id') ?? el?.getAttribute('aria-label') ?? null;
+/** A page about one thing starts at its top, or where you left it if you've come back to it. Answers which. */
+export function land(el: HTMLElement) {
+    const l = landing, what = called(el.closest('.issue'));
+    landing = undefined;
+    el.scrollTop = 0;
+    if (!l?.top || l.what !== what) return false;
+    // Its pictures, or what was said on it, may still be coming. Wait for them, unless you've gone on yourself.
+    const until = Date.now() + 2000, there = () => { el.scrollTop = l.top; return el.scrollTop >= l.top - 1; };
+    if (there()) return true;
+    const stop = () => { clearInterval(t); for (const is of MOVES) removeEventListener(is, stop, true); }, t = setInterval(() => { if (!el.isConnected || there() || Date.now() > until) stop(); }, 50);
+    for (const is of MOVES) addEventListener(is, stop, true);
+    return true;
+}
+const MOVES = ['wheel', 'keydown', 'pointerdown', 'touchstart'];
+export function arrive(back = false) {
     const before = where(screen.path);
     const was = screen.path;
     screen.path = location.pathname.replace(/\/$/, '') || '/next';
     // The page is also here when its data has loaded, and what you opened meanwhile stays open.
+    if (was !== screen.path) {
+        const here = document.querySelector('.issue'), scroll = here?.querySelector('.scroll');
+        if (scroll) spots.set(was, { what: called(here), top: scroll.scrollTop }); else spots.delete(was);
+        landing = back ? spots.get(screen.path) : undefined;
+        if (back) screen.list = lists.get(depth()) ?? null;
+    }
     if (was !== screen.path) { screen.menu = null; screen.peek = false; screen.help = false; }
     const w = where();
+    if (w.view === 'document') {
+        // Its way back goes into the history, for after a reload.
+        const p = place(listKey(w)), told = history.state?.origin;
+        if (p.origin) { if (told !== p.origin.path) history.replaceState({ ...history.state, origin: p.origin.path }, ''); } else if (told) p.origin = toldFrom();
+    }
     if (w.view === 'triage' && before.view !== 'triage') { const p = place(listKey(w)); p.stay.clear(); p.mine.clear(); }
     if (w.project) screen.project = w.project;
     if (w.view === 'issue') { const i = issueOf(w.key!); if (i) screen.project = data.projects.find((p) => p.id === i.project_id)?.key ?? screen.project; }
@@ -76,8 +111,40 @@ export const project = () => data.projects.find((p) => p.key === screen.project)
 export function openIssue(id: string, from?: { ids: string[]; title: string }) {
     const i = data.issues.get(id);
     if (!i) return;
+    const w = where();
+    // From a document, that's where you go back to.
+    if (!from && w.view === 'document') from = { ids: [id], title: data.papers.get(w.key!)?.title ?? 'Document' };
     if (from) screen.list = { path: screen.path, ...from };
     go(pathOf(i));
+}
+/** Where Escape goes from there, if it isn't a list. */
+const prior = (o: Origin): Origin | null => {
+    const w = where(o.path);
+    return w.view === 'issue' ? o.list && { path: o.list.path, list: null } : w.view === 'document' || w.view === 'search' ? place(listKey(w)).origin ?? null : null;
+};
+/** The list or the desk that all this was opened from. */
+export function home(): Where {
+    let o: Origin = { path: screen.path, list: screen.list };
+    for (let n = 0; n < 50 && ['issue', 'document'].includes(where(o.path).view); n++) { const p = prior(o); if (!p) break; o = p; }
+    return where(o.path);
+}
+export const paperPath = (id: string) => `/next/document/${id}`;
+/** `part`: a heading in it, as in an address: #what-goes-in. */
+export function openPaper(id: string, part = '') {
+    const path = paperPath(id), p = place(listKey({ view: 'document', key: id })), here = { path: screen.path, list: screen.list };
+    if (path === screen.path) return;
+    // Opened again on your way back to it, it still leads to where you first came from, not round in a circle.
+    let o: Origin | null = here;
+    for (let n = 0; n < 50 && o && o.path !== path; n++) o = prior(o);
+    if (o?.path !== path || !p.origin) p.origin = here;
+    go(path + part);
+}
+/** Where this document was opened from. */
+export const cameFrom = (): Origin => place(listKey(where())).origin ?? toldFrom();
+export function leavePaper() {
+    const from = cameFrom();
+    screen.list = from.list;
+    go(from.path, false, true);
 }
 export const pathOf = (i: Issue) => `/next/issue/${isNew(i.id) ? i.id : i.identifier}`;
 /** After a reload, only the address is still known. */
@@ -96,9 +163,10 @@ export function searchedFrom(): Origin {
 export function leaveIssue() {
     if (screen.list) {
         const now = issueOf(where().key ?? '');
-        const p = place(listKey(where(screen.list.path)));
-        if (now && screen.list.ids.includes(now.id)) p.focus = now.id;
-        go(screen.list.path);
+        const to = where(screen.list.path), p = place(listKey(to));
+        // A document has no row to stand on.
+        if (now && to.view !== 'document' && screen.list.ids.includes(now.id)) p.focus = now.id;
+        go(screen.list.path, false, true);
     } else go(`/next/${project()?.key}/active`);
 }
 export function step(d: number) {

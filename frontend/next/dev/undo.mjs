@@ -4,11 +4,13 @@ import { readFileSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const seed = JSON.parse(readFileSync(process.argv[2], 'utf8')), base = process.env.BASE ?? 'http://127.0.0.1:24399';
 const get = async (path) => (await fetch(`${base}/api${path}`, { headers: { Authorization: `Bearer ${seed.tok.ada}` } })).json();
+/** The first load of a page can be slow on a busy machine. What the app does itself has the short limit. */
+const OPENING = { timeout: 30_000 };
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addInitScript((t) => localStorage.setItem('chaotic_token', t), seed.tok.ada);
 const p = await ctx.newPage();
-p.setDefaultTimeout(3000);
+p.setDefaultTimeout(3000); p.setDefaultNavigationTimeout(OPENING.timeout);
 let bad = 0;
 p.on('pageerror', (e) => { bad++; console.log('page error', e.message); });
 const press = async (...ks) => { for (const k of ks) { await p.keyboard.press(k); await p.waitForTimeout(60); } };
@@ -18,7 +20,7 @@ const owner = async () => (await get(`/issues/${dead.id}`)).assignee?.name;
 const said = async () => (await get(`/issues/${dead.id}/comments`)).length;
 const waiting = async () => p.locator('.letter').filter({ hasText: 'Keep failed webhook' }).count();
 
-await p.goto(`${base}/next`); await p.waitForSelector('.letter'); await p.waitForTimeout(1200);
+await p.goto(`${base}/next`); await p.waitForSelector('.letter', OPENING); await p.waitForTimeout(1200);
 await p.locator('.letter').filter({ hasText: 'Keep failed webhook' }).click(); await p.waitForTimeout(500);
 await press('r'); await p.keyboard.type('Seven.'); await press('Control+Shift+Enter');
 await want('handed back', async () => (await owner()) === 'Juniper' && (await said()) === 2 && (await waiting()) === 0);

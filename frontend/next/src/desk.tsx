@@ -6,7 +6,7 @@ import { Prose } from './editor.tsx';
 import { current, putAway } from './commands.tsx';
 import { Choice, IssueView, Row as Kid } from './issue.tsx';
 import { Bar } from './list.tsx';
-import { openIssue, place } from './screen.ts';
+import { openIssue, openPaper, place } from './screen.ts';
 import { Face, Icon, Keys, StatusIcon, once, useLetGo } from './ui.tsx';
 import { ago, count, when } from './words.ts';
 
@@ -57,7 +57,7 @@ export function Desk() {
                             <button key={l.id} className="letter" role="option" tabIndex={-1} aria-selected={l.id === p.focus} data-focus={l.id === p.focus || undefined} data-fresh={l.fresh || undefined} data-gone={l === gone || undefined} data-warn={['stopped', 'drift'].includes(l.kind) || undefined} onClick={() => { p.focus = l.id; changed(); }}>
                                 {ICON[l.kind] && !l.who ? <span className="tile"><Icon is={ICON[l.kind]!} /></span> : <Face id={l.who ?? l.issue?.assignee_id ?? null} size={26} />}
                                 <span className="text"><span className="title">{l.title}</span><span className="line">{l === gone ? (under ? `Now under “${under.title}”` : 'No longer waiting here') : l.line}</span></span>
-                                <span className="end">{l.issue && <StatusIcon is={l.issue.status} />}{(!l.issue && l.kind !== 'notice') || !l.at ? null : <time>{ago(l.at)}</time>}</span>
+                                <span className="end">{l.issue && <StatusIcon is={l.issue.status} />}{(!l.issue && !l.paper && l.kind !== 'notice') || !l.at ? null : <time>{ago(l.at)}</time>}</span>
                             </button>))}
                     </section>; })}
                 </div>
@@ -78,7 +78,10 @@ function Several({ line: l }: { line: Line }) {
         <article className="issue" ref={whole} data-what={l.id} aria-label={l.title}><div className="scroll" ref={scroller}><div className="page">
             <h2 className="name">{r ? (r.drifting ? `Most of what got finished in ${l.title.replace(' has drifted', '')} was not asked for` : r.unasked.length ? `${count(n, 'ticket')} finished in ${l.title}` : `${l.title} is working on what you asked for`) : l.title}</h2>
             {l.kind === 'stopped' && <Choice yes="Close this sprint" key={l.id}><p>{l.line}</p></Choice>}
-            {l.kind === 'notice' && <><p className="lede">{l.entries[0].body || l.line}</p><p className="note">Open it in the current app: this one has no page for it yet.</p></>}
+            {l.paper && <>
+                {l.words && <section className="decide" aria-label="Said to you"><header><b>{data.known.get(l.words.by ?? '')?.name ?? 'Someone'} {l.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(l.words.at)}</time></header><Prose md={l.words.text} /></section>}
+            </>}
+            {l.kind === 'notice' && !l.paper && <><p className="lede">{l.entries[0].body || l.line}</p><p className="note">Open it in the current app: this one has no page for it yet.</p></>}
             {r && <>
                 <div className="budget split" role="img" aria-label={`${r.asked.length} asked for, ${r.unasked.length} not`} data-warn={r.drifting || undefined}><i style={{ flexGrow: r.asked.length }} /><i style={{ flexGrow: r.unasked.length }} /></div>
                 <p className="lede">{count(n, 'ticket')} finished since {when(data.since)}{r.unasked.length ? `: ${r.asked.length} asked for, ${r.unasked.length} that agents found for themselves.` : ', all asked for.'}</p>
@@ -86,13 +89,13 @@ function Several({ line: l }: { line: Line }) {
             </>}
             {l.kind === 'skip' && <p className="lede">Tickets handed to you and closed since, mentions you’ve answered, and what has been settled. <Keys k="backspace" /> puts them all away.</p>}
             {l.said?.map((x) => <section key={x.issue.id} className="decide"><header><Face id={x.by} /><b>{data.known.get(x.by ?? '')?.name}</b><button className="quiet" onClick={() => openIssue(x.issue.id, { ids, title: l.title })}>{x.issue.identifier} {x.issue.title}</button><span className="gap" /><time>{ago(x.at)}</time></header><Prose md={x.text} /></section>)}
-            {l.kind === 'told' && <p className="note">None of them seems to ask you anything. That’s a guess from the words.</p>}
+            {l.kind === 'told' && !l.paper && <p className="note">None of them seems to ask you anything. That’s a guess from the words.</p>}
             {l.kind === 'limbo' && <><p className="lede">{l.line}.</p><p className="note">Finish them in the current app: there’s no page for them here yet.</p></>}
             {l.kind === 'new' && <p className="lede">Filed by others since you were last here. <Keys k="enter" /> goes through them one by one.</p>}
             {l.sections?.map((s) => <section className="kids" key={s.name}>{s.name && <h2>{s.name} <span className="note">{s.issues.length}</span></h2>}
                 {s.issues.map((i) => <Kid key={i.id} issue={i} note={s.note?.(i)} onClick={() => openIssue(i.id, { ids, title: l.title })} />)}</section>)}
             {l.kind === 'skip' && l.entries.filter((e) => !data.issues.has(e.issue_id ?? '')).map((e) => <p key={e.id} className="event"><span>{e.body || e.title}</span><time>{ago(e.created_at)}</time></p>)}
-            {(l.asides || l.entries.length > 0) && l.kind !== 'stopped' && <footer className="end-of"><button onClick={once(putAway)}>Put away <Keys k="backspace" /></button></footer>}
+            {(l.asides || l.entries.length > 0) && l.kind !== 'stopped' && <footer className="end-of">{l.paper && <button onClick={once(() => openPaper(l.paper!))}>Open the document <Keys k="enter" /></button>}<button onClick={once(putAway)}>Put away <Keys k="backspace" /></button></footer>}
         </div></div></article>
     );
 }

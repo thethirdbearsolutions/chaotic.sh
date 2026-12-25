@@ -32,6 +32,9 @@ from app.services.notices import Deleted, Mentioned, tell, try_to_tell
 from app.services.principals import fill_principals
 from app.utils import ensure_utc
 
+# The longest title the schema takes.
+TITLE_MAX = 500
+
 # Type aliases for API compatibility
 Document = OxydeDocument
 DocumentComment = OxydeDocumentComment
@@ -342,7 +345,12 @@ class DocumentService:
         if sprint_id:
             qs = qs.filter(sprint_id=sprint_id)
         if search:
-            qs = qs.filter(title__icontains=search)
+            # Every word, in any order: a title is seldom remembered exactly.
+            words = dict.fromkeys(search.split())
+            if len(" ".join(words)) > TITLE_MAX:
+                return []  # more than any title holds, and too much for one query
+            for word in words:
+                qs = qs.filter(title__icontains=word)
         return await qs.join("author").prefetch("labels").order_by("-updated_at").offset(skip).limit(limit).all()
 
     async def get_linked_issues(self, document_id: str) -> list[OxydeIssue]:
