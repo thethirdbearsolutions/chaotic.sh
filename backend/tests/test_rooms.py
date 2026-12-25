@@ -215,7 +215,7 @@ class TestALimbosRoom:
 
         # After the document is written: none of it is left behind.
         with monkeypatch.context() as patched:
-            patched.setattr(room_service, "fill_principals", broken)
+            patched.setattr(room_service, "announce", broken)
             _, limbo = await self._limbo(call, test_project)
         assert limbo["in_limbo"] and limbo["room_id"] is None
         assert not await OxydeDocument.objects.all() and not await OxydeRoom.objects.all()

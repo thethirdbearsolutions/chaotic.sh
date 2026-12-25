@@ -15,7 +15,10 @@ One function per question, each taking a user and a row or its id:
 * one document: ``can_access_document``. One label: ``can_see_label``;
 * the one project a caller is confined to: ``confined_project_id``;
 * who may be given work: ``is_eligible_project_member``;
-* who may manage an agent: ``can_manage_agent``.
+* whether a person is an admin of a team: ``is_person_admin``;
+* who may manage an agent: ``can_manage_agent``. What of an agent only
+  some may see: ``sees_external_ref``, ``sees_inheritance``,
+  ``shown_emails``.
 
 Ask one of these rather than comparing ``agent_team_id``,
 ``agent_project_id`` or a membership yourself. Routes load rows through
@@ -27,6 +30,7 @@ add up to for every route and tool.
 """
 from __future__ import annotations
 
+from app.enums import AgentKind, TeamRole
 from app.oxyde_models.user import OxydeUser as User
 from app.services.team_service import TeamService, eligible_on_project_work
 
@@ -256,3 +260,58 @@ async def projects_in_reach(user: User, team_id: str, skip: int = 0, limit: int 
     if not await can_read_team_data(user, team_id):
         return []
     return await ProjectService().list_by_team(team_id, skip, limit)
+
+
+async def is_person_admin(user, team_id: str | None) -> bool:
+    """A person who is an owner or admin of the team."""
+    if user.is_agent or not team_id:
+        return False
+    member = await TeamService().get_member(team_id, user.id)
+    return member is not None and member.role in (TeamRole.OWNER, TeamRole.ADMIN)
+
+
+async def sees_external_ref(viewer, agent, *, admin: bool | None = None) -> bool:
+    """`external_ref` (a harness session address) is shown only to the
+    identity itself, the human who owns and holds it, and admins of its
+    team (CHT-1498 review). Other teammates see null."""
+    if not agent.external_ref:
+        return True
+    if viewer.id in (agent.id, agent.parent_user_id):
+        return True
+    return admin if admin is not None else await is_person_admin(viewer, agent.agent_team_id)
+
+
+async def sees_inheritance(viewer, agent, *, admin: bool | None = None) -> bool:
+    """`parent_inherited_at` says a member left and that the listed owner
+    didn't create the agent. Shown only to that owner and the team's
+    admins, who see the team's activity anyway; other members see null
+    (CHT-2200, PR #731 re-review N3)."""
+    if agent.parent_inherited_at is None or viewer.id == agent.parent_user_id:
+        return True
+    return admin if admin is not None else await is_person_admin(viewer, agent.agent_team_id)
+
+
+async def shown_emails(viewer, users) -> dict[str, str | None]:
+    """Each of `users`' address as `viewer` may see it, by user id.
+
+    A session identity's address hides wherever its external_ref does
+    (``sees_external_ref``), as on GET /users/{id} (CHT-1841). Since
+    CHT-1864 the address carries no ref material (it is
+    ``session-<random>@agent.local``), so this is defence in depth, not
+    the only guard. Every other user's address is returned as is. Each
+    session identity is checked once, however many rows it has, and the
+    viewer's admin standing once per team (CHT-1869)."""
+    shown: dict[str, str | None] = {}
+    admin_of: dict[str | None, bool] = {}
+    for user in users:
+        if user is None or user.id in shown:
+            continue
+        email = user.email
+        if user.is_agent and user.kind == AgentKind.SESSION and user.external_ref:
+            team_id = user.agent_team_id
+            if viewer.id not in (user.id, user.parent_user_id) and team_id not in admin_of:
+                admin_of[team_id] = await is_person_admin(viewer, team_id)
+            if not await sees_external_ref(viewer, user, admin=admin_of.get(team_id, False)):
+                email = None
+        shown[user.id] = email
+    return shown

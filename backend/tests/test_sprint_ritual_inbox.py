@@ -8,12 +8,14 @@ back with include_archived.
 """
 import pytest
 
+from app.db.transactions import on_commit
 from app.enums import ApprovalMode, InboxActionKind, InboxEntryKind, RitualTrigger, SprintStatus, TeamRole
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.ritual import OxydeRitual
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.ritual import RitualUpdate
+from app.services import sprint_rotation
 from app.services.notices import SprintWaitsOn, tell
 from app.services.inbox_service import InboxService
 from app.services.project_service import ProjectService
@@ -314,3 +316,121 @@ class TestApi:
         )).json()
         [tombstone] = [e for e in later["entries"] if e["id"] == entry.id]
         assert tombstone["state"] == "archived" and tombstone["actions"] == []
+
+
+@pytest.fixture
+def right_after(monkeypatch):
+    """Run something the moment a change is saved, before whoever made it
+    does anything more: what another request may do then (CHT-2677)."""
+    def arrange(module, name, then):
+        real = getattr(module, name)
+
+        async def once(*args, **kwargs):
+            result = await real(*args, **kwargs)
+            monkeypatch.setattr(module, name, real)
+            await on_commit(then)
+            return result
+        monkeypatch.setattr(module, name, once)
+    return arrange
+
+
+async def _now_active(project) -> OxydeSprint:
+    return await OxydeSprint.objects.get(project_id=project.id, status=SprintStatus.ACTIVE)
+
+
+async def _open_titles() -> list[str]:
+    return sorted([e.title for e in await _entries(resolved_at=None)])
+
+
+@pytest.mark.asyncio
+class TestWhatIsAskedRightAfter:
+    """An answer settles what was asked before it, never what is asked
+    right after (CHT-2677)."""
+
+    async def test_the_next_sprint_enters_limbo_as_this_one_leaves_it(
+        self, db, test_project, test_user, active_sprint, right_after,
+    ):
+        await _ritual(test_project, "retro", ApprovalMode.GATE)
+        await SprintService().close_sprint(active_sprint)
+        await active_sprint.refresh()
+
+        async def close_the_next():
+            await SprintService().close_sprint(await _now_active(test_project))
+        right_after(sprint_rotation, "_rotate", close_the_next)
+        await SprintService().complete_limbo(active_sprint)
+
+        new = await _now_active(test_project)
+        assert new.id != active_sprint.id and new.limbo
+        assert await _open_titles() == [f"Sign-off needed: retro for {new.name}"]
+
+    @pytest.mark.parametrize("mode", [ApprovalMode.GATE, ApprovalMode.REVIEW])
+    async def test_the_same_ritual_is_asked_for_the_next_sprint(
+        self, db, test_project, test_user, active_sprint, right_after, mode,
+    ):
+        ritual = await _ritual(test_project, "retro", mode)
+        rituals = RitualService()
+        await SprintService().close_sprint(active_sprint)
+
+        async def on_to_the_next():
+            await sprint_rotation.finish_limbo_if_done(active_sprint.id)
+            new = await _now_active(test_project)
+            await SprintService().close_sprint(new)
+            if mode is ApprovalMode.REVIEW:
+                await rituals.attest(ritual, new.id, test_user.id, note="n")
+
+        if mode is ApprovalMode.GATE:
+            right_after(sprint_rotation, "authorize_moving_on", on_to_the_next)
+            await rituals.complete_gate_ritual(ritual, active_sprint.id, test_user.id, note="done")
+        else:
+            attestation = await rituals.attest(ritual, active_sprint.id, test_user.id, note="n")
+            right_after(sprint_rotation, "authorize_moving_on", on_to_the_next)
+            await rituals.approve(attestation, test_user.id)
+
+        new = await _now_active(test_project)
+        assert new.id != active_sprint.id and new.limbo
+        [title] = await _open_titles()
+        assert title.endswith(f"retro for {new.name}")
+
+    @pytest.mark.parametrize("how", ["deactivated", "deleted"])
+    async def test_a_ritual_comes_back_right_after_it_went(
+        self, db, test_project, test_user, active_sprint, right_after, how,
+    ):
+        gate = await _ritual(test_project, "retro", ApprovalMode.GATE)
+        await _ritual(test_project, "plan", ApprovalMode.GATE)  # keeps the sprint in limbo
+        await SprintService().close_sprint(active_sprint)
+
+        async def bring_back():
+            await RitualService().update(
+                await OxydeRitual.objects.get(id=gate.id), RitualUpdate(is_active=True))
+        right_after(sprint_rotation, "authorize_moving_on", bring_back)
+        if how == "deactivated":
+            await RitualService().update(gate, RitualUpdate(is_active=False))
+        else:
+            await RitualService().delete(gate)
+
+        assert (await OxydeRitual.objects.get(id=gate.id)).is_active
+        assert await _open_titles() == ["Sign-off needed: plan for Sprint 12", "Sign-off needed: retro for Sprint 12"]
+
+    @pytest.mark.parametrize("mode", [ApprovalMode.GATE, ApprovalMode.REVIEW])
+    async def test_an_answer_that_comes_after_its_sprint_moved_on(
+        self, db, test_project, test_user, active_sprint, mode,
+    ):
+        """An admin cleared the limbo, and the next one asks the same."""
+        ritual = await _ritual(test_project, "retro", mode)
+        rituals = RitualService()
+        await SprintService().close_sprint(active_sprint)
+        await active_sprint.refresh()
+        attestation = mode is ApprovalMode.REVIEW and await rituals.attest(
+            ritual, active_sprint.id, test_user.id, note="n")
+
+        await SprintService().complete_limbo(active_sprint)
+        new = await _now_active(test_project)
+        await SprintService().close_sprint(new)
+        if attestation:
+            await rituals.attest(ritual, new.id, test_user.id, note="n")
+            await rituals.approve(attestation, test_user.id)
+        else:
+            await rituals.complete_gate_ritual(ritual, active_sprint.id, test_user.id, note="late")
+
+        [title] = await _open_titles()
+        assert title.endswith(f"retro for {new.name}")

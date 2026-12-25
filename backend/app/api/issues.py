@@ -25,7 +25,7 @@ from app.api.deps import (
 from app.auth.reach import accessible_project_ids
 from app.api.visibility import (
     team_data_refused,
-    can_see_label, can_see_project, not_found, project_filter_in_team, shown_emails, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
+    can_see_label, can_see_project, not_found, project_filter_in_team, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
 )
 from app.db import write_queue
 from app.db.transactions import atomic, take_writer_lock
@@ -51,7 +51,6 @@ from app.schemas.issue import (
     IssueCommentUpdate,
     IssueCommentCreated,
     IssueCommentResponse,
-    CommentRecipient,
     IssueActivityResponse,
     IssueActivityFeedResponse,
     IssueDescriptionRevisionListItem,
@@ -71,18 +70,15 @@ from app.services import issue_relations
 from app.services.issue_responses import issue_response, issue_to_response, issues_to_responses
 from app.services import issue_lists, issue_search
 from app.services import issue_comments
-from app.services import issue_history
+from app.services import activity_feed, epic_overview, issue_history
 from app.services import claim_leases
 from app.services import ready_rules
 from app.services.issue_move_service import IssueMoveError, move_issue
-from app.schemas.epic import EpicOverviewResponse, OverviewDocument
-from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
-from app.oxyde_models.document import OxydeDocument
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueComment, OxydeTicketLimbo
+from app.schemas.epic import EpicOverviewResponse
+from app.oxyde_models.issue import OxydeTicketLimbo
 from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
-from app.services import presence
 from app.services import ritual_answers, ritual_responses, room_service, waiting_move
 from app.services.waiting_move import (
     ClaimRitualsError,
@@ -105,36 +101,14 @@ from app.services.issue_service import (
 from app.services.principals import fill_principals
 from app.services.project_service import ProjectService
 from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError, limbo_heal_failed_message
-from app.services.sprint_service import SprintService
 from app.services.team_service import TeamService
 from app.oxyde_models.project import OxydeProject
-from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, ActivityType, LimboType
-from app.enums import DocumentActivityType
-
-
-def _activity_type_value(raw, enum_cls):
-    """Convert a raw activity_type (possibly .name) to the .value string."""
-    if isinstance(raw, str):
-        # Already a .value?
-        if raw in {e.value for e in enum_cls}:
-            return raw
-        # Try as .name
-        try:
-            return enum_cls[raw].value
-        except KeyError:
-            logger.warning("Unknown %s activity_type: %r", enum_cls.__name__, raw)
-    elif hasattr(raw, 'value'):
-        return raw.value
-    return raw
+from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, LimboType
 from app.services.issue_service import Issue
 from app.websocket import broadcast_issue_event, broadcast_comment_event, broadcast_activity_event, broadcast_relation_event
 
 # Idempotency-Key on the app's writes (CHT-1621): the @idempotent routes.
 router = APIRouter(route_class=IdempotentRoute)
-
-
-def _is_epic(issue) -> bool:
-    return issue.issue_type == IssueType.EPIC
 
 
 _CLOSED = (IssueStatus.DONE, IssueStatus.CANCELED)
@@ -1037,8 +1011,6 @@ async def list_team_activities(
         )
     if since is not None and since.tzinfo is None:
         since = since.replace(tzinfo=timezone.utc)
-    sprint_service = SprintService()
-    document_service = DocumentService()
 
     # As in search_issues: project access for one project's feed (what a
     # project-scoped agent's `chaotic await` polls), team access for the
@@ -1059,111 +1031,10 @@ async def list_team_activities(
     # backed by migration 0011's partial index and capped by scan_limit.
     await claim_leases.release_expired_leases(team_id=team_id)
 
-    # Fetch both issue and document activities (CHT-639), merge, sort,
-    # then page. Each source must supply its first skip + limit rows: the
-    # page could be drawn entirely from either. (This used to fetch
-    # limit * 2 from each, so pages past that depth came back short or
-    # empty, CHT-2246.) A one-issue or one-document feed reads one side.
-    # Rows are ordered by (created_at, id), here and in both sources, so
-    # equal timestamps page deterministically.
-    # After the access checks above: a refused poll records nothing.
-    if since is not None and current_user.is_agent:
-        presence.record(
-            current_user.id, team_id, issue_id=issue_id, project_id=project_id, document_id=document_id,
-        )
-
-    window = skip + limit
-    issue_rows = [] if document_id else await issue_history.list_team_activities(
-        team_id, 0, window, project_id=project_id, issue_id=issue_id, since=since,
-        addressed_to=current_user.id if for_me else None, user_id=user_id,
+    return await activity_feed.of_team(
+        current_user, team_id, skip, limit, project_id=project_id, issue_id=issue_id, document_id=document_id,
+        since=since, for_me=for_me, user_id=user_id,
     )
-    doc_rows = [] if issue_id or for_me else await document_service.list_team_activities(
-        team_id, 0, window, project_id=project_id, document_id=document_id, since=since,
-        user_id=user_id,
-    )
-    merged = [(ensure_utc(a.created_at), a.id, False, a) for a in issue_rows]
-    merged += [(ensure_utc(a.created_at), a.id, True, a) for a in doc_rows]
-    merged.sort(key=lambda row: (row[0], row[1]), reverse=True)
-    page = merged[skip:skip + limit]
-
-    # Everything below is per row of the page only, not the whole window.
-    issue_activities = [a for _, _, is_doc, a in page if not is_doc]
-    doc_activities = [a for _, _, is_doc, a in page if is_doc]
-
-    # Batch lookup sprint names for sprint-related activities
-    sprint_ids = set()
-    moved_to_sprint_val = ActivityType.MOVED_TO_SPRINT.value
-    removed_from_sprint_val = ActivityType.REMOVED_FROM_SPRINT.value
-    for a in issue_activities:
-        act_type = _activity_type_value(a.activity_type, ActivityType)
-        if act_type == moved_to_sprint_val and a.new_value:
-            sprint_ids.add(a.new_value)
-        elif act_type == removed_from_sprint_val and a.old_value:
-            sprint_ids.add(a.old_value)
-    sprint_names = await _visible_sprint_names(current_user, sprint_ids, sprint_service)
-
-    def get_sprint_name(activity):
-        """Get sprint name for sprint-related activities."""
-        act_type = _activity_type_value(activity.activity_type, ActivityType)
-        if act_type == moved_to_sprint_val:
-            return sprint_names.get(activity.new_value)
-        elif act_type == removed_from_sprint_val:
-            return sprint_names.get(activity.old_value)
-        return None
-
-    # A session identity's address hides with its external_ref (CHT-1864).
-    emails = await shown_emails(current_user, [a.user for a in issue_activities + doc_activities])
-
-    # A logbook shows whom each comment reached, and the comment as it is
-    # now: rows of comments edited or deleted before CHT-2255 still have
-    # the first text (PR #645 review 5). A poll asks for neither.
-    comment_ids = [a.comment_id for a in issue_activities if a.comment_id] if user_id else []
-    reached = await issue_comments.comment_recipients(comment_ids) if comment_ids else {}
-    live = {
-        c["id"]: c["content"] for c in await OxydeIssueComment.objects.filter(id__in=comment_ids)
-        .values("id", "content").all()
-    } if comment_ids else {}
-
-    def body(a):
-        if not (user_id and a.comment_id):
-            return a.new_value
-        return live.get(a.comment_id)  # None: the comment was deleted
-
-    def issue_response(a) -> IssueActivityFeedResponse:
-        return IssueActivityFeedResponse(
-            id=a.id,
-            issue_id=a.issue_id,
-            issue_identifier=a.issue.identifier if a.issue else None,
-            issue_title=a.issue.title if a.issue else None,
-            user_id=a.user_id,
-            user_name=a.user.name if a.user else None,
-            user_email=emails.get(a.user.id) if a.user else None,
-            activity_type=_activity_type_value(a.activity_type, ActivityType),
-            field_name=a.field_name,
-            old_value=a.old_value,
-            new_value=body(a),
-            sprint_name=get_sprint_name(a),
-            comment_id=a.comment_id,
-            recipients=[CommentRecipient(id=rid, name=name) for rid, name in reached.get(a.comment_id, [])],
-            created_at=ensure_utc(a.created_at),
-        )
-
-    def doc_response(a) -> IssueActivityFeedResponse:
-        return IssueActivityFeedResponse(
-            id=a.id,
-            document_id=a.document_id,
-            document_title=a.document_title or (a.document and a.document.title),
-            document_icon=a.document_icon or (a.document and a.document.icon),
-            user_id=a.user_id,
-            user_name=a.user and a.user.name,
-            user_email=emails.get(a.user.id) if a.user else None,
-            activity_type=_activity_type_value(a.activity_type, DocumentActivityType),
-            created_at=ensure_utc(a.created_at),
-        )
-
-    return await fill_principals([
-        doc_response(a) if is_doc else issue_response(a) for _, _, is_doc, a in page
-    ])
 
 
 @router.get("/comments", response_model=list[TeamCommentResponse])
@@ -1643,54 +1514,7 @@ async def get_epic_overview(
     and the activity across all of it, newest first, a page at a time.
     Works for any issue with children, not only an epic."""
     issue, project = await visible_issue(current_user, issue_id)
-    tickets = await epic_overview_rows(issue.id, project.id)
-    # The sprint a ticket closed in comes from its budget transaction,
-    # which stays with a moved ticket: one of another project's sprints is
-    # left out for a caller who can't see that project (CHT-2131 review).
-    hidden = await _hidden_sprint_ids(current_user, {t.closed_in.id for t in tickets if t.closed_in})
-    if hidden:
-        tickets = [
-            t.model_copy(update={"closed_in": None}) if t.closed_in and t.closed_in.id in hidden else t
-            for t in tickets
-        ]
-    ticket_ids = [t.id for t in tickets]
-    full = []
-    for start in range(0, len(ticket_ids), 500):  # bounded IN lists
-        full += await OxydeIssue.objects.filter(id__in=ticket_ids[start:start + 500]).join("creator").prefetch("labels").all()
-    order = {i: n for n, i in enumerate(ticket_ids)}
-    full.sort(key=lambda i: order[i.id])
-    issues = [r.model_copy(update={"description": None}) for r in await issues_to_responses(full)]
-
-    # Each document once, the issues it is linked to in tree order (the
-    # epic's own first); a link does not grant access (CHT-1780).
-    linked: dict[str, list[str]] = {}
-    for link in await epic_overview_links(issue.id, project.id):
-        linked.setdefault(link["document_id"], []).append(link["issue_id"])
-    identifiers = {issue.id: issue.identifier, **{t.id: t.identifier for t in tickets}}
-    docs = []
-    doc_ids = list(linked)
-    for start in range(0, len(doc_ids), 500):  # bounded IN lists
-        docs += await OxydeDocument.objects.filter(id__in=doc_ids[start:start + 500]).join("author").all()
-    docs.sort(key=lambda d: ensure_utc(d.updated_at), reverse=True)
-    documents = [
-        OverviewDocument(
-            id=doc.id, title=doc.title, icon=doc.icon,
-            author_name=doc.author and doc.author.name, updated_at=ensure_utc(doc.updated_at),
-            linked_to=[identifiers[i] for i in linked[doc.id] if i in identifiers],
-        )
-        for doc in docs
-        if await can_access_document(current_user, doc)
-    ]
-
-    page = await epic_overview_activity_ids(issue.id, project.id, activity_skip, activity_limit + 1)
-    rows = await OxydeIssueActivity.objects.filter(id__in=page[:activity_limit]).join("user").all() if page else []
-    position = {a: n for n, a in enumerate(page)}
-    rows.sort(key=lambda a: position[a.id])
-    return EpicOverviewResponse(
-        tickets=tickets, issues=issues, documents=documents,
-        activities=await _activity_responses(current_user, rows),
-        more_activity=len(page) > activity_limit,
-    )
+    return await epic_overview.of(current_user, issue, project, activity_skip, activity_limit)
 
 
 @router.get("/{issue_id}/activities", response_model=list[IssueActivityResponse])
@@ -1705,87 +1529,7 @@ async def list_activities(
     issue, project = await visible_issue(current_user, issue_id)
 
     activities = await issue_history.list_activities(issue_id, skip, limit)
-    return await _activity_responses(current_user, activities)
-
-
-async def _sprint_visibility(current_user, sprint_ids, sprint_service=None) -> tuple[dict[str, str], set[str]]:
-    """``(names, hidden)`` for ``sprint_ids``: the names of the sprints
-    whose project the caller can see, and the ids of those that exist in a
-    project it can't. A moved issue's history names sprints of the project
-    it left (CHT-2131); a caller who can see the new project but not the
-    old one (an agent scoped to the new project) gets no name for them, as
-    for a deleted sprint. One project lookup per project, not per sprint."""
-    sprint_service = sprint_service or SprintService()
-    names: dict[str, str] = {}
-    hidden: set[str] = set()
-    seen: dict[str, bool] = {}
-    for sprint_id in sprint_ids:
-        sprint = await sprint_service.get_by_id(sprint_id)
-        if not sprint:
-            continue
-        if sprint.project_id not in seen:
-            project = await ProjectService().get_by_id(sprint.project_id)
-            seen[sprint.project_id] = await can_see_project(current_user, project)
-        if seen[sprint.project_id]:
-            names[sprint_id] = sprint.name
-        else:
-            hidden.add(sprint_id)
-    return names, hidden
-
-
-async def _visible_sprint_names(current_user, sprint_ids, sprint_service) -> dict[str, str]:
-    return (await _sprint_visibility(current_user, sprint_ids, sprint_service))[0]
-
-
-async def _hidden_sprint_ids(current_user, sprint_ids) -> set[str]:
-    return (await _sprint_visibility(current_user, sprint_ids))[1]
-
-
-async def _activity_responses(current_user, activities) -> list[IssueActivityResponse]:
-    """Activity rows as the API answers them: sprint names filled in,
-    addresses hidden as the caller may see them."""
-    sprint_service = SprintService()
-
-    # Batch lookup sprint names for sprint-related activities
-    sprint_ids = set()
-    moved_val = ActivityType.MOVED_TO_SPRINT.value
-    removed_val = ActivityType.REMOVED_FROM_SPRINT.value
-    for a in activities:
-        act_type = _activity_type_value(a.activity_type, ActivityType)
-        if act_type == moved_val and a.new_value:
-            sprint_ids.add(a.new_value)
-        elif act_type == removed_val and a.old_value:
-            sprint_ids.add(a.old_value)
-    sprint_names = await _visible_sprint_names(current_user, sprint_ids, sprint_service)
-
-    def get_sprint_name(activity):
-        """Get sprint name for sprint-related activities."""
-        act_type = _activity_type_value(activity.activity_type, ActivityType)
-        if act_type == moved_val:
-            return sprint_names.get(activity.new_value)
-        elif act_type == removed_val:
-            return sprint_names.get(activity.old_value)
-        return None
-
-    # A session identity's address hides with its external_ref (CHT-1864).
-    emails = await shown_emails(current_user, [a.user for a in activities])
-
-    return await fill_principals([
-        IssueActivityResponse(
-            id=a.id,
-            issue_id=a.issue_id,
-            user_id=a.user_id,
-            user_name=a.user.name if a.user else None,
-            user_email=emails.get(a.user.id) if a.user else None,
-            activity_type=_activity_type_value(a.activity_type, ActivityType),
-            field_name=a.field_name,
-            old_value=a.old_value,
-            new_value=a.new_value,
-            sprint_name=get_sprint_name(a),
-            created_at=ensure_utc(a.created_at),
-        )
-        for a in activities
-    ])
+    return await activity_feed.of_issues(current_user, activities)
 
 
 def _description_revision_author_name(rev) -> str | None:
