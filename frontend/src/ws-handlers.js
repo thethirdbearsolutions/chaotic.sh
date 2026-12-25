@@ -5,6 +5,7 @@
  * Each handler is self-contained and subscribes to specific events.
  */
 
+import { getAssigneeById } from './assignees.js';
 import { principalLabel } from './principal.js';
 import { upsertIssue, removeIssue } from './issue-store.js';
 import { subscribe } from './ws.js';
@@ -159,7 +160,9 @@ function handleLiveFeedForbidden() {
  */
 function actorName(id, name, principal = null) {
     if (id && id === getCurrentUser()?.id) return 'You';
-    return principalLabel(principal, { name, fallback: 'Someone' });
+    // A broadcast may carry only the id and name: the team directory
+    // still knows whether it is an agent (CHT-1429).
+    return principalLabel(principal || (id ? getAssigneeById(id) : null), { name, fallback: 'Someone' });
 }
 
 /**

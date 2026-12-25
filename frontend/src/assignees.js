@@ -52,7 +52,10 @@ function normalizeAgentAssignee(agent) {
 export function buildAssignees(getMembers, getAgents) {
     const memberAssignees = getMembers().map(normalizeMemberAssignee);
     const agentAssignees = getAgents().map(normalizeAgentAssignee);
-    assignees = [...memberAssignees, ...agentAssignees];
+    // One row per principal: an agent that also holds a membership keeps
+    // its agent row, which knows its owner and kind (CHT-1429 review).
+    const agentIds = new Set(agentAssignees.map(a => a.id));
+    assignees = [...memberAssignees.filter(m => !agentIds.has(m.id)), ...agentAssignees];
     markNamesakes();
     // Views that show assignees (board, issue list) re-render on this, so
     // members or agents that load late or change live show up (CHT-2002).

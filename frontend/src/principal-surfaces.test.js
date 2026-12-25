@@ -4,8 +4,9 @@
  * agent and one person and checks the marks principal.js gives them.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
+import * as assigneesModule from './assignees.js';
 import { buildAssignees, resetAssignees, getAssigneeById } from './assignees.js';
-import { describeCreatedIssue } from './ws-handlers.js';
+import { describeCreatedIssue, describeDeletedIssue } from './ws-handlers.js';
 import { renderStateRows } from './issue-fields.js';
 import { renderBoardCard } from './board.js';
 import { renderIssueRow } from './issue-list.js';
@@ -84,5 +85,18 @@ describe('each surface marks an agent and only an agent (CHT-1429)', () => {
     it('live toast: who created an issue', () => {
         const lines = describeCreatedIssue({ identifier: 'ENG-2', title: 'T', creator_id: 'a1', creator_name: 'Builder', creator: agentSummary });
         expect(lines[0]).toContain('Builder (agent) created ENG-2');
+    });
+
+    it('live toast: who deleted an issue, known only by id, is looked up', () => {
+        expect(describeDeletedIssue({ identifier: 'ENG-3', deleted_by_id: 'a1', deleted_by_name: 'Builder' })[0])
+            .toBe('Builder (agent) deleted ENG-3');
+    });
+
+    it('an agent that also holds a membership is listed once, as its agent row', () => {
+        resetAssignees();
+        buildAssignees(() => [ada, { user_id: 'a1', user_name: 'Builder', user: agentSummary }], () => [bot]);
+        const { getAssigneeOptionList } = assigneesModule;
+        expect(getAssigneeOptionList().filter(o => o.assignee.id === 'a1')).toHaveLength(1);
+        expect(getAssigneeById('a1').parent_user_id).toBe('u1');
     });
 });

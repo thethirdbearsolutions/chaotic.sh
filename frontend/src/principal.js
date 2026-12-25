@@ -89,7 +89,7 @@ export function renderPrincipal(principal, {
     const title = principalTitle(principal);
     const titleAttr = title ? ` title="${escapeAttr(title)}"` : '';
     const face = avatar ? principalAvatar(principal, { name: shown, size }) : '';
-    const mark = badge || !(avatar || avatarElsewhere) ? renderPrincipalBadge(principal) : '';
+    const mark = badge || !(avatar || avatarElsewhere) ? principalBadge(principal) : '';
     const clsAttr = nameClass ? ` class="${escapeAttr(nameClass)}"` : '';
     return `${face}<span${clsAttr}${titleAttr}>${escapeHtml(shown)}</span>${mark ? ` ${mark}` : ''}`;
 }
@@ -106,5 +106,9 @@ export function principalLabel(principal, { name, fallback = 'someone' } = {}) {
 
 /** The agent (or session) badge alone, '' for a person: for a name the caller already shows. */
 export function principalBadge(principal) {
+    // An assignee row names the owner parent_user_name.
+    if (principal?.is_agent && !principal.owner_name && principal.parent_user_name) {
+        return renderPrincipalBadge({ ...principal, owner_name: principal.parent_user_name });
+    }
     return renderPrincipalBadge(principal);
 }
