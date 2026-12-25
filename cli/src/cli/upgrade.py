@@ -265,7 +265,7 @@ def _leave_new_version(ops: ServerOps, unfinished: "upgrade_journal.Unfinished",
     """Finishing a killed upgrade failed, and going back would lose data:
     start what is there and say what a person can do. The journal stays,
     so the next run tries again."""
-    auto_upgrade.rolled_back(False)
+    auto_upgrade.stayed_on(unfinished.to_commit)
     console.print(f"[red]The old version is not put back: {esc(why)}.[/red]")
     if unfinished.backup is not None and unfinished.backup.exists():
         console.print(
@@ -354,6 +354,9 @@ class _Window:
     # Finishing an upgrade that was killed: any of its steps may have run.
     finishing: bool = False
     stay: tuple | None = None  # why it must not go back, if so: see _leave_new_version
+    # The commit it is finishing, if that was answering when this run came:
+    # then a failure before its start is no reason to leave it (CHT-2733).
+    worked: str | None = None
     service_update: _system.ServiceFileUpdate | None = None
     progress: dict = field(default_factory=dict)  # see run_migrations
     going_back: bool = False
@@ -382,6 +385,8 @@ class _Window:
             self._start_if_it_was_running()
             return
         self.going_back = True
+        if self.finishing:
+            upgrade_journal.finish_failed()
         if self.stay:
             with _hangups_ignored():
                 _leave_new_version(self.ops, *self.stay, self.port, self.host)
@@ -389,6 +394,9 @@ class _Window:
         # SIGTERM (a reboot) and SIGHUP wait for it: cut short, it leaves
         # the server down, or old code on a migrated database (CHT-1461).
         with _hangups_ignored():
+            if self.worked and START not in self.begun and self._start_what_worked():
+                self.going_back = False
+                return
             if self.begun[-1] == CHECKOUT and UNDO not in self.begun and not self.finishing:
                 self._undo_checkout()
             else:
@@ -397,6 +405,18 @@ class _Window:
                            was_running=self.was_running, service_update=self.service_update,
                            cli=_cli_state(self.progress), begun=self.begun)
         self.going_back = False  # finished: no later "rollback interrupted" (review M3)
+
+    def _start_what_worked(self) -> bool:
+        """It may not start now: the step that failed can have left it
+        halfway. Then the old version goes back as ever."""
+        console.print("The new version was answering before this, so it is started again, not taken away.")
+        if self.ops.service.start_service() and auto_upgrade._answers_as(self.ops, self.worked):
+            auto_upgrade.stayed_on(self.worked)
+            console.print("Server is RUNNING and answering /health. The next 'chaotic system upgrade' tries again to "
+                          "finish this, or moves on to a newer version if there is one.")
+            return True
+        console.print("[yellow]It does not answer now.[/yellow]")
+        return False
 
     def _undo_checkout(self) -> None:
         """Nothing but the code changed, and nothing ran on it."""
@@ -696,23 +716,25 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     auto_upgrade.check_server(ops, current_commit, unfinished=unfinished is not None)
     upgrade_journal.remove_stale_git_locks(killed=unfinished is not None)
     upgrade_journal.mend_index(ops)
-    superseded = None
+    superseded, stuck = None, False
     if unfinished is not None:
         if upgrade_journal.should_undo(ops, unfinished):
             _finish_rollback(ops, unfinished, yes)
         if upgrade_journal.is_stuck(ops, unfinished, current_commit) and auto_upgrade.started_after_all(ops, current_commit):
             unfinished = upgrade_journal.find(ops, current_commit)  # it was only down
     if unfinished is not None:
-        if upgrade_journal.is_stuck(ops, unfinished, current_commit):
+        stuck = upgrade_journal.is_stuck(ops, unfinished, current_commit)
+        if stuck or (unfinished.finish_failed and current_commit == unfinished.to_commit):
             newer = None
             if auto_upgrade.fetch(ops, target_version):
                 newer = ops.git.resolve_commit(target_version or ops.git.get_latest_version() or "origin/main")
             if (newer and _system.upgrade_direction(ops, current_commit, newer) == "forward"
                     and not (auto_upgrade.unattended() and newer in unfinished.failed)):
                 console.print(f"[yellow]An earlier upgrade to {esc(ops.git.describe_commit(unfinished.to_commit))} was cut "
-                              "short, and that version does not work. Moving on to a newer one.[/yellow]")
+                              f"short, and {'that version does not work' if stuck else 'could not be finished'}. "
+                              "Moving on to a newer one.[/yellow]")
                 superseded, unfinished = unfinished, None
-            else:
+            elif stuck:
                 auto_upgrade.nothing_newer()
     if unfinished is not None:
         console.print(f"[yellow]An earlier upgrade to {esc(ops.git.describe_commit(unfinished.to_commit))} was cut short. "
@@ -825,7 +847,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         auto_upgrade.check_holds(ops, target_commit)
     builds = not already_current and unfinished is None
     # Asked once: one that crashes over and over may answer the next time.
-    down = functools.cache(lambda: bool(unfinished or superseded or missing) or _is_down(ops))
+    down = functools.cache(lambda: bool(unfinished or stuck or missing) or _is_down(ops))
     room = dict(no_backup=no_backup, go_on=down)
     if auto_upgrade.unattended():  # the hand-over builds the new CLI
         _refuse_if_disk_is_short(ops, target_commit, build=builds, **room)
@@ -981,6 +1003,8 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         # A failure goes back to where the one that was killed started
         # (CHT-2369), not to where this run did.
         window.commit, window.finishing = unfinished.from_commit, True
+        if upgrade_journal.works(ops, unfinished):
+            window.worked = target_commit
         auto_upgrade.phase("finishing an earlier upgrade", from_commit=window.commit)
     auto_upgrade.phase("stopping the server", stopped=must_stop)
     try:

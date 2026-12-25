@@ -780,6 +780,112 @@ class TestTheWayBack:
         assert "gone is gone" in self._back(tmp_path / "gone")
 
 
+class TestAFinishThatFails:
+    """CHT-2733. The version it finishes was answering, so a failure that has
+    nothing to do with it (no network for the sync) takes nothing away."""
+
+    def _run(self, database, backup, tonight=False, migrated=True, journal=True, sync=False, **overrides):
+        database("0001", "0002") if migrated else database("0001")
+        if journal:
+            _killed(CHANGING, backup, served=True)
+        up = {"service_state": dict(return_value="active"), "is_service_running": dict(return_value=True),
+              "health_check": dict(return_value=True), "run_migrations": dict(return_value=(sync, "no network")),
+              "resolve_commit": dict(side_effect=lambda ref: "newest" if "/" in ref else ref),
+              "get_latest_version": dict(return_value=None),
+              "is_ancestor": dict(side_effect=lambda older, newer: older == NEW and newer != NEW), **overrides}
+        if not tonight:
+            return _again(**up)
+        _, m, _, record = TestTheNightlyRun()._tonight(**up)
+        return record, m
+
+    @pytest.fixture
+    def same_migrations(self, monkeypatch):
+        monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ops, commit: {"0001_a"})
+
+    def _is_kept(self, m):
+        assert OLD not in _checkouts(m)
+        m["restore_backup"].assert_not_called()
+        assert (upgrade_journal.read().to_commit, upgrade_journal.read().finish_failed) == (NEW, True)
+
+    def test_leaves_the_version_that_answered(self, database, backup, same_migrations):
+        result, m = self._run(database, backup, migrated=False)
+        assert result.exit_code == 1
+        self._is_kept(m)
+        m["start_service"].assert_called_once()
+        assert "was answering before this, so it is started again" in _flat(result.output)
+
+    def test_also_when_it_is_interrupted(self, database, backup, same_migrations):
+        result, m = self._run(database, backup, migrated=False, run_migrations=dict(side_effect=KeyboardInterrupt))
+        assert result.exit_code == 130
+        self._is_kept(m)
+
+    @pytest.mark.parametrize("overrides", [
+        # it does not come back, or it did not answer in the first place
+        dict(start_service=dict(side_effect=[False, True])),
+        dict(verify_deployed_commit=dict(return_value=(False, "other")))])
+    def test_goes_back_from_one_that_does_not_answer(self, database, backup, same_migrations, overrides):
+        _, m = self._run(database, backup, migrated=False, **overrides)
+        assert _checkouts(m)[-1] == OLD
+
+    def test_goes_back_if_it_was_started_and_did_not_answer(self, database, backup, same_migrations):
+        starts = []
+        _, m = self._run(database, backup, migrated=False, sync=True,
+                         start_service=dict(side_effect=lambda *a, **k: starts.append(1) or True),
+                         health_check=dict(side_effect=lambda *a, **k: len(starts) != 1))
+        assert (_checkouts(m), len(starts)) == ([NEW, OLD], 2)
+
+    @pytest.mark.parametrize("migrated", [False, True])
+    def test_the_nightly_record_says_what_runs(self, database, backup, monkeypatch, migrated):
+        if not migrated:
+            monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ops, commit: {"0001_a"})
+        record, m = self._run(database, backup, tonight=True, migrated=migrated)
+        self._is_kept(m)
+        assert (record["outcome"], record["down"]) == ("failed", False)
+        assert f"The server is still running {NEW[:8]}, and answers." in record["reason"]
+
+    def test_the_next_run_moves_on_to_a_newer_version(self, database, backup):
+        self._run(database, backup)
+        seen = []
+        result, m = self._run(database, backup, journal=False, run_migrations=dict(
+            side_effect=lambda **k: seen.append(upgrade_journal.read()) or (True, "ok")))
+        assert result.exit_code == 0, result.output
+        assert _checkouts(m) == ["newest"]
+        assert "could not be finished. Moving on to a newer one" in _flat(result.output)
+        assert (seen[0].from_commit, seen[0].earlier["to_commit"], seen[0].finish_failed) == (NEW, NEW, False)
+        assert upgrade_journal.read() is None
+
+    def test_and_if_that_fails_too_all_is_as_it_was(self, database, backup):
+        self._run(database, backup)
+        before = upgrade_journal.read()
+        _, m = self._run(database, backup, journal=False)
+        assert _checkouts(m) == ["newest", NEW]
+        assert upgrade_journal.read() == before  # finishing it is still open
+        assert backup in upgrade_journal.backups_needed()
+
+    @pytest.mark.parametrize("newer", [
+        dict(resolve_commit=dict(side_effect=lambda ref: NEW)),
+        dict(fetch_updates=dict(return_value=False)), dict(get_latest_version=dict(return_value=NEW)),
+        # nor from a checkout that is on the old version, which does not answer
+        dict(get_current_commit=dict(return_value=OLD),
+             verify_deployed_commit=dict(side_effect=lambda port, commit, **k: (commit == NEW, None)))])
+    def test_without_a_newer_one_it_tries_again(self, database, backup, newer):
+        self._run(database, backup)
+        seen = []
+        result, m = self._run(database, backup, journal=False, run_migrations=dict(
+            side_effect=lambda **k: seen.append(upgrade_journal.read().finish_failed) or (True, "ok")), **newer)
+        assert result.exit_code == 0, result.output
+        assert seen == [True]  # also if this run is killed
+        assert _checkouts(m) == [NEW]
+        assert upgrade_journal.read() is None
+
+    def test_a_working_server_is_not_stopped_with_too_little_disk(self, database, backup):
+        """Moving on is no repair: it is judged like any upgrade."""
+        self._run(database, backup)
+        with patch.object(upgrade, "_refuse_if_disk_is_short") as asked:
+            self._run(database, backup, journal=False, sync=True)
+        assert asked.call_args.kwargs["go_on"]() is False
+
+
 class TestTheNightlyRun:
     @pytest.fixture(autouse=True)
     def _home(self, tmp_path, monkeypatch):
