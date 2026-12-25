@@ -61,7 +61,8 @@ def failures(log: str) -> list[str]:
 
 
 def _not_now() -> None:
-    """A second Ctrl-C must not cut the clean-up short."""
+    """From here a stop is ignored: a second one must not cut the clean-up
+    short, and a first one after `just ci` has ended comes too late to matter."""
     for signum in ASKED_TO_STOP:
         signal.signal(signum, signal.SIG_IGN)
 
@@ -121,6 +122,7 @@ def run() -> int:
 
 
 def _stop(*_) -> None:
+    _not_now()
     raise KeyboardInterrupt
 
 
@@ -128,9 +130,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run everything on main and record the result.")
     parser.add_argument("--last", action="store_true", help="only say what the last run found")
     args = parser.parse_args()
-    signal.signal(signal.SIGTERM, _stop)
-    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:  # nohup: go on without the terminal
-        signal.signal(signal.SIGHUP, _stop)
+    for signum in ASKED_TO_STOP:
+        if signal.getsignal(signum) != signal.SIG_IGN:  # nohup: go on without the terminal
+            signal.signal(signum, _stop)
     return last() if args.last else run()
 
 

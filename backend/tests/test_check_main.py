@@ -219,7 +219,7 @@ def test_stopping_the_run_leaves_nothing_behind(repo, signum):
 
 
 def test_asking_again_does_not_cut_the_clean_up_short(repo):
-    repo.ci("mkdir many; cd many; seq 20000 | xargs touch; touch ../../started; sleep 300")
+    repo.ci("mkdir many; cd many; seq 20000 | xargs touch; echo $$ > ../../pid; mv ../../pid ../../started; sleep 300")
     run = subprocess.Popen([sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stderr=subprocess.DEVNULL)
     while not list(repo.at.glob("check-main-*/started")):
         assert run.poll() is None
@@ -228,6 +228,8 @@ def test_asking_again_does_not_cut_the_clean_up_short(repo):
         run.send_signal(signal.SIGTERM)
         time.sleep(0.01)
     assert not list(repo.at.glob("check-main-*/checkout"))
+    ci = next(repo.at.glob("check-main-*/started")).read_text().strip()
+    assert not subprocess.run(["ps", "-o", "stat=", "-p", ci], capture_output=True, text=True).stdout
 
 
 def test_a_run_goes_on_without_its_terminal(repo):
@@ -384,6 +386,6 @@ def test_an_old_just_can_read_the_justfile():
     """One from before 1.29 refuses the whole file for this attribute, and
     `chaotic system upgrade` runs `just sync` on people's servers."""
     justfile = (SCRIPTS.parent / "justfile").read_text()
-    assert "[positional-arguments]" not in justfile
+    assert "[positional-arguments]" not in justfile and "\nset positional-arguments\n" in justfile
     for name in ("before-merge", "check-main", "hold-main"):  # what they're given arrives whole
         assert re.search(rf'^{name} \*args:\n    python3 scripts/\S+\.py "\$@"$', justfile, re.MULTILINE)
