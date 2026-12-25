@@ -194,7 +194,9 @@ describe('renderTimeline', () => {
         expect(el.querySelector('.badge')).toBeNull();
         expect(el.textContent).not.toContain('agent');
         expect(el.textContent).not.toContain('Ada');
-        expect(el.querySelector('.comment-author').getAttribute('title')).toBe('AI agent of Ada');
+        expect(el.querySelector('.comment-author').getAttribute('title')).toBe('AI session identity of Ada');
+        // The avatar carries the difference instead (CHT-1429).
+        expect(el.querySelector('.comment-avatar').classList.contains('principal-agent')).toBe(true);
     });
 
     it('says when comments failed to load, and when there is nothing yet', () => {

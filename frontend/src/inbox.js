@@ -6,13 +6,13 @@
  * conventions (skeleton, renderEmptyState, request-id guard) and on
  * documents.js/issue-list.js's deep-link actions.
  */
+import { principalInitial, principalLabel } from './principal.js';
 import { followLatest } from './latest-load.js';
 import { api } from './api.js';
 import {
     showApiError, isModalOpen, showModal, closeModal, showMentionWarnings, showToast,
 } from './ui.js';
 import { escapeHtml, escapeAttr } from './utils.js';
-import { initialOf } from './initials.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { registerActions } from './event-delegation.js';
 import {
@@ -1416,10 +1416,10 @@ function renderDecisionBody(entry) {
         state = '<div class="inbox-decision-status">Waiting on an attestation.</div>';
     } else if (isReview && !isAwaitingApproval(r)) {
         state = rej
-            ? `<div class="inbox-decision-status">Sent back by ${escapeHtml(rej.rejected_by_name || 'someone')}: “${escapeHtml(rej.note || '')}”. Waiting on a new attestation.</div>`
+            ? `<div class="inbox-decision-status">Sent back by ${escapeHtml(principalLabel(rej.rejecter, { name: rej.rejected_by_name }))}: “${escapeHtml(rej.note || '')}”. Waiting on a new attestation.</div>`
             : '<div class="inbox-decision-status">Not attested any more. Waiting on a new attestation.</div>';
     } else if (!isReview && rej) {
-        state = `<div class="inbox-decision-status">Sent back by ${escapeHtml(rej.rejected_by_name || 'someone')}: “${escapeHtml(rej.note || '')}”.</div>`;
+        state = `<div class="inbox-decision-status">Sent back by ${escapeHtml(principalLabel(rej.rejecter, { name: rej.rejected_by_name }))}: “${escapeHtml(rej.note || '')}”.</div>`;
     }
     const att = r.attestation;
     if (isReview) {
@@ -1467,7 +1467,7 @@ function renderSettledDecisionBody(entry) {
     let line;
     if (gone) line = `Resolved: the ${gone} was deleted.`;
     else if (by) line = `Already decided by ${escapeHtml(by)}. Nothing is waiting on you here.`;
-    else if (rej) line = `Sent back by ${escapeHtml(rej.rejected_by_name || 'someone')}. Nothing is waiting on you here.`;
+    else if (rej) line = `Sent back by ${escapeHtml(principalLabel(rej.rejecter, { name: rej.rejected_by_name }))}. Nothing is waiting on you here.`;
     else line = 'Resolved. Nothing is waiting on you here.';
     const after = `<div class="inbox-decision-status" role="status">${line}</div>`;
     if (!r) {
@@ -1875,7 +1875,7 @@ function renderReplyBox(entry) {
         <div class="inbox-reply">
             <label class="sr-only" for="${escapeAttr(id)}">Reply on ${escapeHtml(where)}</label>
             <textarea class="inbox-reply-text" id="${escapeAttr(id)}" rows="2" data-entry-id="${escapeAttr(entry.id)}"
-                placeholder="${escapeAttr(entry.source_user_name ? `Reply to ${entry.source_user_name}` : 'Reply')}"${busy ? ' readonly' : ''}>${escapeHtml(replyDraft(entry.id))}</textarea>
+                placeholder="${escapeAttr(entry.source_user_name ? `Reply to ${principalLabel(entry.source_user, { name: entry.source_user_name })}` : 'Reply')}"${busy ? ' readonly' : ''}>${escapeHtml(replyDraft(entry.id))}</textarea>
             <p class="inbox-reply-gone" role="status">${gone ? `${REPLY_GONE} Open it to add more.` : ''}</p>
         </div>`;
 }
@@ -2070,7 +2070,11 @@ const CHECK_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" 
 const ARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="3" rx="1"/><path d="M3 6v6.5a1 1 0 001 1h8a1 1 0 001-1V6M6.5 9h3"/></svg>';
 
 // Raw text (the caller escapes it): one grapheme, or a dot (CHT-2005).
-const inboxInitial = (name) => initialOf(name, '•');
+// Who it is from, as an initial; square for an agent (CHT-1429).
+function inboxAvatar(entry) {
+    const face = principalInitial(entry.source_user, { name: entry.source_user_name, fallback: '•' });
+    return `<span class="inbox-row-avatar${face.cls}" aria-hidden="true"${face.title}>${face.initial}</span>`;
+}
 
 function renderInboxRow(entry) {
     const settled = isInboxEntrySettled(entry);
@@ -2106,7 +2110,7 @@ function renderInboxRow(entry) {
                         data-entry-id="${escapeAttr(entry.id)}"
                         aria-expanded="${isExpanded ? 'true' : 'false'}"${isExpanded ? ` aria-controls="${escapeAttr(panelId)}"` : ''}>
                     ${isUnread ? '<span class="inbox-row-unread-dot" title="Unread"></span>' : '<span class="inbox-row-dot-spacer" aria-hidden="true"></span>'}
-                    <span class="inbox-row-avatar" aria-hidden="true">${escapeHtml(inboxInitial(entry.source_user_name))}</span>
+                    ${inboxAvatar(entry)}
                     <span class="inbox-row-header">
                         <span class="${escapeAttr(badgeClass)}">${escapeHtml(kindLabel)}</span>
                         ${sourceRef && sourceRef !== headline ? `<span class="inbox-row-source">${escapeHtml(sourceRef)}</span>` : ''}
@@ -2139,7 +2143,7 @@ function renderClaimedWork(entry) {
     const work = entry.claimed_work;
     if (!work) return '';
     const facts = [
-        `${work.claimed_by_name || 'Someone'} started ${formatRelativeTime(work.since)}`,
+        `${principalLabel(work.claimed_by, { name: work.claimed_by_name, fallback: 'Someone' })} started ${formatRelativeTime(work.since)}`,
         work.status === 'in_review' ? 'now in review' : work.status === 'in_progress' ? '' : 'nobody on it now',
         work.comments ? `${work.comments} comment${work.comments === 1 ? '' : 's'} since` : 'no comments since',
     ].filter(Boolean).join(' · ');

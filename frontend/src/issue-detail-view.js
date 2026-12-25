@@ -3,6 +3,7 @@
  * Extracted from app.js for testability
  */
 
+import { renderPrincipal, principalLabel } from './principal.js';
 import { getCommentDraft, setCommentDraft, getDescriptionDraft, setDescriptionDraft, getDescriptionDraftBase } from './storage.js';
 import { getCurrentUser, getCurrentTeam, getCurrentDetailIssue, setCurrentDetailIssue, setCurrentDetailSprints, getCurrentView, getDetailNavContext, getIssues, subscribe } from './state.js';
 import { getStoredIssue } from './issue-store.js';
@@ -10,8 +11,8 @@ import { api } from './api.js';
 import { showToast, showModal, closeModal, showApiError, showMentionWarnings, isModalOpen } from './ui.js';
 import { saveScrollPosition } from './router.js';
 import { getProjects, formatEstimate, followDetailProject } from './projects.js';
-import { getAssigneeById, formatAssigneeName, canBeAssigned } from './assignees.js';
-import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar, renderPrincipalBadge } from './utils.js';
+import { getAssigneeById, canBeAssigned } from './assignees.js';
+import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { placeSidebar } from './detail-sidebar.js';
 import { renderStateRows, renderLabelsRow, renderEstimateRow } from './issue-fields.js';
@@ -562,7 +563,7 @@ export function renderTicketRituals(issueId, { quiet = false } = {}) {
     const issue = getCurrentDetailIssue();
     const shown = issue && issue.id === issueId ? issue : null;
     const assignee = shown?.assignee_id ? getAssigneeById(shown.assignee_id) : null;
-    const assigneeName = assignee ? formatAssigneeName(assignee) : (shown?.assignee_name || null);
+    const assigneeName = assignee || shown?.assignee_name ? principalLabel(assignee || shown?.assignee, { name: assignee ? null : shown?.assignee_name }) : null;
 
     const fill = (el, html) => {
         if (!el) return;
@@ -1127,7 +1128,7 @@ function paintDetailFromRow(row) {
                     <h1 class="issue-detail-title">${escapeHtml(row.title)}</h1>
                     <div class="issue-state" role="group" aria-label="Status, assignee and priority">
                         <div class="property-row"><span class="property-label sr-only">Status</span><span class="property-value">${getStatusIcon(row.status)}<span>${formatStatus(row.status)}</span></span></div>
-                        <div class="property-row"><span class="property-label sr-only">Assignee</span><span class="property-value">${assignee ? `${renderAvatar(assignee, 'avatar-small')}<span>${escapeHtml(formatAssigneeName(assignee))}</span>` : '<span class="text-muted">Unassigned</span>'}</span></div>
+                        <div class="property-row"><span class="property-label sr-only">Assignee</span><span class="property-value">${assignee ? renderPrincipal(assignee, { avatar: true, fallback: 'User', nameClass: '' }) : '<span class="text-muted">Unassigned</span>'}</span></div>
                         <div class="property-row"><span class="property-label sr-only">Priority</span><span class="property-value">${getPriorityIcon(row.priority)}<span>${formatPriority(row.priority)}</span></span></div>
                     </div>
                     ${row.parent_id ? '<div class="parent-issue-link"><span class="skeleton skeleton-line" style="width: 16em"></span></div>' : ''}
@@ -1462,13 +1463,13 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                         ${issue.owner_id ? `
                         <div class="property-row" title="Whose part of the project this is. The assignee is whose move it is now.">
                             <span class="property-label">Owner</span>
-                            <span class="property-value-static">${issue.owner ? renderAvatar(issue.owner, 'avatar-small') : ''}<span>${escapeHtml(issue.owner_name || 'Unknown')}</span> ${renderPrincipalBadge(issue.owner)}</span>
+                            <span class="property-value-static">${renderPrincipal(issue.owner, { name: issue.owner_name, avatar: !!issue.owner, nameClass: '' })}</span>
                         </div>
                         ` : ''}
 
                         <div class="property-row">
                             <span class="property-label">Created by</span>
-                            <span class="property-value-static">${issue.creator ? renderAvatar(issue.creator, 'avatar-small') : ''}<span>${escapeHtml(issue.creator_name || 'Unknown')}</span> ${renderPrincipalBadge(issue.creator)}</span>
+                            <span class="property-value-static">${renderPrincipal(issue.creator, { name: issue.creator_name, avatar: !!issue.creator, nameClass: '' })}</span>
                         </div>
 
                         <div class="property-row">

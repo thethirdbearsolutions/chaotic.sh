@@ -61,8 +61,8 @@ describe('assignees', () => {
             expect(formatAssigneeName({ name: 'Alice', is_agent: false })).toBe('Alice');
         });
 
-        it('returns name for agent', () => {
-            expect(formatAssigneeName({ name: 'Bot', is_agent: true })).toBe('Bot');
+        it('says an agent is one (CHT-1429)', () => {
+            expect(formatAssigneeName({ name: 'Bot', is_agent: true })).toBe('Bot (agent)');
         });
 
         it('falls back to email for member', () => {

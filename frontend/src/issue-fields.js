@@ -4,11 +4,12 @@
  * dropdown (inline-dropdown.js) for that field.
  */
 
+import { renderPrincipal } from './principal.js';
 import { reviewChip } from './review-chip.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
-import { getAssigneeById, formatAssigneeName } from './assignees.js';
+import { getAssigneeById } from './assignees.js';
 import { formatEstimate, isOutOfScale } from './projects.js';
-import { formatStatus, formatPriority, escapeHtml, escapeAttr, sanitizeColor, renderAvatar } from './utils.js';
+import { formatStatus, formatPriority, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 
 const opens = (field, issue) => `data-field="${field}" data-action="show-detail-dropdown" data-dropdown-type="${field}" data-issue-id="${escapeAttr(issue.id)}"`;
 
@@ -19,7 +20,6 @@ const opens = (field, issue) => `data-field="${field}" data-action="show-detail-
  */
 export function renderStateRows(issue, prefix) {
     const assignee = issue.assignee_id ? getAssigneeById(issue.assignee_id) : null;
-    const assigneeName = assignee ? formatAssigneeName(assignee) : null;
     const row = (field, label, value) => `
                     <div class="property-row" ${opens(field, issue)}>
                         <span class="property-label sr-only" id="${prefix}-${field}-label">${label}</span>
@@ -29,7 +29,7 @@ export function renderStateRows(issue, prefix) {
                     </div>`;
     return row('status', 'Status', `${getStatusIcon(issue.status)}
                             <span>${formatStatus(issue.status)}</span>`)
-        + row('assignee', 'Assignee', assigneeName ? `${renderAvatar(assignee, 'avatar-small')}<span>${escapeHtml(assigneeName)}</span>` : '<span class="text-muted">Unassigned</span>')
+        + row('assignee', 'Assignee', assignee ? renderPrincipal(assignee, { avatar: true, fallback: 'User', nameClass: '' }) : '<span class="text-muted">Unassigned</span>')
         + row('priority', 'Priority', `${getPriorityIcon(issue.priority)}
                             <span>${formatPriority(issue.priority)}</span>`)
         + reviewChip(issue);

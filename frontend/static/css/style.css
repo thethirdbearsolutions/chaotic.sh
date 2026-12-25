@@ -1117,6 +1117,16 @@ textarea {
 /* Agent identity badge (CHT-1304) - marks AI-agent actors vs humans */
 .badge-agent { background: rgba(124, 58, 237, 0.15); color: #7c3aed; margin-left: 0.375rem; }
 
+/* An agent's avatar, wherever principal.js draws it (CHT-1429): a rounded
+   square where a person's is a circle, and the badge's colour where the
+   avatar has no colour of its own (a room keeps its per-identity hue). */
+.principal-agent,
+.principal-agent .avatar-img,
+img.principal-agent { border-radius: 28% !important; }
+.avatar-small.principal-agent:not(.avatar-emoji),
+.comment-avatar.principal-agent, .timeline-comment .comment-avatar.principal-agent,
+.inbox-row-avatar.principal-agent { background: #7c3aed; color: #fff; }
+
 /* ============================================================================
    8. MODALS & OVERLAYS
    ============================================================================ */

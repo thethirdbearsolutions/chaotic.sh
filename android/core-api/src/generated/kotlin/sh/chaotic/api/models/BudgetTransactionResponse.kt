@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.PrincipalSummary
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
@@ -34,7 +35,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * Response schema for budget transactions.
+ * Response schema for budget transactions. ``user`` is whoever closed the ticket, as a principal summary (CHT-1429).
  *
  * @param id 
  * @param sprintId 
@@ -47,6 +48,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param issueTitle 
  * @param sprintName 
  * @param url 
+ * @param user 
  */
 @Serializable
 
@@ -83,7 +85,10 @@ data class BudgetTransactionResponse (
     val sprintName: kotlin.String,
 
     @SerialName(value = "url")
-    val url: kotlin.String? = null
+    val url: kotlin.String? = null,
+
+    @SerialName(value = "user")
+    val user: PrincipalSummary? = null
 
 ) {
 

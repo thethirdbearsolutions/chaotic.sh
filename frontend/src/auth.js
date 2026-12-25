@@ -3,9 +3,10 @@
  * Handles login, signup, logout, and user display
  */
 
+import { principalBadge } from './principal.js';
 import { api } from './api.js';
 import { showToast, showApiError } from './ui.js';
-import { escapeAttr, renderAgentBadge } from './utils.js';
+import { escapeAttr } from './utils.js';
 import { initialOf } from './initials.js';
 import { getCurrentUser, setCurrentUser, setCurrentTeam } from './state.js';
 import { initApp } from './init.js';
@@ -186,7 +187,7 @@ export function updateUserInfo() {
     const existingBadge = nameEl.parentElement?.querySelector('.badge-agent');
     if (existingBadge) existingBadge.remove();
     if (user.is_agent) {
-      nameEl.insertAdjacentHTML('afterend', renderAgentBadge(true));
+      nameEl.insertAdjacentHTML('afterend', principalBadge(user));
     }
   }
 

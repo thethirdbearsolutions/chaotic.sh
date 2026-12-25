@@ -5,6 +5,7 @@
  * limbo management, and sprint caching.
  */
 
+import { principalLabel } from './principal.js';
 import { reviewChip } from './review-chip.js';
 import { leaseState, leaseChip } from './lease.js';
 import { serverNow } from './server-clock.js';
@@ -1032,8 +1033,8 @@ export function showLimboDetailsModal() {
 function renderAttestationNote(attestation) {
     if (!attestation) return '';
     // What the approver said, after what was attested (CHT-2359).
-    return noteBlock(attestation.note, attestation.attested_by_name, attestation.attested_at)
-        + noteBlock(attestation.approval_note, `Approved by ${attestation.approved_by_name || 'someone'}`, attestation.approved_at);
+    return noteBlock(attestation.note, principalLabel(attestation.attester, { name: attestation.attested_by_name }), attestation.attested_at)
+        + noteBlock(attestation.approval_note, `Approved by ${principalLabel(attestation.approver, { name: attestation.approved_by_name })}`, attestation.approved_at);
 }
 
 function noteBlock(note, by, at) {

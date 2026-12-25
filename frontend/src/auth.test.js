@@ -31,6 +31,10 @@ vi.mock('./utils.js', () => ({
   renderAgentBadge: vi.fn((isAgent) =>
     isAgent ? '<span class="badge badge-agent" title="AI agent">agent</span>' : ''
   ),
+  renderPrincipalBadge: vi.fn((p) =>
+    p?.is_agent ? '<span class="badge badge-agent" title="AI agent">agent</span>' : ''
+  ),
+  renderAvatar: vi.fn(() => ''),
 }));
 
 import { api } from './api.js';

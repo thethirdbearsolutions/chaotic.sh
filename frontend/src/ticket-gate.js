@@ -14,6 +14,7 @@
  * DOM, the data and the event wiring.
  */
 
+import { renderPrincipal, principalLabel } from './principal.js';
 import { escapeHtml, escapeAttr, formatTimeAgo } from './utils.js';
 import { renderMarkdown } from './gate-approvals.js';
 
@@ -120,7 +121,7 @@ export function renderAttestation(r) {
     if (!att) return '';
     return `
         <div class="ticket-gate-attestation">
-            <div class="ticket-gate-by">${escapeHtml(att.attested_by_name || 'Someone')} attested ${escapeHtml(formatTimeAgo(att.attested_at))}</div>
+            <div class="ticket-gate-by">${renderPrincipal(att.attester, { name: att.attested_by_name, fallback: 'Someone', nameClass: '' })} attested ${escapeHtml(formatTimeAgo(att.attested_at))}</div>
             ${att.note ? `<div class="ticket-gate-note markdown-body">${renderMarkdown(att.note)}</div>` : ''}
             ${renderArtifact(att)}
         </div>`;
@@ -187,7 +188,7 @@ function renderList(groups, assigneeName) {
     const row = (icon, cls, name, who) =>
         `<li class="${cls}"><span class="ticket-gate-li-ic">${icon}</span><span class="ticket-gate-li-name">${escapeHtml(name)}</span><span class="ticket-gate-li-who">${escapeHtml(who)}</span></li>`;
     const rows = [
-        ...done.map(r => row(ICON.check, 'done', r.name, r.attestation?.attested_by_name ? `by ${r.attestation.attested_by_name}` : 'done')),
+        ...done.map(r => row(ICON.check, 'done', r.name, r.attestation?.attested_by_name ? `by ${principalLabel(r.attestation.attester, { name: r.attestation.attested_by_name })}` : 'done')),
         ...needsYou.map(r => row(ICON.ring, 'you', r.name, 'waiting on you')),
         ...waiting.map(r => row(ICON.ring, '', r.name, `waiting on ${waitingOn(r, assigneeName)}`)),
     ];

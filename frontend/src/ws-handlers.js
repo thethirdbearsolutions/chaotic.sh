@@ -5,6 +5,7 @@
  * Each handler is self-contained and subscribes to specific events.
  */
 
+import { principalLabel } from './principal.js';
 import { upsertIssue, removeIssue } from './issue-store.js';
 import { subscribe } from './ws.js';
 import { getIssues, setIssues, getDetailNavContext, setDetailNavContext, getCurrentUser, setCurrentUser, setCurrentTeam, getCurrentView, getCurrentDetailIssue } from './state.js';
@@ -180,7 +181,7 @@ export function describeCreatedIssue(data) {
     if (data.assignee_id) {
         facts.push(data.assignee_id === getCurrentUser()?.id
             ? 'assigned to you'
-            : `assigned to ${data.assignee_name || 'someone'}`);
+            : `assigned to ${principalLabel(data.assignee, { name: data.assignee_name })}`);
     }
     if (data.parent_identifier) facts.push(`under ${data.parent_identifier}`);
     return facts.length ? [head, facts.join(' · ')] : [head];

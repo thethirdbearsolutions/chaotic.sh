@@ -3,8 +3,9 @@
  * Handles document list, view, create, edit, delete
  */
 
+import { renderPrincipal, principalInitial } from './principal.js';
 import { api } from './api.js';
-import { escapeHtml, escapeAttr, sanitizeColor, formatTimeAgo, renderPrincipalBadge, avatarInitial } from './utils.js';
+import { escapeHtml, escapeAttr, sanitizeColor, formatTimeAgo } from './utils.js';
 import { showModal, closeModal, showToast, showApiError, showMentionWarnings, setModalDraftKeeps } from './ui.js';
 import {
     getDocViewMode, setDocViewMode as persistDocViewMode,
@@ -69,6 +70,12 @@ function paintSprintNames() {
  * it in the Documents list if shown (CHT-2171).
  * @param {{id?: string, name?: string}} sprint
  */
+// A comment's avatar: the initial in its round box, square for an agent (CHT-1429).
+function commentAvatar(comment) {
+  const face = principalInitial(comment.author, { name: comment.author_name });
+  return `<div class="comment-avatar${face.cls}"${face.title}>${face.initial}</div>`;
+}
+
 export function noteSprintChanged(sprint) {
   if (!sprint?.id || !sprint.name) return;
   sprintNames.set(sprint.id, sprint.name);
@@ -636,7 +643,7 @@ function renderDocumentCard(doc) {
       ${labelsHtml}
       <div class="grid-item-description">${doc.content ? escapeHtml(stripMarkdown(doc.content).substring(0, 100)) + '...' : 'No content'}</div>
       <div class="grid-item-footer">
-        <span>${doc.project_id ? '' : '<span class="badge badge-secondary" title="Team-wide document">Global</span> '}${doc.sprint_id ? `<span class="badge badge-info" title="Sprint document" data-sprint-id="${escapeAttr(doc.sprint_id)}">${escapeHtml(sprintLabel(doc.sprint_id))}</span> ` : ''}${doc.author_name ? `By ${escapeHtml(doc.author_name)} \u00B7 ` : ''}Updated ${new Date(doc.updated_at).toLocaleDateString()}</span>
+        <span>${doc.project_id ? '' : '<span class="badge badge-secondary" title="Team-wide document">Global</span> '}${doc.sprint_id ? `<span class="badge badge-info" title="Sprint document" data-sprint-id="${escapeAttr(doc.sprint_id)}">${escapeHtml(sprintLabel(doc.sprint_id))}</span> ` : ''}${doc.author_name ? `By ${renderPrincipal(doc.author, { name: doc.author_name, nameClass: '' })} \u00B7 ` : ''}Updated ${new Date(doc.updated_at).toLocaleDateString()}</span>
       </div>
     </div>
   `;
@@ -685,7 +692,7 @@ function renderDocumentListItem(doc) {
         <div class="document-list-badges">${scopeBadges.join(' ')}</div>
       </div>
       <div class="document-list-info">
-        <span class="text-muted">${doc.author_name ? escapeHtml(doc.author_name) : ''}</span>
+        <span class="text-muted">${doc.author || doc.author_name ? renderPrincipal(doc.author, { name: doc.author_name, nameClass: '' }) : ''}</span>
         <span class="text-muted">${new Date(doc.updated_at).toLocaleDateString()}</span>
       </div>
     </div>
@@ -993,11 +1000,10 @@ async function renderDocumentCommentsSection(doc) {
       ? '<div class="comments-empty">No comments yet</div>'
       : comments.map(comment => `
           <div class="comment" data-comment-id="${escapeAttr(comment.id)}">
-            <div class="comment-avatar">${avatarInitial(comment.author_name)}</div>
+            ${commentAvatar(comment)}
             <div class="comment-body">
               <div class="comment-header">
-                <span class="comment-author">${escapeHtml(comment.author_name || 'Unknown')}</span>
-                ${renderPrincipalBadge(comment.author)}
+                ${renderPrincipal(comment.author, { name: comment.author_name, nameClass: 'comment-author' })}
                 <span class="comment-date">${formatTimeAgo(comment.created_at)}</span>
               </div>
               <div class="comment-content markdown-body">${renderCommentContent(comment.content)}</div>
@@ -1259,7 +1265,7 @@ export async function viewDocument(documentId, pushHistory = true, { refresh = f
 
             <div class="property-row">
               <span class="property-label">Author</span>
-              <span class="property-value-static">${escapeHtml(doc.author_name || 'Unknown')} ${renderPrincipalBadge(doc.author)}</span>
+              <span class="property-value-static">${renderPrincipal(doc.author, { name: doc.author_name, nameClass: '' })}</span>
             </div>
 
             <div class="property-row">

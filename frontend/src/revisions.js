@@ -12,8 +12,9 @@
  * version(s) and re-renders into the modal body on each interaction.
  */
 
+import { renderPrincipal } from './principal.js';
 import { api } from './api.js';
-import { escapeHtml, formatTimeAgo, renderPrincipalBadge } from './utils.js';
+import { escapeHtml, formatTimeAgo } from './utils.js';
 import { showModal, showApiError, closeModal } from './ui.js';
 import { renderMarkdown } from './gate-approvals.js';
 import { registerActions } from './event-delegation.js';
@@ -144,7 +145,7 @@ function renderRevisionList() {
       >
         <div class="revision-version">v${rev.version}${compareTag}</div>
         <div class="revision-meta">
-          <span class="revision-author">${escapeHtml(rev.author_name || 'Unknown')} ${renderPrincipalBadge(rev.author)}</span>
+          <span class="revision-author">${renderPrincipal(rev.author, { name: rev.author_name, nameClass: '' })}</span>
           <span class="revision-time">${formatTimeAgo(rev.created_at)}</span>
         </div>
       </button>
@@ -185,7 +186,7 @@ function renderViewPanel() {
     <div class="revision-panel-header">
       <div>
         <strong>v${snap.version}</strong>
-        <span class="text-muted"> &middot; ${escapeHtml(snap.author_name || 'Unknown')} &middot; ${formatTimeAgo(snap.created_at)}</span>
+        <span class="text-muted"> &middot; ${renderPrincipal(snap.author, { name: snap.author_name, nameClass: '' })} &middot; ${formatTimeAgo(snap.created_at)}</span>
       </div>
     </div>
     ${titleLine}
