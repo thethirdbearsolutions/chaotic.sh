@@ -37,13 +37,13 @@ export function Ground({ l }: { l: Look }) {
             <div className="fence" />
             {Array.from({ length: l.budget }, (_, k) => k >= l.spent && <i key={k} className="square" style={plot(runs(k, 1)[0])} />)}
             {placed.map(({ p, r }) => r.map((x, k) => (
-                <button key={`${p.id}${k}`} className="plot" data-on={p.id === focus || undefined} data-off={(goal !== null && goal !== p.goal.id) || undefined} aria-label={k ? undefined : `${p.title}, ${points(p.points)}`} tabIndex={k ? -1 : 0} style={{ ...plot(x), '--c': paint(p.goal) } as React.CSSProperties}
+                <button key={`${p.id}${k}`} className="lot" data-on={p.id === focus || undefined} data-off={(goal !== null && goal !== p.goal.id) || undefined} aria-label={k ? undefined : `${p.title}, ${points(p.points)}`} tabIndex={k ? -1 : 0} style={{ ...plot(x), '--c': paint(p.goal) } as React.CSSProperties}
                     onMouseEnter={() => { focusOn(p.id); changed(); }} onFocus={() => { focusOn(p.id); changed(); }} onClick={() => openIssue(p.id)}>
                     {x.joins !== undefined && <u style={{ left: `${((x.joins - x.from) / (x.to - x.from + 1)) * 100}%`, width: `${100 / (x.to - x.from + 1)}%` }} />}
                     {!small && k === longest(r) && <span><b>{p.title}</b><Face id={p.by} size={16} /></span>}
                 </button>
             )))}
-            {ghosts.map(({ i, r }) => r.map((x, k) => <button key={`${i.id}${k}`} className="plot ghost" style={plot(x)} onClick={() => openIssue(i.id)}>{k === longest(r) && <span><b>{i.title}</b><em>{l.meant.has(i.id) ? 'what we said we’d mend first' : i.status === 'in_review' ? 'waiting for a yes' : i.assignee_id ? 'being worked on' : 'ready to start'}</em></span>}</button>))}
+            {ghosts.map(({ i, r }) => r.map((x, k) => <button key={`${i.id}${k}`} className="lot ghost" style={plot(x)} onClick={() => openIssue(i.id)}>{k === longest(r) && <span><b>{i.title}</b><em>{l.meant.has(i.id) ? 'what we said we’d mend first' : i.status === 'in_review' ? 'waiting for a yes' : i.assignee_id ? 'being worked on' : 'ready to start'}</em></span>}</button>))}
             {!!spill && <p className="spill">{points(spill)} over</p>}
         </div>
     );

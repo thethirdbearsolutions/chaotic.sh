@@ -13,6 +13,10 @@
   };
   const named = (title) => D.issues.find((i) => i.title === title && i.project_id === P.id);
 
+  // What the shop had finished before any of this was before any of this, or a week would hold more than its sprints did.
+  const before = T.sprints[0].from + 1;
+  for (const i of D.issues) if (i.project_id === P.id && i.completed_at) for (const k of ['completed_at', 'created_at', 'updated_at']) i[k] = new Date(Date.parse(i[k]) - before * H).toISOString();
+
   // ---- the sprints that are over, and what became of what they said ----
   const planned = D.sprints.find((s) => s.project_id === P.id && s.status === 'planned'), current = active(P.id);
   D.sprints = D.sprints.filter((s) => s.project_id !== P.id);

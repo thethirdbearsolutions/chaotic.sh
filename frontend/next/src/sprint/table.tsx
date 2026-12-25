@@ -29,7 +29,7 @@ export function Table({ l }: { l: Look }) {
     const name = (id: string) => data.known.get(id)?.name ?? '?', yes = l.asked.find((q) => q.attestation && q.approval_mode === 'review' && !q.attestation.approved_at);
     const middle = piece && !l.stopped ? <button className="mid" onClick={() => openIssue(piece.id)}><small style={{ color: paint(piece.goal) }}>{piece.goal.name}</small><b>{piece.title}</b><span>{points(piece.points)}, {piece.byName}, {dayName(piece.at)}</span><span className="note">{piece.asked === piece.by ? `${piece.byName} found it` : `${name(piece.asked!)} asked for it`}</span></button>
         : who && !l.stopped ? <div className="mid"><b>{name(who)}</b>{!!did.get(who) && <span>finished {points(did.get(who)!)} of it</span>}{!!asked.get(who) && <span>asked for {points(asked.get(who)!)} of it</span>}</div>
-        : l.stopped ? hers && <div className="mid says"><small>{hers.author_name}, {clock(hers.created_at)}</small><p>{((t) => (t.length > 230 ? `${t.slice(0, 220).replace(/\s\S*$/, '')}…` : t))(plain(hers.content))}</p></div>
+        : l.stopped ? hers && <div className="mid saying"><small>{hers.author_name}, {clock(hers.created_at)}</small><p>{((t) => (t.length > 230 ? `${t.slice(0, 220).replace(/\s\S*$/, '')}…` : t))(plain(hers.content))}</p></div>
         : <div className="mid count"><strong>{l.spent}</strong><span>of {l.budget} points spent</span>{l.left <= 0 && <em>Time to sit down</em>}</div>;
     const ring = (
         <div className="ring" data-stopped={l.stopped || undefined} onMouseLeave={() => { focusOn(null); changed(); }}>
