@@ -20,6 +20,9 @@ export interface Look {
 }
 interface World { issues: Iterable<Issue>; isAgent: (id: string | null, as?: Principal | null) => boolean; /** What you've said yes to since. */ adopted: ReadonlySet<string>; now: number }
 
+/** Theirs, and nobody means to go on with it: what's left is in the backlog, where "That's enough" puts it. */
+export const left = (p: Piece) => !p.asked && !p.doing.length && p.todo.every((i) => i.status === 'backlog');
+
 /** Nothing happened in it: the shortest longer one that says something, so the page isn't a blank. */
 export function around(l: Look, look: (s: Span) => Look): Look {
     for (const s of (['week', 'month'] as const)) if (l.verdict === 'quiet' && SPANS[s].hours > SPANS[l.span].hours) { const wider = look(s); if (wider.verdict !== 'quiet') return wider; }

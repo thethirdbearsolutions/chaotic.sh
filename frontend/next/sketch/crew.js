@@ -114,6 +114,6 @@
       return { user_id, kind: e.kind, document_id: null, document_title: null, issue_id: e.issue_id, issue_identifier: i?.identifier ?? null, issue_title: i?.title ?? null, url: null, project_id: i?.project_id ?? SHOP, project_key: null, seen_at: new Date(Date.now() - (n % 7) * 6000).toISOString() };
     }) })],
     ['GET', '/projects/([^/]+)/owners', (q, b, p) => owners.filter((o) => o.project_id === p).map((o) => ({ ...o, user: who(o.user_id) }))],
-    ['GET', '/teams/([^/]+)/crews', () => D.crews.map((c) => ({ ...c, people: c.people.map((p) => ({ user_id: p.user_id, user: who(p.user_id), handle: p.mention_handle, project_id: null, asleep: !!p.asleep, idle: false })) }))],
+    ['GET', '/teams/([^/]+)/crews', () => (window.location.search.includes('nocrews') ? [] : D.crews).map((c) => ({ ...c, people: c.people.map((p) => ({ user_id: p.user_id, user: who(p.user_id), handle: p.mention_handle, project_id: null, asleep: !!p.asleep, idle: false })) }))],
   ];
 });

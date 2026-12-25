@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Line } from '../desk.ts';
 import type { Issue, Person } from '../types.ts';
-import { around, lookAt } from '../going/look.ts';
+import { around, left, lookAt } from '../going/look.ts';
 import { byCrew, byPart, standings, type Floor, type World } from './stand.ts';
 
 const T = Date.parse('2030-03-06T12:00:00Z'), ago = (h: number) => new Date(T - h * 36e5).toISOString();
@@ -53,4 +53,8 @@ it('says nobody has started only what nobody ever has', () => {
     const todo = issue({ id: 't', parent_id: 'mine' });
     expect(look([goal, todo]).waiting.map((p) => p.id)).toEqual(['mine']);
     expect(look([goal, todo, done('old', 900, 3, { parent_id: 'mine' })]).waiting).toEqual([]);
+});
+it('knows work of theirs that has been put down', () => {
+    const at = (status: Issue['status']) => look([theirs, done('b', 6, 5, { parent_id: 'theirs' }), issue({ id: 't', parent_id: 'theirs', creator_id: 'wren', status })]).pieces.map(left);
+    expect([at('todo'), at('in_progress'), at('backlog')]).toEqual([[false], [false], [true]]);
 });

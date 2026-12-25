@@ -9,7 +9,7 @@ import { go, openIssue, project, screen, where } from '../screen.ts';
 import type { Issue } from '../types.ts';
 import { Face, Icon, Keys } from '../ui.tsx';
 import { count, lasting, points, when } from '../words.ts';
-import { SPANS, around, lookAt, sum, worth, type Look, type Piece, type Span } from './look.ts';
+import { SPANS, around, left, lookAt, sum, worth, type Look, type Piece, type Span } from './look.ts';
 
 const state = { span: 'week' as Span, focus: null as string | null, /** Found by agents, and you said to carry on. The server has no word for it yet. */ adopted: new Set<string>() };
 const look = (span = state.span) => lookAt({ issues: data.issues.values(), isAgent: (id, as) => !!id && (data.known.get(id)?.is_agent ?? !!as?.is_agent), adopted: state.adopted, now: Date.now() }, project()!.id, span);
@@ -69,7 +69,7 @@ const inOrder = (l: Look) => [...l.pieces.filter((p) => p.asked), ...l.pieces.fi
 
 function PieceRow({ p, most }: { p: Piece; most: number }) {
     const who = [...new Set([...p.doing, ...p.done].map((i) => i.assignee_id).filter(Boolean) as string[])].slice(0, 4), still = !p.done.length && !p.doing.length;
-    const facts = [p.done.length && `${points(sum(p.done))} done`, p.doing.length && `${count(p.doing.length, 'ticket')} under way`, p.todo.length && !still && `${p.todo.length} not started`].filter(Boolean).join(', ');
+    const facts = [p.done.length && `${points(sum(p.done))} done`, p.doing.length && `${count(p.doing.length, 'ticket')} under way`, p.todo.length && !still && `${p.todo.length} ${left(p) ? 'left for later' : 'not started'}`].filter(Boolean).join(', ');
     const box = useRef<HTMLDivElement>(null), on = p.id === state.focus;
     useEffect(() => { if (on) box.current?.scrollIntoView({ block: 'nearest' }); }, [on]);
     return (
@@ -79,7 +79,7 @@ function PieceRow({ p, most }: { p: Piece; most: number }) {
             <p>{!still ? facts : p.before ? `Nobody is on it. ${points(p.before)} done before, ${count(p.todo.length, 'ticket')} not started.` : `Nobody has started. You asked ${lasting(p.epic!.created_at)} ago.`}</p>
             {!p.asked && p.epic?.description && <p className="reason">{p.epic.description}</p>}
             {p.asked && p.epic && p.todo.length > 0 && !p.doing.length && <div className="answers" data-quiet={(!still || p.before > 0) || undefined}><button onClick={() => putNext(p)}>Put this next <Keys of="going-next" /></button></div>}
-            {!p.asked && p.epic && p.todo.length + p.doing.length > 0 && <div className="answers"><button onClick={() => carryOn(p)}>Carry on <Keys of="going-yes" /></button><button onClick={() => enough(p)}>That’s enough <Keys of="going-no" /></button></div>}
+            {!p.asked && p.epic && !left(p) && <div className="answers"><button onClick={() => carryOn(p)}>Carry on <Keys of="going-yes" /></button><button onClick={() => enough(p)}>That’s enough <Keys of="going-no" /></button></div>}
         </div>
     );
 }
@@ -104,8 +104,8 @@ const there = () => where().view === 'going' && !screen.draft;
 export const GOING: Command[] = [
     { id: 'going', title: 'How it’s going', keys: ['g h'], section: 'Go to', icon: <Icon is="going" />, run: () => go(`/next/${project()?.key}/going`) },
     { id: 'going-next', title: 'Put this next', keys: ['p'], section: 'How it’s going', icon: <Icon is="up" />, line: 'put next', when: () => { const p = focused(); return !!p?.asked && !!p.epic && p.todo.length > 0; }, run: () => putNext(focused()!) },
-    { id: 'going-yes', title: 'Tell them to carry on', keys: ['y'], section: 'How it’s going', icon: <Icon is="check" />, line: 'carry on', when: () => { const p = focused(); return !!p?.epic && !p.asked && p.todo.length + p.doing.length > 0; }, run: () => carryOn(focused()!) },
-    { id: 'going-no', title: 'Tell them that’s enough', keys: ['n'], section: 'How it’s going', icon: <Icon is="x" />, line: 'that’s enough', when: () => { const p = focused(); return !!p?.epic && !p.asked && p.todo.length + p.doing.length > 0; }, run: () => enough(focused()!) },
+    { id: 'going-yes', title: 'Tell them to carry on', keys: ['y'], section: 'How it’s going', icon: <Icon is="check" />, line: 'carry on', when: () => { const p = focused(); return !!p?.epic && !p.asked && !left(p); }, run: () => carryOn(focused()!) },
+    { id: 'going-no', title: 'Tell them that’s enough', keys: ['n'], section: 'How it’s going', icon: <Icon is="x" />, line: 'that’s enough', when: () => { const p = focused(); return !!p?.epic && !p.asked && !left(p); }, run: () => enough(focused()!) },
     { id: 'going-open', title: 'Open it', keys: ['enter', 'o'], section: 'How it’s going', hide: true, line: 'open', when: () => !!focused()?.epic, run: () => openIssue(focused()!.epic!.id) },
     { id: 'going-back', title: 'Look less far back', keys: ['<'], section: 'How it’s going', line: 'less far back', when: () => there() && state.span !== 'day', run: () => turn(-1) },
     { id: 'going-more', title: 'Look further back', keys: ['>'], section: 'How it’s going', line: 'further back', when: () => there() && state.span !== 'month', run: () => turn(1) },
