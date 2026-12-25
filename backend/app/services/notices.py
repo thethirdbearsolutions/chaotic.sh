@@ -274,6 +274,35 @@ async def _entry_for(user_id: str, notice: Notice, again: Again) -> OxydeInboxEn
         return None
 
 
+def _new_words(entry: OxydeInboxEntry, notice: Notice) -> dict:
+    now = {"source_user_id": notice.source_id, "title": notice.title, "body": notice.body}
+    return {name: value for name, value in now.items() if getattr(entry, name) != value}
+
+
+async def correct(wait: Event, *, only: str | None = None) -> None:
+    """``wait`` asked somebody to decide, and still waits, perhaps for
+    others or under another name: whoever can't decide it now is not asked
+    any more, and whoever wasn't asked is. Those who were are not told again:
+    their entry takes the new words and stays read, or put away. Where nobody
+    has been asked at all, as of a review older than the inbox, ``only``
+    limits who is. In the transaction that makes the change."""
+    from app.services.inbox_service import InboxService
+
+    for asks in await wait.notices():
+        standing = await OxydeInboxEntry.objects.filter(
+            kind=asks.kind, project_id=asks.project_id, issue_id=asks.issue_id, ritual_id=asks.ritual_id,
+            resolved_at=None,
+        ).all()
+        for entry in standing:
+            if entry.recipient_user_id in asks.to and (words := _new_words(entry, asks)):
+                await OxydeInboxEntry.objects.filter(id=entry.id).update(
+                    updated_at=datetime.now(timezone.utc), **words)
+                await InboxService().announce(await OxydeInboxEntry.objects.get(id=entry.id), "updated")
+        if only and not standing:
+            asks = replace(asks, to=[i for i in asks.to if i == only])
+        await tell(_AsksOthers(asks=asks, standing=standing))
+
+
 async def _ask_anew(entry: OxydeInboxEntry, notice: Notice) -> OxydeInboxEntry | None:
     """Asked again while ``entry`` still covers it. It takes the new words
     (a review's note and attester) either way, so it shows what is being
@@ -283,12 +312,7 @@ async def _ask_anew(entry: OxydeInboxEntry, notice: Notice) -> OxydeInboxEntry |
 
     Guarded on resolved_at: a decision that settled the entry since it was
     read wins, and nothing is reopened or sent (PR #608 re-review)."""
-    fields = {
-        name: value for name, value in (
-            ("source_user_id", notice.source_id), ("title", notice.title), ("body", notice.body),
-        )
-        if getattr(entry, name) != value
-    }
+    fields = _new_words(entry, notice)
     asks_already = entry.read_at is None and entry.archived_at is None
     if not asks_already:
         fields.update(read_at=None, archived_at=None)
@@ -323,6 +347,32 @@ async def _send(email: Email, to: str) -> None:
         )
     except Exception:
         logger.exception("Failed to write email-delivery-failed activity for issue=%s", email.issue_id)
+
+
+@dataclass(frozen=True, kw_only=True)
+class NoLongerAsked(Event):
+    """What these entries asked for waits on nobody now."""
+
+    entry_ids: Sequence[str]
+
+    async def settles(self) -> Sequence[dict]:
+        return [{"id__in": chunk} for chunk in in_chunks(self.entry_ids)]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _AsksOthers(Event):
+    """``asks`` stands, with the entries ``standing``, for whom it names now."""
+
+    asks: Notice
+    standing: Sequence[OxydeInboxEntry]
+
+    async def settles(self) -> Sequence[dict]:
+        gone = [e.id for e in self.standing if e.recipient_user_id not in self.asks.to]
+        return [{"id__in": gone}] if gone else ()
+
+    async def notices(self) -> Sequence[Notice]:
+        asked = {e.recipient_user_id for e in self.standing}
+        return [replace(self.asks, to=[i for i in self.asks.to if i not in asked], email=None)]
 
 
 # --- tickets and documents ---------------------------------------------------
@@ -613,14 +663,12 @@ async def _admins(team_id: str) -> list[str]:
 class GateRequested(Event):
     """``by`` wants to claim or close ``issue``, and the GATE ``ritual``
     stands in the way. The requester, when an admin, gets the entry but is
-    not woken. ``carried``: nobody asked anew, the request moved here from
-    REVIEW mode (CHT-1626), so no email."""
+    not woken."""
 
     ritual: object
     issue: object
     team_id: str
     by: object | None = None
-    carried: bool = False
 
     async def notices(self) -> Sequence[Notice]:
         ritual, issue = self.ritual, self.issue
@@ -628,7 +676,7 @@ class GateRequested(Event):
             kind=InboxEntryKind.GATE_PENDING, to=await _admins(self.team_id),
             title=f"Gate pending: {ritual.name} on {issue.identifier}", body=ritual.prompt,
             team_id=self.team_id, project_id=issue.project_id, issue_id=issue.id, ritual_id=ritual.id,
-            by_id=self.by.id if self.by else None, email=None if self.carried else self._email(),
+            by_id=self.by.id if self.by else None, email=self._email(),
         )]
 
     def _email(self) -> Email:
@@ -682,29 +730,6 @@ class ReviewRequested(Event):
             team_id=self.team_id, project_id=issue.project_id, issue_id=issue.id, ritual_id=ritual.id,
             source_id=self.attestation.attested_by,
         )]
-
-
-@dataclass(frozen=True, kw_only=True)
-class AnswerersChanged(ReviewRequested):
-    """The same review waits, perhaps for someone else (CHT-2456). Only
-    who was not asked yet is told; who can't answer now is not asked."""
-
-    async def settles(self) -> Sequence[dict]:
-        [asks] = await super().notices()
-        gone = set(await self._asked()) - set(asks.to)
-        return [{**self._about(), "recipient_user_id__in": sorted(gone)}] if gone else ()
-
-    async def notices(self) -> Sequence[Notice]:
-        [asks] = await super().notices()
-        asked = await self._asked()
-        return [replace(asks, to=[i for i in asks.to if i not in asked])]
-
-    def _about(self) -> dict:
-        return {"issue_id": self.issue.id, "ritual_id": self.ritual.id, "kind": InboxEntryKind.REVIEW_REQUESTED}
-
-    async def _asked(self) -> list[str]:
-        rows = await OxydeInboxEntry.objects.filter(**self._about(), resolved_at=None).all()
-        return [row.recipient_user_id for row in rows]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -894,49 +919,6 @@ class RitualGone(Event):
 
     async def settles(self) -> Sequence[dict]:
         return [{"ritual_id": self.ritual_id, "kind__in": list(DECISIONS)}]
-
-
-async def tickets_asked_about(ritual_id: str) -> set[str]:
-    """The issues with an open entry asking for a decision on this ritual."""
-    rows = await OxydeInboxEntry.objects.filter(
-        ritual_id=ritual_id, kind__in=list(ASKS), resolved_at=None,
-    ).values("issue_id").all()
-    return {row["issue_id"] for row in rows if row["issue_id"]}
-
-
-@dataclass(frozen=True, kw_only=True)
-class RitualModeChanged(Event):
-    """``ritual`` has another approval mode, and ``waiting`` (issue,
-    attestation or None) still wait on a human under it (CHT-1626). Each
-    is asked for in the new mode; every other open ask is settled, since
-    its buttons no longer fit the ritual. A rejection still stands and is
-    left alone."""
-
-    ritual: object
-    team_id: str
-    waiting: Sequence[tuple[object, object | None]]
-
-    async def settles(self) -> Sequence[dict]:
-        now = {
-            ApprovalMode.GATE: InboxEntryKind.GATE_PENDING, ApprovalMode.REVIEW: InboxEntryKind.REVIEW_REQUESTED,
-        }.get(self.ritual.approval_mode)
-        still = {issue.id for issue, _ in self.waiting}
-        asked = await tickets_asked_about(self.ritual.id)
-        return [
-            {"ritual_id": self.ritual.id, "issue_id__in": chunk, "kind__in": kinds}
-            for issue_ids, kinds in ((asked - still, list(ASKS)), (asked & still, [k for k in ASKS if k is not now]))
-            for chunk in in_chunks(issue_ids)
-        ]
-
-    async def notices(self) -> Sequence[Notice]:
-        notices: list[Notice] = []
-        for issue, attestation in self.waiting:
-            about = dict(ritual=self.ritual, issue=issue, team_id=self.team_id)
-            if self.ritual.approval_mode == ApprovalMode.GATE:
-                notices += await GateRequested(**about, carried=True).notices()
-            else:
-                notices += await ReviewRequested(**about, attestation=attestation).notices()
-        return notices
 
 
 # Ids per IN (...) list: well under SQLite's bound-variable limit.

@@ -17,11 +17,11 @@ from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
 from app.services import (
-    claim_review, decided, issue_responses, owner_review, ritual_claims, sprint_rotation, waiting_move,
+    claim_review, decided, issue_responses, owner_review, ritual_claims, sprint_rotation, waiting_move, waits,
 )
 from app.services.notices import (
-    AnswerersChanged, GateCompleted, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
-    RitualRejected, SprintRitualApproved, SprintRitualsDecided, tell, tickets_asked_about, try_to_tell,
+    GateCompleted, GateRequested, ReviewRequested, RitualApproved, RitualAttested, RitualGone, RitualRejected,
+    SprintRitualApproved, SprintRitualsDecided, correct, tell, try_to_tell,
 )
 from app.services.issue_history import activity_value
 from app.services.ritual_selection import Selection, is_pending, pointer_after_removal, select
@@ -610,7 +610,6 @@ class RitualService:
 
         # A mode change moves what each issue waits on (CHT-1626).
         mode_changed = update_data.get("approval_mode", ritual.approval_mode) != ritual.approval_mode
-        owners_changed = update_data.get("owner_review", ritual.owner_review) != ritual.owner_review
         was_sprint = ritual.trigger == RitualTrigger.EVERY_SPRINT
         is_sprint = update_data.get("trigger", ritual.trigger) == RitualTrigger.EVERY_SPRINT
 
@@ -627,10 +626,6 @@ class RitualService:
             changed_fields = set(update_data.keys()) | {"updated_at"}
             await ritual.save(update_fields=changed_fields)
             let_go = await self._let_claims_go(ritual) if lets_go else []
-            if mode_changed and ritual.is_active:
-                await self._carry_decisions_to_mode(ritual)
-            elif owners_changed and ritual.is_active:
-                await self.ask_again(ritual.project_id, ritual=ritual)
             if mode_changed and was_sprint:
                 # What its entries offer fits no more: a gate is signed off,
                 # a review approved. Asked again below, in the new mode.
@@ -638,6 +633,7 @@ class RitualService:
             if deactivating:
                 await tell(RitualGone(ritual_id=ritual.id))
             await sprint_rotation.rituals_changed(ritual.project_id)
+            await waits.ritual_changed(ritual)
 
         stands = await decided.standing(ritual.id) if renews else set()
         await self._show_again(sorted({*let_go, *stood, *stands}))
@@ -646,55 +642,6 @@ class RitualService:
 
         # Reload to get fresh data
         return await self.get_by_id(ritual.id, include_inactive=True)
-
-    async def _carry_decisions_to_mode(self, ritual: OxydeRitual) -> None:
-        """After ``ritual`` changed approval mode, make its inbox ask for
-        what each issue now waits on (CHT-1626). An issue that still waits
-        on a human gets the new mode's entry: GATE_PENDING in GATE mode
-        while the ritual is not approved for it, REVIEW_REQUESTED in
-        REVIEW mode while an attestation awaits approval. Every other
-        open GATE_PENDING or REVIEW_REQUESTED entry of the ritual is
-        settled: its actions no longer fit the ritual (a gate cannot be
-        approved as a review, nor the reverse), and in AUTO mode, or in
-        REVIEW mode before anyone has attested, nobody needs to act.
-        GATE_REJECTED entries stay: the rejection still stands and the
-        requester still has to answer it. Considered: the issues with an
-        open entry of the ritual, and those with an open intent it
-        blocks.
-
-        Runs inside the mode change's transaction, so no approval can
-        land between the change and the carry (PR #358 re-review, N3);
-        a failure here fails the change. A fixed number of queries
-        whatever the number of issues, plus the writes."""
-        issue_ids = await tickets_asked_about(ritual.id)
-        blockers = await OxydeTicketLimboBlocker.objects.filter(
-            ritual_id=ritual.id, resolved_at=None,
-        ).all()
-        if blockers:
-            limbos = await OxydeTicketLimbo.objects.filter(
-                id__in=sorted({b.limbo_id for b in blockers}), cleared_at=None,
-            ).all()
-            issue_ids |= {limbo.issue_id for limbo in limbos}
-        if not issue_ids:
-            return
-        ordered = sorted(issue_ids)
-        attestations = {
-            a.issue_id: a for a in await OxydeRitualAttestation.objects.filter(
-                ritual_id=ritual.id, issue_id__in=ordered,
-            ).all()
-        }
-        waiting = []
-        for issue in await OxydeIssue.objects.filter(id__in=ordered).order_by("id").all():
-            attestation = attestations.get(issue.id)
-            unapproved = attestation is not None and attestation.approved_at is None
-            if (
-                (ritual.approval_mode == ApprovalMode.GATE and (attestation is None or unapproved))
-                or (ritual.approval_mode == ApprovalMode.REVIEW and unapproved)
-            ):
-                waiting.append((issue, attestation))
-        project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
-        if project is not None:
-            await tell(RitualModeChanged(ritual=ritual, team_id=project.team_id, waiting=waiting))
 
     @staticmethod
     async def _check_lets_nothing_go(ritual: OxydeRitual, by_person: bool) -> None:
@@ -1471,19 +1418,18 @@ class RitualService:
 
     @staticmethod
     async def ask_again(
-        project_id: str, *, issue_id: str | None = None, ritual: OxydeRitual | None = None, of_admins: bool = False,
+        project_id: str, *, issue_id: str | None = None, of_admins: bool = False,
     ) -> None:
         """Who may answer the reviews that wait may have changed (CHT-2456):
-        a ticket's owner or holder, what somebody looks after, or
-        ``ritual`` itself. Whoever can answer now is asked, and whoever no
-        longer can is not. A canceled ticket asks nobody anew, unless
-        somebody asked to start or close it (CHT-2678). The rituals that only
-        admins answer are left alone, unless ``of_admins``."""
+        a ticket's owner or holder, or what somebody looks after. Whoever
+        can answer now is asked, and whoever no longer can is not. A
+        canceled ticket asks nobody anew, unless somebody asked to start or
+        close it (CHT-2678). The rituals that only admins answer are left
+        alone, unless ``of_admins``."""
+        waits_on = (ApprovalMode.REVIEW, ApprovalMode.GATE)  # a gate that was a review when it was attested
         only = {} if of_admins else {"owner_review__isnull": False}
-        if ritual:
-            only = {"id": ritual.id}
         by_id = {r.id: r for r in await OxydeRitual.objects.filter(
-            project_id=project_id, is_active=True, approval_mode=ApprovalMode.REVIEW, **only,
+            project_id=project_id, is_active=True, approval_mode__in=waits_on, **only,
         ).all() if r.trigger != RitualTrigger.EVERY_SPRINT}
         if not by_id:
             return
@@ -1501,7 +1447,7 @@ class RitualService:
             if project is None:
                 return
             by_id = {r.id: r for r in await OxydeRitual.objects.filter(
-                id__in=list(by_id), is_active=True, approval_mode=ApprovalMode.REVIEW,
+                id__in=list(by_id), is_active=True, approval_mode__in=waits_on,
             ).all()}
             everyone = await OwnerService().in_project(project)
             for attestation in await waiting.all():
@@ -1511,10 +1457,13 @@ class RitualService:
                     continue
                 if issue.status == IssueStatus.CANCELED and not await waiting_move.is_asked(issue.id, ritual.id):
                     continue
+                if ritual.approval_mode == ApprovalMode.GATE:
+                    await correct(GateRequested(ritual=ritual, issue=issue, team_id=project.team_id))
+                    continue
                 answers = await owner_review.who_answers(
                     issue, ritual, attested_by=attestation.attested_by, everyone=everyone,
                 ) if ritual.owner_review else None
-                await tell(AnswerersChanged(
+                await correct(ReviewRequested(
                     ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers))
 
     async def complete_gate_ritual_for_issue(

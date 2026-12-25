@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from app.enums import ActivityType, ApprovalMode, IssueStatus, RitualTrigger
+from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import (
@@ -30,7 +31,9 @@ from app.oxyde_models.ritual import (
 )
 from app.oxyde_models.sprint import OxydeSprint
 from app.services import sprint_rotation
-from app.services.notices import GateRequested, Notice, ReviewRequested, SprintWaitsOn
+from app.services.notices import (
+    ASKS, GateRequested, NoLongerAsked, Notice, ReviewRequested, SprintWaitsOn, correct, tell,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -48,6 +51,37 @@ async def in_project(project: OxydeProject) -> list[SprintWaitsOn | ReviewReques
     if not rituals:
         return []
     return [*await _sprint(project), *await _tickets(project, rituals)]
+
+
+async def admin_changed(team_id: str, user_id: str) -> None:
+    """``user_id`` became an admin of the team or stopped being one: correct
+    whom everything that waits there asks (``notices.correct``). In the
+    transaction that makes the change."""
+    for project in await OxydeProject.objects.filter(team_id=team_id).order_by("id").all():
+        for wait in await in_project(project):
+            await correct(wait, only=user_id)
+
+
+async def sprint_renamed(sprint: OxydeSprint) -> None:
+    """The same for what a sprint in limbo asks under its name."""
+    for wait in await _sprint(await OxydeProject.objects.get(id=sprint.project_id)):
+        await correct(wait)
+
+
+async def ritual_changed(ritual: OxydeRitual) -> None:
+    """The same for a ritual that was edited. The tickets that don't wait
+    on it any more, or not in this way (a gate can't be approved as a
+    review, CHT-1626), ask nobody. What was sent back stays sent back."""
+    project = await OxydeProject.objects.get(id=ritual.project_id)
+    waiting = [wait for wait in await in_project(project) if wait.ritual.id == ritual.id]
+    asks = {(n.kind, n.issue_id) for wait in waiting for n in await wait.notices()}
+    await tell(NoLongerAsked(entry_ids=[
+        e.id for e in await OxydeInboxEntry.objects.filter(
+            ritual_id=ritual.id, kind__in=list(ASKS), resolved_at=None).all()
+        if (e.kind, e.issue_id) not in asks
+    ]))
+    for wait in waiting:
+        await correct(wait)
 
 
 async def _sprint(project) -> list[SprintWaitsOn]:
