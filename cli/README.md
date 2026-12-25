@@ -295,7 +295,7 @@ chaotic issue list --status in_progress   # Filter by status
 chaotic issue list --priority high        # Filter by priority
 chaotic issue mine                        # List issues assigned to me
 chaotic issue mine --status in_progress   # Filter my issues by status
-chaotic issue search "search term"        # Search issues across the team
+chaotic issue search "search term"        # Search issues, with near matches listed apart
 chaotic issue show CHT-123                # Show issue details
 chaotic issue view CHT-123                # Alias for 'show'
 chaotic issue show CHT-123 --last 5       # Only the newest 5 comments (all by default)

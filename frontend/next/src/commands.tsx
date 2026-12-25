@@ -6,6 +6,8 @@ import { flushSync } from 'react-dom';
 import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
 import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
+import { recaller, type Hit } from './recall.ts';
+import { api } from './server.ts';
 import { say, type Part, type Said, type Word } from './say.ts';
 import type { Approval, Issue, Patch, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
@@ -74,37 +76,57 @@ export const pickEpic = picker('epic', 'Set epic…', (s) => [
 
 const issueItem = (i: Issue, run: () => void, section?: string): Item => ({ id: i.id, label: i.title, note: i.identifier, icon: <StatusIcon is={i.status} />, section, run });
 /** What was found just now: the same key asks what to show and how many there are. */
-let just: { q: string; strict: boolean; hits: Issue[] } | null = null;
-/** `strict`: only what has every word. */
-export function find(q: string, most = 50, strict = false) {
-    if (just?.q === q && just.strict === strict) return just.hits.slice(0, most);
-    const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const list = [...data.issues.values()];
-    if (!words.length) return list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12);
-    const best = (test: (i: Issue) => number) => list.map((i) => ({ i, s: test(i) })).filter((x) => x.s).sort((a, b) => b.s - a.s).map((x) => x.i);
-    const exact = best((i) => match(i, words));
-    // Half remembered means one of the words may be wrong.
-    const hits = exact.length || words.length < 2 || strict ? exact : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n)))));
+let just: { q: string; hits: Issue[] } | null = null;
+const wordsOf = (q: string) => q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+const best = (test: (i: Issue) => number) => [...data.issues.values()].map((i) => ({ i, s: test(i) })).filter((x) => x.s).sort((a, b) => b.s - a.s).map((x) => x.i);
+/** What has every word, found here and at once. */
+export function find(q: string, most = 50) {
+    if (just?.q === q) return just.hits.slice(0, most);
+    const words = wordsOf(q);
+    if (!words.length) return [...data.issues.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12);
+    const hits = best((i) => match(i, words));
     if (!just) queueMicrotask(() => { just = null; });
-    just = { q, strict, hits };
+    just = { q, hits };
     return hits.slice(0, most);
 }
+/** Where the server has nothing, or can't be asked: what has all of them but one. It also takes a part of a word, which the server doesn't. */
+const guess = (q: string) => { const words = wordsOf(q).slice(0, 12); return words.length < 2 ? [] : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n))))); };
+/** The server takes 200 characters, and half of one is none. */
+const asking = () => recaller((q) => api<Hit[]>('GET', `/issues/search?team_id=${data.team!.id}&loose=true&q=${encodeURIComponent([...q].slice(0, 200).join(''))}`), changed);
+/** What's typed in a box asks by itself, and so does a page of what was found, or each would put off the other. */
+const recalled = asking(), listed = asking();
+/** What shares some of the words, best first; null while the server is being asked. */
+export function further(q: string, most = Infinity, by = recalled): { issue: Issue; why?: string }[] | null {
+    const answer = by.of(q);
+    if (!answer) return null;
+    const here = new Set(find(q, Infinity)), all: { issue: Issue; why?: string }[] = answer.hits.flatMap((h) => { const issue = data.issues.get(h.id); return issue ? [{ issue, why: h.excerpt ?? undefined }] : []; });
+    if (!all.length && !here.size) all.push(...guess(q).map((issue) => ({ issue })));
+    return all.filter((x) => !here.has(x.issue)).slice(0, most);
+}
+const looking = (q: string, by = recalled) => { const a = by.of(q); return !a ? 'Looking further…' : a.failed ? 'Nothing here has these words, and the server can’t be asked just now' : undefined; };
+/** For a page of what was found, that wasn't opened from a box. */
+export const listedFurther = (q: string) => further(q, Infinity, listed), listedLooking = (q: string) => looking(q, listed);
 /** What was found, as a list like any other. `from`: with this one and the next selected. */
-const found: MenuSpec['list'] = {
+const listOf = (all: (q: string) => Issue[]): MenuSpec['list'] => ({
     // Dots alone can't be an address: they mean the folder above.
-    count: (q) => (/^[\s.]*$/.test(q) ? 0 : find(q, Infinity).length),
+    count: (q) => (/^[\s.]*$/.test(q) ? 0 : all(q).length),
     open(q, from) {
-        const words = q.trim().replace(/\s+/g, ' '), ids = find(q, Infinity).map((i) => i.id), n = ids.indexOf(from ?? ''), origin = searchedFrom();
-        Object.assign(place(`search//${words}`), { ids, origin, focus: ids[Math.min(n + 1, ids.length - 1)] ?? null, picked: new Set(n < 0 ? [] : ids.slice(n, n + 2)), scroll: 0, filters: [], group: undefined, order: undefined });
+        const words = q.trim().replace(/\s+/g, ' '), ids = all(q).map((i) => i.id), n = ids.indexOf(from ?? ''), origin = searchedFrom();
+        Object.assign(place(`search//${words}`), { ids, origin, asked: true, focus: ids[Math.min(n + 1, ids.length - 1)] ?? null, picked: new Set(n < 0 ? [] : ids.slice(n, n + 2)), scroll: 0, filters: [], group: undefined, order: undefined });
         show(null);
         go(`/next/search/${encodeURIComponent(words)}`);
         history.replaceState({ ...history.state, origin: origin.path }, '');
     },
+});
+const both = (q: string) => [...find(q, Infinity), ...(further(q) ?? []).map((x) => x.issue)];
+const search = (): MenuSpec => {
+    recalled.forget();
+    return { hint: data.projects.length > 1 ? 'Search issues in every project…' : 'Search issues…', wide: true, ranked: true, list: listOf(both), none: looking, items: (q) => {
+        const hits = find(q), more = further(q) ?? [], ids = [...hits, ...more.map((x) => x.issue)].map((i) => i.id);
+        const item = (i: Issue, section?: string) => issueItem(i, () => openIssue(i.id, { ids, title: 'Search' }), section);
+        return [...hits.map((i) => item(i, q ? undefined : 'Recently changed')), ...more.map((x) => ({ ...item(x.issue, 'Shares some of the words'), why: x.why }))];
+    } };
 };
-const search = (): MenuSpec => ({ hint: 'Search issues…', wide: true, ranked: true, list: found, items: (q) => {
-    const hits = find(q);
-    return hits.map((i) => issueItem(i, () => openIssue(i.id, { ids: hits.map((h) => h.id), title: 'Search' }), q ? undefined : 'Recently changed'));
-} });
 
 const toggle = (field: string, label: string, v: { id: string; label: string }) => {
     const p = at(), now = p.filters.find((x) => x.field === field), had = now?.values.some((x) => x.id === v.id);
@@ -367,8 +389,13 @@ export function box(): MenuSpec {
     // The pickers' own values, for this: which are ticked is worked out once, here.
     const to: Subject | null = s && { issues: s.issues, apply: (patch, label) => { if (noted && typeof patch !== 'function') noted.push([patch, label]); else s.apply(patch, label); } };
     const deep: Value[] = to ? PICKERS.flatMap(([part, make, word]) => make(to).items('').map((i) => ({ ...i, part, value: i.label, raw: i.id, id: word + i.id, label: `${word}: ${i.label}`, words: `${i.label} ${i.words ?? ''} change set` }))) : [];
+    // Among the commands, the server is asked only when the page finds no ticket itself.
+    recalled.forget();
     const words: Known[] = deep.map((item) => ({ item, part: item.part, names: calls(item) }));
-    return { hint: s ? 'Search, or say what it should be: “high todo”' : 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: found, none: (q) => (s && /\S\s+\S/.test(q) ? say(q, words).why : undefined), items: (q) => {
+    return { hint: s ? 'Search, or say what it should be: “high todo”' : 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: listOf((q) => { const here = find(q, Infinity); return here.length ? here : both(q); }), none: (q) => {
+        const why = s && /\S\s+\S/.test(q) ? say(q, words).why : undefined, l = looking(q);
+        return !why || (l && !recalled.of(q)) ? l : l ? `${why}. The server can’t be asked for tickets just now` : why;
+    }, items: (q) => {
         const typed = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
         if (!typed.length) return first;
         const heard = s && typed.length > 1 ? say(q, words) : null, said = heard ? heard.readings.map((r) => told(s!, r)) : [];
@@ -381,8 +408,8 @@ export function box(): MenuSpec {
         }).filter((x) => x.s).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 12);
         // A command you're typing the name of comes before what else the words may mean.
         const named = fit.filter((x) => x.s === 9), rest = fit.filter((x) => x.s < 9 && !said.some((y) => y.id === x.i.id)), bare = (x: { i: Item }) => ({ ...x.i, section: undefined });
-        const hits = find(q, 8);
-        return [...named.map(bare), ...said.filter((y) => !named.some((x) => x.i.id === y.id)), ...rest.map(bare), ...hits.map((i) => issueItem(i, () => openIssue(i.id, { ids: hits.map((h) => h.id), title: 'Search' }), 'Issues'))];
+        const hits = find(q, 8), more = hits.length ? (recalled.rest(), []) : further(q, 8) ?? [];
+        return [...named.map(bare), ...said.filter((y) => !named.some((x) => x.i.id === y.id)), ...rest.map(bare), ...hits.map((i) => issueItem(i, () => openIssue(i.id, { ids: hits.map((h) => h.id), title: 'Search' }), 'Issues')), ...more.map((x) => ({ ...issueItem(x.issue, () => openIssue(x.issue.id, { ids: more.map((y) => y.issue.id), title: 'Search' }), 'Shares some of the words'), why: x.why }))];
     } };
 }
 

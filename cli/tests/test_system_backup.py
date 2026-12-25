@@ -261,6 +261,27 @@ class TestACutOffBackup:
         assert not list(big_db.parent.glob("chaotic.db.restoring*"))
 
 
+    @pytest.mark.parametrize("lines, damage", [
+        (["{fts}"], None),
+        (["ok"], None),
+        (["{fts}", "row 3 missing from index ix"], "row 3 missing from index ix"),
+        (["malformed inverted index for FTS5 table main.issue_search"], "malformed inverted index for FTS5 table main.issue_search"),
+    ])
+    def test_a_search_table_sqlite_cannot_check_is_not_damage(self, monkeypatch, tmp_path, lines, damage):
+        """SQLite 3.44.0 to 3.45.0 say this of every good read-only file with a full-text table (CHT-2566)."""
+        fts = ("unable to validate the inverted index for FTS5 table main.issue_search: "
+               "attempt to write a readonly database")
+
+        class Connection:
+            def execute(self, _):
+                return [(line.format(fts=fts),) for line in lines]
+
+            def close(self):
+                pass
+        monkeypatch.setattr(system.sqlite3, "connect", lambda *_, **__: Connection())
+        assert system._damage(tmp_path / "x.db") == damage
+
+
 class TestABackupIsOnDiskBeforeItHasItsName:
     def test_first_the_file_then_the_name_then_the_directory(self, live_db, monkeypatch):
         db, _ = live_db
