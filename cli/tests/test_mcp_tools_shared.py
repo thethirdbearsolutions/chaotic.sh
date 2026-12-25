@@ -70,6 +70,7 @@ class FakeBackend:
         self.pending_issue_rituals = {"pending_rituals": [], "completed_rituals": []}
         self.limbo = {"in_limbo": False, "pending_rituals": []}
         self.comment_total = 25
+        self.said, self.in_room = 0, False
         self.estimate_scale = "fibonacci"
         self.inbox = [
             {"id": "in-1", "kind": "mention", "title": "ethan mentioned you on CHT-1", "team_id": "team-1",
@@ -271,7 +272,7 @@ class FakeBackend:
         return {"id": "dc-1", "created_at": "2026-12-25T10:00:00Z", "warnings": []}
 
     def _room(self, here):
-        return {"id": "room-1", "reason": "Which format?", "about": None, "url": "u", "said": 0,
+        return {"id": "room-1", "reason": "Which format?", "about": None, "url": "u", "said": self.said,
                 "opened_at": "2026-12-25T09:00:00Z", "ended_at": None,
                 "people": [{"user_id": "user-me", "user": {"name": "Me"}, "wanted": False,
                             "joined_at": "2026-12-25T09:00:00Z", "here": here}]}
@@ -282,7 +283,7 @@ class FakeBackend:
 
     async def get_room(self, room_id):
         self._rec("get_room", room_id)
-        return self._room(False)
+        return self._room(self.in_room)
 
     async def join_room(self, room_id):
         self._rec("join_room", room_id)
@@ -2698,7 +2699,8 @@ class TestRoom:
         assert not {"join_room", "leave_room", "create_document_comment"} & {c[0] for c in fake.calls}
 
     async def test_a_failed_read_says_nothing(self):
-        fake = FakeBackend(fail_on={"get_room": TransportError("Could not connect.", "connect_error")})
+        fake = FakeBackend(fail_on={"list_document_comments": TransportError("Could not connect.", "connect_error")})
+        fake.said = 1
         assert "error" in await _tools(fake)["room"](room="room-1", say="hello")
         assert not {"join_room", "create_document_comment"} & {c[0] for c in fake.calls}
 
@@ -2706,6 +2708,26 @@ class TestRoom:
         fake = FakeBackend(fail_on={"create_document_comment": BackendError("No.", http_status=422)})
         assert "error" in await _tools(fake)["room"](room="room-1", say="hello")
         assert [c[0] for c in fake.calls][-2:] == ["create_document_comment", "leave_room"]
+
+    async def test_a_refused_comment_leaves_in_who_was_in(self):
+        fake = FakeBackend(fail_on={"create_document_comment": BackendError("No.", http_status=422)})
+        fake.in_room = True
+        assert "error" in await _tools(fake)["room"](room="room-1", say="hello")
+        assert "leave_room" not in {c[0] for c in fake.calls}
+
+    async def test_the_refusal_is_told_even_if_leaving_fails(self):
+        fake = FakeBackend(fail_on={
+            "create_document_comment": BackendError("The real reason.", http_status=422),
+            "leave_room": TransportError("?", "write_outcome_unknown"),
+        })
+        assert (await _tools(fake)["room"](room="room-1", say="hello"))["error"]["message"] == "The real reason."
+
+    async def test_a_posted_comment_is_told_even_if_leaving_fails(self):
+        fake = FakeBackend(fail_on={"leave_room": TransportError("Timed out.", "timeout")})
+        answer = await _tools(fake)["room"](room="room-1", say="hello", leave=True)
+        assert (answer["said_id"], answer["you_are_in"], answer["comment_count"]) == ("dc-1", True, 1)
+        assert "is posted" in answer["warnings"][0] and "Timed out." in answer["warnings"][0]
+        assert "error" in await _tools(fake)["room"](room="room-1", leave=True)
 
     async def test_no_answer_to_a_comment_is_not_a_refusal(self):
         """It may have landed, so they stay in."""

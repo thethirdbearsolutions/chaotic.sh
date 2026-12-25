@@ -46,13 +46,13 @@ async def test_a_conversation(open_room, test_user, bob):
         assert read["here"] == [test_user.name]
 
         spoke = await tools.room(room=open_room, say="Yes, ISO.", after=read["after"])
+        assert spoke["comment_count"] == 2
         assert (said(spoke), spoke["you_are_in"], spoke["here"]) == ([], True, [test_user.name, bob.name])
     with _as(test_user):
         assert "error" not in await tools.room(room=open_room, say="Settled.")
     with _as(bob):
-        # Their own words are not news to them.
         news = await tools.room(room=open_room, after=spoke["after"])
-        assert said(news) == ["Settled."]
+        assert said(news) == ["Yes, ISO.", "Settled."]
         assert said(await tools.room(room=open_room, after=news["after"])) == []
         left = await tools.room(room=open_room, leave=True)
         assert (left["you_are_in"], left["here"]) == (False, [test_user.name])
@@ -74,6 +74,34 @@ async def test_a_deleted_comment_skips_and_repeats_nothing(open_room, bob):
             await gone.delete()
         await OxydeDocumentComment.objects.create(document_id=open_room, content="4")
         assert said(await tools.room(room=open_room, after=read["after"])) == ["4"]
+
+
+async def test_two_sessions_on_one_connector_hear_each_other(open_room, bob):
+    """They have one account, so whose words are whose cannot be told."""
+    with _as(bob):
+        one = await tools.room(room=open_room, say="One here. Who takes the docs?")
+        await tools.room(room=open_room, say="Two here. I do.")
+        heard = await tools.room(room=open_room, after=one["after"])
+    assert "Two here. I do." in said(heard)
+
+
+async def test_who_was_called_and_has_not_come(test_user, test_project, bob):
+    document = await room_service.open_room(
+        test_user, test_project, RoomOpen(reason="Standup", wanted=["test2"]))
+    with _as(bob):
+        assert (await tools.room(room=document.id))["called"] == [bob.name]
+        assert (await tools.room(room=document.id, say="Here."))["called"] == []
+
+
+async def test_a_cut_list_of_rooms_says_so(test_user, test_project, bob, monkeypatch):
+    from chaotic_mcp_tools.tools import rooms
+
+    monkeypatch.setattr(rooms, "MOST", 1)
+    for reason in ("One", "Two"):
+        await room_service.open_room(test_user, test_project, RoomOpen(reason=reason))
+    with _as(bob):
+        listed = await tools.room()
+    assert (listed["count"], listed["truncated"]) == (1, True)
 
 
 async def test_a_long_room_comes_in_parts(open_room, bob):

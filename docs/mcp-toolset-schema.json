@@ -919,7 +919,7 @@
               }
             ],
             "default": null,
-            "description": "Only sub-issues of this epic/parent (e.g. CHT-12).",
+            "description": "Only sub-issues of this epic/parent identifier (e.g. CHT-12).",
             "title": "Epic"
           },
           "label": {
@@ -2033,7 +2033,7 @@
       }
     },
     "ritual_claim": {
-      "description": "Say that you are answering a ritual of the sprint in limbo, so that\nnobody else does. Then answer it with ritual_attest (a gate, which only\na person can answer, with ritual_complete).\n\nIt holds for 30 minutes, and claiming again renews it. Until then only\nyou can answer it. ritual_pending shows who has which, under `claim`.\n\n`claim.room_id`, when set, is the limbo's room, where the others were told.",
+      "description": "Say that you are answering a ritual of the sprint in limbo, so that\nnobody else does. Then answer it with ritual_attest (a gate, which only\na person can answer, with ritual_complete).\n\nIt holds for 30 minutes, and claiming again renews it. Until then only\nyou can answer it. ritual_pending shows who has which, under `claim`.\n\n`claim.room_id`, when set, is the limbo's room (see `room`), where the others were told.",
       "inputSchema": {
         "properties": {
           "project": {
@@ -2269,7 +2269,7 @@
       }
     },
     "room": {
-      "description": "Read, or talk in, a room where a crew settles something, such as a sprint's limbo.\n\nReading doesn't bring you in: `you_are_in` says if you are. Nothing\ntells you of new comments, so look again with `after`. `earlier`: older\ncomments not shown; `more`: newer ones, call again. Anyone not in the\nroom hears only an @mention.",
+      "description": "Read, or talk in, a room where a crew settles something, such as a sprint's limbo.\n\nReading doesn't bring you in: `you_are_in` says if you are. Nothing\ntells you of new comments, so look again with `after`. `earlier`: older\ncomments not shown (all of them: `opened_at` as `after`); `more`: newer\nones, call again. Anyone not in the room hears only an @mention.",
       "inputSchema": {
         "properties": {
           "after": {
@@ -2282,7 +2282,7 @@
               }
             ],
             "default": null,
-            "description": "`after` from your last answer: only what others said since.",
+            "description": "`after` from your last answer: only what was said since.",
             "title": "After"
           },
           "leave": {

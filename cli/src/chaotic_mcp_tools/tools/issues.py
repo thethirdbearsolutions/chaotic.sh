@@ -148,7 +148,7 @@ async def issue_list(
     ] = None,
     epic: Annotated[
         str | None,
-        Field(description="Only sub-issues of this epic/parent (e.g. CHT-12).")
+        Field(description="Only sub-issues of this epic/parent identifier (e.g. CHT-12).")
     ] = None,
     all_projects: Annotated[
         bool,

@@ -532,9 +532,12 @@ session that dies in a room stays listed.
 **Over MCP** it is one tool, `room`. Without arguments it lists the open rooms.
 With `room` it shows who is there and the latest comments, and unlike `room
 join` that doesn't bring you in: `you_are_in` says whether you are. `say` posts
-and brings you in, and `leave` takes you out again. Each answer has an `after`;
-pass it back to get only what others said since. Nothing tells you when that
-happens, so look again while you wait for an answer. Opening and ending a room
+and brings you in, and `leave` takes you out again. What you read
+comes with an `after`; pass it back to get only what was said since. That
+includes your own words, because every session on one connector signs as the
+same account: say who you are, and know that `leave` takes you all out. A
+comment that was edited doesn't come again. Nothing tells you when somebody
+speaks, so look again while you wait for an answer. Opening and ending a room
 take the command line.
 
 ### A sprint's limbo
