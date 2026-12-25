@@ -41,6 +41,39 @@ class TestStatus:
         # bare `chaotic` (main.py's no-subcommand welcome banner).
         assert 'chaotic quickstart' in _flat(result.output)
 
+    @pytest.mark.parametrize("env, wakes", [
+        ({"CLAUDE_CODE_SESSION_ID": "s-1", "CHAOTIC_REGISTRAR_KEY_VIA": "header"}, True),
+        ({"CHAOTIC_REGISTRAR_KEY_VIA": "header"}, False),  # not in a session: `wake` refuses
+        ({"CLAUDE_CODE_SESSION_ID": "s-1"}, False),  # no registrar's key
+        ({"CLAUDE_CODE_SESSION_ID": "s-1", "CHAOTIC_REGISTRAR_KEY_VIA": "header",
+          "CHAOTIC_SESSION_IDENTITY": "off"}, False),  # `wake` refuses
+        ({"CLAUDE_CODE_SESSION_ID": "s-1", "CHAOTIC_REGISTRAR_KEY_VIA": "heder"}, False),
+    ])
+    def test_a_session_that_could_wake_is_told_so(self, cli_runner, monkeypatch, env, wakes):
+        """CHT-2519: there, `chaotic wake` signs in and quickstart would make
+        a new account. Said by status, by bare `chaotic` and by any command
+        that needs a login."""
+        from cli.main import cli
+
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        with patch('cli.main.get_token', return_value=None), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.has_credential', return_value=False), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'):
+            status = cli_runner.invoke(cli, ['status'])
+            refused = cli_runner.invoke(cli, ['auth', 'whoami'])
+            bare = cli_runner.invoke(cli, [])
+
+        assert status.exit_code == 0 and refused.exit_code == 1
+        assert 'Not logged in' in status.output and 'Not authenticated' in refused.output
+        for said in (_flat(status.output), _flat(refused.output), _flat(bare.output)):
+            assert ("chaotic wake app:search" in said) is wakes
+            assert ("chaotic quickstart" in said) is not wakes
+
     def test_status_logged_in(self, cli_runner):
         """status shows user name and email."""
         from cli.main import cli, client
