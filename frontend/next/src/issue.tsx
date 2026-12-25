@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { nameOf, openBlockers, tiesOf, answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply, decided, type How } from './data.ts';
 import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickRepeat, pickStatus, type Decision } from './commands.tsx';
-import { byName, type Line } from './desk.ts';
+import { byName, unplaced, type Line } from './desk.ts';
 import { Prose, Shown, Writing, type Hand } from './editor.tsx';
 import { mark } from './files.ts';
 import { land, listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
@@ -98,7 +98,7 @@ function WhatWasSaid({ issue: i }: { issue: Issue }) {
 }
 function Place({ issue: i }: { issue: Issue }) {
     const d = decisionOn(i);
-    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d} more={(keys) => <button onClick={() => show(pickRepeat(i))}>A repeat of… {keys && <Keys k="m m" />}</button>}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
+    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d} more={(keys) => <button onClick={() => show(pickRepeat(i))}>A repeat of… {keys && <Keys k="m m" />}</button>}><p className="note">{unplaced(i) ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
 }
 
 function Description({ issue: i }: { issue: Issue }) {

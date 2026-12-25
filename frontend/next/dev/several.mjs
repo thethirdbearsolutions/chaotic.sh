@@ -135,7 +135,7 @@ await want('also on the server', async () => (await now(here)).every((i) => i.st
 await press('Control+a', 'p', '4'); await want('those you have set a priority on yourself still fit', async () => (await now(here)).every((i) => i.priority === 'low') && !/no longer/.test(await p.locator('.picked').innerText()));
 await press('p', '3', 'Control+z'); await want('and so do they after an undo', async () => (await now(here)).every((i) => i.priority === 'low') && !/no longer/.test(await p.locator('.picked').innerText()));
 await call('PATCH', `/issues/${placed}`, { status: 'canceled' }); await call('PATCH', `/issues/${given}`, { priority: 'high' }); await p.waitForTimeout(1500);
-await press('1'); await want('one that somebody has placed doesn’t hold up the rest', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(); return ((await rows()) === 0 && /had been placed already/.test(t) && (await get(`/issues/${placed}`)).status === 'canceled' && (await get(`/issues/${given}`)).status === 'backlog') || [await rows(), t, await get(`/issues/${placed}`).then((i) => i.status)]; });
+await press('1'); await want('one that somebody has placed doesn’t hold up the rest', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(); return ((await rows()) === 1 && /had been placed already/.test(t) && (await get(`/issues/${placed}`)).status === 'canceled' && (await get(`/issues/${given}`)).status === 'backlog') || [await rows(), t, await get(`/issues/${placed}`).then((i) => i.status)]; });
 await press('Control+z');
 
 // ---- the page closes at once

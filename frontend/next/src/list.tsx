@@ -1,7 +1,7 @@
 /** Every list of issues: active, backlog, everything, mine, a sprint, an epic, triage. */
 import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { activeSprint, changed, data, isOpen, openBlockers, decided } from './data.ts';
-import { unplaced as isNew } from './desk.ts';
+import { activeSprint, changed, data, derive, isOpen, openBlockers, decided } from './data.ts';
+import { leftToPlace, markOf, unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, find, first, listedFurther, listedLooking, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
 import { IssueView } from './issue.tsx';
 import { isMine, go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
@@ -15,7 +15,7 @@ const TALLER = 52;
 const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', search: 'Search', epic: 'Epic', desk: 'Desk', issue: '', document: '' };
 
 /** How many are left to place. One you've just placed stays in the list until you leave it, and doesn't count. */
-export const newIn = (p: { id: string }) => [...data.issues.values()].filter((i) => i.project_id === p.id && isNew(i)).length;
+export const newIn = (p: { id: string }) => derive('new', () => { const n = new Map<string, number>(); for (const i of data.issues.values()) if (isNew(i)) n.set(i.project_id, (n.get(i.project_id) ?? 0) + 1); return n; }).get(p.id) ?? 0;
 /** What you've selected stays where you can see it, whatever becomes of it, until you let it go. */
 function belongs(w: Where, stay: Set<string>) {
     const p = data.projects.find((x) => x.key === w.project)?.id, sprint = p && activeSprint(p)?.id;
@@ -126,25 +126,25 @@ export function List({ version }: { version: number }) {
     // Titles line up whatever the numbers: the column fits the longest one.
     const longest = useMemo(() => ids.reduce((was, id) => { const k = data.issues.get(id)?.identifier ?? ''; return k.length > was.length ? k : was; }, ''), [ids]);
     const rows = (
-        <div className="rows" ref={ref} role="grid" aria-label={title} data-split={split || undefined} style={{ '--longest': JSON.stringify(longest) } as CSSProperties} onScroll={() => { p.scroll = ref.current!.scrollTop; onScroll(); }}>
+        <div className="rows" ref={ref} role="grid" aria-label={title} data-split={split || undefined} style={{ '--longest': JSON.stringify(longest), '--tall': `${tall}px` } as CSSProperties} onScroll={() => { p.scroll = ref.current!.scrollTop; onScroll(); }}>
             {stuck && <div className="stuck">{head(stuck as Head)}</div>}
             <div style={{ height: lines.length * tall + (split ? 0 : 48), position: 'relative' }}>
                 <div style={{ transform: `translateY(${from * tall}px)` }}>
                     {lines.slice(from, to).map((l) => 'issue' in l
-                        ? split ? <button key={l.issue.id} className="row slim" data-placed={!isNew(l.issue) || undefined} data-id={l.issue.id} data-picked={p.picked.has(l.issue.id) || undefined} aria-pressed={p.picked.size ? p.picked.has(l.issue.id) : undefined} data-focus={l.issue.id === p.focus || undefined} onClick={(e) => on('open', l.issue.id, e.currentTarget)}>{p.picked.size > 0 && <span className="box">{p.picked.has(l.issue.id) && <Icon is="check" />}</span>}<PriorityIcon is={l.issue.priority} /><span className="title" title={l.issue.title}>{l.issue.title}</span><span className="gap" /><span className="end"><span className="key">{l.issue.identifier}</span>{(!isNew(l.issue) || decided(l.issue)) && <span className="of">{decided(l.issue) && !data.approvals.get(l.issue.id)?.length ? <Verdict is={decided(l.issue)!.verdict} /> : !isNew(l.issue) && <><Icon is="check" />Placed</>}{l.issue.assignee_id && <Face id={l.issue.assignee_id} size={16} />}</span>}</span></button>
+                        ? split ? <button key={l.issue.id} className="row slim" data-placed={!isNew(l.issue) || undefined} data-id={l.issue.id} data-picked={p.picked.has(l.issue.id) || undefined} aria-pressed={p.picked.size ? p.picked.has(l.issue.id) : undefined} data-focus={l.issue.id === p.focus || undefined} onClick={(e) => on('open', l.issue.id, e.currentTarget)}>{p.picked.size > 0 && <span className="box">{p.picked.has(l.issue.id) && <Icon is="check" />}</span>}<PriorityIcon is={l.issue.priority} /><span className="title" title={l.issue.title}>{l.issue.title}</span><span className="gap" /><span className="end"><span className="key">{l.issue.identifier}</span>{(!isNew(l.issue) || decided(l.issue)) && <span className="of">{decided(l.issue) && !data.approvals.get(l.issue.id)?.length ? <Verdict is={decided(l.issue)!.verdict} /> : l.issue.status === 'backlog' ? !isNew(l.issue) && <><Icon is="check" />{markOf(l.issue)}</> : <><StatusIcon is={l.issue.status} />{markOf(l.issue)}</>}{l.issue.assignee_id && <Face id={l.issue.assignee_id} size={16} />}</span>}</span></button>
                             : <Row key={l.issue.id} issue={l.issue} focused={l.issue.id === p.focus} picked={p.picked.has(l.issue.id)} on={on} blocked={isOpen(l.issue) && openBlockers(l.issue.id).length > 0} asks={!!data.approvals.get(l.issue.id)?.length} said={decided(l.issue)?.verdict}
                                 parent={(p.group ?? 'status') !== 'epic' && w.view !== 'epic' && l.issue.parent_id ? data.issues.get(l.issue.parent_id)?.title : undefined} />
                         : head(l))}
                 </div>
             </div>
-            {!ids.length && !lines.length && <div className="empty">{w.view === 'triage' ? <><b>Nothing new</b><p>Tickets with no priority and no owner wait here until someone places them.</p></> : w.view === 'search' && !p.filters.length ? <><b>{p.asked && !p.unheard ? `Nothing matches “${w.key}”` : listedLooking(w.key!) ?? `Nothing matches “${w.key}”`}</b><p>Search again with <Keys k="/" /></p></> : p.filters.length ? <><b>Nothing matches these filters</b><p>Clear them with <Keys k="shift+f" /></p></> : <><b>Nothing here yet</b><p>Write the first one with <Keys k="c" /></p></>}</div>}
+            {!ids.length && !lines.length && <div className="empty">{w.view === 'triage' && !p.filters.length ? <><b>Nothing new</b><p>Tickets with no priority and no owner wait here until someone places them.</p></> : w.view === 'search' && !p.filters.length ? <><b>{p.asked && !p.unheard ? `Nothing matches “${w.key}”` : listedLooking(w.key!) ?? `Nothing matches “${w.key}”`}</b><p>Search again with <Keys k="/" /></p></> : p.filters.length ? <><b>Nothing matches these filters</b><p>Clear them with <Keys k="shift+f" /></p></> : <><b>Nothing here yet</b><p>Write the first one with <Keys k="c" /></p></>}</div>}
         </div>
     );
     return (
         <main className="panel">
             <Bar title={title}>
                 {['active', 'backlog', 'all'].includes(w.view) && <nav className="tabs">{(['active', 'backlog', 'all'] as const).map((v) => <button key={v} aria-current={v === w.view || undefined} onClick={() => go(`/next/${w.project}/${v}`)}>{TITLES[v]}</button>)}</nav>}
-                <span className="note">{split && project() ? (total ? newIn(project()!) ? `${newIn(project()!)} to place` : 'All placed' : '') : total}</span>
+                <span className="note">{split && project() ? leftToPlace(ids.map((id) => data.issues.get(id)!), newIn(project()!), p.filters.length > 0) : total}</span>
                 {p.filters.map((f) => <span className="chip" key={f.field}>{f.label} {f.field === 'title' ? 'has' : 'is'} <b>{f.values.map((v) => v.label).join(' or ')}</b><button aria-label={`Remove ${f.label} filter`} onClick={() => { p.filters = p.filters.filter((x) => x !== f); changed(); }}><Icon is="x" /></button></span>)}
                 <span className="gap" />
                 {!split && <><Tool id="filter" icon="filter" name="Filter" k="f" /><Tool id="display" icon="sliders" name="Group and order" k="shift+v" /></>}
@@ -176,7 +176,7 @@ function SprintSide() {
     const word = s.limbo ? 'Closed, waiting on its rituals' : left === null ? 'Running, with no budget' : left <= 0 ? 'The budget is spent' : over ? 'More open than fits' : 'On course';
     const why = s.limbo ? 'The next sprint starts when they are answered.' : left === null ? `${points(sum(open))} still open.` : left < 0 ? `${points(-left)} over. Close the sprint before anything else can finish.` : `${points(left)} left of ${s.budget}, and ${points(sum(open))} still open.${over ? ' Move some to the next sprint.' : ''}`;
     const part = (n: number) => `${(n / whole) * 100}%`;
-    const block = (name: string, list: Issue[], note: (i: Issue) => string) => list.length > 0 && <div className="related"><h3>{name}</h3>{list.map((i) => <button key={i.id} className="prop tall" onClick={() => openIssue(i.id, { ids: list.map((x) => x.id), title: name })}><StatusIcon is={i.status} /><span>{i.title}<small>{note(i)}</small></span></button>)}</div>;
+    const block = (name: string, list: Issue[], note: (i: Issue) => string[]) => list.length > 0 && <div className="related"><h3>{name}</h3>{list.map((i) => <button key={i.id} className="prop tall" onClick={() => openIssue(i.id, { ids: list.map((x) => x.id), title: name })}><StatusIcon is={i.status} /><span>{i.title}{note(i).map((x) => <small key={x}>{x}</small>)}</span></button>)}</div>;
     const people = [...new Set(open.map((i) => i.assignee_id))].map((id) => ({ id, n: sum(open.filter((i) => i.assignee_id === id)) })).sort((a, b) => b.n - a.n);
     return (
         <aside className="details sprint">
@@ -185,8 +185,8 @@ function SprintSide() {
             {s.budget !== null && whole > s.budget && <p className="budget-is" style={{ '--at': part(s.budget) } as CSSProperties}>Budget: {s.budget}</p>}
             <dl><dt><Dot c="var(--done)" />Finished</dt><dd>{points(s.points_spent)}{s.budget !== null && <span className="note"> of {s.budget}</span>}</dd><dt><Dot c="var(--in-progress)" />Under way</dt><dd>{points(moving)}</dd><dt><Dot c="var(--faint)" />Not started</dt><dd>{points(sum(open) - moving)}</dd></dl>
             {!asks.length && !stuck.length && <p className="note">Nothing is in the way.</p>}
-            {block('Waiting on you', asks, (i) => `${data.approvals.get(i.id)![0].requested_by_name} asks for approval`)}
-            {block('Blocked', stuck, (i) => `by ${openBlockers(i.id).map((b) => { const x = data.issues.get(b)!; return `${x.title} (${x.assignee_id === data.me ? 'yours' : x.assignee_id ? data.known.get(x.assignee_id)?.name ?? 'somebody else’s' : 'nobody has it'})`; }).join('; ')}`)}
+            {block('Waiting on you', asks, (i) => [`${data.approvals.get(i.id)![0].requested_by_name} asks for approval`])}
+            {block('Blocked', stuck, (i) => openBlockers(i.id).map((b) => { const x = data.issues.get(b)!; return `by ${x.identifier}  ${x.title} (${x.assignee_id === data.me ? 'yours' : x.assignee_id ? data.known.get(x.assignee_id)?.name ?? 'somebody else’s' : 'nobody has it'})`; }))}
             <div className="related"><h3>Still open</h3>{people.map((x) => <div className="prop" key={x.id ?? ''}><Face id={x.id} /><span>{x.id ? data.known.get(x.id)?.name ?? 'Someone' : 'No assignee'}</span><span className="gap" /><span className="note">{x.n}</span></div>)}</div>
         </aside>
     );

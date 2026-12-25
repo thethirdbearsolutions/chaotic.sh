@@ -203,7 +203,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
 export function Toasts() {
     return <div className="toasts" role="status">{toasts.map((t) => (
         <div key={t.id} className="toast float" data-bad={t.bad || undefined}>
-            <div><b>{t.text}</b>{t.was && <p><s>{t.was}</s></p>}{t.detail && <p>{t.detail}</p>}</div>
+            <div><b>{t.text}</b>{t.was && <p><s>{t.was}</s><span className="unseen">, taken back</span></p>}{t.detail && <p>{t.detail}</p>}</div>
             {t.these && gate.pick?.(t.these, true) && <button className="quiet" onClick={() => { dismiss(t.id); gate.pick!(t.these!); }}>Select them</button>}
             {t.undo && <button className="quiet" onClick={() => { dismiss(t.id); undo(); }}>Undo <Keys k="mod+z" /></button>}
             <button className="quiet" aria-label="Dismiss" onClick={() => dismiss(t.id)}><Icon is="x" /></button>
