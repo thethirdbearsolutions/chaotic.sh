@@ -16,6 +16,7 @@ nobody ends that one by hand. How a room is run is for those in it.
 import logging
 from datetime import datetime, timezone
 
+from chaotic_mcp_tools.limbo import who_may_answer
 from oxyde import execute_raw
 
 from app import websocket
@@ -257,7 +258,8 @@ async def open_for_limbo(sprint: OxydeSprint, project: OxydeProject, rituals: li
 async def _open_for_limbo(sprint: OxydeSprint, project: OxydeProject, rituals: list) -> None:
     from app.api.documents import build_document_response
 
-    owed = "\n".join(f"- **{r.name}**: {' '.join(r.prompt.split())}" for r in rituals)
+    owed = "\n".join(
+        f"- **{r.name}** ({who_may_answer(r.approval_mode.value)}): {' '.join(r.prompt.split())}" for r in rituals)
     document = await DocumentService().create(
         DocumentCreate(
             title=f"{sprint.name}: limbo"[:500], icon=ICON, project_id=project.id, sprint_id=sprint.id,

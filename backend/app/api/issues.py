@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Annotated
 
+from chaotic_mcp_tools.limbo import ONE_ANSWER, what_it_waits_for
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import ValidationError
 from app.auth.access import reads, writes
@@ -198,7 +199,8 @@ async def _limbo_detail(e: SprintInLimboError) -> dict:
         "error_code": "sprint_in_limbo",
         "message": (
             limbo_heal_failed_message(where) if e.heal_failed
-            else f"Sprint is in limbo{where}. Complete pending rituals to continue."
+            else f"Sprint is in limbo{where}. {ONE_ANSWER} "
+                 + "; ".join(f"{r['name']}: {what_it_waits_for(r)}" for r in pending) + "."
         ),
         "sprint_id": e.sprint_id,
         # Where the crew is settling it, if the project has a room for that

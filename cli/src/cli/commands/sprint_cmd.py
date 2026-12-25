@@ -3,6 +3,7 @@ import sys
 
 import click
 import httpx
+from chaotic_mcp_tools.limbo import ONE_ANSWER, owed
 from chaotic_mcp_tools.shapes import with_budget_state
 from rich.panel import Panel
 from ..markup import Table, esc
@@ -334,7 +335,8 @@ def register(cli):
         """Close the current sprint and rotate to next.
 
         SPRINT_ID can be a full ID, prefix, or omitted for current sprint.
-        If project has rituals, sprint enters limbo until rituals are attested.
+        If the project has sprint rituals, the sprint goes into limbo until each
+        has one answer, for the whole team.
 
         Arrears is per project: when a refusal names a project other than
         your current one, close that project's sprint with --project KEY.
@@ -362,6 +364,13 @@ def register(cli):
                 f"[yellow]Sprint '{esc(result['name'])}' in {esc(key)} entered limbo: it has not rotated yet, "
                 f"and {esc(key)} stays blocked until its sprint rituals are done.[/yellow]"
             )
+            try:
+                rituals = _client().get_limbo_status(project_id).get("pending_rituals") or []
+            except Exception:
+                rituals = []  # the close went through: a failed look must not read as a failed close
+            if rituals:
+                for line in [ONE_ANSWER, *owed(rituals)]:
+                    console.print(esc(line))
             if project_id != current_project_id:
                 console.print(f"Run `chaotic project use {esc(key)}`, then `chaotic ritual pending` to continue.")
             else:

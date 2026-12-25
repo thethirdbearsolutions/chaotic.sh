@@ -90,6 +90,20 @@ async def test_the_team_sees_who_has_it(call, claims, crew, limbo, rituals, test
     assert rows["auto"]["user"]["name"] == "Tern" and rows["review"] is None
 
 
+async def test_limbo_says_who_may_answer(call, limbo, rituals, test_project, test_issue):
+    """CHT-2630: in the refusal, the status and the room."""
+    refused = (await call("PATCH", f"/issues/{test_issue.id}", {"status": "in_progress"}, status=409))["detail"]
+    assert "auto: anyone on the team can answer" in refused["message"]
+    assert "gate: only a person can answer" in refused["message"]
+    await call("POST", f"/rituals/{rituals['auto'].id}/claim", {})
+    held = (await call("PATCH", f"/issues/{test_issue.id}", {"status": "in_progress"}, status=409))["detail"]
+    assert "auto: Test User is answering it" in held["message"]
+    status = await call("GET", f"/rituals/limbo?project_id={test_project.id}")
+    for rows in (refused["pending_rituals"], status["pending_rituals"]):
+        who = {r["approval_mode"]: r["who_may_answer"] for r in rows}
+        assert "a person approves" in who["review"] and "only a person" in who["gate"]
+
+
 @pytest.mark.parametrize("who", ["Wren", "a person"])
 async def test_nobody_else_can_answer_or_take_it(call, claims, crew, limbo, rituals, who):
     path = f"/rituals/{rituals['auto'].id}"

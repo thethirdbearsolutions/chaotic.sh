@@ -16,7 +16,7 @@ import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, orNull, stillMe, token } from './server.ts';
 import { count } from './words.ts';
-import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint } from './types.ts';
+import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint, Said } from './types.ts';
 
 export { Refusal, api, token };
 
@@ -80,6 +80,7 @@ const issue: Kind<Issue> = {
     put(i, { label_ids, ...rest }) {
         const now: Issue = { ...i, ...rest };
         if (label_ids) now.labels = (label_ids as string[]).map((id) => i.labels.find((l) => l.id === id) ?? data.labels.find((l) => l.id === id)!).filter(Boolean);
+        if (rest.status && rest.status !== i.status && i.last_decision?.verdict === 'approved') now.last_decision = null;
         if (rest.status === 'done' && i.status !== 'done') now.completed_at = new Date().toISOString();
         return now;
     },
@@ -146,7 +147,7 @@ const decision: Kind<Decision> = {
         // It waits ten seconds before it goes, and they may have asked again with other words.
         if (now && c.to.asks && asksFor(now) !== c.to.asks) throw new Refusal('You were asked again since, in other words. Look at it again.', 409, 'asked_again');
         await api('POST', `/rituals/${ritual}/${verdict}/${on}`, note ? { note } : {}, { key: c.key });
-        later(`decided${on}`, async () => { await load.needs(); await loadThread(on); });
+        later(`decided${on}`, async () => { const asked = changes.ask(), i = await issue.read!(on); if (i) changes.take('issue', i, asked); await load.needs(); await loadThread(on); });
         return null;
     },
 };
@@ -215,6 +216,13 @@ export const data = {
     get approvals() { return data.decides ? data.waiting : derive('approvals', () => new Map<string, Decision[]>()); },
     /** The same, whoever may answer. */
     get waiting() { return derive('waiting', () => groupBy([...views.decision.view.values()].filter((d) => !d.verdict && !d.rejected_at), (d) => d.issue_id)); },
+    /** What you've said to the work on a ticket, until the server says it. Of two, the one that sent it back. */
+    get said() {
+        return derive('said', () => {
+            const all = [...views.decision.view.values()].filter((d) => d.verdict).map((d): [string, Said] => [d.issue_id, { verdict: d.verdict === 'reject-issue' ? 'sent_back' : 'approved', ritual_id: d.ritual_id, ritual_name: d.ritual_name, by_id: data.me, by_name: null, at: null, note: d.note }]);
+            return new Map(all.sort(([, a], [, b]) => Number(a.verdict === 'sent_back') - Number(b.verdict === 'sent_back')));
+        });
+    },
     /** Every comment since then is here. */ heard: new Date().toISOString(),
     /** Goes up with everything you do. */ acts: 0,
     /** The server tells every member what waits, and takes an answer only from a person who runs the team. */
@@ -236,6 +244,13 @@ export const issueOf = (key: string) => data.issues.get(data.byKey.get(key) ?? c
 export const childrenOf = (id: string) => derive('children', () => groupBy(data.issues.values(), (i) => i.parent_id)).get(id) ?? [];
 export const isOpen = (i: Issue) => i.status !== 'done' && i.status !== 'canceled';
 export const openBlockers = (id: string) => (data.blockers.get(id) ?? []).filter((b) => { const i = data.issues.get(b); return i && isOpen(i); });
+/** What was last decided about it, while that's news. Not approved yet while more of it waits. */
+export function decided(i: Issue): Said | null {
+    const mine = data.said.get(i.id), was = i.last_decision;
+    // Your yes to one thing doesn't undo a no to another.
+    const d = mine && !(mine.verdict === 'approved' && was?.verdict === 'sent_back' && was.ritual_id !== mine.ritual_id) ? mine : was;
+    return d && isOpen(i) && (d.verdict === 'sent_back' || (d.verdict === 'approved' && !data.waiting.get(i.id)?.length)) ? d : null;
+}
 export const isNew = (id: string) => id.startsWith('new:');
 
 // ---- asking the server ------------------------------------------------------------
