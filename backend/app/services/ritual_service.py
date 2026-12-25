@@ -1472,14 +1472,16 @@ class RitualService:
 
     @staticmethod
     async def ask_again(
-        project_id: str, *, issue_id: str | None = None, ritual: OxydeRitual | None = None,
+        project_id: str, *, issue_id: str | None = None, ritual: OxydeRitual | None = None, of_admins: bool = False,
     ) -> None:
         """Who may answer the reviews that wait may have changed (CHT-2456):
         a ticket's owner or holder, what somebody looks after, or
         ``ritual`` itself. Whoever can answer now is asked, and whoever no
-        longer can is not. The rituals that ask admins are left alone."""
+        longer can is not. The rituals that only admins answer are left alone,
+        unless ``of_admins``."""
+        only = {} if of_admins else {"owner_review__isnull": False}
         rituals = [ritual] if ritual else await OxydeRitual.objects.filter(
-            project_id=project_id, is_active=True, approval_mode=ApprovalMode.REVIEW, owner_review__isnull=False,
+            project_id=project_id, is_active=True, approval_mode=ApprovalMode.REVIEW, **only,
         ).all()
         by_id = {r.id: r for r in rituals if r.trigger != RitualTrigger.EVERY_SPRINT}
         if not by_id:

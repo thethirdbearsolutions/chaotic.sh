@@ -82,8 +82,7 @@ from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
 from app.services import presence
-from app.services.ritual_service import RitualService
-from app.services import room_service, waiting_move
+from app.services import ritual_answers, ritual_responses, room_service, waiting_move
 from app.services.waiting_move import (
     ClaimRitualsError,
     ClaimUnreviewedError,
@@ -92,8 +91,7 @@ from app.services.waiting_move import (
     held_intents,
 )
 from app.services.document_service import DocumentService
-from app.api import rituals as rituals_api
-from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
+from app.services.ritual_responses import pending_ritual_responses, pending_sprint_ritual_responses
 from app.services.issue_relations import RelationConflictError, RelationCycleError
 from app.services.issue_errors import CannotPointAtError, RequirementMissingError
 from app.services.issue_service import (
@@ -488,21 +486,7 @@ async def create_issue(
         raise await _refusal(e, created_as=issue_in.status) from e
 
     base = await issue_response(issue)
-    response = IssueCreateResponse(**base.model_dump(), warnings=warnings)
-
-    # Auto-link cross-referenced issues (CHT-133)
-    try:
-        await issue_relations.create_cross_references(
-            issue.id, issue_in.description, project_id=confined_project_id(current_user),
-        )
-    except Exception:
-        logger.warning("Failed to create cross-references for issue %s", issue.id, exc_info=True)
-
-    # Broadcast real-time updates
-    await broadcast_issue_event(project.team_id, "created", base.model_dump(mode="json"), project_id=project.id)
-    await broadcast_activity_event(project.team_id, "created", {"issue_id": issue.id}, project_id=project.id)
-
-    return response
+    return IssueCreateResponse(**base.model_dump(), warnings=warnings)
 
 
 @reads
@@ -1423,7 +1407,7 @@ async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[
     so a call can be repeated. Returns the rituals recorded now, the
     names that wait for a person's approval, and what the answers should
     have set going and did not (CHT-2425)."""
-    status_ = await rituals_api.get_pending_ticket_rituals(issue.id, current_user)
+    status_ = await ritual_responses.ticket_status(issue)
     pending = {r.name: r for r in status_.pending_rituals}
     completed = {r.name for r in status_.completed_rituals}
     unknown = [name for name in attest if name not in pending and name not in completed]
@@ -1445,11 +1429,16 @@ async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[
             continue
         attestation = ritual.attestation
         if attestation is None:
-            gate = ritual.approval_mode == ApprovalMode.GATE
-            record = rituals_api.complete_gate_ritual_for_issue if gate else rituals_api.attest_ritual_for_issue
-            attestation = await record(ritual.id, issue.id, RitualAttestationCreate(note=note), current_user)
+            answer = RitualAttestationCreate(note=note)
+            # Read again each time: the answer before may have moved the ticket.
+            issue, project = await visible_issue(current_user, issue.id)
+            row = await OxydeRitual.objects.get(id=ritual.id)
+            if ritual.approval_mode == ApprovalMode.GATE:
+                attestation = await ritual_answers.complete_gate(row, issue, project, answer, current_user)
+            else:
+                attestation = await ritual_answers.attest(row, issue, answer, current_user)
             unmoved += attestation.warnings
-            recorded.append(await OxydeRitual.objects.get(id=ritual.id))
+            recorded.append(row)
         if attestation.approved_at is None:
             awaiting.append(name)
     return recorded, awaiting, unmoved
@@ -1498,7 +1487,6 @@ async def _update_issue(
     label_ids = await ready_rules.label_ids_of(issue.id) if issue_in.label_ids is not None else ()
     await authorize(issue_update_actions(issue_in, IssueState.of(issue, label_ids), current_user.id), issue)
     old_status = issue.status
-    old_work = (issue.owner_id, issue.assignee_id, issue.status)
 
     # Ritual/estimate exemption requires BOTH a human account AND an
     # interactive caller (CHT-1302, hybrid gate): see create_issue.
@@ -1514,33 +1502,10 @@ async def _update_issue(
     except REFUSED as e:
         raise await _refusal(e) from e
 
-    if (issue.owner_id, issue.assignee_id, issue.status) != old_work:
-        # After the commit: the change stands whether or not they hear of it.
-        try:
-            await RitualService.ask_again(project.id, issue_id=issue.id)
-        except Exception:
-            logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
-
     base = await issue_response(issue)
-    # The warnings are the editor's alone: the broadcast sends `base`.
-    response = IssueUpdateResponse(
+    return IssueUpdateResponse(
         **base.model_dump(), **await _close_followups(issue, old_status), warnings=warnings,
     )
-
-    # Auto-link cross-referenced issues when description changes (CHT-133)
-    if issue_in.description is not None:
-        try:
-            await issue_relations.create_cross_references(
-                issue.id, issue_in.description, project_id=confined_project_id(current_user),
-            )
-        except Exception:
-            logger.warning("Failed to create cross-references for issue %s", issue.id, exc_info=True)
-
-    # Broadcast real-time updates
-    await broadcast_issue_event(project.team_id, "updated", base.model_dump(mode="json"), project_id=project.id)
-    await broadcast_activity_event(project.team_id, "created", {"issue_id": issue.id}, project_id=project.id)
-
-    return response
 
 
 @router.delete("/{issue_id}", status_code=status.HTTP_204_NO_CONTENT)
