@@ -165,6 +165,7 @@ def _sprint_news(project_id: str, told: dict) -> tuple[dict | None, dict]:
         return {
             **news, "event": "limbo",
             "to_attest": [r["name"] for r in rituals if not r.get("attestation")],
+            "claimed": {r["name"]: (r["claim"].get("user") or {}).get("name") for r in rituals if r.get("claim")},
             "awaiting_approval": [r["name"] for r in rituals if r.get("attestation")],
             "room_id": pending.get("room_id"),
         }, now
@@ -321,9 +322,11 @@ def _lines(news: dict) -> list[str]:
             continue
         out.append(f"{name} is in limbo: nothing can be started or closed until its rituals are done.")
         if s["to_attest"]:
+            held = s.get("claimed") or {}
+            names = [_plain(n) + (f" ({_plain(held[n]) or 'someone'} has it)" if n in held else "") for n in s["to_attest"]]
             out.append(
-                f"  To attest, one answer for the team: {', '.join(map(_plain, s['to_attest']))}. "
-                "`chaotic ritual pending` has what they ask."
+                f"  To attest, one answer for the team: {', '.join(names)}. "
+                "`chaotic ritual pending` has what they ask; `chaotic ritual claim NAME` says you are answering one."
             )
         if s["awaiting_approval"]:
             out.append(f"  Attested, waiting for approval: {', '.join(map(_plain, s['awaiting_approval']))}.")

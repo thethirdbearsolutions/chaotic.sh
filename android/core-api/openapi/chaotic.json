@@ -2335,7 +2335,7 @@
           "issues"
         ],
         "summary": "Search Issues",
-        "description": "Search issues by title, description, or identifier.\n\n``status`` filters by status and may be repeated, as on every list;\n``issue_status`` is its older name here, for one value, and counts\nonly without ``status`` (CHT-2483).\n\nIf project_id is provided, only search within that project.\nOtherwise, search across all projects in the team.",
+        "description": "Search issues by title, description, or identifier.\n\nThey are those that hold ``q`` as typed, the last changed first. With\n``loose``, up to 20 that share at least half of its words follow, best\nfirst, and their ``match`` is ``words`` (CHT-2566); show them as the\nguesses they are. A ``q`` that looks like an identifier gets none.\n\n``status`` filters by status and may be repeated, as on every list;\n``issue_status`` is its older name here, for one value, and counts\nonly without ``status`` (CHT-2483).\n\nIf project_id is provided, only search within that project.\nOtherwise, search across all projects in the team.",
         "operationId": "search_issues_api_issues_search_get",
         "security": [
           {
@@ -2441,6 +2441,16 @@
               ],
               "title": "Status"
             }
+          },
+          {
+            "name": "loose",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Loose"
+            }
           }
         ],
         "responses": {
@@ -2451,7 +2461,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/IssueResponse"
+                    "$ref": "#/components/schemas/IssueSearchResult"
                   },
                   "title": "Response Search Issues Api Issues Search Get"
                 }
@@ -6168,6 +6178,126 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RitualAnsweredResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rituals/{ritual_id}/claim": {
+      "post": {
+        "tags": [
+          "rituals"
+        ],
+        "summary": "Claim Ritual",
+        "description": "Say that you are answering this ritual of the sprint in limbo, so\nthat nobody else does. It holds for 30 minutes; claiming again renews\nit. While somebody holds it, an answer from anyone else is refused (409\n`ritual_held`). With `to`, hand the one you hold to a teammate. A ritual\nnobody holds can be answered without claiming it.",
+        "operationId": "claim_ritual_api_rituals__ritual_id__claim_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ritual_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ritual Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RitualClaimCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RitualClaimedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "rituals"
+        ],
+        "summary": "Release Ritual",
+        "description": "Let go of a ritual you hold, so that anyone can take it. With\n`holder_id`, a team admin lets go of the claim that user holds.",
+        "operationId": "release_ritual_api_rituals__ritual_id__claim_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ritual_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ritual Id"
+            }
+          },
+          {
+            "name": "holder_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Holder Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RitualReleasedResponse"
                 }
               }
             }
@@ -17358,6 +17488,328 @@
         "title": "IssueResponse",
         "description": "Schema for issue response."
       },
+      "IssueSearchResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "identifier": {
+            "type": "string",
+            "title": "Identifier"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "status": {
+            "$ref": "#/components/schemas/IssueStatus"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/IssuePriority"
+          },
+          "issue_type": {
+            "$ref": "#/components/schemas/IssueType"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate"
+          },
+          "assignee_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "creator_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creator Id"
+          },
+          "creator_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creator Name"
+          },
+          "sprint_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sprint Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "assignee_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Name"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "sprint_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sprint Name"
+          },
+          "parent_identifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Identifier"
+          },
+          "project_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Key"
+          },
+          "creator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "lease_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lease Expires At"
+          },
+          "status_pinned": {
+            "type": "boolean",
+            "title": "Status Pinned",
+            "default": false
+          },
+          "claim_pending_review": {
+            "type": "boolean",
+            "title": "Claim Pending Review",
+            "default": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelResponse"
+            },
+            "type": "array",
+            "title": "Labels",
+            "default": []
+          },
+          "match": {
+            "type": "string",
+            "title": "Match",
+            "description": "How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. There may be more kinds later.",
+            "default": "phrase"
+          },
+          "excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt",
+            "description": "The part of the description that matched, as plain text. It may be null, as when only the title matched. People wrote it: escape it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "identifier",
+          "number",
+          "title",
+          "description",
+          "status",
+          "priority",
+          "issue_type",
+          "estimate",
+          "assignee_id",
+          "creator_id",
+          "sprint_id",
+          "parent_id",
+          "due_date",
+          "completed_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "IssueSearchResult",
+        "description": "A ticket a search found, and why (CHT-2566)."
+      },
       "IssueStatus": {
         "type": "string",
         "enum": [
@@ -19175,6 +19627,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/RitualAttestationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RitualClaimResponse"
               },
               {
                 "type": "null"
@@ -21788,6 +22250,95 @@
         "title": "RitualChange",
         "description": "One ritual-level line item in an apply report."
       },
+      "RitualClaimCreate": {
+        "properties": {
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "type": "object",
+        "title": "RitualClaimCreate",
+        "description": "Take a sprint ritual, or, with `to`, hand on the one you hold."
+      },
+      "RitualClaimResponse": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "expires_at"
+        ],
+        "title": "RitualClaimResponse",
+        "description": "Who is answering a sprint ritual, and until when (CHT-2631)."
+      },
+      "RitualClaimedResponse": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "room_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "expires_at"
+        ],
+        "title": "RitualClaimedResponse",
+        "description": "A claim just made, renewed or handed on."
+      },
       "RitualCreate": {
         "properties": {
           "name": {
@@ -22157,6 +22708,20 @@
         ],
         "title": "RitualRejectionResponse",
         "description": "A rejected gate request or review attestation (CHT-1606).\n\n``attested_*`` describe what was rejected: the REVIEW attestation that\nwas sent back (deleted on reject, so this is its only record), or for a\nGATE the request that is still waiting. ``superseded_at`` is set once\nthe attester tried again or the gate was completed anyway."
+      },
+      "RitualReleasedResponse": {
+        "properties": {
+          "released": {
+            "type": "boolean",
+            "title": "Released"
+          }
+        },
+        "type": "object",
+        "required": [
+          "released"
+        ],
+        "title": "RitualReleasedResponse",
+        "description": "`released` is false when they did not hold it."
       },
       "RitualResponse": {
         "properties": {

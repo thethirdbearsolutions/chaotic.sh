@@ -66,6 +66,7 @@ CLI_EQUIVALENTS: dict[str, str] = {
     "sprint_remove": "`sprint remove`",
     "ritual_pending": "`ritual pending`",
     "ritual_list": "`ritual list`",
+    "ritual_claim": "`ritual claim`, `ritual release`",
     "ritual_attest": "`ritual attest`",
     "ritual_complete": "`ritual complete`",
     "ritual_reject": "`ritual reject`",
