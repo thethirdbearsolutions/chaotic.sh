@@ -90,6 +90,21 @@ class _Tee:
             with contextlib.suppress(OSError):
                 self._stream.flush()
 
+    def finish(self):
+        """What stderr refused stays in its buffer, and Python tries it once
+        more as it exits: failing then turns our exit code into 120. So
+        point a descriptor that still refuses at nothing (CHT-2651)."""
+        try:
+            if self._stream:
+                self._stream.flush()
+        except (OSError, ValueError):  # ValueError: the command closed it
+            with contextlib.suppress(OSError, ValueError):
+                null = os.open(os.devnull, os.O_WRONLY)
+                try:
+                    os.dup2(null, self._stream.fileno())
+                finally:
+                    os.close(null)
+
     def isatty(self):
         return bool(self._stream) and self._stream.isatty()
 
@@ -178,6 +193,7 @@ def json_run(invoke, error_fields) -> int:
             return code
     finally:
         _run = before
+        run.tee.finish()
 
 
 def own_contract_run(invoke, error_fields) -> int:

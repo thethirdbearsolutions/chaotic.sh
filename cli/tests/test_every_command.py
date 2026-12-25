@@ -385,7 +385,6 @@ def test_stderr_closed_or_reader_gone(tmp_path):
     assert gone.stderr == ""
 
 
-@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
 def test_stderr_that_refuses_writes(tmp_path):
     import subprocess
     import sys
@@ -396,7 +395,8 @@ def test_stderr_that_refuses_writes(tmp_path):
                       "def bad():\n    click.echo('a note', err=True)\n    raise Fail('No.', 'nope')\n"
                       "sys.exit(json_run(ok if sys.argv[1] == 'ok' else bad, error_fields))\n")
     for name, field in (("ok", "a"), ("bad", "error_code")):
-        for stderr in ("2>/dev/full", "2>&-"):
+        # Open for reading only: refuses writes where there is no /dev/full too.
+        for stderr in ("2</dev/null", "2>&-", *(["2>/dev/full"] if Path("/dev/full").exists() else [])):
             done = subprocess.run(f"{sys.executable} {script} {name} {stderr}", shell=True, capture_output=True, text=True)
             assert field in json.loads(done.stdout), (name, stderr)
             assert (done.returncode == 0) == (name == "ok"), (name, stderr, done.returncode)

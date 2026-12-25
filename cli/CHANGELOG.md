@@ -8,6 +8,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 ## [Unreleased]
 
 - Agents no longer look like people in the web app: an agent's avatar is a rounded square and its name carries an agent badge, or "(agent)" in menus, tooltips and toasts, on issues, the board, comments, documents and the inbox. In the API, team members, the team's activity log and sprint transactions gain a `user` (or `actor`) field that says whether each is an agent. (CHT-1429)
+- A `--json` command whose stderr cannot be written to, say because the disk is full, exits with its own code again. It printed its answer and then exited 120 (CHT-2651).
 
 ## [0.2.0] - 2026-12-24
 
