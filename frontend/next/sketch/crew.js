@@ -118,6 +118,8 @@
   // Listening: a minute ago at most. Others were here and have gone; the asleep never are.
   const listening = {}, hears = (name, kind, issue) => { listening[agent(name)] = { kind, issue_id: issue?.id ?? null }; };
   for (const n of ['Badger', 'Marten', 'Puffin', 'Fieldfare', 'Osprey', 'Swift', 'Beaver', 'Dunlin', 'Merlin', 'Ouzel', 'Heron', 'Bramble', 'Otter', 'Finch', 'Curlew', 'Hare', 'Bittern']) hears(n, 'project');
+  // In the room that's open on the Courier app.
+  hears('Wren', 'project');
   hears('Pipit', 'issue', wants); hears('Dormouse', 'issue', goal('SHOP-385'));
 
   return [

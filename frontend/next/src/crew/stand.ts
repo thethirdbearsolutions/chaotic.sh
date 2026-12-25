@@ -19,16 +19,17 @@ export interface World {
 }
 export interface Stand {
     id: string; name: string; is: Standing; /** Will they hear you? */ hears: 'now' | 'later' | 'asleep';
-    issue?: Issue; ask?: Line; /** Since when. */ at?: string; said?: Comment;
+    issue?: Issue; ask?: Line; /** How many things they want from you. */ wants?: number; /** Since when. */ at?: string; said?: Comment;
 }
 const FRESH = 3 * 60e3;
 export const RANK: Record<Standing, number> = { asks: 0, stopped: 1, works: 2, rests: 3 };
 
 export function standings(w: World): Map<string, Stand> {
-    const out = new Map<string, Stand>(), said = new Map<string, Comment>(), doing = new Map<string, Issue>(), halfway = new Map<string, { issue: Issue; at: string }>(), asks = new Map<string, Line>();
+    const out = new Map<string, Stand>(), said = new Map<string, Comment>(), doing = new Map<string, Issue>(), halfway = new Map<string, { issue: Issue; at: string }>(), asks = new Map<string, Line>(), wants = new Map<string, number>();
     for (const list of w.comments.values()) for (const c of list) if (c.author_id && c.created_at > (said.get(c.author_id)?.created_at ?? '')) said.set(c.author_id, c);
     for (const i of w.issues.values()) if (i.status === 'in_progress' && i.assignee_id && i.issue_type !== 'epic' && i.updated_at > (doing.get(i.assignee_id)?.updated_at ?? '')) doing.set(i.assignee_id, i);
     // Whoever has waited longest comes first, if one person has asked twice.
+    for (const l of w.needs) if (l.who && l.issue && l.kind !== 'yours') wants.set(l.who, (wants.get(l.who) ?? 0) + 1);
     for (const l of w.needs) if (l.who && l.issue && l.kind !== 'yours' && (!asks.has(l.who) || l.at < asks.get(l.who)!.at)) asks.set(l.who, l);
     for (const r of w.floor.ranOut) {
         const i = w.issues.get(r.issue_id), who = i?.assignee_id;
@@ -41,7 +42,7 @@ export function standings(w: World): Map<string, Stand> {
         const id = p.user_id, ask = asks.get(id), half = halfway.get(id), on = doing.get(id), seen = w.floor.seen.get(id);
         const hears = seen && w.now - Date.parse(seen.seen_at) < FRESH ? 'now' : p.asleep ? 'asleep' : 'later';
         const base = { id, name: p.name, hears, said: said.get(id) } as const;
-        out.set(id, ask ? { ...base, is: 'asks', ask, issue: ask.issue, at: ask.at }
+        out.set(id, ask ? { ...base, is: 'asks', ask, wants: wants.get(id), issue: ask.issue, at: ask.at }
             : half && !on ? { ...base, is: 'stopped', issue: half.issue, at: half.at }
             : on ? { ...base, is: 'works', issue: on, at: said.get(id)?.issue_id === on.id ? said.get(id)!.created_at : on.updated_at }
             : { ...base, is: 'rests' });

@@ -7,9 +7,9 @@ import { everyone, floor, wanting, watch } from '../crew/floor.ts';
 import { Bar } from '../list.tsx';
 import { go, openIssue, project, screen, where } from '../screen.ts';
 import type { Issue } from '../types.ts';
-import { Face, Icon, Keys } from '../ui.tsx';
+import { Face, Icon, Keys, PriorityIcon } from '../ui.tsx';
 import { count, lasting, points, when } from '../words.ts';
-import { SPANS, around, left, lookAt, sum, worth, type Look, type Piece, type Span } from './look.ts';
+import { SPANS, around, gaps, left, lookAt, sum, worth, type Look, type Piece, type Span } from './look.ts';
 
 const state = { span: 'week' as Span, focus: null as string | null, /** Found by agents, and you said to carry on. The server has no word for it yet. */ adopted: new Set<string>() };
 const look = (span = state.span) => lookAt({ issues: data.issues.values(), isAgent: (id, as) => !!id && (data.known.get(id)?.is_agent ?? !!as?.is_agent), adopted: state.adopted, now: Date.now() }, project()!.id, span);
@@ -35,7 +35,8 @@ export function say(l: Look, name: string, idle: boolean, before: Look = l, aski
     if (idle && (long || l.verdict === 'quiet')) return { head: `Stopped for ${lasting(l.last.completed_at!)}`, more: `Nobody is at work on the ${name}.${need}${none}${why && ` Before it stopped, ${why.replace(/^All/, 'all')}`}` };
     if (long || l.verdict === 'quiet') return { head: `Nothing finished for ${lasting(l.last.completed_at!)}`, more: `${worded(l.doing.length)} ${l.doing.length === 1 ? 'thing is' : 'things are'} under way.${need}${none}${why && ` ${cap(why)}`}` };
     const idling = l.verdict === 'drift' ? l.pieces.filter((p) => p.asked && p.epic && p.before && p.todo.length && !p.doing.length && !p.done.length).slice(0, 2).map(called) : [];
-    return { head: all ? 'Going well, and all of it is what you asked for' : HEAD[l.verdict], more: `${cap(why)}${idling.length ? ` Nobody is on ${list(idling)}, which you did ask for.` : ''}${none}` };
+    const head = all ? 'Going well, and all of it is what you asked for' : HEAD[l.verdict];
+    return { head: l.urgent.length && l.verdict === 'yours' ? `Going well, except ${l.urgent.length === 1 ? 'something urgent has nobody on it' : `${l.urgent.length} urgent things have nobody on them`}` : head, more: `${cap(why)}${idling.length ? ` Nobody is on ${list(idling)}, which you did ask for.` : ''}${none}` };
 }
 
 export function GoingPage() {
@@ -54,6 +55,7 @@ export function GoingPage() {
             <div className="body"><div className="going">
                 <h2 data-is={told!.verdict}>{words.head}</h2>
                 <p className="lede">{words.more}</p>
+                {l.urgent.length > 0 && <div className="urgent" aria-label="Urgent, and nobody has it">{l.urgent.slice(0, 3).map((i) => <p key={i.id}><PriorityIcon is="urgent" /><button className="name-of" onClick={() => openIssue(i.id)}>{i.title}</button><span className="note">urgent, filed {lasting(i.created_at)} ago, and nobody has it</span><span className="gap" /><button className="give" onClick={() => next(i)}>{free(i) ? `Give it to ${free(i)!.name}` : 'Put it next'}</button></p>)}</div>}
                 {sprint && (sprint.limbo
                     ? <button className="strip" data-warn onClick={() => go(`/next/${p.key}/sprint`)}><Icon is="sprint" /><b>{sprint.name} is full, and everything has paused.</b><span>Nothing can start or finish until its questions are answered.</span><Icon is="right" /></button>
                     : <button className="strip" onClick={() => go(`/next/${p.key}/sprint`)}><Icon is="sprint" /><b>{sprint.name}</b>{sprint.budget ? <><span className="meter" role="img" aria-label={`${sprint.points_spent} of ${sprint.budget} points`}><i style={{ width: `${Math.min(100, (100 * sprint.points_spent) / sprint.budget)}%` }} /></span><span>{sprint.points_spent} of {points(sprint.budget)}{sprint.points_spent > sprint.budget ? ', so it has to close before anything else can finish' : `. ${sprint.budget - sprint.points_spent} more, then everybody pauses and you look back together`}</span></> : <span>{points(sprint.points_spent)} so far</span>}<Icon is="right" /></button>)}
@@ -98,9 +100,16 @@ function PieceRow({ p, span }: { p: Piece; span: Span }) {
 const RANK = { urgent: 0, high: 1, medium: 2, low: 3, no_priority: 4 };
 /** The first of it goes to somebody who's here and has nothing on, one of the crew who know this project if there is one. */
 function putNext(p: Piece) {
-    const first = [...p.todo].sort((a, b) => RANK[a.priority] - RANK[b.priority] || a.number - b.number)[0], knows = new Set(floor.owners.filter((o) => o.project_id === first.project_id).map((o) => o.user_id));
-    const free = [...everyone().values()].filter((s) => s.is === 'rests' && s.hears === 'now').sort((a, b) => +knows.has(b.id) - +knows.has(a.id) || a.name.localeCompare(b.name))[0];
-    change([first.id], { status: 'todo', priority: 'urgent', ...(free ? { assignee_id: free.id } : {}) }, free ? `is next, and ${free.name} has it` : 'is next', true, undefined, free ? `“${first.title}”. ${free.name} was resting, and is listening now.` : `“${first.title}”. Nobody free is listening, so whoever is here next takes it.`);
+    next([...p.todo].sort((a, b) => RANK[a.priority] - RANK[b.priority] || a.number - b.number)[0]);
+}
+/** Whoever is here with nothing on: one of those who look after this project, if there is one. */
+function free(first: Issue) {
+    const knows = new Set(floor.owners.filter((o) => o.project_id === first.project_id).map((o) => o.user_id));
+    return [...everyone().values()].filter((s) => s.is === 'rests' && s.hears === 'now').sort((a, b) => +knows.has(b.id) - +knows.has(a.id) || a.name.localeCompare(b.name))[0];
+}
+function next(first: Issue) {
+    const to = free(first);
+    change([first.id], { status: 'todo', priority: 'urgent', ...(to ? { assignee_id: to.id } : {}) }, to ? `is next, and ${to.name} has it` : 'is next', true, undefined, to ? `“${first.title}”. ${to.name} was resting, and is listening now.` : `“${first.title}”. Nobody free is listening, so whoever is here next takes it.`);
 }
 function carryOn(p: Piece) { state.adopted.add(p.id); state.focus = p.id; changed(); toast(`${called(p)} counts as asked for now`); }
 function enough(p: Piece) {
@@ -138,6 +147,7 @@ function Chart({ l }: { l: Look }) {
                 {l.bars.map((x, n) => <span key={n} className="bar-of" data-on={n === on || undefined} onMouseEnter={() => setOn(x.asked.length || x.found.length ? n : null)}>
                     <span><i data-side="asked" style={{ height: `${(100 * sum(x.asked)) / top}%` }} /></span><span><i data-side="found" style={{ height: `${(100 * sum(x.found)) / top}%` }} /></span>
                 </span>)}
+                {gaps(l).map(([a, z]) => <span key={a} className="none" style={{ left: `${x(a)}%`, width: `${x(z) - x(a)}%` }}>nothing finished</span>)}
                 {b && <div className="tip float" data-far={on! > l.bars.length / 2 || undefined} style={on! > l.bars.length / 2 ? { right: `${100 - x(b.from) + 1}%` } : { left: `${x(b.to) + 1}%` }}><small>{l.span === 'month' ? DATE.format(b.from) : `${l.span === 'week' ? `${DAY.format(b.from)} ` : ''}${TIME.format(b.from)} to ${TIME.format(b.to)}`}</small>{part(b.asked, 'you asked for')}{part(b.found, 'they found')}</div>}
             </div>
             <div className="days">{labels.map(([t, name]) => <span key={t} style={{ left: `${x(t)}%` }}>{name}</span>)}</div>

@@ -4,7 +4,7 @@ import type { Line } from '../desk.ts';
 import type { Issue, Person } from '../types.ts';
 import '../commands.tsx';
 import { say } from '../going/going.tsx';
-import { around, left, lookAt } from '../going/look.ts';
+import { around, gaps, left, lookAt } from '../going/look.ts';
 import { byCrew, byPart, standings, type Floor, type World } from './stand.ts';
 
 const T = Date.parse('2030-03-06T12:00:00Z'), ago = (h: number) => new Date(T - h * 36e5).toISOString();
@@ -75,4 +75,18 @@ it('says work has stopped before it says how well it went, over any span', () =>
     const loose = [goal, done('a', 3, 2, { parent_id: 'mine' }), done('c', 3, 5, { creator_id: 'ada' })];
     expect(head(loose, 'day', false).more).toContain('mostly one-off things.');
     expect(head([goal], 'week', true).head).toBe('Nothing has been finished yet');
+});
+it('names what is urgent and nobody has, whatever else goes well', () => {
+    const all = [goal, done('a', 3, 5, { parent_id: 'mine' }), issue({ id: 'u', priority: 'urgent' }), issue({ id: 'v', priority: 'urgent', assignee_id: 'wren' }), issue({ id: 'w', priority: 'urgent', status: 'done' })], l = look(all, 'day');
+    expect(l.urgent.map((i) => i.id)).toEqual(['u']);
+    expect(say(l, 'App', false).head).toBe('Going well, except something urgent has nobody on it');
+});
+it('marks only a gap long enough to wonder about', () => {
+    const l = look([done('a', 160, 1), done('b', 80, 1), done('c', 60, 1), done('d', 2, 1)]), long = gaps(l);
+    expect(long).toHaveLength(2);
+    for (const [from, to] of long) expect(to - from).toBeGreaterThanOrEqual(42 * 36e5);
+});
+it('counts everything one of them wants from you', () => {
+    const a = issue({ id: 'q' }), b = issue({ id: 'r' }), line = (i: Issue, h: number) => ({ id: i.id, who: 'wren', issue: i, at: ago(h), kind: 'question' }) as Line;
+    expect(standings(world({ list: [a, b], needs: [line(a, 1), line(b, 4)] })).get('wren')).toMatchObject({ is: 'asks', wants: 2, issue: { id: 'r' } });
 });
