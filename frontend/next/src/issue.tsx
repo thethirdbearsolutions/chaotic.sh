@@ -38,7 +38,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                 <div className="page">
                     {!desk && i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}
                     <Title key={`n${same}`} issue={i} />
-                    {tiesOf(i.id, 'duplicates').map((o) => data.issues.get(o)).map((o) => o && <button key={o.id} className="quiet up" onClick={() => openIssue(o.id)}><Icon is="twice" />A repeat of {o.identifier}  {o.title}</button>)}
+                    {tiesOf(i.id, 'duplicates').map((o) => data.issues.get(o)).map((o) => o && <button key={o.id} className="quiet up" onClick={() => openIssue(o.id)}><Icon is="twice" /><span>A repeat of {o.identifier}  {o.title}</span></button>)}
                     {desk && <div className="props"><span className="key">{i.identifier}</span><Properties issue={i} />{openBlockers(i.id).map((b) => <button key={b} className="prop" onClick={() => openIssue(b)}><Icon is="blocked" /><span>Blocked by {nameOf(b)}</span></button>)}</div>}
                     {line?.words && !wants && <section className="decide" aria-label="Said to you">
                         <header><b>{who(line.words.by)} {line.kind === 'back' ? 'sent this back' : line.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(line.words.at)}</time></header>

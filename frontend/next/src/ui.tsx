@@ -130,7 +130,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
         const was = document.activeElement as HTMLElement | null, on = () => was?.closest<HTMLElement>('.issue')?.dataset.what, then = on();
         return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body && on() === then) was.focus(); });
     }, []);
-    useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(Math.max(0, on)); }, [spec.hint, spec.about]);
+    useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(spec.unsure && on < 0 ? -1 : Math.max(0, on)); }, [spec.hint, spec.about]);
     // Only when you move: lines that join don't pull you back from where you've scrolled.
     useLayoutEffect(() => { box.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }); }, [at, q, spec]);
     // Whatever joins, above or below, you stay on your line; and what slid under your mouse a moment ago isn't what you clicked.
@@ -154,7 +154,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
         if (next) show({ ...next, back: spec }); else changed();
     };
     const key = (e: React.KeyboardEvent) => {
-        const move = (d: number) => { setAt((n) => (n + d + items.length) % Math.max(1, items.length)); e.preventDefault(); };
+        const move = (d: number) => { setAt((n) => (Math.max(n, d < 0 ? 0 : -1) + d + items.length) % Math.max(1, items.length)); e.preventDefault(); };
         e.stopPropagation(); e.nativeEvent.stopImmediatePropagation();
         if (e.nativeEvent.isComposing) return;
         if (found && e.shiftKey && (e.key === 'Enter' || e.key === 'ArrowDown')) { e.preventDefault(); spec.list!.open(q, e.key === 'Enter' ? undefined : items[at]?.id); }
@@ -181,7 +181,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
                         return (
                             <div key={item.id}>
                                 {head && <div className="head">{head}</div>}
-                                <div className="item" id={`item-${n}`} role="option" aria-selected={n === at} data-on={n === at || undefined} data-why={!!item.why || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => { if (!slid()) pick(item); }}>
+                                <div className="item" id={`item-${n}`} role="option" aria-selected={n === at} aria-checked={item.checked === undefined ? undefined : item.checked === 'some' ? 'mixed' : item.checked} data-on={n === at || undefined} data-why={!!item.why || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => { if (!slid()) pick(item); }}>
                                     {spec.many && <span className="tick" data-checked={item.checked || undefined}>{item.checked === 'some' ? '–' : item.checked ? <Icon is="check" /> : null}</span>}
                                     {item.icon}<span className="label">{item.label}{item.why && <small>{item.why}</small>}</span>
                                     {item.note && <span className="note">{item.note}</span>}

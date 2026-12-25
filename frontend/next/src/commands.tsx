@@ -3,7 +3,7 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, relate, signOut, tiesOf, toast, undo, until } from './data.ts';
+import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, loadTies, markRead, nameOf, redo, relate, signOut, tiesOf, toast, undo, until } from './data.ts';
 import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { plainly, recaller, type Hit } from './recall.ts';
@@ -78,7 +78,7 @@ export const pickEpic = picker('epic', 'Set epic…', (s) => [
 
 const issueItem = (i: Issue, run: () => void, section?: string): Item => ({ id: i.id, label: i.title, note: i.identifier, icon: <StatusIcon is={i.status} />, section, run });
 /** What shares the most words with these titles, the rarer the better: likely what they repeat. */
-function alike(of: Issue[]) {
+export function alike(of: Issue[]) {
     const mine = new Set(of.flatMap((i) => wordsOf(i.title.replace(/[^\p{L}\p{N}]+/gu, ' ')).filter((w) => w.length > 3))), seen = new Map<string, number>();
     const has = [...data.issues.values()].map((i) => { const words = new Set(wordsOf(i.title.replace(/[^\p{L}\p{N}]+/gu, ' '))), hits = [...mine].filter((w) => words.has(w)); for (const w of hits) seen.set(w, (seen.get(w) ?? 0) + 1); return { i, hits }; });
     const score = (hits: string[]) => hits.reduce((n, w) => n + 1 / seen.get(w)!, 0);
@@ -86,15 +86,19 @@ function alike(of: Issue[]) {
     return has.filter((x) => x.hits.length > 1 || x.hits.some((w) => seen.get(w)! < 4)).map((x) => ({ i: x.i, s: score(x.hits) })).sort((a, b) => b.s - a.s || b.i.updated_at.localeCompare(a.i.updated_at)).map((x) => x.i);
 }
 /** Which ticket these have this to do with. Those they have it to do with already are ticked, and picking one takes it off. */
-const pickTie = (how: 'blocks' | 'blocked_by' | 'duplicates' | 'relates_to', hint: string, s = subject()): MenuSpec => {
+export const pickTie = (how: 'blocks' | 'blocked_by' | 'duplicates' | 'relates_to', hint: string, s = subject()): MenuSpec => {
     recalled.forget();
-    const ids = s.issues.map((i) => i.id), mine = new Set(ids), has = (id: string) => ids.filter((i) => tiesOf(i, how).includes(id)).length;
-    const now = [...new Set(ids.flatMap((i) => tiesOf(i, how)))], near = alike(s.issues);
-    return { hint, about: about(s), wide: true, ranked: true, none: looking, items: (q) => {
+    const was = s.issues.map((i) => i.id), near = alike(s.issues);
+    // A list knows of open blockers only. What else there is joins, and gets its tick.
+    void Promise.all(was.slice(0, 30).map(loadTies)).then(changed, () => {});
+    // Nothing looks like it: then Enter doesn't choose for you.
+    return { hint, about: about(s), wide: true, ranked: true, none: looking, unsure: how === 'duplicates' && !near.some((i) => !was.includes(i.id)), items: (q) => {
+        // It may have got its number since.
+        const ids = was.map(changes.real), mine = new Set(ids), has = (id: string) => ids.filter((i) => tiesOf(i, how).includes(id)).length, now = [...new Set(ids.flatMap((i) => tiesOf(i, how)))];
         const item = (i: Issue, section?: string): Item => ({ ...issueItem(i, () => {
             const p = at();
             p.whole = undefined;
-            relate(ids, how, i.id);
+            if (relate(ids, how, i.id) && how === 'duplicates' && where().view === 'triage') p.picked = new Set();
         }, section), checked: has(i.id) === ids.length });
         const list = (all: Issue[], section?: string) => all.filter((i) => !mine.has(i.id)).map((i) => item(i, section));
         if (q.trim()) return [...list(find(q)), ...list((further(q) ?? []).map((x) => x.issue), 'Shares some of the words')];

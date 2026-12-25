@@ -52,7 +52,7 @@ await want('what somebody else links shows by itself', async () => /Related\s+So
 const chain = await make('Round once, at the end', { status: 'todo', priority: 'low' });
 await call('POST', `/issues/${colour.id}/relations`, { related_issue_id: chain.id, relation_type: 'blocks' });
 await press('m', 'b'); await p.keyboard.type('Round once at the end'); await press('Enter');
-await want('is refused, and it says why', async () => /cycle|circular/i.test(await text('.toast')) || await text('.toast'));
+await want('is refused, and it says why', async () => /in a circle: ENG-\d+ already waits for ENG-\d+/.test(await text('.toast')) || await text('.toast'));
 await want('and nothing is left of it', async () => !/Round once/.test(await text('.details')) || await text('.details'));
 
 await p.goto(`${base}/next/ENG/triage`); await p.waitForSelector('.row.slim'); const two = await p.locator('.row.slim .key').allInnerTexts().then((l) => l.slice(0, 2));
@@ -70,4 +70,37 @@ await want('and leaves no half of it', async () => is([refused > 0, await quick(
 let lost = 0; const drop = async (r) => { if (r.request().method() === 'POST' && !lost++) { await r.fetch(); return r.abort(); } return r.fallback(); };
 await p.route('**/relations', drop); await press('m', 'm'); await p.keyboard.type('Round once at the end'); await press('Enter');
 await want('an answer that’s lost: it’s there once', async () => is([lost > 1, await quick(), await ties(lone), await p.locator('.page .up', { hasText: 'A repeat of' }).count()], [true, 'canceled', [`duplicates outgoing ${chain.identifier}`], 1]), 60);
+await p.unroute('**/relations', drop);
+
+// What a list doesn't know of is looked up before anything is done to it.
+const one = await make('Kettle descaling', { status: 'todo', priority: 'low' }), two2 = await make('Descaling the kettle', { status: 'todo', priority: 'low' }), row = (i) => p.locator('.row', { hasText: i.title });
+await call('POST', `/issues/${one.id}/relations`, { related_issue_id: two2.id, relation_type: 'relates_to' }, 'bob');
+const inList = async (i) => { await p.goto(`${base}/next/ENG/active`); await row(i).waitFor(); await row(i).hover(); await p.keyboard.press('x'); await want(`select ${i.identifier}`, async () => is(await p.locator('.row[data-picked] .title').allInnerTexts().then((l) => l.length), 1)); };
+const pickOne = async (keys, i) => { await press(...keys); await p.keyboard.type(i.identifier); await p.waitForTimeout(200); };
+await inList(one); await press('m', 'r'); await want('in a list too, what’s linked is ticked', async () => is(await p.locator('.menu .item[aria-checked=true] .label').allInnerTexts(), [two2.title])); await press('Escape');
+await pickOne(['m', 'x'], two2); await press('Enter'); await want('a plain link becomes a block', async () => is(await ties(one), [`blocks outgoing ${two2.identifier}`]));
+await press('Control+z'); await want('and undo makes it plain again', async () => is((await ties(one)).map((x) => x.split(' ').at(0)), ['relates_to']));
+
+// Live: a link between tickets no list would ask about goes when it's taken off.
+await call('POST', `/issues/${two2.id}/relations`, { related_issue_id: lone.id, relation_type: 'blocks' }); await call('PATCH', `/issues/${lone.id}`, { status: 'todo' });
+await want('blocked, said the server', async () => is(await row(lone).locator('.tag', { hasText: 'Blocked' }).count(), 1));
+await call('PATCH', `/issues/${two2.id}`, { status: 'canceled' }); await want('not while the other is closed', async () => is(await row(lone).locator('.tag', { hasText: 'Blocked' }).count(), 0));
+const rel = (await call('GET', `/issues/${two2.id}/relations`)).find((r) => r.related_issue_id === lone.id); await call('DELETE', `/issues/${two2.id}/relations/${rel.id}`); await p.waitForTimeout(800);
+await call('PATCH', `/issues/${two2.id}`, { status: 'todo' }); await want('it’s open again', async () => is(await row(two2).count(), 1)); await p.waitForTimeout(500);
+await want('and blocks nothing now', async () => is(await row(lone).locator('.tag', { hasText: 'Blocked' }).count(), 0));
+
+// Offline, while somebody deletes the original or moves the ticket: all of it happens, or none.
+const teapot = await make('Teapot lid', { status: 'todo', priority: 'low' }), cup = await make('Cup handle', { status: 'todo', priority: 'low' });
+const offline = async (i, other, meanwhile) => { await p.goto(`${base}/next/issue/${i.identifier}`); await want(`open ${i.identifier}`, async () => (await p.locator('.page .name').inputValue()) === i.title); await p.waitForTimeout(500); await ctx.setOffline(true); await pickOne(['m', 'm'], other); await press('Enter'); await p.waitForTimeout(300); await meanwhile(); await ctx.setOffline(false); };
+await offline(teapot, cup, () => call('DELETE', `/issues/${cup.id}`));
+await want('the original has gone: it isn’t canceled after all, and says so', async () => is([await state(teapot), /is Todo again/.test(await text('.toast'))], ['todo', true]), 80);
+await offline(one, teapot, async () => { await call('PATCH', `/issues/${one.id}`, { status: 'in_progress' }, 'bob'); await p.waitForTimeout(10500); });
+await want('somebody has started on it: it isn’t called a repeat either', async () => is([await state(one), (await ties(one)).filter((x) => x.startsWith('dup')), /link wasn’t made either/.test(await text('.toast'))], ['in_progress', [], true]), 80);
+
+await call('PATCH', `/issues/${one.id}`, { status: 'done' }); await p.goto(`${base}/next/issue/${one.identifier}`); await want('open one that’s done', async () => (await p.locator('.page .name').inputValue()) === one.title);
+await pickOne(['m', 'm'], teapot); await press('Enter'); await want('it stays done, and isn’t said to be canceled', async () => is([await state(one), /marked as a repeat of/.test(await text('.toast'))], ['done', true]));
+const odd = await make('Xylophone', { status: 'todo', priority: 'low' }); await p.goto(`${base}/next/issue/${odd.identifier}`); await want('open one like no other', async () => (await p.locator('.page .name').inputValue()) === odd.title);
+await press('m', 'm'); await want('nothing is chosen for you', async () => is([await p.locator('.menu .item').count() > 0, await p.locator('.menu .item[data-on]').count()], [true, 0])); await press('Enter'); await want('so Enter does nothing', async () => is(await state(odd), 'todo')); await press('ArrowDown'); await want('down goes to the first', async () => is(await p.locator('.menu .item').first().getAttribute('data-on'), 'true')); await press('Escape');
+const long = await make(`Repeat of something ${'very '.repeat(60)}long`, { status: 'todo', priority: 'low' }); await call('POST', `/issues/${odd.id}/relations`, { related_issue_id: long.id, relation_type: 'duplicates' });
+await want('a long title ends in the column', async () => { const [a, b] = await Promise.all(['.page .up', '.page .name'].map((x) => p.locator(x).first().boundingBox())); return a.x + a.width <= b.x + b.width + 1 || [a, b]; });
 await browser.close(); process.exit(bad ? 1 : 0);
