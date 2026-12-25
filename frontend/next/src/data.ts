@@ -809,9 +809,15 @@ export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label
     return act(`${named(moves.map((p) => (p as { ref: string }).ref))} ${label}`, was ? parts : moves, say || moves.length > 1 || moves.some((p) => 'set' in p && ['done', 'canceled'].includes(p.set.status as string)), detail);
 }
 
+/** Is this one closed in favour of that one, itself or through others? As far as we know: the server knows them all. */
+function endsIn(id: string, that: string) {
+    const seen = new Set([id]);
+    for (const at of seen) for (const next of tiesOf(at, 'duplicates')) { if (next === that) return true; seen.add(next); }
+    return false;
+}
 /**
  * Say what tickets have to do with another, or, if all of them have it already, that they don't.
- * A repeat is canceled too. Two tickets have one thing to do with each other: the new one takes the old one's place.
+ * A repeat is canceled too, so never one the other is a repeat of: nothing open would be left for the work. Two tickets have one thing to do with each other: the new one takes the old one's place.
  */
 export function relate(ids: string[], how: 'blocks' | 'blocked_by' | 'duplicates' | 'relates_to', other: string) {
     const parts: Part[] = [], names: string[] = [], type = how === 'blocked_by' ? 'blocks' : how;
@@ -819,8 +825,11 @@ export function relate(ids: string[], how: 'blocks' | 'blocked_by' | 'duplicates
     if (!data.issues.has(other) || !ids.some((id) => data.issues.has(changes.real(id)))) { toast(`${data.issues.has(other) ? named(ids) : nameOf(other)} isn’t there any more`, { bad: true }); return null; }
     const between = (id: string) => [...views.tie.view.values()].filter((t) => joins(t, id, other));
     const is = (id: string) => tiesOf(id, how).includes(other), closes = (id: string) => how === 'duplicates' && isOpen(data.issues.get(id)!);
-    const over = all.every((id) => is(id) && !closes(id)), closed = all.filter(closes).length;
-    for (const id of all) {
+    const over = all.every((id) => is(id) && !closes(id)), kept = how === 'duplicates' && !over ? all.filter((id) => endsIn(other, id)) : [];
+    const rest = all.filter((id) => !kept.includes(id)), closed = rest.filter(closes).length;
+    const why = kept.length ? `${nameOf(other)} is a repeat of ${named(kept)} already, so it can’t be the other way round too.` : '';
+    if (kept.length && !rest.some((id) => !is(id) || closes(id))) { toast(why, { bad: true, detail: 'If that’s the wrong way round, take that link off first.' }); return null; }
+    for (const id of rest) {
         const on = { line: `issue:${id}`, whole: true }, has = is(id);
         if (!over && has && !closes(id)) continue;
         names.push(id);
@@ -833,7 +842,7 @@ export function relate(ids: string[], how: 'blocks' | 'blocked_by' | 'duplicates
     }
     const says = `${SAYS[how]} ${nameOf(other)}`, many = names.length > 1, it = data.issues.get(other)!;
     const done = over ? `no longer ${says}` : how !== 'duplicates' ? `${many ? 'are' : 'is'} ${says}` : `${closed === names.length ? 'canceled' : 'marked'} as ${says}`;
-    const notes = [closed && closed < names.length ? `${closed} of them ${closed === 1 ? 'was' : 'were'} still open, and ${closed === 1 ? 'is' : 'are'} canceled now` : '', how === 'duplicates' && !over && it.status === 'canceled' ? `${it.identifier} is canceled itself` : ''].filter(Boolean).join('\n');
+    const notes = [closed && closed < names.length ? `${closed} of them ${closed === 1 ? 'was' : 'were'} still open, and ${closed === 1 ? 'is' : 'are'} canceled now` : '', how === 'duplicates' && !over && it.status === 'canceled' ? `${it.identifier} is canceled itself` : '', why].filter(Boolean).join('\n');
     return parts.length ? act(`${named(names)} ${done}`, parts, true, notes || undefined) : null;
 }
 

@@ -79,6 +79,27 @@ it('says what it did to a ticket that was closed, and about an original that is'
     state.set('a', 'done'); state.set('b', 'canceled'); for (const id of ['a', 'b']) changes.take('issue', ticket(id), changes.ask());
     relate(['a'], 'duplicates', 'b'); expect(toast()).toBe('A marked as a repeat of B B is canceled itself'); await wait(); expect(state.get('a')).toBe('done');
 });
+it('never cancels the one that was kept as a repeat of its own repeat', async () => {
+    row('a', 'duplicates', 'b'); state.set('a', 'canceled'); changes.take('issue', ticket('a'), changes.ask()); await loadTies('b');
+    expect(relate(['b'], 'duplicates', 'a')).toBeNull(); await wait();
+    expect([said(), state.get('b'), toast()]).toEqual([['a duplicates b'], 'todo', expect.stringContaining('A is a repeat of B already')]);
+});
+it('nor through others, and does the rest of what was selected', async () => {
+    row('a', 'duplicates', 'c'); row('c', 'duplicates', 'b'); await loadTies('c');
+    relate(['b'], 'duplicates', 'a'); await wait(); expect([said(), state.get('b')]).toEqual([['a duplicates c', 'c duplicates b'], 'todo']);
+    rows = [rows[1]]; await loadTies('c'); relate(['a', 'b'], 'duplicates', 'c'); await wait();
+    expect([said(), state.get('a'), state.get('b')]).toEqual([['a duplicates c', 'c duplicates b'], 'canceled', 'todo']);
+    expect(toast()).toMatch(/A canceled as a repeat of C .*C is a repeat of B already/s);
+});
+it('still takes a repeat off when each is one of the other', async () => {
+    row('a', 'duplicates', 'b'); row('b', 'duplicates', 'a'); state.set('a', 'canceled'); changes.take('issue', ticket('a'), changes.ask()); await loadTies('a');
+    relate(['a'], 'duplicates', 'b'); await wait(); expect(said()).toEqual(['b duplicates a']);
+});
+it('puts the ticket back and says why when somebody else was first', async () => {
+    const why = 'A is already a duplicate of B, so B can\'t be a duplicate of A. Keep B open until the work is done.';
+    refuse = (m, path) => (m === 'POST' && path.includes('/relations') ? why : undefined); relate(['b'], 'duplicates', 'a'); await wait();
+    expect([said(), state.get('b'), toast()]).toEqual([[], 'todo', expect.stringContaining(why)]);
+});
 it('adds it to those that lack it before it takes it off all', async () => {
     row('a', 'relates_to', 'c'); await loadTies('a'); relate(['a', 'b'], 'relates_to', 'c'); await wait(); expect(said()).toEqual(['a relates_to c', 'b relates_to c']);
     relate(['a', 'b'], 'relates_to', 'c'); await wait(); expect(said()).toEqual([]);
