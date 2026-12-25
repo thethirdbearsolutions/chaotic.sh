@@ -16,7 +16,7 @@ import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, orNull, stillMe, token } from './server.ts';
 import { count } from './words.ts';
-import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint, Said } from './types.ts';
+import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint, Said, FileOn } from './types.ts';
 
 export { Refusal, api, token };
 
@@ -205,7 +205,7 @@ export const data = {
     /** Goes up each time everything has been asked for again. */
     caught: 0, /** Threads that could not be loaded. */ unread: new Set<string>(), me: '', team: { id: '', name: '' }, teams: [] as { id: string; name: string }[],
     projects: [] as Project[], people: new Map<string, Person>(), labels: [] as Label[],
-    blockers: new Map<string, string[]>(), activity: new Map<string, Activity[]>(), relations: new Map<string, Relation[]>(),
+    blockers: new Map<string, string[]>(), activity: new Map<string, Activity[]>(), /** Files on a ticket; null when they couldn't be asked for. */ files: new Map<string, FileOn[] | null>(), relations: new Map<string, Relation[]>(),
     issues: views.issue.view,
     /** Everybody to show by name, those no longer on the roster too. */
     get known() { return derive('known', () => met.of(data.team.id, (before) => everybody(data.people, { issues: views.issue.view.values(), comments: views.comment.view.values(), activity: data.activity.values(), entries: views.entry.view.values() }, before))); },
@@ -321,6 +321,8 @@ async function threadOf(id: string) {
     data.relations.set(id, relations);
     data.unread.delete(id);
     learned();
+    // Apart: the thread is worth reading without them.
+    api<FileOn[]>('GET', `/issues/${id}/attachments`).catch(() => data.files.get(id) ?? null).then((f) => { data.files.set(id, f); learned(); });
 }
 
 const LAST = 'chaotic_next_me';
