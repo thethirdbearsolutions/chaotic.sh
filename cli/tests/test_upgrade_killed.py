@@ -919,55 +919,46 @@ def test_the_backup_it_may_go_back_to_is_not_rotated_away(tmp_path):
 
 
 class TestStatusSaysSo:
-    # Then: whether status names the command. The journal ends exactly when
-    # it does not, at the next start by hand.
-    CASES = pytest.mark.parametrize("phase, commit, up, runs, whole, said", [
-        (CHANGING, NEW, True, NEW, True, True), (ROLLING_BACK, NEW, False, NEW, True, True),
-        (ROLLED_BACK, OLD, False, OLD, True, True), (ROLLED_BACK, OLD, True, OLD, True, False),
-        (STARTING, NEW, True, NEW, True, False),
-        # Put back by hand, and the server works (CHT-2664).
-        (CHANGING, OLD, True, OLD, True, False),
-        (CHANGING, OLD, False, OLD, True, True), (CHANGING, OLD, True, OLD, False, True),
-        (CHANGING, OLD, True, NEW, True, True)])
+    @pytest.mark.parametrize("phase, commit, answers, said", [
+        (CHANGING, NEW, True, True), (ROLLING_BACK, NEW, False, True), (ROLLED_BACK, OLD, False, True),
+        (ROLLED_BACK, OLD, True, False), (STARTING, NEW, True, False), (CHANGING, "newer", False, False)])
+    def test_names_the_command(self, phase, commit, answers, said, capsys):
+        _killed(phase)
+        with patch.object(system, "get_current_commit", return_value=commit), \
+                patch.object(upgrade_journal, "answers", return_value=answers):
+            system._print_unfinished_upgrade()
+        assert ("chaotic system upgrade --yes" in _flat(capsys.readouterr().out)) is said
 
     @pytest.fixture
-    def server(self, monkeypatch):
-        def is_(commit, up, runs, whole):
-            monkeypatch.setattr(system, "get_current_commit", lambda: commit)
-            monkeypatch.setattr(system, "load_server_json", lambda: {"port": 24267})
-            monkeypatch.setattr(system, "health_check", lambda *a, **k: up)
-            monkeypatch.setattr(system, "verify_deployed_commit", lambda port, wanted, **k: (wanted == runs, runs))
-            monkeypatch.setattr(system, "_git_query", lambda args: subprocess.CompletedProcess(
-                args, 0, "" if whole else " M backend/app/main.py\n", ""))
-        return is_
+    def by_hand(self, monkeypatch, capsys):
+        """What it says once the old version is checked out again."""
+        def says(health=None, running=True, whole=True, **more):
+            _killed(CHANGING, **more)
+            for name, answer in (("get_current_commit", OLD), ("is_service_running", running), ("get_health", health),
+                                 ("health_check", None), ("load_server_json", {}), ("_git_query", subprocess.CompletedProcess(
+                                     [], 0, "" if whole else " M backend/app/main.py\n", ""))):
+                monkeypatch.setattr(system, name, lambda *a, answer=answer, **k: answer)
+            system._print_unfinished_upgrade()
+            assert system.UPGRADE_JOURNAL.exists()  # status changes nothing
+            return _flat(capsys.readouterr().out)
+        return says
 
-    @CASES
-    def test_names_the_command(self, server, phase, commit, up, runs, whole, said, capsys):
-        _killed(phase)
-        server(commit, up, runs, whole)
-        system._print_unfinished_upgrade()
-        assert ("chaotic system upgrade --yes" in _flat(capsys.readouterr().out)) is said
-        assert system.UPGRADE_JOURNAL.exists()  # looking changes nothing: it has no lock
+    WORKS = {"db": "ok", "git_sha": OLD[:8]}
 
-    def test_not_once_it_is_on_another_version(self, server, capsys):
-        _killed(CHANGING)
-        server("newer", False, "newer", True)
-        system._print_unfinished_upgrade()
-        assert capsys.readouterr().out == ""
+    def test_not_if_the_old_version_was_put_back_and_works(self, by_hand):
+        """CHT-2664: it said to upgrade again, which they had just undone."""
+        assert by_hand(self.WORKS) == ""
 
-    @CASES
-    def test_a_start_by_hand_ends_what_is_over(self, server, phase, commit, up, runs, whole, said):
-        """Else it would be told again once the server is stopped."""
-        _killed(phase)
-        server(commit, up, runs, whole)
-        with patch.object(system, "is_server_installed", return_value=True), \
-                patch.object(system, "is_service_running", return_value=False), \
-                patch.object(system, "_socket_active", return_value=False), \
-                patch.object(system, "is_port_in_use", return_value=False), \
-                patch.object(system, "start_service", return_value=True):
-            result = CliRunner().invoke(system.system, ["start"])
-        assert result.exit_code == 0, result.output
-        assert system.UPGRADE_JOURNAL.exists() is said
+    @pytest.mark.parametrize("health, more", [
+        (None, {}), ({**WORKS, "db": "error"}, {}), ({**WORKS, "git_sha": NEW[:8]}, {}), ({"db": "ok"}, {}),
+        ({**WORKS, "git_sha": "unknown"}, {}), (WORKS, {"whole": False}),
+        (WORKS, {"earlier": {"from_commit": "older"}})])  # OLD itself was never finished
+    def test_but_it_is_unless_that_is_sure(self, by_hand, health, more):
+        assert "To put it right: chaotic system upgrade --yes" in by_hand(health, **more)
+
+    def test_a_stopped_one_is_told_both_ways_out(self, by_hand):
+        said = by_hand(running=False)
+        assert "To finish it: chaotic system upgrade --yes" in said and "start it instead: chaotic system start" in said
 
 
 class TestGitCutShort:

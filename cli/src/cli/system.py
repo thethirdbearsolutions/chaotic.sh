@@ -4200,10 +4200,28 @@ def _print_unfinished_upgrade() -> None:
     commit = get_current_commit()
     if commit and commit not in (entry.from_commit, entry.to_commit):
         return  # moved on by hand since
-    if upgrade_journal.is_over(server_ops.for_command(), entry, commit):
+    if entry.phase != upgrade_journal.CHANGING and upgrade_journal.answers(server_ops.for_command(), commit):
         return
+    if entry.phase == upgrade_journal.CHANGING and commit == entry.from_commit and not entry.earlier:
+        # The old version and its backup may have been put back by hand (CHT-2664).
+        if not is_service_running():
+            console.print("[red]An upgrade was cut short. To finish it: chaotic system upgrade --yes[/red]\n"
+                          "If you have put the old version and its backup back since, start it instead: chaotic system start")
+            return
+        if _works_as(commit):
+            return
     console.print("[red]An upgrade was cut short and left the server between two versions. "
                   "To put it right: chaotic system upgrade --yes[/red]")
+
+
+def _works_as(commit: str) -> bool:
+    """The server is up as `commit`, reads its database, and has no files of
+    another version. Only if sure: the journal may hold the only way back."""
+    info = load_server_json()
+    health = get_health(info.get("port", DEFAULT_PORT), host=info.get("host", "127.0.0.1")) or {}
+    sha = str(health.get("git_sha") or "")
+    return (health.get("db") == "ok" and len(sha) >= _MIN_SHA_PREFIX and commit.startswith(sha)
+            and upgrade_journal._checkout_is_whole(server_ops.for_command()))
 
 
 def _upgrade_lock_taken() -> bool:
@@ -4261,7 +4279,6 @@ def system_start():
         if health_check(port, host=host):
             console.print("[green]OK[/green]")
             console.print(f"\n[green]Server started at http://{esc(_display_host(host))}:{esc(port)}[/green]")
-            upgrade_journal.put_right_by_hand(server_ops.for_command())
         else:
             console.print("[yellow]TIMEOUT[/yellow]")
             console.print("Server may still be starting. Check 'chaotic system status'.")
@@ -5045,7 +5062,6 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
             console.print("Waiting for health check...", end=" ")
             if health_check(port, host=host):
                 console.print("[green]OK[/green]")
-                upgrade_journal.put_right_by_hand(server_ops.for_command())
             else:
                 console.print("[yellow]TIMEOUT[/yellow]")
                 if not _print_service_state(server_ops.for_command(), port, host):
