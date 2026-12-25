@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askedFor, asks, desk, life, movedTo, reportOn, type Line, type World } from './desk.ts';
+import { askedFor, asks, desk, leftToPlace, life, markOf, movedTo, reportOn, type Line, type World } from './desk.ts';
 import type { Activity, Approval, Comment, Entry, Issue, Person, Sprint } from './types.ts';
 
 /** So many hours ago, by one clock: two calls a millisecond apart mean the same moment. */
@@ -28,7 +28,7 @@ it('judges an agent the same when it has dropped off the roster', () => {
     const on = world([a, b], { ...x, people: here }), off = world([a, b], { ...x, people: new Map([person('ada', false)]), known: here });
     const lines = (w: World) => desk(w).map((l) => [l.id, l.part, l.kind, l.who, l.line]);
     expect(lines(off)).toEqual(lines(on));
-    expect(at(off, a.id)).toMatchObject({ who: 'wren', line: 'Wren asks for your approval and can’t go on' });
+    expect(at(off, a.id)).toMatchObject({ who: 'wren', line: 'Wren asks for your approval, with nothing else on' });
     expect(at(off, b.id)).toMatchObject({ part: 'look', kind: 'told' });
     // A notice may leave the name out.
     const nameless = [entry('mention', b, '@ada is this safe?', { source_user_name: null })];
@@ -72,7 +72,7 @@ describe('what needs you', () => {
     });
     it('has an approval whether or not there was ever a notice of it, and names who asks', () => {
         const i = issue({ assignee_id: 'bob' }), w = (x: Partial<Approval>) => world([i], { approvals: new Map([[i.id, [approval('Rook', x)]]]) });
-        for (const mode of ['gate', 'review'] as const) expect(at(w({ approval_mode: mode }), i.id)).toMatchObject({ kind: 'approve', who: 'rook', line: 'Rook asks for your approval and can’t go on' });
+        for (const mode of ['gate', 'review'] as const) expect(at(w({ approval_mode: mode }), i.id)).toMatchObject({ kind: 'approve', who: 'rook', line: 'Rook asks for your approval, with nothing else on' });
     });
     it('has nothing for somebody who may not approve, and doesn’t call the one who waits quiet', () => {
         const i = issue({ status: 'in_progress', assignee_id: 'wren', updated_at: h(9) });
@@ -91,7 +91,7 @@ describe('what needs you', () => {
         const [a, b] = [issue(), issue()], w = world([a, b, issue({ status: 'in_progress', assignee_id: 'rook' })], { approvals: new Map([[a.id, [approval('Rook', { requested_at: h(9) })]], [b.id, [approval('Wren')]]]) });
         const needs = desk(w).filter((l) => l.part === 'needs');
         expect(needs.map((l) => l.id)).toEqual([b.id, a.id]);
-        expect(needs[0].line).toBe('Wren asks for your approval and can’t go on');
+        expect(needs[0].line).toBe('Wren asks for your approval, with nothing else on');
         expect(needs[1].line).toBe('Rook asks for your approval');
     });
     it('is one line for a ticket, however much happened on it', () => {
@@ -102,7 +102,7 @@ describe('what needs you', () => {
     });
     it('counts an agent as stopped while the ticket it asks about is still under way', () => {
         const i = issue({ status: 'in_progress', assignee_id: 'wren' }), approvals = new Map([[i.id, [approval('Wren')]]]);
-        expect(at(world([i], { approvals }), i.id)!.line).toBe('Wren asks for your approval and can’t go on');
+        expect(at(world([i], { approvals }), i.id)!.line).toBe('Wren asks for your approval, with nothing else on');
         expect(at(world([{ ...i, claim_pending_review: true }], { approvals }), i.id)!.line).toBe('Wren asks for your approval');
     });
     it('takes the last word on your ticket for a question only if it is one, and for you', () => {
@@ -304,5 +304,23 @@ describe('drift', () => {
     it('ends with what you can skip', () => {
         const i = issue(), w = world([i, done('ada', null), issue({ status: 'backlog', priority: 'no_priority', creator_id: 'wren', created_at: h(1) })], { inbox: [entry('assignment', i)] });
         expect(desk(w).at(-1)!.kind).toBe('skip');
+    });
+});
+
+describe('triage', () => {
+    const fresh = () => issue({ status: 'backlog', priority: 'no_priority', assignee_id: null });
+    it('says placed only of what is in the backlog with a priority, an owner or work under it', () => {
+        expect(markOf(fresh())).toBe(null);
+        for (const x of [{ priority: 'low' }, { assignee_id: 'bob' }, { issue_type: 'epic' }] as Partial<Issue>[]) expect(markOf({ ...fresh(), ...x })).toBe('Placed');
+        expect(markOf({ ...fresh(), status: 'canceled' })).toBe('Canceled');
+        expect(markOf({ ...fresh(), status: 'done', priority: 'high' })).toBe('Done');
+    });
+    it('counts what is left, and with a filter what is left of it', () => {
+        const placed = { ...fresh(), priority: 'high' as const };
+        expect(leftToPlace([fresh(), fresh(), placed], 2, false)).toBe('2 to place');
+        expect(leftToPlace([fresh(), placed], 2, true)).toBe('1 of 2 to place');
+        expect(leftToPlace([], 2, true)).toBe('0 of 2 to place');
+        expect(leftToPlace([placed], 0, false)).toBe('None left to place');
+        expect(leftToPlace([], 0, false)).toBe('');
     });
 });

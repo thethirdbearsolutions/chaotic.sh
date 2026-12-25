@@ -15,7 +15,7 @@ import { each, later as soon } from './later.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, orNull, stillMe, token } from './server.ts';
-import { count } from './words.ts';
+import { count, turned } from './words.ts';
 import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint, Said, FileOn, Paper } from './types.ts';
 
 export { Refusal, api, token };
@@ -681,8 +681,8 @@ function news(step: Step) {
         const none = !step.changes.length;
         const part = left.length > 0;
         // Apart, and struck out if it's undone: in one line with it, “moved to Canceled” reads as if it had just been canceled.
-        const what = ofOnly(label, step.changes.filter((c) => c.kind === 'issue').map((c) => c.ref)), gone = turn === 'undid' && !none && !part;
-        toast(turn === 'undid' ? (none ? 'Could not undo' : part ? 'Only partly undone' : 'Undone') : none ? 'Could not do again' : part ? 'Only partly done again' : 'Done again', { id: step.id, was: gone ? what : undefined, detail: gone ? detail : [what, detail].filter(Boolean).join('\n'), bad: none || left.some((l) => l.reason === 'refused') });
+        const what = ofOnly(label, step.changes.filter((c) => c.kind === 'issue').map((c) => c.ref)), gone = turn === 'undid' && !none;
+        toast(turned(turn === 'undid', none ? 'none' : part ? 'some' : 'all'), { id: step.id, was: gone ? what : undefined, detail: gone ? detail : [what, detail].filter(Boolean).join('\n'), bad: none || left.some((l) => l.reason === 'refused') });
         return;
     }
     // The list of what isn't saved says it already, and stays.
