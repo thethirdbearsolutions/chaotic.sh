@@ -19,7 +19,7 @@ HOLDS = "main-holds"
 # Not the user's: the branches are public, and git makes an address up from
 # the machine's name for somebody who has set none.
 AUTHOR = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
-          for what, value in (("NAME", "check-main"), ("EMAIL", "check-main@invalid"))}
+          for what, value in (("NAME", "check-main"), ("EMAIL", "check-main@invalid"))} | {"TZ": "UTC"}
 
 
 def git(*args: str, **kwargs) -> str:
@@ -60,6 +60,10 @@ def _entries(branch: str) -> list[tuple[str, str, str]]:
     return [tuple(part.strip() for part in (entry + "\n\n").split("\n", 2)) for entry in entries]
 
 
+class Shallow(Exception):
+    """This clone hasn't the history to say which main was run."""
+
+
 class Run(NamedTuple):
     green: bool
     commit: str
@@ -79,28 +83,39 @@ def last_run(main: str) -> Run | None:
         if re.fullmatch(r"(green|red) [0-9a-f]{40}", subject):
             colour, commit = subject.split()
             found.setdefault(commit, (colour, when, detail))
-    # Newest first. One that isn't there was rewritten, or this clone is shallow.
+    # Newest first. One that isn't there was rewritten.
     for since, commit in enumerate(git("rev-list", "--first-parent", main).split()):
         if commit in found:
             colour, when, detail = found[commit]
             return Run(colour == "green", commit, when, since, detail)
+    if found and git("rev-parse", "--is-shallow-repository") == "true":
+        raise Shallow("this clone is shallow, so it can't say what the last run on main found: git fetch --unshallow")
     return None
 
 
-def hold(why: str, hours: float) -> datetime | None:
-    """Hold main, or go on holding it. When it ends; None if that couldn't be said."""
-    until = (datetime.now(timezone.utc) + timedelta(hours=hours)).replace(microsecond=0)
-    return until if add(HOLDS, f"held until {until.isoformat()}\n\n{why}") else None
+class Hold(NamedTuple):
+    until: datetime
+    when: str
+    why: str
+
+    def __str__(self) -> str:
+        return (f"main is held until {self.until:%H:%M} UTC on {self.until:%d %B} (said {self.when}): {self.why}\n"
+                "Before going past it, ask on the ticket it names.")
 
 
-def held() -> str | None:
-    """Until when main is held and why, or None."""
+def hold(why: str, hours: float) -> bool:
+    """Hold main, or go on holding it."""
+    until = datetime.now(timezone.utc) + timedelta(hours=hours)
+    return add(HOLDS, f"held until {until:%Y-%m-%dT%H:%M:%SZ}\n\n{why}")
+
+
+def held() -> Hold | None:
+    """The hold on main, if there is one."""
     for subject, when, why in _entries(HOLDS):
         if subject == "lifted":
             return None
-        if found := re.fullmatch(r"held until (\S+)", subject):
-            until = datetime.fromisoformat(found[1])
-            if until <= datetime.now(timezone.utc):
-                return None
-            return f"main is held until {until:%H:%M} UTC on {until:%d %B} (said {when}): {why}"
+        if found := re.fullmatch(r"held until (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)Z", subject):
+            until = datetime.fromisoformat(found[1]).replace(tzinfo=timezone.utc)
+            if until > datetime.now(timezone.utc):
+                return Hold(until, when, why)
     return None

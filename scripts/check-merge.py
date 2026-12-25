@@ -111,10 +111,12 @@ def not_now(base: str) -> list[str]:
     """Why nothing should go into main, which is at ``base``, at the moment."""
     try:
         held, run = main_state.held(), main_state.last_run(base)
+    except main_state.Shallow as e:
+        raise CannotTell(str(e)) from e
     except subprocess.CalledProcessError as e:
         raise CannotTell(f"git {e.cmd[1]} failed") from e
-    red = f"main's last full run was {run}\n{run.detail}".replace("\n", "\n    ") if run and not run.green else None
-    return [said for said in (held, red) if said]
+    red = f"main's last full run was {run}\n{run.detail}" if run and not run.green else None
+    return [str(said).replace("\n", "\n    ") for said in (held, red) if said]
 
 
 def main() -> int:
@@ -123,6 +125,8 @@ def main() -> int:
     parser.add_argument("--base", default="main", help="the branch on origin to merge into (main)")
     parser.add_argument("--anyway", metavar="WHY", help="merge though main is held or red")
     args = parser.parse_args()
+    if args.anyway is not None and not args.anyway.strip():
+        parser.error("--anyway needs a reason")
     try:
         name = args.branch or _git("branch", "--show-current").strip()
         if not name:

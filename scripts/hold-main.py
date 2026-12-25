@@ -21,11 +21,17 @@ def main() -> int:
     parser.add_argument("--hours", type=float, default=2, help="how long, at most 12 (2)")
     parser.add_argument("--lift", action="store_true", help="end the hold")
     args = parser.parse_args()
-    if bool(args.why) == args.lift:
+    why = (args.why or "").strip()
+    if bool(why) == args.lift:
         parser.error("say why, or --lift")
     if not 0 < args.hours <= 12:
         parser.error("--hours is more than 0 and at most 12: a hold ends by itself, so hold it again if you need longer")
-    done = main_state.add(main_state.HOLDS, "lifted") if args.lift else main_state.hold(args.why, args.hours)
+    before = main_state.held()
+    if before and args.lift:
+        print(f"Lifting this: {before.why} (said {before.when})")
+    elif before and before.why != why:
+        sys.exit(f"{before}\nThere is one hold at a time. To hold it longer, give the same reason.")
+    done = main_state.add(main_state.HOLDS, "lifted") if args.lift else main_state.hold(why, args.hours)
     if not done:
         sys.exit("That could not be pushed, so nobody else can see it.")
     print(main_state.held() or "main isn't held.")
