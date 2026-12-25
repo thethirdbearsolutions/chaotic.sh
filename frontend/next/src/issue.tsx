@@ -24,7 +24,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
     const same = born.current;
     const scroller = useRef<HTMLDivElement>(null);
     const kids = [...childrenOf(i.id)].sort((a, b) => statusRank[a.status] - statusRank[b.status] || priorityRank[a.priority] - priorityRank[b.priority]);
-    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && byName(data.people, wants.requested_by_name, i.assignee_id);
+    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && byName(data, wants.requested_by_name, i.assignee_id);
     const over = kids.filter((k) => !isOpen(k)).length;
     useEffect(() => { scroller.current!.scrollTop = 0; }, [same]);
     const whole = useRef<HTMLElement>(null);
@@ -124,7 +124,7 @@ function Kids({ kids, over }: { kids: Issue[]; over: number }) {
     );
 }
 
-const who = (id: string | null, name?: string | null) => (id && data.people.get(id)?.name) || name || 'Someone';
+const who = (id: string | null, name?: string | null) => (id && data.known.get(id)?.name) || name || 'Someone';
 function say(a: Activity): string | null {
     const quoted = (v: string | null) => (v ? v.replace(/_/g, ' ') : '');
     switch (a.activity_type) {
@@ -162,7 +162,8 @@ function Thread({ issue: i, above }: { issue: Issue; above?: Line['words'] }) {
     }, [comments, activity]);
     // Long runs of small changes fold; what people said never does.
     const folded = every ? bits : bits.filter((b, n) => b.c || n === 0 || !bits[n + 1]?.a || !bits[n - 1]?.a);
-    const giver = i.assignee_id === data.me ? [...(activity ?? [])].reverse().find((a) => a.activity_type === 'assigned' && a.new_value === data.me && a.user_id !== data.me)?.user_id : null;
+    // Nobody reads what's handed back to who isn't here any more.
+    const gave = i.assignee_id === data.me ? [...(activity ?? [])].reverse().find((a) => a.activity_type === 'assigned' && a.new_value === data.me && a.user_id !== data.me)?.user_id : null, giver = gave && data.people.has(gave) ? gave : null;
     const send = (how: 'send' | 'send+') => {
         const say = text.trim();
         if (!say) return;
@@ -181,11 +182,11 @@ function Thread({ issue: i, above }: { issue: Issue; above?: Line['words'] }) {
             {data.unread.has(i.id) && <p className="event" role="alert"><span>What was said here could not be loaded. Trying again…</span></p>}
             {!activity && !isNew(i.id) && !data.unread.has(i.id) && <p className="event loading"><span>Loading what was said…</span></p>}
             {folded.map((b) => b.c && above && b.c.author_id === above.by && b.c.content.trim() === above.text.trim() ? (
-                <p key={b.c.id} className="event"><Face id={b.c.author_id} size={14} /><span><b>{who(b.c.author_id, b.c.author_name)}</b> said what’s at the top</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
+                <p key={b.c.id} className="event"><Face id={b.c.author_id ?? 'gone'} size={14} /><span><b>{who(b.c.author_id, b.c.author_name)}</b> said what’s at the top</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
             ) : b.c ? (
-                <div key={b.c.id} className="comment" data-unsent={b.c.unsent || undefined}><header><Face id={b.c.author_id} /><b>{who(b.c.author_id, b.c.author_name)}</b><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></header><Prose md={b.c.content} /></div>
+                <div key={b.c.id} className="comment" data-unsent={b.c.unsent || undefined}><header><Face id={b.c.author_id ?? 'gone'} /><b>{who(b.c.author_id, b.c.author_name)}</b><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></header><Prose md={b.c.content} /></div>
             ) : (
-                <p key={b.a!.id} className="event"><Face id={b.a!.user_id} size={14} /><span><b>{who(b.a!.user_id, b.a!.user_name)}</b> {b.text}</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
+                <p key={b.a!.id} className="event"><Face id={b.a!.user_id ?? 'gone'} size={14} /><span><b>{who(b.a!.user_id, b.a!.user_name)}</b> {b.text}</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
             ))}
             <div className="reply" ref={end}>
                 <Writing value={text} label="Reply" hint="Leave a comment…" into={(e) => { editor.current = e; }} onChange={(md) => { setText(md); reply.set(i.id, md); }} onSend={send} />
