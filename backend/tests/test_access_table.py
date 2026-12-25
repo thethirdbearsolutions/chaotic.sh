@@ -66,6 +66,8 @@ from .test_out_of_scope_is_not_found import (
     MCP_PROBES, ROUTES, _artifact_rituals, _call, _fill, _issue, _project_rows, _served_routes, _team_rows, _tool_args,
 )
 
+pytestmark = pytest.mark.asks_by_hand("its rows are written by hand")
+
 HERE = pathlib.Path(__file__).parent / "access_table"
 WRITING = os.environ.get("ACCESS_TABLE") == "write"
 

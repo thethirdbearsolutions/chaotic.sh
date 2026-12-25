@@ -130,8 +130,21 @@ def reset_ws_refusal_limits():
     yield
 
 
+async def _assert_whoever_is_waited_on_was_told() -> None:
+    """After every test with a database: whoever a ticket or a sprint waits
+    on has an open inbox entry that says so, and nobody else does
+    (CHT-2706). A test that writes such rows itself, or stops the telling
+    on purpose, is marked ``asks_by_hand`` with the reason."""
+    from .who_was_told import mismatches
+
+    if wrong := await mismatches():
+        pytest.fail(
+            "the inbox and what waits on somebody (app/services/waits.py) don't agree:\n  " + "\n  ".join(wrong),
+            pytrace=False)
+
+
 @pytest_asyncio.fixture
-async def db(tmp_path, schema_template):
+async def db(request, tmp_path, schema_template):
     """Initialize Oxyde with a fresh temp database for each test: a copy of
     the migrated template, so the schema under test IS the production
     schema (CHT-1208).
@@ -220,6 +233,8 @@ async def db(tmp_path, schema_template):
 
     try:
         await _assert_revision_history_current()
+        if not request.node.get_closest_marker("asks_by_hand"):
+            await _assert_whoever_is_waited_on_was_told()
     finally:
         # disconnect_all clears the registry so the next test can register 'default'
         await disconnect_all()

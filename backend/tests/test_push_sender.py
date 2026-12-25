@@ -304,6 +304,7 @@ class TestDelivery:
         payload = phone.read(push.requests[0])
         assert len(payload["title"]) == push_sender.MAX_TITLE_CHARS
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_not_to_the_person_who_caused_it(
         self, push, test_user, test_team, test_issue, test_project, gate_close_ritual,
     ):
@@ -314,6 +315,7 @@ class TestDelivery:
         assert await OxydeInboxEntry.objects.filter(recipient_user_id=test_user.id).count() == 1
         assert push.requests == []
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_gate_pending_for_another_admin_is_urgent(
         self, push, test_user, test_user2, test_team, test_issue, test_project, gate_close_ritual,
     ):
@@ -415,6 +417,7 @@ class TestAfterCommit:
         assert await OxydeInboxEntry.objects.count() == 0
         assert push.requests == []
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_a_rolled_back_resolve_is_not_sent(
         self, push, test_user, test_user2, test_team, test_issue, test_project, gate_close_ritual,
     ):

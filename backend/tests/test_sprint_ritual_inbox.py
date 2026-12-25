@@ -260,6 +260,7 @@ class TestApi:
         assert approve["path"] == f"/api/rituals/{review.id}/approve"
         assert approve["note"] == "optional"
 
+    @pytest.mark.asks_by_hand("its entries are written by hand")
     async def test_a_member_is_offered_no_decision(
         self, client, db, test_project, test_user, auth_headers, active_sprint,
     ):

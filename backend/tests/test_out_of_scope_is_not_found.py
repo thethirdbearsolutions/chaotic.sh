@@ -55,7 +55,7 @@ from app.services.agent_service import AgentService
 from . import test_oauth_authorize
 from .mcp_principal import acting_as
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.asks_by_hand("its rows are written by hand")]
 
 PRINCIPALS = ["project_agent", "team_b_agent", "team_b_human"]
 

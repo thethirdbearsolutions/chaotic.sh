@@ -116,6 +116,7 @@ async def test_a_ritual_switched_off_meanwhile_holds_nothing(turns):
     assert now != asked
 
 
+@pytest.mark.asks_by_hand("the ritual is switched off by hand")
 async def test_an_answer_with_a_change_that_is_refused_counts(turns, client, auth_headers, test_project):
     """The answer is kept though the close, sent with it, waits on another
     ritual (PR 861's review, finding 1)."""

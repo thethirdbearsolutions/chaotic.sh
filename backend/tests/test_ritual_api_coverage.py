@@ -656,6 +656,7 @@ class TestSprintLevelAttestEdgeCases:
         assert response.status_code == 400
         assert "not in limbo" in response.json()["detail"]
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_attest_gate_ritual_rejected(
         self, client, auth_headers, db, test_project, limbo_sprint
     ):
@@ -681,6 +682,7 @@ class TestSprintLevelAttestEdgeCases:
 class TestAgentApprovalDenied:
     """Test agent cannot approve attestations (line 1115)."""
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_agent_cannot_approve(
         self, client, agent_headers, agent_user, db, test_project, limbo_sprint
     ):
