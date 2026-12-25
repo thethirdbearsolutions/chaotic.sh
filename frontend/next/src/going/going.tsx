@@ -8,7 +8,7 @@ import { Bar } from '../list.tsx';
 import { go, openIssue, project, screen, where } from '../screen.ts';
 import type { Issue } from '../types.ts';
 import { Face, Icon, Keys } from '../ui.tsx';
-import { count, lasting, points } from '../words.ts';
+import { count, lasting, points, when } from '../words.ts';
 import { SPANS, around, left, lookAt, sum, worth, type Look, type Piece, type Span } from './look.ts';
 
 const state = { span: 'week' as Span, focus: null as string | null, /** Found by agents, and you said to carry on. The server has no word for it yet. */ adopted: new Set<string>() };
@@ -23,7 +23,7 @@ function mostly(l: Look): string[] {
     for (const n of [1, 2]) if (by.length > n - 1 && by.slice(0, n).reduce((t, p) => t + sum(p.done), 0) > all / 2) return by.slice(0, n).map(name);
     return [];
 }
-const HEAD = { yours: 'Mostly what you asked for', half: 'Only about half is what you asked for', drift: 'Drifting: most of it isn’t what you asked for', quiet: '' };
+const HEAD = { yours: 'Going well, and mostly what you asked for', half: 'Only about half is what you asked for', drift: 'Drifting: most of it isn’t what you asked for', quiet: '' };
 /** The answer in a sentence, and what's behind it in one or two more. Work that has stopped says so first, however well it went before. */
 export function say(l: Look, name: string, idle: boolean, before: Look = l, asking: string[] = []): { head: string; more: string } {
     const total = sum(before.asked) + sum(before.found), all = sum(before.asked) === total, most = mostly(before);
@@ -34,7 +34,8 @@ export function say(l: Look, name: string, idle: boolean, before: Look = l, aski
     const long = l.now - Date.parse(l.last.completed_at!) > 30 * 36e5, need = asking.length ? ` ${list(asking)} ${asking.length === 1 ? 'is' : 'are'} waiting on you.` : '';
     if (idle && (long || l.verdict === 'quiet')) return { head: `Stopped for ${lasting(l.last.completed_at!)}`, more: `Nobody is at work on the ${name}.${need}${none}${why && ` Before it stopped, ${why.replace(/^All/, 'all')}`}` };
     if (long || l.verdict === 'quiet') return { head: `Nothing finished for ${lasting(l.last.completed_at!)}`, more: `${worded(l.doing.length)} ${l.doing.length === 1 ? 'thing is' : 'things are'} under way.${need}${none}${why && ` ${cap(why)}`}` };
-    return { head: all ? 'All of it is what you asked for' : HEAD[l.verdict], more: `${cap(why)}${none}` };
+    const idling = l.verdict === 'drift' ? l.pieces.filter((p) => p.asked && p.epic && p.before && p.todo.length && !p.doing.length && !p.done.length).slice(0, 2).map(called) : [];
+    return { head: all ? 'Going well, and all of it is what you asked for' : HEAD[l.verdict], more: `${cap(why)}${idling.length ? ` Nobody is on ${list(idling)}, which you did ask for.` : ''}${none}` };
 }
 
 export function GoingPage() {
@@ -55,7 +56,7 @@ export function GoingPage() {
                 <p className="lede">{words.more}</p>
                 {sprint && (sprint.limbo
                     ? <button className="strip" data-warn onClick={() => go(`/next/${p.key}/sprint`)}><Icon is="sprint" /><b>{sprint.name} is full, and everything has paused.</b><span>Nothing can start or finish until its questions are answered.</span><Icon is="right" /></button>
-                    : <button className="strip" onClick={() => go(`/next/${p.key}/sprint`)}><Icon is="sprint" /><b>{sprint.name}</b>{sprint.budget ? <><span className="meter" role="img" aria-label={`${sprint.points_spent} of ${sprint.budget} points`}><i style={{ width: `${Math.min(100, (100 * sprint.points_spent) / sprint.budget)}%` }} /></span><span>{sprint.points_spent} of {points(sprint.budget)}{sprint.points_spent > sprint.budget ? ', so it has to close before anything else can finish' : `. At ${sprint.budget}, everybody pauses and you look back together`}</span></> : <span>{points(sprint.points_spent)} so far</span>}<Icon is="right" /></button>)}
+                    : <button className="strip" onClick={() => go(`/next/${p.key}/sprint`)}><Icon is="sprint" /><b>{sprint.name}</b>{sprint.budget ? <><span className="meter" role="img" aria-label={`${sprint.points_spent} of ${sprint.budget} points`}><i style={{ width: `${Math.min(100, (100 * sprint.points_spent) / sprint.budget)}%` }} /></span><span>{sprint.points_spent} of {points(sprint.budget)}{sprint.points_spent > sprint.budget ? ', so it has to close before anything else can finish' : `. ${sprint.budget - sprint.points_spent} more, then everybody pauses and you look back together`}</span></> : <span>{points(sprint.points_spent)} so far</span>}<Icon is="right" /></button>)}
                 {eye.length > 0 && <p className="eye">{eye.map((s) => <button key={s.id} data-is={s.is} onClick={() => openPerson(s.id)}><Who s={s} size={16} />{s.name} {s.is === 'asks' ? 'is waiting on you' : 'stopped halfway'}</button>)}</p>}
                 {told !== l && <p className="other"><b>{during[l.span].replace('the last', 'The last')}</b>, because nothing was finished in {during[told!.span]}</p>}
                 <Chart l={l} />
@@ -82,10 +83,11 @@ function PieceRow({ p, span }: { p: Piece; span: Span }) {
         <div ref={box} className="piece" data-focus={on || undefined} data-still={still || undefined} onMouseEnter={() => { if (state.focus !== p.id) { state.focus = p.id; changed(); } }}>
             <button className="what" onClick={() => p.epic && openIssue(p.epic.id)}><b>{called(p)}</b><span className="faces">{who.map((id) => <Face key={id} id={id} size={16} />)}</span></button>
             {p.epic && <span className="amount" data-side={p.asked ? 'asked' : 'found'} role="img" aria-label={`${Math.round((100 * (p.before + sum(p.done))) / size)}% done`} title={`${p.before + sum(p.done)} of ${points(size)} done${p.before && p.done.length ? `, ${sum(p.done)} of them lately` : ''}`}><i data-before style={{ width: `${(100 * p.before) / size}%` }} /><i style={{ width: `${(100 * sum(p.done)) / size}%` }} /></span>}
+            {p.done.length > 0 && <ul className="latest">{p.done.slice(0, 3).map((i) => <li key={i.id}><button onClick={() => openIssue(i.id)}><Icon is="check" /><span>{i.title}</span><time>{when(i.completed_at!)}</time></button></li>)}{p.done.length > 3 && <li className="note">and {p.done.length - 3} more</li>}</ul>}
             <p>{!still ? facts : p.before ? `${p.before} of ${points(size)} done, and nobody is on it now.` : `Nobody has started. You asked ${lasting(p.epic!.created_at)} ago.`}</p>
             {!p.asked && p.epic?.description && <p className="reason">{p.epic.description}</p>}
-            {p.asked && p.epic && p.todo.length > 0 && !p.doing.length && <div className="answers" data-quiet={(!still || p.before > 0) || undefined}><button onClick={() => putNext(p)}>Put this next <Keys of="going-next" /></button></div>}
-            {!p.asked && p.epic && !left(p) && <div className="answers"><button title="From now on it counts as something you asked for" onClick={() => carryOn(p)}>Carry on <Keys of="going-yes" /></button><button title="What’s under way gets finished, and the rest goes to the backlog" onClick={() => enough(p)}>That’s enough <Keys of="going-no" /></button></div>}
+            {p.asked && p.epic && p.todo.length > 0 && !p.doing.length && <div className="answers" data-quiet={!still || undefined}><button onClick={() => putNext(p)}>Put this next <Keys of="going-next" /></button></div>}
+            {!p.asked && p.epic && !left(p) && <div className="answers"><button title="From now on it counts as something you asked for" onClick={() => carryOn(p)}>Carry on <Keys of="going-yes" /></button><button title="What’s under way gets finished, and the rest goes to the backlog" onClick={() => enough(p)}>That’s enough <Keys of="going-no" /></button>{p.todo.length > 0 && <span className="note">leaves the last {points(sum(p.todo))} for later</span>}</div>}
         </div>
     );
 }

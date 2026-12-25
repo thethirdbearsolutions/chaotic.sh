@@ -69,8 +69,8 @@ it('says work has stopped before it says how well it went, over any span', () =>
         expect(head(old, span, true).more).toContain('Wren is waiting on you.');
         expect(head(old, span, true).more).toContain('5 of 6 points');
     }
-    expect(head([goal, done('a', 3, 5, { parent_id: 'mine' })], 'day', false).head).toBe('All of it is what you asked for');
-    expect(head([goal, done('a', 3, 5, { parent_id: 'mine' }), done('b', 3, 1)], 'day', false).head).toBe('Mostly what you asked for');
+    expect(head([goal, done('a', 3, 5, { parent_id: 'mine' })], 'day', false).head).toBe('Going well, and all of it is what you asked for');
+    expect(head([goal, done('a', 3, 5, { parent_id: 'mine' }), done('b', 3, 1)], 'day', false).head).toBe('Going well, and mostly what you asked for');
     expect(head([goal, done('a', 3, 1, { parent_id: 'mine' }), done('b', 3, 5)], 'day', false)).toMatchObject({ head: expect.stringMatching(/^Drifting/), more: expect.stringMatching(/^Only 1 of 6 points/) });
     const loose = [goal, done('a', 3, 2, { parent_id: 'mine' }), done('c', 3, 5, { creator_id: 'ada' })];
     expect(head(loose, 'day', false).more).toContain('mostly one-off things.');
