@@ -2,8 +2,8 @@
 
 First the tickets that hold the query as it was typed, newest change first.
 Then those that share enough of its words, best first: endings don't count
-("paying" finds "pay"), the title counts for more, and sharing more of the
-words counts for more than sharing a rare one. The words are in
+("paying" finds "pay"), whichever shares more of them comes first, and among
+those that share as many, rare words and words in the title count for more. The words are in
 `issue_search`, which triggers keep in step (migration 0081).
 """
 from __future__ import annotations
@@ -140,7 +140,7 @@ async def search(
                 f"JOIN issues i ON i.id = r.issue_id JOIN projects p ON i.project_id = p.id "
                 f"WHERE {where} AND {phrase} IS NOT TRUE "
                 f"GROUP BY i.id HAVING COUNT(*) * 2 >= ? "
-                f"ORDER BY SUM(hits.score) * COUNT(*) * COUNT(*) DESC, i.updated_at DESC, i.id LIMIT ? OFFSET ?",
+                f"ORDER BY COUNT(*) DESC, SUM(hits.score) DESC, i.updated_at DESC, i.id LIMIT ? OFFSET ?",
                 [*words, *scope_params, *phrase_params, len(words), room, before],
             )
             order += [r["id"] for r in loose]
