@@ -81,7 +81,6 @@ from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
 from app.services import presence
-from app.services.ritual_service import RitualService
 from app.services import ritual_answers, ritual_responses, room_service, waiting_move
 from app.services.waiting_move import (
     ClaimRitualsError,
@@ -485,21 +484,7 @@ async def create_issue(
         raise await _refusal(e, created_as=issue_in.status) from e
 
     base = await issue_response(issue)
-    response = IssueCreateResponse(**base.model_dump(), warnings=warnings)
-
-    # Auto-link cross-referenced issues (CHT-133)
-    try:
-        await issue_relations.create_cross_references(
-            issue.id, issue_in.description, project_id=confined_project_id(current_user),
-        )
-    except Exception:
-        logger.warning("Failed to create cross-references for issue %s", issue.id, exc_info=True)
-
-    # Broadcast real-time updates
-    await broadcast_issue_event(project.team_id, "created", base.model_dump(mode="json"), project_id=project.id)
-    await broadcast_activity_event(project.team_id, "created", {"issue_id": issue.id}, project_id=project.id)
-
-    return response
+    return IssueCreateResponse(**base.model_dump(), warnings=warnings)
 
 
 @reads
@@ -1500,7 +1485,6 @@ async def _update_issue(
     label_ids = await ready_rules.label_ids_of(issue.id) if issue_in.label_ids is not None else ()
     await authorize(issue_update_actions(issue_in, IssueState.of(issue, label_ids), current_user.id), issue)
     old_status = issue.status
-    old_work = (issue.owner_id, issue.assignee_id, issue.status)
 
     # Ritual/estimate exemption requires BOTH a human account AND an
     # interactive caller (CHT-1302, hybrid gate): see create_issue.
@@ -1516,33 +1500,10 @@ async def _update_issue(
     except REFUSED as e:
         raise await _refusal(e) from e
 
-    if (issue.owner_id, issue.assignee_id, issue.status) != old_work:
-        # After the commit: the change stands whether or not they hear of it.
-        try:
-            await RitualService.ask_again(project.id, issue_id=issue.id)
-        except Exception:
-            logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
-
     base = await issue_response(issue)
-    # The warnings are the editor's alone: the broadcast sends `base`.
-    response = IssueUpdateResponse(
+    return IssueUpdateResponse(
         **base.model_dump(), **await _close_followups(issue, old_status), warnings=warnings,
     )
-
-    # Auto-link cross-referenced issues when description changes (CHT-133)
-    if issue_in.description is not None:
-        try:
-            await issue_relations.create_cross_references(
-                issue.id, issue_in.description, project_id=confined_project_id(current_user),
-            )
-        except Exception:
-            logger.warning("Failed to create cross-references for issue %s", issue.id, exc_info=True)
-
-    # Broadcast real-time updates
-    await broadcast_issue_event(project.team_id, "updated", base.model_dump(mode="json"), project_id=project.id)
-    await broadcast_activity_event(project.team_id, "created", {"issue_id": issue.id}, project_id=project.id)
-
-    return response
 
 
 @router.delete("/{issue_id}", status_code=status.HTTP_204_NO_CONTENT)

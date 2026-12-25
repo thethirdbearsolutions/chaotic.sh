@@ -1,6 +1,7 @@
 /** The few parts everything is made of. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { changed, data, dismiss, gate, toasts, undo } from './data.ts';
+import { changed, data, dismiss, gate, toasts, undo, useData } from './data.ts';
+import { called } from './known.ts';
 import { screen, show, type Item, type MenuSpec } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { day, priorityName, statusName } from './words.ts';
@@ -38,12 +39,16 @@ const LINES = {
 export const Icon = ({ is, c }: { is: keyof typeof LINES; c?: string }) => <Svg c={c}><path d={LINES[is]} /></Svg>;
 
 /** People are round, agents are square. That is the only difference drawn. */
-export const Face = memo(({ id, size = 18 }: { id: string | null; size?: number }) => {
-    const p = id ? data.people.get(id) : null;
+export function Face({ id, size = 18 }: { id: string | null; size?: number }) {
+    // Who it is can become known later, while the row it's in stays as it was.
+    useData();
     if (!id) return <Svg c="var(--faint)" label="No assignee"><circle cx="8" cy="8" r="6" strokeDasharray="1.6 2.17" /></Svg>;
-    const name = p?.name ?? '?';
+    const p = data.known.get(id);
+    return <Drawn name={p?.name ?? '?'} title={p ? called(p) : 'Someone'} agent={p?.is_agent} size={size} />;
+}
+const Drawn = memo(({ name, title, agent, size }: { name: string; title: string; agent?: boolean; size: number }) => {
     const hue = [...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7);
-    return <span className="face" data-agent={p?.is_agent || undefined} title={name + (p?.owner_name ? `, ${p.owner_name}'s agent` : '')} style={{ width: size, height: size, fontSize: size * 0.5, '--hue': hue } as React.CSSProperties}>{name[0]}</span>;
+    return <span className="face" data-agent={agent || undefined} title={title} style={{ width: size, height: size, fontSize: size * 0.5, '--hue': hue } as React.CSSProperties}>{name[0]}</span>;
 });
 export const Dot = ({ c }: { c: string }) => <span className="dot" style={{ background: c }} />;
 export const Keys = ({ k }: { k?: string }) => k ? <span className="keys">{k.split(' ').map((part, i) => <kbd key={i}>{pretty(part)}</kbd>)}</span> : null;

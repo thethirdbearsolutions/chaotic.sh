@@ -12,7 +12,7 @@ from app.db.transactions import atomic
 from app.enums import CLOSED_STATUSES, ActivityType, IssueStatus, IssueType
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.project import OxydeProject
-from app.services import issue_lookup, issue_responses
+from app.services import issue_lookup, ticket_changed
 from app.services.issue_history import activity_value
 from app.services.issue_pointers import PARENT_WALK_LIMIT
 from app.services.notices import SubIssuesAnswered, SubIssuesDone, tell
@@ -144,7 +144,7 @@ async def rederive_parents(parent_ids, actor_id: str | None = None) -> None:
             logger.exception("Failed to derive epic status for issue=%s", parent_id)
             continue
         if epic is not None:
-            await issue_responses.broadcast_issue_updated(epic)
+            await ticket_changed.follow(epic, reviewers=True)
             if epic.parent_id:
                 queue.append(epic.parent_id)
 

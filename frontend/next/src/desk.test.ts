@@ -12,7 +12,8 @@ const person = (id: string, is_agent: boolean): [string, Person] => [id, { user_
 const world = (issues: Issue[], x: Partial<Omit<World, 'comments'>> & { comments?: Comment[] } = {}): World => {
     const comments = new Map<string, Comment[]>();
     for (const c of x.comments ?? []) comments.set(c.issue_id, [...(comments.get(c.issue_id) ?? []), c]);
-    return { me: 'ada', projects: [{ id: 'p', key: 'ENG', name: 'Eng', color: '' }], people: new Map([person('ada', false), person('bob', false), person('wren', true), person('rook', true)]),
+    const people = x.people ?? new Map([person('ada', false), person('bob', false), person('wren', true), person('rook', true)]);
+    return { me: 'ada', projects: [{ id: 'p', key: 'ENG', name: 'Eng', color: '' }], people, known: people,
         issues: new Map(issues.map((i) => [i.id, i])), sprints: [], approvals: new Map(), waiting: x.approvals ?? new Map(), inbox: [], since: h(24), heard: '', away: new Map(), activity: new Map(), ...x, comments };
 };
 const did = (user_id: string, activity_type: string, at: string, new_value: string | null = null): Activity => ({ id: `a${++n}`, user_id, user_name: null, activity_type, field_name: null, old_value: null, new_value, sprint_name: null, created_at: at });
@@ -20,6 +21,21 @@ const approval = (requested_by_name: string, x: Partial<Approval> = {}): Approva
 /** What putting these lines away leaves behind. */
 const away = (...lines: Line[]) => new Map(lines.flatMap((l) => (l.asides ?? []).map((a) => [a, h(0)] as const)));
 const at = (w: World, id: string) => desk(w).find((l) => l.id === id);
+
+it('judges an agent the same when it has dropped off the roster', () => {
+    const [a, b] = [issue({ status: 'in_review', assignee_id: null }), issue()], here = new Map([person('ada', false), person('wren', true)]);
+    const x = { approvals: new Map([[a.id, [approval('Wren')]]]), inbox: [entry('mention', b, 'done, cc @ada', { source_user: { id: 'wren', name: 'Wren', is_agent: true } })] };
+    const on = world([a, b], { ...x, people: here }), off = world([a, b], { ...x, people: new Map([person('ada', false)]), known: here });
+    const lines = (w: World) => desk(w).map((l) => [l.id, l.part, l.kind, l.who, l.line]);
+    expect(lines(off)).toEqual(lines(on));
+    expect(at(off, a.id)).toMatchObject({ who: 'wren', line: 'Wren is stopped until you decide' });
+    expect(at(off, b.id)).toMatchObject({ part: 'look', kind: 'told' });
+    // A notice may leave the name out.
+    const nameless = [entry('mention', b, '@ada is this safe?', { source_user_name: null })];
+    expect(at({ ...off, inbox: nameless }, b.id)!.line).toMatch(/^Wren: /);
+    // Its notice says what it is, even where nothing else does.
+    expect(at({ ...off, known: off.people }, b.id)!.part).toBe('look');
+});
 
 describe('what needs you', () => {
     it('takes approvals, questions and what was sent back, and leaves an agent who tells you something to be looked at', () => {

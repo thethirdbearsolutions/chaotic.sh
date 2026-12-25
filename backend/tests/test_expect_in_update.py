@@ -137,7 +137,7 @@ async def test_a_failure_after_the_write_saves_and_says_nothing(client, auth_hea
     sent = []
     with (
         mock_patch.object(manager, "_send_to_team", side_effect=lambda *a: sent.append(a)),
-        mock_patch("app.api.issues.broadcast_activity_event", side_effect=RuntimeError("no")),
+        mock_patch("app.api.issues._close_followups", side_effect=RuntimeError("no")),
         pytest.raises(RuntimeError),
     ):
         await patch(client, test_issue, auth_headers, title="New", expect={"title": test_issue.title})
