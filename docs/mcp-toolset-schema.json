@@ -568,7 +568,7 @@
       }
     },
     "issue_block": {
-      "description": "Relate two issues: by default, `identifier` blocks `blocked`.\n\nDirection matters for `blocks`: the second one stops showing up in\nissue_ready.\n\nTo close a duplicate: relation_type='duplicates', then issue_comment,\nthen issue_update status='canceled'.\n\nRepeating a relation is a no-op. A plain relates_to on the pair is\nupgraded to the 'blocks' or 'duplicates' you ask for; asking for\n'relates_to' on a pair already related returns that relation. Turning\n'blocks' into 'duplicates' (or the reverse) is refused: issue_unblock\nfirst.",
+      "description": "Relate two issues: by default, `identifier` blocks `blocked`.\n\nDirection matters for `blocks`: the second one stops showing up in\nissue_ready.\n\nTo close a duplicate: relation_type='duplicates', then issue_comment,\nthen issue_update status='canceled'.\n\nRepeating a relation is a no-op. A plain relates_to on the pair is\nupgraded to the 'blocks' or 'duplicates' you ask for; asking for\n'relates_to' on a pair already related returns that relation. Turning\n'blocks' into 'duplicates' (or the reverse) is refused, and so is a\ncircle of either: issue_unblock first.",
       "inputSchema": {
         "properties": {
           "blocked": {
