@@ -4,7 +4,7 @@ export type Kind = 'task' | 'bug' | 'feature' | 'chore' | 'docs' | 'tech_debt' |
 
 export interface Label { id: string; name: string; color: string }
 /** A person or an agent, as things name them. */
-export interface Principal { id: string; name: string; is_agent: boolean }
+export interface Principal { id: string; name: string; is_agent: boolean; owner_name?: string | null; kind?: string | null }
 export interface Issue {
     id: string; project_id: string; identifier: string; number: number; title: string; description: string | null;
     status: Status; priority: Priority; issue_type: Kind; estimate: number | null; assignee_id: string | null;
@@ -12,14 +12,14 @@ export interface Issue {
     creator?: Principal | null; assignee?: Principal | null; /** Under way though its claim still waits for approval. */ claim_pending_review?: boolean;
     labels: Label[]; created_at: string; updated_at: string; completed_at: string | null;
 }
-export interface Person { user_id: string; name: string; mention_handle: string | null; is_agent: boolean; role: 'owner' | 'admin' | 'member' | null; owner_name: string | null; avatar_url: string | null }
+export interface Person { user_id: string; name: string; mention_handle: string | null; is_agent: boolean; role: 'owner' | 'admin' | 'member' | null; owner_name: string | null; kind?: string | null; avatar_url: string | null }
 export interface Project { id: string; key: string; name: string; color: string }
 export interface Sprint { id: string; project_id: string; name: string; status: 'planned' | 'active' | 'completed'; budget: number | null; points_spent: number; limbo: boolean; activated_at: string | null; /** Closed here, and not on the server yet. */ closing?: boolean }
-export interface Comment { id: string; issue_id: string; author_id: string | null; author_name: string | null; content: string; created_at: string; unsent?: boolean }
-export interface Activity { id: string; user_id: string | null; user_name: string | null; activity_type: string; field_name: string | null; old_value: string | null; new_value: string | null; sprint_name: string | null; created_at: string }
+export interface Comment { id: string; issue_id: string; author_id: string | null; author_name: string | null; author?: Principal | null; content: string; created_at: string; unsent?: boolean }
+export interface Activity { id: string; user_id: string | null; user_name: string | null; user?: Principal | null; activity_type: string; field_name: string | null; old_value: string | null; new_value: string | null; sprint_name: string | null; created_at: string }
 export interface Relation { id: string; issue_id: string; related_issue_id: string; relation_type: string; related_issue_identifier: string; direction: string }
 export interface Entry {
-    id: string; kind: string; issue_id: string | null; project_id?: string | null; ritual_id: string | null; ritual_name: string | null; source_user_id: string | null; source_user_name: string | null;
+    id: string; kind: string; issue_id: string | null; project_id?: string | null; ritual_id: string | null; ritual_name: string | null; source_user_id: string | null; source_user_name: string | null; source_user?: Principal | null;
     title: string; body: string | null; created_at: string; read_at: string | null; archived_at: string | null; state: string;
 }
 /** A line on the desk that you have put away, and what it said then. */

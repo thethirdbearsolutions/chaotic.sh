@@ -9,7 +9,7 @@ export type Ordering = 'match' | 'priority' | 'created' | 'updated';
 export interface Origin { path: string; list: { path: string; ids: string[]; title: string } | null }
 export interface Filter { field: string; label: string; not: boolean; values: { id: string; label: string }[] }
 /** Everything a list needs to be exactly as you left it. */
-export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; /** Triage: those you've changed since you came, and how you left them. */ mine: Map<string, string>; /** The selection as you made it, and what a filter has left of it. */ whole?: [all: Set<string>, left: Set<string>]; /** Search: the order it found them in, which stays while you work on them. */ ids: string[]; /** Search: where Escape goes. */ origin?: Origin; /** The filters the selection was made under. */ under?: Filter[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
+export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; /** Triage: those you've changed since you came, and how you left them. */ mine: Map<string, Set<string>>; /** The selection as you made it, and what a filter has left of it. */ whole?: [all: Set<string>, left: Set<string>]; /** Search: the order it found them in, which stays while you work on them. */ ids: string[]; /** Search: where Escape goes. */ origin?: Origin; /** The filters the selection was made under. */ under?: Filter[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
 
 export interface Item {
     id: string; label: string; icon?: React.ReactNode; note?: string; keys?: string; section?: string; checked?: boolean | 'some'; words?: string;
@@ -31,8 +31,8 @@ export const screen = {
 };
 /** What placing a ticket is about. */
 export const how = (i: Issue) => JSON.stringify([i.status, i.priority, i.assignee_id]);
-/** It's as you left it: nobody else has placed it since. */
-export const isMine = (p: Place, i: Issue) => p.mine.get(i.id) === how(i);
+/** It's as you left it, now or before an undo. Somebody else may have put it back that way: no harm, it's what you wanted. */
+export const isMine = (p: Place, i: Issue) => !!p.mine.get(i.id)?.has(how(i));
 const places = new Map<string, Place>();
 export function place(key: string): Place {
     let p = places.get(key);

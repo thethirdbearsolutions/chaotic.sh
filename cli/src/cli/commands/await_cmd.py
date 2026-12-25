@@ -427,7 +427,10 @@ def _emit_event(event: dict, json_output: bool) -> None:
 
 
 def _stderr(msg: str) -> None:
-    click.echo(msg, err=True)
+    """A notice that can't be said must not end the wait (CHT-2654)."""
+    if sys.stderr:  # None when the caller closed it: Click would use stdout
+        with contextlib.suppress(OSError):
+            click.echo(msg, err=True)
 
 
 class TerminatedBySignal(Exception):
