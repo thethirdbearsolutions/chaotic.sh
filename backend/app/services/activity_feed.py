@@ -103,7 +103,8 @@ async def of_team(
     document_id: str | None = None, since: datetime | None = None, for_me: bool = False, user_id: str | None = None,
 ) -> list[IssueActivityFeedResponse]:
     """A page of the team's feed, newest first, for a viewer who may read
-    it. The route says what each argument asks for."""
+    it. The route says what each argument asks for. Call it after the
+    access check: an agent's poll is noted, and a refused one must not be."""
     # An agent's poll says where it is listening (CHT-2252).
     if since is not None and viewer.is_agent:
         presence.record(

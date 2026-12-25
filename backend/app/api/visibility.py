@@ -344,5 +344,3 @@ async def visible_user(user, user_id: str):
         if await is_in_team_directory(user, team_id):
             return target
     raise not_found("User not found")
-
-

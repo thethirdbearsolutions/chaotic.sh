@@ -109,10 +109,6 @@ from app.websocket import broadcast_issue_event, broadcast_comment_event, broadc
 router = APIRouter(route_class=IdempotentRoute)
 
 
-def _is_epic(issue) -> bool:
-    return issue.issue_type == IssueType.EPIC
-
-
 _CLOSED = (IssueStatus.DONE, IssueStatus.CANCELED)
 
 

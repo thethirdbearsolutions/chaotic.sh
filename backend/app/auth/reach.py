@@ -15,6 +15,7 @@ One function per question, each taking a user and a row or its id:
 * one document: ``can_access_document``. One label: ``can_see_label``;
 * the one project a caller is confined to: ``confined_project_id``;
 * who may be given work: ``is_eligible_project_member``;
+* whether a person is an admin of a team: ``is_person_admin``;
 * who may manage an agent: ``can_manage_agent``. What of an agent only
   some may see: ``sees_external_ref``, ``sees_inheritance``,
   ``shown_emails``.
