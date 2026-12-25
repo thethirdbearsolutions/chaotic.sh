@@ -10,7 +10,7 @@ import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { plainly, recaller, type Hit } from './recall.ts';
 import { api } from './server.ts';
-import { KEYS } from './sprint/keys.tsx';
+import { KEYS, rooms } from './sprint/keys.tsx';
 import { say, type Part, type Said, type Word } from './say.ts';
 import type { Approval, Issue, Paper, Patch, Priority, Status } from './types.ts';
 import { pretty, table, Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
@@ -197,7 +197,10 @@ export interface Command { id: string; title: string; keys?: string[]; section: 
 const inList = () => !['issue', 'desk', 'document', 'crew', 'going', 'sprint', 'room'].includes(where().view);
 const onIssue = () => where().view === 'issue', onPaper = () => where().view === 'document';
 /** By part of a screenful, or by that many pixels. */
-export const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
+/** What there's more of on this screen: the ticket, the list, or the biggest part that scrolls. */
+const reading = () => document.querySelector('.issue .scroll') ?? document.querySelector('.rows')
+    ?? [...document.querySelectorAll('.panel, .panel *')].filter((x) => x.scrollHeight > x.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(x).overflowY)).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+export const scroll = (by: number) => { const el = reading(); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
 const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text).then(() => toast(`${what} copied`, { detail: text.length < 80 ? text : undefined }), () => toast('The browser would not copy', { bad: true })); };
 const only = () => (targets().length === 1 ? data.issues.get(targets()[0]) : undefined);
 
@@ -224,7 +227,7 @@ let decided = 0;
 const startled = () => {
     if (swapped()) { stale(); return true; }
     if (Date.now() - decided > 300) return false;
-    toast('Only the first was decided', { detail: 'The next one had just come up. Look at it, then press again.' });
+    toast('That was too quick, so it did nothing', { detail: 'A new ticket had just come up. Look at it, then press again.' });
     return true;
 };
 /** `on`: the decision a button was drawn for. A key is about what's in front of you. */
@@ -442,7 +445,7 @@ export function box(): MenuSpec {
     const s = some() ? subject() : null;
     // What it was opened on. If that changes under it, what you choose was meant for something else.
     const is = () => `${matter()} ${activeSprint(project()?.id ?? '')?.id}`, was = is();
-    const first: Item[] = COMMANDS.filter((c) => !c.hide && usable(c)).map((c) => ({ id: c.id, label: wording(c), icon: c.icon, keys: c.keys?.[0], section: c.section, run: () => (['Decide', 'Issue', 'Desk', 'Sprint'].includes(c.section) && is() !== was ? stale() : c.run()) }));
+    const first: Item[] = [...COMMANDS.filter((c) => !c.hide && usable(c)).map((c) => ({ id: c.id, label: wording(c), icon: c.icon, keys: c.keys?.[0], section: c.section, run: () => (['Decide', 'Issue', 'Desk', 'Sprint'].includes(c.section) && is() !== was ? stale() : c.run()) })), ...rooms()];
     // The pickers' own values, for this: which are ticked is worked out once, here.
     const to: Subject | null = s && { issues: s.issues, apply: (patch, label) => { if (noted && typeof patch !== 'function') noted.push([patch, label]); else s.apply(patch, label); } };
     const deep: Value[] = to ? PICKERS.flatMap(([part, make, word]) => make(to).items('').map((i) => ({ ...i, part, value: i.label, raw: i.id, id: word + i.id, label: `${word}: ${i.label}`, words: `${i.label} ${i.words ?? ''} change set` }))) : [];

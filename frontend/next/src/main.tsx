@@ -40,7 +40,7 @@ function App() {
             {screen.help && <Help />}
             {screen.menu && <Menu spec={screen.menu} version={version} />}
             <Line />
-            <div className="corner"><Unsaved /><Toasts /></div>
+            <div className="corner" data-keys={hands.keys || undefined}><Unsaved /><Toasts /></div>
         </div>
     </>);
 }

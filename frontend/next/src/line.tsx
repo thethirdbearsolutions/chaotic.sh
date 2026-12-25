@@ -6,7 +6,7 @@
  */
 import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 import { COMMANDS, MODES, current, followers, prefix, targets, usable } from './commands.tsx';
-import { data, echo, hands, undo, useData } from './data.ts';
+import { changed, data, echo, hands, undo, useData } from './data.ts';
 import { listKey, place, screen, show, where, writing } from './screen.ts';
 import { Keys } from './ui.tsx';
 
@@ -67,7 +67,7 @@ export function Line() {
     return (
         <footer className="echo" data-quiet={!hands.met || undefined} ref={bar} aria-label="What the keys do now">
             {prefix.on ? <div className="says"><Keys k={prefix.on} /><b>Go to</b><span className="nearby">a letter on the left, or</span></div> : <div className={said ? 'says news' : 'says'} role="status">{said ? <><b>{said.text}</b>{said.detail && <span>{said.detail}</span>}{said.undo && <button onClick={() => undo()}><Keys of="undo" />{said.undo === 'before' ? 'undo the one before' : 'undo'}</button>}</> : tip ? <span>Quicker: press <Keys k={tip.key} /> for {tip.does}</span> : null}</div>}
-            <div className="hints">{prefix.on ? <>{followers().map((f) => <button key={f.c.id} data-hint={f.c.id} onClick={() => { prefix.on = ''; f.c.run(); }}><Keys k={f.key} />{f.word}</button>)}<span><Keys of="back" />stay</span></>
+            <div className="hints">{prefix.on ? <>{followers().map((f) => <button key={f.c.id} data-hint={f.c.id} onClick={() => { prefix.on = ''; const next = f.c.run(); if (next) show({ ...next, low: true }); else changed(); }}><Keys k={f.key} />{f.word}</button>)}<span><Keys of="back" />stay</span></>
                 : <>{/* The keys are about what's selected, wherever you've moved to since. */}{on.length > 0 && <em>{on.length === 1 ? data.issues.get(on[0])?.identifier : `${on.length} selected`}</em>}{hints().sort((a, b) => Number(!!a.always) - Number(!!b.always) || (a.always ? ALWAYS.indexOf(a.id) - ALWAYS.indexOf(b.id) : 0)).map((h) => { const kid = <>{h.keys.map((k) => <Keys key={k} k={k} />)}{h.word}</>; return h.run ? <button key={h.id} data-hint={h.id} data-always={h.always || undefined} onClick={h.run}>{kid}</button> : <span key={h.id} data-hint={h.id}>{kid}</span>; })}</>}</div>
         </footer>
     );

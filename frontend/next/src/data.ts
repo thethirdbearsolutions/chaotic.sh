@@ -619,8 +619,8 @@ export const hands = { keys: false, /** They've pressed one that wasn't for writ
 /** What the bottom line says just now. */
 export const echo: { now: (Toast & { at: number }) | null; tip: { key: string; does: string } | null } = { now: null, tip: null };
 const known = new Set<string>();
-/** You did it the long way: say the key once. */
-export function taught(key: string, does: string) { if (known.has(key)) return; known.add(key); echo.tip = { key, does: does.replace('…', '') }; changed(); }
+/** You did it the long way: say the key once, to somebody who uses keys. */
+export function taught(key: string, does: string) { if (!hands.met || known.has(key)) return; known.add(key); echo.tip = { key, does: does.replace('…', '') }; changed(); }
 const fading = new Map<string, number>();
 export function toast(text: string, more: Partial<Omit<Toast, 'text'>> = {}) {
     const t: Toast = { id: String(Math.random()), text, ...more };
