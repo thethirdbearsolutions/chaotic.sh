@@ -2729,6 +2729,10 @@ class TestRoom:
         assert "is posted" in answer["warnings"][0] and "Timed out." in answer["warnings"][0]
         assert "error" in await _tools(fake)["room"](room="room-1", leave=True)
 
+    async def test_why_leaving_failed_is_said_when_only_the_detail_says_it(self):
+        fake = FakeBackend(fail_on={"leave_room": BackendError(None, 503, {"error_code": "busy", "message": "Try again."})})
+        assert "Try again." in (await _tools(fake)["room"](room="room-1", say="hello", leave=True))["warnings"][0]
+
     async def test_no_answer_to_a_comment_is_not_a_refusal(self):
         """It may have landed, so they stay in."""
         fake = FakeBackend(fail_on={"create_document_comment": TransportError("?", "write_outcome_unknown")})
