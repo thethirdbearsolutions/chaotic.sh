@@ -63,11 +63,10 @@ await want('a link in the rich editor is saved as well', async () => is([(await 
 const v = await call('POST', `/projects/${seed.project}/issues`, { title: 'A whole page', status: 'todo' }); const q = await browser.newPage({ viewport: { width: 900, height: 6000 } }); await q.setContent('<body style="background:#cfe3ff">');
 const tall = await put(v, `${'a long name '.repeat(15)}.png`, await q.screenshot()); await q.close();
 await call('PATCH', `/issues/${v.id}`, { description: `![the page](${tall.url})` });
-// The page before may still be asking for a picture, and would take the one refusal.
-await p.goto(`${base}/next/ENG/active`); await p.waitForSelector('.row');
-await p.route('**/api/attachments/*/content', (r) => r.fulfill({ status: 503, body: '{}' }), { times: 1 });
+// Busy until told otherwise: refused once, a slow page that draws the text again would ask again by itself.
+const busy = (r) => r.fulfill({ status: 503, body: '{}' }); await p.route('**/api/attachments/*/content', busy);
 await p.goto(`${base}/next/issue/${v.identifier}`); await want('busy, it says so', async () => /could not be loaded Try again/.test(await p.locator('.description').innerText()));
-await p.locator('.description button', { hasText: 'Try again' }).click(); await want('and can be asked for again', async () => is([await loaded('.description img'), await p.locator('textarea.plain').count()], [[900], 0]));
+await p.unroute('**/api/attachments/*/content', busy); await p.locator('.description button', { hasText: 'Try again' }).click(); await want('and can be asked for again', async () => is([await loaded('.description img'), await p.locator('textarea.plain').count()], [[900], 0]));
 await p.setViewportSize({ width: 420, height: 700 }); await p.locator('.description img').evaluate((i) => i.click()); await p.waitForTimeout(500);
 await want('a long name leaves room for the buttons', async () => p.locator('dialog button').evaluateAll((l) => l.every((b) => b.getBoundingClientRect().right <= innerWidth) || l.map((b) => b.getBoundingClientRect().right)));
 await p.locator('dialog img').click({ position: { x: 10, y: 10 } }); await want('a click shows it as big as it is', async () => is(await p.locator('dialog img').evaluate((i) => i.clientWidth), 900)); await p.locator('dialog img').click({ position: { x: 10, y: 10 } }); await want('and another closes it', async () => is(await p.locator('dialog').count(), 0));
