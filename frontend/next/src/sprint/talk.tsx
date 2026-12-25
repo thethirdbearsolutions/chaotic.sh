@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { changed, data, toast } from '../data.ts';
 import { Prose } from '../editor.tsx';
 import { Face, Icon, Keys } from '../ui.tsx';
-import { opens, talkBox } from './keys.tsx';
+import { answer, answering, opens, talkBox } from './keys.tsx';
 import { clock, live, tell, useLive, type Question, type Room, type Said } from './live.ts';
 
 export const plainName = (q: { name: string }) => q.name.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
@@ -77,21 +77,22 @@ export function Talk({ room, asked = [] }: { room: Room; /** The pause's questio
 
 /** The questions a pause waits on: open, taken, answered, or waiting for a person's yes. */
 export function Questions({ room, asked, next }: { room: Room; asked: Question[]; next: string }) {
-    const [writing, setWriting] = useState<string | null>(null), [text, setText] = useState('');
-    const free = asked.find((q) => !q.attestation && !q.claim);
+    const [, again] = useState(0), writing = answering.id, text = (writing && answering.words.get(writing)) || '';
+    const setWriting = (id: string | null) => { answering.id = id; changed(); }, setText = (t: string) => { if (writing) answering.words.set(writing, t); again((n) => n + 1); };
+    const free = asked.find((q) => !q.attestation && q.claim?.user_id === data.me) ?? asked.find((q) => !q.attestation && !q.claim);
     const go = async (method: string, path: string, body?: unknown) => { try { await tell(method, path, body); } catch (e) { toast('That didn’t work', { detail: (e as Error).message, bad: true }); } };
     return (
         <ol className="questions">{asked.map((q) => {
             const a = q.attestation, waits = !!a && q.approval_mode === 'review' && !a.approved_at, done = !!a && !waits, mine = q.claim?.user_id === data.me, last = opens({ asked }, q);
             return (
                 <li key={q.id} data-is={done ? 'done' : waits ? 'yes' : q.claim ? 'taken' : 'open'}>
-                    <header><b>{plainName(q)}</b><span className="state">{done ? <><Icon is="check" />{a!.attested_by_name} answered</> : waits ? 'Needs your yes' : mine ? 'You have it' : q.claim ? <><Face id={q.claim.user_id} size={16} />{q.claim.user.name} is writing</> : 'Nobody has it'}</span></header>
+                    <header><b>{plainName(q)}</b><span className="state">{done ? <><Icon is="check" />{a!.attested_by_name} answered</> : waits ? 'Needs your yes' : mine ? 'You have it' : q.claim ? <><Face id={q.claim.user_id} size={16} />{q.claim.user.name} is writing</> : 'Free: anybody can answer'}</span></header>
                     {!done && <p>{q.prompt}</p>}
                     {waits && <><div className="answered"><Face id={a!.attested_by} size={18} /><Prose md={a!.note ?? ''} /></div>
-                        <button className="main" onClick={() => go('POST', `/rituals/${q.id}/approve`, {})}>{last ? `Say yes, and open ${next}` : 'Say yes'} <Keys of="agree" /></button></>}
-                    {!a && !q.claim && <button className="take" onClick={() => go('POST', `/rituals/${q.id}/claim`, {})}>I’ll answer it{q === free && <Keys of="take" />}</button>}
-                    {!a && mine && (writing === q.id ? <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) { void go('POST', `/rituals/${q.id}/attest`, { note: text.trim() }); setWriting(null); setText(''); } }}><textarea autoFocus rows={4} value={text} aria-label={`Answer ${plainName(q)}`} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setWriting(null); } }} /><button className="main" disabled={!text.trim()}>{last && q.approval_mode === 'auto' ? `Answer, and open ${next}` : 'Answer for all of us'}</button></form>
-                        : <span className="pair"><button className="main" onClick={() => { setWriting(q.id); changed(); }}>Write it</button><button className="take" onClick={() => go('DELETE', `/rituals/${q.id}/claim`)}>Let it go</button></span>)}
+                        <span className="pair"><button className="main" onClick={() => go('POST', `/rituals/${q.id}/approve`, {})}>{last ? `Say yes, and open ${next}` : 'Say yes'} <Keys of="agree" /></button><button className="take" onClick={() => talkBox.focus()}>Not yet: say why</button></span></>}
+                    {!a && !q.claim && <button className="take" onClick={() => answer(q)}>I’ll answer it{q === free && <Keys of="take" />}</button>}
+                    {!a && mine && (writing === q.id ? <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) { void go('POST', `/rituals/${q.id}/attest`, { note: text.trim() }); answering.words.delete(q.id); setWriting(null); } }}><textarea autoFocus onFocus={(e) => { const t = e.currentTarget; t.setSelectionRange(t.value.length, t.value.length); }} rows={4} value={text} aria-label={`Answer ${plainName(q)}`} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setWriting(null); } if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form!.requestSubmit(); } }} /><button className="main" disabled={!text.trim()}>{last && q.approval_mode === 'auto' ? `Answer, and open ${next}` : 'Answer for all of us'} <Keys of="answer" /></button></form>
+                        : <span className="pair"><button className="main" onClick={() => answer(q)}>{answering.words.get(q.id) ? 'Go on writing' : 'Write it'} {q === free && <Keys of="take" />}</button><button className="take" onClick={() => go('DELETE', `/rituals/${q.id}/claim`)}>Let it go</button></span>)}
                 </li>
             );
         })}</ol>

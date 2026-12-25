@@ -13,10 +13,11 @@ import { Keys } from './ui.tsx';
 interface Hint { id: string; /** Not about this one: it does the same anywhere. */ always?: boolean; keys: string[]; word: string; run?: () => void }
 
 function mode(): keyof typeof MODES | null {
+    if (screen.help) return 'help';
     if (screen.menu) return 'choosing';
     if (screen.prompt) return 'asked';
     if (screen.draft) return 'filing';
-    return writing() ? (document.activeElement!.closest('.mouth') ? 'talking' : 'writing') : null;
+    return writing() ? (document.activeElement!.closest('.mouth') ? 'talking' : document.activeElement!.closest('.questions') ? 'asked' : 'writing') : null;
 }
 /** Those that would do nothing where you are aren't said. */
 const does = (m: keyof typeof MODES, id: string) => id === 'takefile' ? !!screen.draft && !!screen.menu?.wide : id === 'aslist' ? !!screen.menu?.list && !screen.draft
@@ -26,7 +27,7 @@ const does = (m: keyof typeof MODES, id: string) => id === 'takefile' ? !!screen
 function hints(): Hint[] {
     const m = mode();
     if (!hands.met && m) return [];
-    if (m) return MODES[m].filter((x) => does(m, x.id)).map((x) => ({ id: x.id, keys: x.keys, word: x.id === 'answer' ? screen.prompt!.action.toLowerCase() : x.line }));
+    if (m) return MODES[m].filter((x) => does(m, x.id)).map((x) => ({ id: x.id, keys: x.keys, word: x.id === 'answer' ? (screen.prompt?.action.toLowerCase() ?? 'answer') : x.line }));
     // A key does one thing: the first that can be done here, as the keyboard itself picks.
     const taken = new Set<string>();
     return COMMANDS.flatMap((c) => {
@@ -52,12 +53,20 @@ export function Line() {
     useLayoutEffect(() => {
         const el = bar.current!, all = new Map([...el.querySelectorAll<HTMLElement>('[data-hint]')].map((x) => [x.dataset.hint!, x]));
         for (const x of all.values()) x.hidden = false;
+        el.removeAttribute('data-beside'); el.removeAttribute('data-wrap');
+        if (prefix.on) {
+            // No room for every place: those beside you have their letter on them already.
+            const over = () => el.scrollWidth > el.clientWidth;
+            if (over() && document.querySelector('.side')?.getBoundingClientRect().width) { el.setAttribute('data-beside', ''); for (const f of followers()) if (f.short) all.get(f.c.id)!.hidden = true; }
+            if (over()) el.setAttribute('data-wrap', '');
+            return;
+        }
         for (const id of SPARE) { if (el.scrollWidth <= el.clientWidth && [...all.values()].filter((y) => !y.hidden).length <= 10) break; const x = all.get(id); if (x) x.hidden = true; }
     });
     const on = !mode() && !current.draft && !screen.peek && where().view !== 'issue' && place(listKey(where())).picked.size ? targets() : [], said = echo.now, tip = echo.tip;
     return (
         <footer className="echo" data-quiet={!hands.met || undefined} ref={bar} aria-label="What the keys do now">
-            {prefix.on ? <div className="says"><Keys k={prefix.on} /><b>Go to</b></div> : <div className={said ? 'says news' : 'says'} role="status">{said ? <><b>{said.text}</b>{said.detail && <span>{said.detail}</span>}{said.undo && <button onClick={() => undo()}><Keys of="undo" />{said.undo === 'before' ? 'undo the one before' : 'undo'}</button>}</> : tip ? <span>Next time: <Keys k={tip.key} /> {tip.does}</span> : null}</div>}
+            {prefix.on ? <div className="says"><Keys k={prefix.on} /><b>Go to</b><span className="nearby">a letter on the left, or</span></div> : <div className={said ? 'says news' : 'says'} role="status">{said ? <><b>{said.text}</b>{said.detail && <span>{said.detail}</span>}{said.undo && <button onClick={() => undo()}><Keys of="undo" />{said.undo === 'before' ? 'undo the one before' : 'undo'}</button>}</> : tip ? <span>Quicker: press <Keys k={tip.key} /> for {tip.does}</span> : null}</div>}
             <div className="hints">{prefix.on ? <>{followers().map((f) => <button key={f.c.id} data-hint={f.c.id} onClick={() => { prefix.on = ''; f.c.run(); }}><Keys k={f.key} />{f.word}</button>)}<span><Keys of="back" />stay</span></>
                 : <>{/* The keys are about what's selected, wherever you've moved to since. */}{on.length > 0 && <em>{on.length === 1 ? data.issues.get(on[0])?.identifier : `${on.length} selected`}</em>}{hints().sort((a, b) => Number(!!a.always) - Number(!!b.always) || (a.always ? ALWAYS.indexOf(a.id) - ALWAYS.indexOf(b.id) : 0)).map((h) => { const kid = <>{h.keys.map((k) => <Keys key={k} k={k} />)}{h.word}</>; return h.run ? <button key={h.id} data-hint={h.id} data-always={h.always || undefined} onClick={h.run}>{kid}</button> : <span key={h.id} data-hint={h.id}>{kid}</span>; })}</>}</div>
         </footer>

@@ -387,8 +387,9 @@ export const COMMANDS: Command[] = [
     { id: 'out', title: 'Sign out', section: 'App', icon: <Icon is="right" />, run: () => { void leave(); } },
 ];
 /** The keys while you're writing, choosing or being asked. Each part has its own hands for these; what they're called is said here. */
-export const MODES: Record<'talking' | 'writing' | 'choosing' | 'asked' | 'filing', { id: string; keys: string[]; title: string; line: string }[]> = {
+export const MODES: Record<'talking' | 'writing' | 'choosing' | 'asked' | 'filing' | 'help', { id: string; keys: string[]; title: string; line: string }[]> = {
     talking: [{ id: 'sayit', keys: ['enter'], title: 'Say it', line: 'say it' }, { id: 'newline', keys: ['shift+enter'], title: 'A new line', line: 'new line' }, { id: 'hush', keys: ['escape'], title: 'Stop: the words are kept', line: 'stop, and keep the words' }],
+    help: [{ id: 'shut', keys: ['escape'], title: 'Close the list of keys', line: 'close' }],
     writing: [{ id: 'send', keys: ['mod+enter'], title: 'Send', line: 'send' }, { id: 'send+', keys: ['mod+shift+enter'], title: 'Send and hand back', line: 'send and hand back' }, { id: 'stop', keys: ['escape'], title: 'Stop writing: the words are kept', line: 'stop, and keep the words' }],
     choosing: [{ id: 'take', keys: ['enter'], title: 'Take this one', line: 'take it' }, { id: 'choose', keys: ['up', 'down'], title: 'Another one', line: 'choose' }, { id: 'aslist', keys: ['shift+enter'], title: 'Open all it found as a list', line: 'open as a list' }, { id: 'takefile', keys: ['mod+enter'], title: 'Take this one and create the issue', line: 'take it and create' }, { id: 'never', keys: ['escape'], title: 'Never mind', line: 'never mind' }],
     asked: [{ id: 'answer', keys: ['mod+enter'], title: 'Answer', line: 'send' }, { id: 'later', keys: ['escape'], title: 'Not now: the words are kept', line: 'not now, and keep the words' }],
