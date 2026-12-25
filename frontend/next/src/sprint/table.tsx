@@ -56,7 +56,7 @@ export function Table({ l }: { l: Look }) {
                     <Face id={id} size={42} /><span>{id === data.me ? (away ? 'Sit down' : 'You') : name(id)}</span>{holds && <i title={`Writing ${holds.name}`}><Icon is="edit" /></i>}{away && id !== data.me && <small>called</small>}</button>; })}
         </div>
     );
-    const past = <div className="olds">{[...l.past].reverse().map((p) => <button key={p.s.id} onClick={() => p.room && enter(p.room)}><Small pieces={p.pieces} budget={p.s.budget ?? 40} /><span><small>{p.s.name}</small>“{p.line}”<em>{p.meant.filter((m) => m.done).length} of {p.meant.length} things we said we’d fix are fixed</em></span></button>)}</div>;
+    const past = <div className="olds">{[...l.past].reverse().map((p) => <button key={p.s.id} onClick={() => p.room && enter(p.room)}><Small pieces={p.pieces} budget={p.s.budget ?? 40} /><span><small>{p.s.name}</small>“{p.line}”<em>{p === l.past.at(-1) && !p.meant.some((m) => m.done) ? `${p.meant.length} things to fix first` : `${p.meant.filter((m) => m.done).length} of ${p.meant.length} things we said we’d fix are fixed`}</em></span></button>)}</div>;
     if (l.stopped && l.room) return (
         <div className="r-pause"><div className="r-left"><Head l={l} />{ring}{yes && <p className="asks">One answer is waiting for your yes. It’s on the right.</p>}</div>
             <div className="r-right"><Questions room={l.room} asked={l.asked} next={l.next} /><Talk room={l.room} asked={l.asked} /></div></div>

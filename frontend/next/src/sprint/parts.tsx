@@ -30,7 +30,7 @@ export function Head({ l }: { l: Look }) {
     return (
         <header className="s-head" data-full={full || undefined}>
             <div><h1>{headline(l)}</h1>
-                <p>{l.stopped ? answered(l) ? `Your yes ends the pause and opens ${l.next}. Until then nobody starts or finishes anything, so there’s time to say more.` : `${l.s.name} is over. Nobody starts or finishes anything until ${l.asked.length} questions are answered. Anybody can take one, and answers for everybody. Then ${l.next} opens.`
+                <p>{l.stopped ? answered(l) ? `Your yes ends the pause and opens ${l.next}. Until then nobody starts or finishes anything, so there’s time to say more.` : `Nobody starts or finishes anything until these ${l.asked.length} questions are answered${l.asked.some((q) => q.approval_mode === 'review') ? ', and a person has said yes where one is needed' : ''}. Then ${l.next} opens. Take a question, or just talk in the room: talking doesn’t end the pause.`
                     : full ? 'Nothing else can be finished until everybody has stopped to look at what changed.'
                     : `Each thing we finish uses some of the sprint’s ${l.budget} points: 1 for something small, 8 for something big. When they’re gone, everybody stops and looks back before doing more.`}</p></div>
             {!l.stopped && (full ? <button className="main" onClick={() => stop(l)}>Stop and look <Keys of="agree" /></button> : l.pieces.length > 0 && (sure ? <span className="sure"><button onClick={() => { setSure(false); void stop(l); }}>Stop everybody at {l.spent} of {l.budget}</button><button className="quiet" onClick={() => setSure(false)}>Carry on</button></span> : <button className="quiet" onClick={() => setSure(true)}>Stop early…</button>))}

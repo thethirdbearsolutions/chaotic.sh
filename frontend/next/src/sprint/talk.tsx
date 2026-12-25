@@ -14,7 +14,7 @@ const TAKES = /^I've (got|let go of) \*\*([\w-]+)\*\*/;
 
 export function Here({ room, size = 22 }: { room: Room; size?: number }) {
     const there = room.people.filter((p) => p.here), called = room.people.filter((p) => p.wanted && !p.joined_at && p.user_id !== data.me);
-    return <span className="here"><span className="faces">{there.map((p) => <Face key={p.user_id} id={p.user_id} size={size} />)}</span><span className="note">{there.length ? `${there.length} here` : 'Nobody here yet'}{called.length ? `, waiting for ${called.map((p) => p.user.name).join(' and ')}` : ''}</span></span>;
+    return <span className="here"><span className="faces">{there.map((p) => <Face key={p.user_id} id={p.user_id} size={size} />)}</span><span className="note">{there.length ? `${there.length} here` : 'Nobody here yet'}{called.length ? `. ${called.map((p) => p.user.name).join(' and ')} ${called.length > 1 ? 'were' : 'was'} asked to come` : ''}</span></span>;
 }
 
 export function Talk({ room, asked = [] }: { room: Room; /** The pause's questions, whose answers belong in what was said. */ asked?: Question[] }) {
@@ -90,6 +90,7 @@ export function Questions({ room, asked, next }: { room: Room; asked: Question[]
                 <li key={q.id} data-is={done ? 'done' : waits ? 'yes' : q.claim ? 'taken' : 'open'}>
                     <b>{asks(q.prompt)[0]}</b><header><span className="note">{plainName(q)}</span><span className="state">{done ? <><Icon is="check" />{a!.attested_by_name} answered</> : waits ? 'Needs your yes' : mine ? 'You have it' : q.claim ? <><Face id={q.claim.user_id} size={16} />{q.claim.user.name} is writing</> : 'Free: anybody can answer'}</span></header>
                     {!done && asks(q.prompt)[1] && <p>{asks(q.prompt)[1]}</p>}
+                    {!a && q.approval_mode !== 'auto' && <p>{q.approval_mode === 'review' ? 'Once it’s answered, a person has to say yes to it.' : 'Only a person can answer it.'}</p>}
                     {waits && <><div className="answered"><Face id={a!.attested_by} size={18} /><Prose md={a!.note ?? ''} /></div>
                         <span className="pair"><button className="main" onClick={() => go('POST', `/rituals/${q.id}/approve`, {})}>{last ? `Say yes, and open ${next}` : 'Say yes'} <Keys of="agree" /></button><button className="take" onClick={() => talkBox.focus()}>Not yet: say why</button></span></>}
                     {!a && !q.claim && <button className="take" onClick={() => answer(q)}>I’ll answer it{q === free && <Keys of="take" />}</button>}
