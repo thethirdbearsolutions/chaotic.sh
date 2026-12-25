@@ -77,24 +77,27 @@ async def invite(
     Raises AlreadyMember, InvitationPending, or MembershipChanged when the
     sender may no longer send it."""
     teams = TeamService()
-    # Already a member? Every account at the address, ignoring case: an
-    # older database can hold two that differ only in case (left without
-    # email_folded by migration 0034), and the address is a member if
-    # either account is (CHT-1804).
-    for account in await UserService().find_by_email_ignoring_case(invitation_in.email):
-        if await teams.get_member(team.id, account.id):
-            raise AlreadyMember
+    async with atomic():
+        # Checked under the lock: two sent together would both pass (CHT-2599).
+        await take_writer_lock()
+        # Already a member? Every account at the address, ignoring case: an
+        # older database can hold two that differ only in case (left without
+        # email_folded by migration 0034), and the address is a member if
+        # either account is (CHT-1804).
+        for account in await UserService().find_by_email_ignoring_case(invitation_in.email):
+            if await teams.get_member(team.id, account.id):
+                raise AlreadyMember
 
-    # One live invitation per (team, address) (CHT-1265 review F5): with
-    # two, accepting used up both and silently applied whichever role
-    # the first claim carried. Cancel the old one to send another; the
-    # refusal says so, with the id to cancel, since the usual reason to
-    # invite again is that the first email never arrived (CHT-1824).
-    pending = await teams.get_live_invitation(team.id, invitation_in.email)
-    if pending:
-        raise InvitationPending(pending.id)
+        # One live invitation per (team, address) (CHT-1265 review F5): with
+        # two, accepting used up both and silently applied whichever role
+        # the first claim carried. Cancel the old one to send another; the
+        # refusal says so, with the id to cancel, since the usual reason to
+        # invite again is that the first email never arrived (CHT-1824).
+        pending = await teams.get_live_invitation(team.id, invitation_in.email)
+        if pending:
+            raise InvitationPending(pending.id)
 
-    invitation = await teams.create_invitation(team, invitation_in, sender)
+        invitation = await teams.create_invitation(team, invitation_in, sender)
 
     # CHT-1251: the invitation token is otherwise undeliverable without DB
     # access (TeamInvitationResponse deliberately omits it) -- email the
