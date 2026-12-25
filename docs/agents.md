@@ -764,7 +764,7 @@ before any tool runs. Send a larger file through the stdio server's
 `path`, or with `chaotic issue attach`.
 
 A project has one active sprint, shared by everyone in it. It is not one per
-agent or lane. It measures change, not time: nothing schedules it, and it ends
+agent or lane. It measures work closed, not time: nothing schedules it, and it ends
 when somebody closes it, which going over budget forces. How fast to work is
 [pace](#pace), which is separate. [sprint-lifecycle.md](sprint-lifecycle.md) has
 the whole of it.
