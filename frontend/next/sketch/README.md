@@ -8,6 +8,11 @@ npm run sketch:open     # then http://127.0.0.1:24500
 npm run sketch          # only builds it, into sketch/out: open that from any static host
 ```
 
+On the Sprint page a strip on top, which isn't part of the app, switches between
+three ideas for it and between moments of the sprint: filling up, full, the
+pause, all answered, the next one. "Let something finish" moves it on. In the
+pause people talk by themselves for about two minutes, and Heron answers you.
+
 `server.js` stands in for the server and answers in its real shapes. `shop.js`
 is the shop: tickets, people, the inbox. `story.js` is what the Web shop's
 sprints went on, their pauses and their rooms, and `pause.js` is the part of the

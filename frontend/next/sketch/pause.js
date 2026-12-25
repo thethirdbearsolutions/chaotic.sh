@@ -29,7 +29,7 @@
   const person = (id, x) => ({ user_id: id, wanted: false, joined_at: null, here: false, ...x });
   const room = (x) => { const r = { id: uid(), team_id: team, project_id: P.id, about: null, sprint_id: null, opened_by_id: me.id, ended_at: null, ended_by_id: null, outcome: null, people: [], ...x }; r.url = `/document/${r.id}/chat`; rooms.unshift(r); return r; };
   // What's left of a pause: who takes what, and a line to keep. The ids in it are what lets anyone look up what came of it.
-  const outcome = (line, mend) => `**What we’d mend first:**\n\n${mend.map(([t, w]) => `- ${named(t).identifier}, ${t}: ${w ?? 'nobody has it yet'}`).join('\n')}\n\n> ${line}`;
+  const outcome = (line, mend) => `**What we’d fix first:**\n\n${mend.map(([t, w]) => `- ${named(t).identifier}, ${t}: ${w ?? 'nobody has it yet'}`).join('\n')}\n\n> ${line}`;
 
   T.sprints.forEach((x, n) => {
     const last = n === T.sprints.length - 1, s = sprint({ id: last ? current.id : uid(), name: x.name, status: last ? 'active' : 'completed', activated_at: ago(x.from), closed_at: last ? null : ago(x.open), created_at: ago(x.from + 1), updated_at: ago(x.to ?? 0) });
@@ -60,6 +60,7 @@
   const STEPS = ['filling', 'nearly', 'full', 'pause', 'settled', 'next'];
   const live = D.sprints.find((s) => s.id === current.id), after = D.sprints[0], coming = T.sprints.at(-1).next.map(([points, title, by, g]) => ({ i: Object.assign(named(title), { parent_id: goal(g), estimate: points }), points, by: idOf(by), was: { ...named(title) } }));
   const base = { spent: spent.length, said: said.length, answered: answered.length, rooms: rooms.length, live: { ...live }, after: { ...after }, number };
+  const mended = T.pause.mend.flatMap(([t]) => (named(t) ? [[named(t), { ...named(t) }]] : []));
   let at = 0, claims = {}, pause = null, timers = [], replied = false, told = 0;
   const wait = (s, run) => timers.push(setTimeout(run, s * 1000));
   const tell = (entity, data = {}, type = 'updated') => send(type, entity, data);
@@ -97,7 +98,7 @@
     at = 3; const X = T.pause, began = sofar ? Date.now() - X.since * M : Date.now(), t = (m) => new Date(began + m * M).toISOString();
     Object.assign(live, { limbo: true });
     pause = room({ reason: 'Sprint 14: limbo', sprint_id: live.id, opened_at: t(0), people: X.called.map((p) => person(idOf(p), { wanted: true })),
-      about: 'Sprint 14 is full, so the shop has stopped to look at itself. Three questions want one answer each, for all of us.' });
+      about: (live.in_arrears ? 'Sprint 14 is full, so' : `Sprint 14 was stopped early, at ${live.points_spent} of ${live.budget} points, and`) + ' the shop has stopped to look at itself. Three questions want one answer each, for all of us.' });
     if (sofar) {
       for (const [p, m] of Object.entries(X.come)) pause.people.push(person(idOf(p), { joined_at: t(m), here: true }));
       X.before.forEach(([m, ...what]) => act(what, t(m)));
@@ -113,6 +114,7 @@
     spent.length = base.spent; said.length = base.said; answered.length = base.answered; rooms.splice(0, rooms.length - base.rooms);
     while (D.sprints[0].id !== after.id) D.sprints.shift();
     Object.assign(live, base.live); Object.assign(after, base.after);
+    for (const [i, was] of mended) Object.assign(i, was);
     for (const c of coming) { Object.assign(c.i, c.was); tell('issue', full(c.i)); }
     coming.slice(0, n >= 2 ? 3 : n ? 2 : 0).forEach((c, k, all) => finish(c, ago((all.length - k) * 0.25 + (n > 2 ? T.pause.since / 60 : 0))));
     if (n >= 3) shut(true);

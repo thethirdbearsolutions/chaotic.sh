@@ -17,7 +17,7 @@ function mode(): keyof typeof MODES | null {
     if (screen.menu) return 'choosing';
     if (screen.prompt) return 'asked';
     if (screen.draft) return 'filing';
-    return writing() ? (document.activeElement!.closest('.mouth') ? 'talking' : 'writing') : null;
+    return writing() ? (document.activeElement!.closest('.mouth') ? 'talking' : document.activeElement!.closest('.questions') ? 'asked' : 'writing') : null;
 }
 /** Those that would do nothing where you are aren't said. */
 const does = (m: keyof typeof MODES, id: string) => id === 'takefile' ? !!screen.draft && !!screen.menu?.wide : id === 'aslist' ? !!screen.menu?.list && !screen.draft
@@ -27,7 +27,7 @@ const does = (m: keyof typeof MODES, id: string) => id === 'takefile' ? !!screen
 function hints(): Hint[] {
     const m = mode();
     if (!hands.met && m) return [];
-    if (m) return MODES[m].filter((x) => does(m, x.id)).map((x) => ({ id: x.id, keys: x.keys, word: x.id === 'answer' ? screen.prompt!.action.toLowerCase() : x.line }));
+    if (m) return MODES[m].filter((x) => does(m, x.id)).map((x) => ({ id: x.id, keys: x.keys, word: x.id === 'answer' ? (screen.prompt?.action.toLowerCase() ?? 'answer') : x.line }));
     // A key does one thing: the first that can be done here, as the keyboard itself picks.
     const taken = new Set<string>();
     return COMMANDS.flatMap((c) => {
