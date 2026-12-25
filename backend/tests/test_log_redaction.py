@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from run_away import assert_keeps_pace
+
 from app import log_redaction
 from app.enums import TokenKind
 from app.log_redaction import (
@@ -281,34 +283,28 @@ class TestScanCap:
         # up to _MAX_DECODE decodes of each name for the credential check.
         assert sum(decoded) <= (2 * log_redaction._MAX_DECODE) * len(query)
 
-    @pytest.mark.parametrize("name", [
-        "[]" * 4094 + "x", "[a]" * 2725 + "%252525x", "[]" * 4090 + "%252525x", "x" + "[" * 8000,
-    ])
-    def test_a_crafted_name_costs_linear_time(self, name):
+    @staticmethod
+    def _keeps_pace(before, unit, after):
+        def target(length):
+            query = before + unit * ((length - len(before) - len(after)) // len(unit)) + after
+            return lambda: redact_request_target("/p?" + query)
+
+        assert_keeps_pace(target, log_redaction.MAX_SCANNED // 32, log_redaction.MAX_SCANNED)
+        assert "omitted" not in target(log_redaction.MAX_SCANNED)()
+
+    @pytest.mark.parametrize("unit,after", [("[]", "x"), ("[a]", "%252525x"), ("[]", "%252525x"), ("[", "")])
+    def test_a_crafted_name_costs_linear_time(self, unit, after):
         """PR #626 review, 1: an unanchored suffix search was quadratic,
         about a second per crafted request on the event loop."""
-        import time
+        self._keeps_pace("x", unit, after + "=v")
 
-        query = (name + "=v")[: log_redaction.MAX_SCANNED]
-        started = time.perf_counter()
-        redact_request_target("/p?" + query)
-        assert time.perf_counter() - started < 0.2
-
-    @pytest.mark.parametrize("value", [
-        "a" * 8000 + "3d", "a=" * 4000, "%253D" * 1600, "/" * 7998 + "3d", "[" * 7998 + "=x",
+    @pytest.mark.parametrize("unit,after", [
+        ("a", "3d"), ("a=", ""), ("%253D", ""), ("/", "3d"), ("[", "=x"),
     ])
-    def test_a_crafted_nested_value_costs_linear_time(self, value):
+    def test_a_crafted_nested_value_costs_linear_time(self, unit, after):
         """CHT-2222: looking for a credential name inside a value must not
-        go quadratic on a long value."""
-        import time
-
-        query = ("v=" + value)[: log_redaction.MAX_SCANNED]
-        started = time.perf_counter()
-        logged = redact_request_target("/p?" + query)
-        # Linear runs take a few ms; a quadratic scan of 8 KB takes far
-        # longer (PR #725 review, M4).
-        assert time.perf_counter() - started < 0.05
-        assert logged.startswith("/p?v=")
+        go quadratic on a long value (PR #725 review, M4)."""
+        self._keeps_pace("v=", unit, after)
 
     def test_a_long_path_is_omitted(self):
         path = "/" + "a" * log_redaction.MAX_SCANNED + f"ck_{HEX}"
