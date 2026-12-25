@@ -359,8 +359,8 @@ Set it up on day one:
    instead of the whole ticket. If that comment was deleted meanwhile,
    it starts from about when it was posted, so a comment or two may
    repeat; skip ids you have handled. (An MCP connector's `issue_view`
-   shows only the newest 20 comments; use the CLI's `chaotic issue
-   comments` to read more.)
+   shows the newest 20 comments; `before`, with the first one's
+   `created_at`, gives the 20 before it.)
 
    `await` skips your own comments by default, so a session never wakes
    itself. That relies on each session having its own identity: sessions
@@ -893,8 +893,9 @@ filter rather than assume you saw everything. Pass `detail: true` for the
 full response-schema rows; use `issue_view`/`doc_view` for one record.
 `activity_recent` cuts `old_value`/`new_value` to a 200-character preview
 with an explicit `...(+N chars)` marker, and `issue_view` returns the
-newest 20 comments with `comment_count` plus compact sub-issue rows with
-`sub_issue_count`. The projection is part of the
+newest 20 comments with `comment_count` and `earlier_comments` (how many
+came before those) plus compact sub-issue rows with `sub_issue_count`. With
+`before`, it returns only earlier comments, not the rest of the ticket. The projection is part of the
 cross-transport contract (`_meta.response_shapes` in
 `docs/mcp-toolset-schema.json`), so both servers return identical shapes.
 

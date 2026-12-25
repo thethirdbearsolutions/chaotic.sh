@@ -858,11 +858,27 @@ class TestIssueViewBody:
     async def test_caps_comments_and_reports_counts(self, fake):
         result = await _tools(fake)["issue_view"]("CHT-1")
         assert result["comment_count"] == 25
+        assert result["earlier_comments"] == 5
         assert len(result["comments"]) == RESPONSE_SHAPES["issue_view_comment_cap"]
         assert result["comments"][-1] == {"id": "c24"}  # newest kept
         assert fake.calls_to("list_comments") == [(("i1", RESPONSE_SHAPES["issue_view_fetch_limit"]), {})]
         assert result["sub_issue_count"] == 1
         assert set(result["sub_issues"][0]) == set(RESPONSE_SHAPES["compact_issue_fields"])
+
+    async def test_comments_of_one_time_stay_on_one_page(self, fake, monkeypatch):
+        """Or `before` that time would skip those the page left out."""
+        stamps = [f"2026-01-01T00:00:{min(n, 8) if n < 12 else n:02}Z" for n in range(30)]  # 8 to 11 alike
+
+        async def comments(issue_id, limit, skip=0):
+            return [{"id": f"c{n}", "created_at": at} for n, at in enumerate(stamps)][skip:skip + limit]
+
+        monkeypatch.setattr(fake, "list_comments", comments)
+        view = _tools(fake)["issue_view"]
+        newest = await view("CHT-1")
+        assert [c["id"] for c in newest["comments"]] == [f"c{n}" for n in range(8, 30)]
+        assert newest["earlier_comments"] == 8
+        rest = await view("CHT-1", before="2026-01-01T02:00:08+02:00")  # the same time, in another zone
+        assert [c["id"] for c in rest["comments"]] == [f"c{n}" for n in range(8)]
 
     async def test_pages_past_the_fetch_limit(self, fake, monkeypatch):
         """Past one page the count and the newest comments stay right

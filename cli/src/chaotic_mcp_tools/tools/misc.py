@@ -156,7 +156,7 @@ async def quota_report(
 
 async def activity_recent(
     backend: Backend,
-    limit: Annotated[int, Field(description="Maximum number of activity entries to return.", ge=1, le=200)] = 20,
+    limit: Annotated[int, Field(description="Most activity entries to return.", ge=1, le=200)] = 20,
     project: Annotated[
         str | None,
         Field(description="Restrict to one project (id, key, or name). Omit for team-wide activity.")
