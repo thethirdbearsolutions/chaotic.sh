@@ -53,6 +53,10 @@
 - Push, then run `just before-merge` as the last thing before merging: two
   branches can each add a migration with the same number, git merges both, and
   main is broken (CHT-2672). It takes a second.
+- After merging, run `just check-main --last`. If it says three or more were
+  merged since the last full run on main, start one: `just check-main`
+  (CHT-2703). If it's red, nothing is merged but the mend, or a revert of
+  what broke it.
 
 ### 6. This Repo Is Public
 Any Chaotic instance, including the one this project is tracked in, may

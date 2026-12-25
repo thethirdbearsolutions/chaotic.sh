@@ -87,6 +87,10 @@ ci-android:
 before-merge *branch:
     python3 scripts/check-merge.py -- {{ if branch == "" { "" } else { quote(branch) } }}
 
+# After every few merges: does everything pass on main itself? (CHT-2703)
+check-main *args:
+    python3 scripts/check-main.py {{ args }}
+
 # Pyflakes-rule lint for backend, CLI and e2e (what CI runs; CHT-1362, CHT-1382)
 lint:
     cd backend && uv run ruff check .
