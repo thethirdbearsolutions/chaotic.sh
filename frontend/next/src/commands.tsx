@@ -463,10 +463,8 @@ export const onPointer = () => { field = null; };
  * next press Enter or Space, and it would press that button again. A dialog keeps
  * it, for its own keys.
  */
-export const onRelease = () => { const el = document.activeElement as HTMLElement | null; if (el?.closest('button, a, [role=button]') && !el.closest('[role=dialog]')) el.blur(); };
+export const onRelease = () => { const el = document.activeElement as HTMLElement | null; if (el?.closest('button, a') && !el.closest('[role=dialog]')) el.blur(); };
 export function onKey(e: KeyboardEvent) {
-    // A picture is open over the page, whatever has the focus.
-    if (document.querySelector('dialog[open]')) return;
     if (['Shift', 'Meta', 'Control', 'Alt'].includes(e.key) || e.isComposing) return;
     const el = e.target as HTMLElement;
     const typing = el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
@@ -484,7 +482,7 @@ export function onKey(e: KeyboardEvent) {
     if (screen.menu || screen.prompt) return;
     if (typing && !(mod && !['mod+z', 'mod+shift+z', 'mod+a', 'mod+i', 'mod+backspace'].includes(key))) return;
     // A button or link you have tabbed to keeps its own Enter and Space.
-    if ((key === 'enter' || key === 'space') && el.closest('button, a, [role=button]') && !el.closest('[role=option]') && el.matches(':focus-visible')) return;
+    if ((key === 'enter' || key === 'space') && el.closest('button, a') && !el.closest('[role=option]') && el.matches(':focus-visible')) return;
     const full = chord ? `${chord} ${key}` : key;
     chord = '';
     clearTimeout(chordTimer);

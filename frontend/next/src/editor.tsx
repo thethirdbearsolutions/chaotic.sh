@@ -5,7 +5,6 @@ import { EditorState } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { data, issueOf } from './data.ts';
-import { again, fileOf, mark, open, show } from './files.ts';
 import { safeHtml } from './prose.ts';
 import { RICH, editable } from './rich.ts';
 import { openIssue } from './screen.ts';
@@ -36,8 +35,8 @@ function Plain(p: Props) {
     useLayoutEffect(() => { if (text !== null) { field.current!.focus(); field.current!.setSelectionRange(text.length, text.length); } }, [text === null]);
     useEffect(() => { p.into?.({ focus: start, clear: () => setText(null) }); });
     if (text === null) return (
-        <div tabIndex={0} role="textbox" aria-label={p.label} aria-multiline onMouseDown={() => { mouse.current = true; }} onFocus={(e) => { if (!mouse.current && e.target === e.currentTarget) start(); }}
-            onClick={(e) => { mouse.current = false; if (!(e.target as HTMLElement).closest('a, summary, [data-file]') && getSelection()?.isCollapsed !== false) start(); }}><Prose md={p.value} /></div>
+        <div tabIndex={0} role="textbox" aria-label={p.label} aria-multiline onMouseDown={() => { mouse.current = true; }} onFocus={() => { if (!mouse.current) start(); }}
+            onClick={(e) => { mouse.current = false; if (!(e.target as HTMLElement).closest('a, summary') && getSelection()?.isCollapsed !== false) start(); }}><Prose md={p.value} /></div>
     );
     return <>
         <textarea ref={field} className="plain" aria-label={p.label} placeholder={p.hint} value={text} onChange={(e) => { setText(e.target.value); p.onChange(e.target.value, given.current); }} onBlur={() => { if (away(field.current)) return; setText(null); p.onLeave?.(); }}
@@ -77,8 +76,6 @@ function Rich(props: Props) {
         content: props.value, contentType: 'markdown',
         editorProps: {
             attributes: { class: 'prose', 'aria-label': props.label, role: 'textbox' },
-            // A file's address needs the token, which another tab wouldn't send.
-            handleClick: (_v, _at, e) => { const a = (e.target as HTMLElement).closest('a'), id = a && fileOf(a.getAttribute('href')); if (id) void open(id, a); return !!id; },
             handleKeyDown: (_v, e) => {
                 const { folk: f, at: n, ask: a } = live.current;
                 if (!a || !f.length) return false;
@@ -136,20 +133,9 @@ export function Prose({ md }: { md: string }) {
                 return p;
             }));
         }
-        mark(box);
         return box.innerHTML;
     }, [md]);
-    return <Shown html={html} />;
-}
-/** Safe HTML on the page, with its files. */
-export function Shown({ html, className = 'prose' }: { html: string; className?: string }) {
-    const box = useRef<HTMLDivElement>(null);
-    useLayoutEffect(() => show(box.current!), [html]);
-    useEffect(again, [data.caught]);
-    const fileAt = (e: { target: EventTarget }) => { const el = e.target as HTMLElement; /* Inside a link, the link is what you press. */ return el.closest<HTMLElement>('a[href]') ?? el.closest<HTMLElement>('img[data-file]'); };
-    const press = (e: React.SyntheticEvent) => { const el = fileAt(e); if (!el?.dataset.file) return false; e.preventDefault(); void open(el.dataset.file, el); return true; };
-    return <div ref={box} className={className} dangerouslySetInnerHTML={{ __html: html }} onAuxClick={(e) => { if (e.button === 1) press(e); }} onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('img[data-file]')) press(e); }} onClick={(e) => {
-        if (press(e)) return;
+    return <div className="prose" dangerouslySetInnerHTML={{ __html: html }} onClick={(e) => {
         const a = (e.target as HTMLElement).closest('a');
         if (!a || e.metaKey || e.ctrlKey) return;
         const i = a.dataset.issue && issueOf(a.dataset.issue);

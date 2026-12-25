@@ -3,8 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { nameOf, openBlockers, answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply, decided } from './data.ts';
 import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus, type Decision } from './commands.tsx';
 import { byName, type Line } from './desk.ts';
-import { Prose, Shown, Writing, type Hand } from './editor.tsx';
-import { mark } from './files.ts';
+import { Prose, Writing, type Hand } from './editor.tsx';
 import { listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
 import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon, once, useLetGo, verdictName } from './ui.tsx';
@@ -52,7 +51,6 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                             {wants.attestation_note ? <Prose md={wants.attestation_note} /> : <p className="note">Nothing yet. It waits for your word.</p>}</section>}
                     </div>
                     {wants && <Choice yes="Approve" no="Send back" on={{ kind: 'approval', issue: i, approval: wants }} />}
-                    <Files issue={i} />
                     {kids.length > 0 && <Kids kids={kids} over={over} />}
                     {!quick && <Thread key={`t${same}${screen.redraw}`} issue={i} above={wants ? undefined : line?.words} shown={wants?.attestation_note} />}
                 </div>
@@ -117,24 +115,6 @@ function Description({ issue: i }: { issue: Issue }) {
     useEffect(() => { flush.add(save); return () => { flush.delete(save); leave(); }; }, []);
     return <div className="description"><Writing value={i.description ?? ''} label="Description" hint="Add a description…" onLeave={leave} into={(h) => { current.describe = h.focus; }}
         onChange={(md, before) => { base.current = before; over.current ??= before; text.current = md; clearTimeout(timer.current); timer.current = window.setTimeout(save, 2500); }} /></div>;
-}
-
-/** Files on the ticket that nothing written on it shows. */
-function Files({ issue: i }: { issue: Issue }) {
-    const files = data.files.get(i.id), said = [i.description ?? '', ...(data.comments.get(i.id) ?? []).map((c) => c.content), ...(data.activity.get(i.id) ?? []).filter((a) => a.activity_type === 'ritual_attested').map((a) => a.new_value ?? '')].join('\n');
-    const loose = files?.filter((f) => !said.includes(`/api/attachments/${f.id}/content`)) ?? [], key = loose.map((f) => f.id).join();
-    const html = useMemo(() => {
-        const box = new DOMParser().parseFromString('', 'text/html').body;
-        for (const f of loose) {
-            const el = box.ownerDocument.createElement(f.content_type.startsWith('image/') ? 'img' : 'a');
-            if (el.tagName === 'IMG') { el.setAttribute('src', f.url); el.setAttribute('alt', f.filename); } else { el.setAttribute('href', f.url); el.textContent = f.filename; }
-            box.append(el);
-        }
-        mark(box);
-        return box.innerHTML;
-    }, [key]);
-    if (files === null) return <p className="note">The files on this ticket could not be loaded.</p>;
-    return html ? <section className="files" aria-label="Files"><h2>Files</h2><Shown html={html} className="prose thumbs" /></section> : null;
 }
 
 /** A ticket in one line, on a page about something else. */
