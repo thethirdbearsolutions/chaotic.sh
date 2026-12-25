@@ -123,3 +123,5 @@ dialog.large footer { padding: 0 12px; display: flex; justify-content: center; a
 .picked { white-space: nowrap; }
 /* What just happened comes before what you could do: spare keys go to make room for it. */
 .says.news { flex: 1 0 auto; max-width: 620px; }
+/* Nobody has pressed a key yet: it says it's there, and no more. */
+.echo[data-quiet] .hints button { color: var(--faint, var(--quiet)); } .echo[data-quiet] kbd { background: none; border-color: transparent; }
