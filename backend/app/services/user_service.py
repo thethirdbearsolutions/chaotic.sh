@@ -647,7 +647,7 @@ class UserService:
             if key_ids:
                 await OxydeAPIKey.objects.filter(id__in=key_ids).update(is_active=False)
             await OxydeUser.objects.filter(id=user.id).update(is_active=False)
-            await AgentService()._retire_identities(
+            identities = await AgentService()._retire_identities(
                 user.id, actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED,
             )
             revocations = RevocationService()
@@ -658,6 +658,9 @@ class UserService:
             agent_keys = [k.id for k in held if k.principal_user_id != user.id]
             if agent_keys:
                 await revocations.revoke_for_keys(agent_keys, actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED)
+        from app.services.owner_service import OwnerService  # it imports this module
+
+        await OwnerService().ask_anew(of=[user.id, *(i.id for i in identities)])
         user.is_active = False
         return key_ids
 
@@ -686,6 +689,8 @@ class UserService:
         A row naming the user as parent that is not an agent is never
         deleted along with them: its presence refuses the delete too.
         """
+        from app.services.owner_service import OwnerService  # it imports this module
+
         agent_service = AgentService()
         passed: dict[tuple[str, str], list[tuple[OxydeUser, int, bool]]] = {}
         async with revoking():
@@ -741,7 +746,7 @@ class UserService:
             # of their registrars registered are retired, not left alive
             # without a registrar (CHT-1498); ones they own are deleted
             # below with their other agents.
-            await agent_service._retire_identities(user.id)
+            retired = await agent_service._retire_identities(user.id)
             # The deletes below cascade their sessions away; revoking them
             # first moves the revocation epoch, so no cached validation
             # outlives the account (CHT-1523).
@@ -756,8 +761,9 @@ class UserService:
                 await revocations.revoke_for_keys(
                     [k.id for k in held], actor_id=None, reason=REASON_PRINCIPAL_DELETED,
                 )
+            projects = await OwnerService().leaving(list(going))
             for agent in agents:
-                await agent_service._retire_identities(agent.id)
+                retired += await agent_service._retire_identities(agent.id)
                 await TeamService().void_privileged_invitations_sent_by(agent.id, actor_id=agent.id)  # CHT-1504
                 await OxydeAPIKey.objects.filter(principal_user_id=agent.id).delete()
                 await agent.delete()
@@ -783,6 +789,7 @@ class UserService:
             from app.services.avatar_service import AvatarService
             await AvatarService.forget([user.id, *(agent.id for agent in agents)])
             await user.delete()
+        await OwnerService().ask_anew(projects, of=[i.id for i in retired])
         # Their address is free now: an account 0034 left without one,
         # at the same address ignoring case, takes it (CHT-1827).
         # Fail-soft: the delete has happened; startup retries.
