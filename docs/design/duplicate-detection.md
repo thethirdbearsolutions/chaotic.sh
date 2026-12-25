@@ -150,7 +150,7 @@ IssueService.create(issue_in, project, creator)
 * `issue_search`, which exists since CHT-2566 for search: an FTS5 table with
   its own copy of each title and description, a small table that says which
   row is which ticket, and three triggers that keep both in step (migration
-  `0082_issue_search`). Not external content, as this page first had it:
+  `0083_issue_search`). Not external content, as this page first had it:
   `issues` has a text id, and SQLite's hidden row numbers can change on
   VACUUM. Read `issue_fts` elsewhere on this page as this table.
 * `issue_embedding` (tier 1 only): `issue_id` PK/FK, `model_id` text,
