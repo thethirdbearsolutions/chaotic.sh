@@ -73,3 +73,7 @@ async def test_a_new_link_looks_as_it_does_in_the_list(db, test_project, test_us
     for ours, other in ((one, two), (two, one)):
         listed = IssueRelationResponse.model_validate((await issue_relations.list_relations(ours.id))[0])
         assert IssueRelationResponse.model_validate(issue_relations.seen_from(ours.id, made, other)) == listed
+        assert (listed.issue_id, listed.related_issue_id) == (ours.id, other.id)
+        assert listed.direction == ("outgoing" if ours is one else "incoming")
+        blocked = kind == IssueRelationType.BLOCKS and ours is two
+        assert listed.relation_type == ("blocked_by" if blocked else kind.value)

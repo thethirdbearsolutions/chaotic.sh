@@ -116,7 +116,8 @@ async def create_relation(
 ) -> OxydeIssueRelation:
     """Create a relationship between two issues, idempotently, refusing
     one across teams, one to itself, and a BLOCKS edge that would close a
-    cycle.
+    cycle. The caller has loaded both: one that is missing is not refused
+    here.
 
     The (issue_id, related_issue_id) pair has a UNIQUE constraint, and
     common CLI flows (e.g. `issue update --blocked-by X` re-run against
