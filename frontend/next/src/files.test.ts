@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const file = vi.hoisted(() => vi.fn());
 vi.mock('./server.ts', async (real) => ({ ...(await real<object>()), file }));
 vi.mock('./data.ts', () => ({ data: { files: new Map() }, toast: vi.fn() }));
-import { fileOf, mark, show } from './files.ts';
+import { again, fileOf, mark, open, show } from './files.ts';
 
 const A = '11111111-2222-3333-4444-555555555555', at = (id: string) => `/api/attachments/${id}/content`;
 const page = (html: string) => { const d = document.createElement('div'); d.innerHTML = html; mark(d); return d; };
@@ -50,6 +50,40 @@ describe('a picture', () => {
         const kept = page(`<img src="${at(id(100))}">`); show(kept); await settle();
         const url = kept.querySelector('img')!.getAttribute('src')!;
         for (let n = 101; n < 140; n++) { const leave = show(page(`<img src="${at(id(n))}">`)); await settle(); leave(); }
+        await settle();
         expect([gone.length > 5, gone.includes(url)]).toEqual([true, false]);
+    });
+    it('that couldn’t be had just now is asked for again; one that’s gone isn’t', async () => {
+        file.mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 503 })).mockRejectedValueOnce(Object.assign(new Error('no'), { status: 404 })).mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
+        const d = page(`<img src="${at(id(3))}" alt="a.png"><img src="${at(id(4))}" alt="b.png">`), leave = show(d); await settle();
+        expect([d.textContent, d.querySelectorAll('button').length]).toEqual(['a.png: it could not be loaded Try againb.png: it isn’t there, or isn’t yours to see', 1]);
+        document.body.append(d); again(); await settle();
+        expect([d.querySelector('img')!.getAttribute('src'), file.mock.calls.length]).toEqual(['blob:1', 3]);
+        leave(); d.remove(); again();
+        expect(file.mock.calls.length).toBe(3);
+    });
+    it('is asked for once more by nobody when the text round it changes, however many there are', async () => {
+        file.mockImplementation(async () => new Blob(['x'], { type: 'image/png' }));
+        const many = () => page(Array.from({ length: 45 }, (_, n) => `<img src="${at(id(200 + n))}">`).join('')), leave = show(many()); await settle();
+        leave(); show(many()); await settle();
+        expect(file.mock.calls.length).toBe(45);
+    });
+    it('is held while it’s open large, and let go once', async () => {
+        HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+        HTMLDialogElement.prototype.close = function () { this.open = false; this.onclose?.(new Event('close')); };
+        // Names no earlier test has used, for its pictures may be let go only now.
+        let n = 0; URL.createObjectURL = () => `blob:large${++n}`;
+        file.mockImplementation(async () => new Blob(['x'], { type: 'image/png' }));
+        const others = async (from: number) => { for (let n = from; n < from + 40; n++) { const leave = show(page(`<img src="${at(id(n))}">`)); await settle(); leave(); } await settle(); };
+        const d = page(`<img src="${at(id(300))}">`), leave = show(d), img = d.querySelector('img')!; document.body.append(d); await settle();
+        const url = img.getAttribute('src')!;
+        await Promise.all([open(id(300), img), open(id(300), img)]);
+        expect(document.querySelectorAll('dialog').length).toBe(1);
+        leave(); d.remove(); await others(301);
+        expect(gone).not.toContain(url);
+        dispatchEvent(new PopStateEvent('popstate')); await others(341);
+        expect([document.querySelectorAll('dialog').length, gone.filter((u) => u === url).length]).toEqual([0, 1]);
+        const late = page(`<img src="${at(id(300))}">`); await open(id(300), late.querySelector('img')!);
+        expect(document.querySelectorAll('dialog').length).toBe(0);
     });
 });

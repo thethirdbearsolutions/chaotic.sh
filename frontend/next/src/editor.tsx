@@ -5,7 +5,7 @@ import { EditorState } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { data, issueOf } from './data.ts';
-import { fileOf, mark, open, show } from './files.ts';
+import { again, fileOf, mark, open, show } from './files.ts';
 import { safeHtml } from './prose.ts';
 import { RICH, editable } from './rich.ts';
 import { openIssue } from './screen.ts';
@@ -145,7 +145,8 @@ export function Prose({ md }: { md: string }) {
 export function Shown({ html, className = 'prose' }: { html: string; className?: string }) {
     const box = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => show(box.current!), [html]);
-    const fileAt = (e: { target: EventTarget }) => (e.target as HTMLElement).closest<HTMLElement>('a, img[data-file]');
+    useEffect(again, [data.caught]);
+    const fileAt = (e: { target: EventTarget }) => { const el = e.target as HTMLElement; /* Inside a link, the link is what you press. */ return el.closest<HTMLElement>('a[href]') ?? el.closest<HTMLElement>('img[data-file]'); };
     const press = (e: React.SyntheticEvent) => { const el = fileAt(e); if (!el?.dataset.file) return false; e.preventDefault(); void open(el.dataset.file, el); return true; };
     return <div ref={box} className={className} dangerouslySetInnerHTML={{ __html: html }} onAuxClick={(e) => { if (e.button === 1) press(e); }} onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('img[data-file]')) press(e); }} onClick={(e) => {
         if (press(e)) return;

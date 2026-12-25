@@ -121,8 +121,8 @@ function Description({ issue: i }: { issue: Issue }) {
 
 /** Files on the ticket that nothing written on it shows. */
 function Files({ issue: i }: { issue: Issue }) {
-    const files = data.files.get(i.id), said = [i.description ?? '', ...(data.comments.get(i.id) ?? []).map((c) => c.content), ...(data.activity.get(i.id) ?? []).map((a) => a.new_value ?? '')].join('\n');
-    const loose = files?.filter((f) => !said.includes(f.id)) ?? [], key = loose.map((f) => f.id).join();
+    const files = data.files.get(i.id), said = [i.description ?? '', ...(data.comments.get(i.id) ?? []).map((c) => c.content), ...(data.activity.get(i.id) ?? []).filter((a) => a.activity_type === 'ritual_attested').map((a) => a.new_value ?? '')].join('\n');
+    const loose = files?.filter((f) => !said.includes(`/api/attachments/${f.id}/content`)) ?? [], key = loose.map((f) => f.id).join();
     const html = useMemo(() => {
         const box = new DOMParser().parseFromString('', 'text/html').body;
         for (const f of loose) {

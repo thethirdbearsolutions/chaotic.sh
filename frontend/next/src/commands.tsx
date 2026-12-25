@@ -463,8 +463,10 @@ export const onPointer = () => { field = null; };
  * next press Enter or Space, and it would press that button again. A dialog keeps
  * it, for its own keys.
  */
-export const onRelease = () => { const el = document.activeElement as HTMLElement | null; if (el?.closest('button, a') && !el.closest('[role=dialog]')) el.blur(); };
+export const onRelease = () => { const el = document.activeElement as HTMLElement | null; if (el?.closest('button, a, [role=button]') && !el.closest('[role=dialog]')) el.blur(); };
 export function onKey(e: KeyboardEvent) {
+    // A picture is open over the page, whatever has the focus.
+    if (document.querySelector('dialog[open]')) return;
     if (['Shift', 'Meta', 'Control', 'Alt'].includes(e.key) || e.isComposing) return;
     const el = e.target as HTMLElement;
     const typing = el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);

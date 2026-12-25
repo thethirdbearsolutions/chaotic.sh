@@ -311,6 +311,8 @@ export async function loadThread(id: string) {
     if (isNew(id)) return;
     try { await threadOf(id); } catch (e) { data.unread.add(id); unheard(e); changed(); throw e; }
 }
+/** Which asking for a ticket's files was the last: an earlier one may answer after it. */
+const listed = new Map<string, number>();
 async function threadOf(id: string) {
     const asked = changes.ask();
     const [comments, activity, relations] = await Promise.all([
@@ -322,7 +324,9 @@ async function threadOf(id: string) {
     data.unread.delete(id);
     learned();
     // Apart: the thread is worth reading without them.
-    api<FileOn[]>('GET', `/issues/${id}/attachments`).catch(() => data.files.get(id) ?? null).then((f) => { data.files.set(id, f); learned(); });
+    const n = (listed.get(id) ?? 0) + 1;
+    listed.set(id, n);
+    api<FileOn[]>('GET', `/issues/${id}/attachments`).catch(() => data.files.get(id) ?? null).then((f) => { if (listed.get(id) !== n) return; data.files.set(id, f); learned(); });
 }
 
 const LAST = 'chaotic_next_me';
