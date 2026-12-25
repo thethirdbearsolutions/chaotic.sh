@@ -82,11 +82,11 @@ function Title({ issue: i }: { issue: Issue }) {
 
 /** The one place that asks you for a decision, with the same two keys whatever it is. */
 /** `on`: what its buttons decide about, whatever else is selected. */
-export const Choice = ({ yes, no, on, more, children }: { yes: string; no?: string; on?: Decision; more?: React.ReactNode; children?: React.ReactNode }) => {
+export const Choice = ({ yes, no, on, more, children }: { yes: string; no?: string; on?: Decision; more?: (keys: boolean) => React.ReactNode; children?: React.ReactNode }) => {
     // With others selected, the keys are about those.
     const now = targets(), keys = !on || (now.length === 1 && now[0] === on.issue.id);
     return <section className="decide" aria-label="Your decision">{children}
-        <footer><button className="main" onClick={once(() => first(on))}>{yes} {keys && <Keys k="1" />}</button>{no && <button onClick={once(() => second(on))}>{no} {keys && <Keys k="2" />}</button>}{more}</footer>
+        <footer><button className="main" onClick={once(() => first(on))}>{yes} {keys && <Keys k="1" />}</button>{no && <button onClick={once(() => second(on))}>{no} {keys && <Keys k="2" />}</button>}{more?.(keys)}</footer>
     </section>;
 };
 function WhatWasSaid({ issue: i }: { issue: Issue }) {
@@ -98,7 +98,7 @@ function WhatWasSaid({ issue: i }: { issue: Issue }) {
 }
 function Place({ issue: i }: { issue: Issue }) {
     const d = decisionOn(i);
-    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d} more={<button onClick={() => show(pickRepeat(i))}>A repeat of… <Keys k="m m" /></button>}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
+    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d} more={(keys) => <button onClick={() => show(pickRepeat(i))}>A repeat of… {keys && <Keys k="m m" />}</button>}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
 }
 
 function Description({ issue: i }: { issue: Issue }) {
