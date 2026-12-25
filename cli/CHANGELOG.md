@@ -7,6 +7,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+- A ticket now says what was last decided about it (CHT-2567): the API and the MCP tools give `last_decision`, with `verdict` (`approved` or `sent_back`), who, when and their note. Sent back stands until somebody asks for approval again, and approved until the status changes.
+
 ## [0.2.1] - 2026-12-25
 
 0.2.0 was tagged but never reached PyPI, so this is the first release you can

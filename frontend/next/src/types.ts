@@ -10,6 +10,7 @@ export interface Issue {
     status: Status; priority: Priority; issue_type: Kind; estimate: number | null; assignee_id: string | null;
     creator_id: string | null; creator_name: string | null; sprint_id: string | null; parent_id: string | null;
     creator?: Principal | null; assignee?: Principal | null; /** Under way though its claim still waits for approval. */ claim_pending_review?: boolean;
+    /** What a person last said to the work, while it's news. */ last_decision?: Said | null;
     labels: Label[]; created_at: string; updated_at: string; completed_at: string | null;
 }
 export interface Person { user_id: string; name: string; mention_handle: string | null; is_agent: boolean; role: 'owner' | 'admin' | 'member' | null; owner_name: string | null; kind?: string | null; avatar_url: string | null }
@@ -28,6 +29,8 @@ export interface Approval {
     ritual_id: string; ritual_name: string; ritual_prompt: string; trigger: string; approval_mode: 'review' | 'gate';
     requested_by_name: string; requested_at: string | null; attestation_note: string | null; rejected_at: string | null;
 }
+/** `at` is null for one of your own that the server hasn't got yet. */
+export interface Said { verdict: string; ritual_name: string; by_id: string | null; by_name: string | null; at: string | null; note: string | null }
 /** Work waiting for approval, and what you said to it. */
 export interface Decision extends Approval { id: string; issue_id: string; verdict: string | null; note: string | null }
 export type Patch = Partial<Pick<Issue, 'title' | 'description' | 'status' | 'priority' | 'issue_type' | 'estimate' | 'assignee_id' | 'sprint_id' | 'parent_id'>> & { label_ids?: string[] };

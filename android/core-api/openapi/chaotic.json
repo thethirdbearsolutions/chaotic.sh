@@ -16345,6 +16345,17 @@
             "title": "Claim Pending Review",
             "default": false
           },
+          "last_decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueDecision"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was last decided about the work, while it's news: sent back, until somebody asks for approval again; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -16394,6 +16405,75 @@
         ],
         "title": "IssueCreateResponse",
         "description": "A new issue, as its author sees it: with `warnings` about\n@handles in the description that reached nobody (CHT-2270)."
+      },
+      "IssueDecision": {
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "title": "Verdict",
+            "description": "`approved` or `sent_back`. There may be more kinds later."
+          },
+          "ritual_id": {
+            "type": "string",
+            "title": "Ritual Id"
+          },
+          "ritual_name": {
+            "type": "string",
+            "title": "Ritual Name"
+          },
+          "by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By Id",
+            "description": "Who decided. Null if their account is gone."
+          },
+          "by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By Name"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "What they said with it: always there when they sent it back."
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict",
+          "ritual_id",
+          "ritual_name",
+          "by_id",
+          "by_name",
+          "at",
+          "note"
+        ],
+        "title": "IssueDecision",
+        "description": "What a person decided about a ticket's work (CHT-2567)."
       },
       "IssueDescriptionRevisionListItem": {
         "properties": {
@@ -17315,6 +17395,17 @@
             "title": "Claim Pending Review",
             "default": false
           },
+          "last_decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueDecision"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was last decided about the work, while it's news: sent back, until somebody asks for approval again; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -17837,6 +17928,17 @@
             "type": "boolean",
             "title": "Claim Pending Review",
             "default": false
+          },
+          "last_decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueDecision"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was last decided about the work, while it's news: sent back, until somebody asks for approval again; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
           },
           "created_at": {
             "type": "string",
