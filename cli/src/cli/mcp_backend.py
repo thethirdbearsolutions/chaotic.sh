@@ -494,8 +494,23 @@ class RestBackend:
     async def get_document(self, document_id: str) -> dict:
         return await self._call(self._client().get_document, document_id)
 
-    async def list_document_comments(self, document_id: str) -> list:
-        return await self._call(self._client().get_document_comments, document_id)
+    async def list_document_comments(self, document_id: str, *, skip: int = 0, limit: int = 100) -> list:
+        return await self._call(self._client().get_document_comments, document_id, skip=skip, limit=limit)
+
+    async def create_document_comment(self, document_id: str, content: str) -> dict:
+        return await self._call(self._client().create_document_comment, document_id, content)
+
+    async def list_rooms(self, project_id: str, *, limit: int) -> list:
+        return await self._call(self._client().get_rooms, project_id, limit=limit)
+
+    async def get_room(self, room_id: str) -> dict:
+        return await self._call(self._client().get_room, room_id)
+
+    async def join_room(self, room_id: str) -> dict:
+        return await self._call(self._client().join_room, room_id)
+
+    async def leave_room(self, room_id: str) -> dict:
+        return await self._call(self._client().leave_room, room_id)
 
     async def list_document_issues(self, document_id: str) -> list:
         return await self._call(self._client().get_document_issues, document_id)

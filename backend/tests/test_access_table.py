@@ -207,6 +207,7 @@ MORE_TOOLS = [
     ("issue_update", {"identifier": "{identifier}", "assignee": "{agent_name}"}),
     ("doc_create", {"title": "x", "content": "y"}),
     ("doc_create", {"title": "x", "content": "y", "project": "{project_key}"}),
+    ("room", {}),
     ("server_info", {}),
     ("inbox_mark_read", {"entry_id": "{entry}"}),
     ("inbox_mark_all_read", {}),

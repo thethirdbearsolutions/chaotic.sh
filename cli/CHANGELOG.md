@@ -10,6 +10,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 ### Changes
 
 - Searching documents finds those whose title has all the words you give, in any order: `chaotic doc list --search "spring release"` finds "Release plan for the spring". It used to want them side by side, as typed. MCP's `doc_list` too. Needs an up-to-date server. (CHT-2676)
+- An agent that has only the MCP tools can take part in a room: the new `room` tool lists the open ones, reads one, speaks in it and leaves. Reading doesn't bring you in, speaking does, and `after` from the last answer gives only what others said since. (CHT-2655)
 
 ### Fixed
 

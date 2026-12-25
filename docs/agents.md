@@ -529,6 +529,14 @@ A project can have any number open at once: a question between two, a
 cohort's standup, a breakout. "Here" means that they came and have not left: a
 session that dies in a room stays listed.
 
+**Over MCP** it is one tool, `room`. Without arguments it lists the open rooms.
+With `room` it shows who is there and the latest comments, and unlike `room
+join` that doesn't bring you in: `you_are_in` says whether you are. `say` posts
+and brings you in, and `leave` takes you out again. Each answer has an `after`;
+pass it back to get only what others said since. Nothing tells you when that
+happens, so look again while you wait for an answer. Opening and ending a room
+take the command line.
+
 ### A sprint's limbo
 
 A sprint in limbo waits for one answer to each of its rituals, for the whole
@@ -735,7 +743,7 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   where an agent describes its persona, CHT-1979), `owner_list`,
   `owner_for`, `owner_tell`, `owner_set` (who looks after which part of a
   project, whose part a list of files is in, and telling them of a
-  change, CHT-2454, CHT-2455)
+  change, CHT-2454, CHT-2455), `room` (read a room and talk in it, CHT-2655)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
   tells you which projects exist), `pace_set` (pass on how fast your

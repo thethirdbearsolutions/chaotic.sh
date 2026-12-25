@@ -1,0 +1,122 @@
+"""The `room` tool, on the hosted server (CHT-2655)."""
+import pytest
+
+from app.mcp_server import tools
+from app.oxyde_models.document import OxydeDocumentComment
+from app.schemas.room import RoomOpen
+from app.services import room_service
+
+from .mcp_principal import api_key_principal, bind, unbind
+
+
+def _as(user):
+    class Acting:
+        def __enter__(self):
+            self.token = bind(api_key_principal(user))
+
+        def __exit__(self, *_):
+            unbind(self.token)
+    return Acting()
+
+
+@pytest.fixture
+def bob(user2_in_team):
+    return user2_in_team
+
+
+@pytest.fixture
+async def open_room(test_user, test_project):
+    document = await room_service.open_room(test_user, test_project, RoomOpen(reason="Which format?", about="Two disagree."))
+    return document.id
+
+
+def said(answer):
+    return [c["content"] for c in answer["comments"]]
+
+
+async def test_a_conversation(open_room, test_user, bob):
+    with _as(test_user):
+        await tools.room(room=open_room, say="ISO?")
+    with _as(bob):
+        [listed] = (await tools.room())["rooms"]
+        assert (listed["id"], listed["you_are_in"], listed["comment_count"]) == (open_room, False, 1)
+
+        read = await tools.room(room=open_room)
+        assert (said(read), read["about"], read["you_are_in"]) == (["ISO?"], "Two disagree.", False)
+        assert read["here"] == [test_user.name]
+
+        spoke = await tools.room(room=open_room, say="Yes, ISO.", after=read["after"])
+        assert (said(spoke), spoke["you_are_in"], spoke["here"]) == ([], True, [test_user.name, bob.name])
+    with _as(test_user):
+        assert "error" not in await tools.room(room=open_room, say="Settled.")
+    with _as(bob):
+        # Their own words are not news to them.
+        news = await tools.room(room=open_room, after=spoke["after"])
+        assert said(news) == ["Settled."]
+        assert said(await tools.room(room=open_room, after=news["after"])) == []
+        left = await tools.room(room=open_room, leave=True)
+        assert (left["you_are_in"], left["here"]) == (False, [test_user.name])
+        assert "comments" not in left
+
+
+async def test_say_and_leave_at_once(open_room, bob):
+    with _as(bob):
+        answer = await tools.room(room=open_room, say="Fine by me.", leave=True)
+    assert answer["you_are_in"] is False and answer["said_id"]
+
+
+async def test_a_deleted_comment_skips_and_repeats_nothing(open_room, bob):
+    rows = [await OxydeDocumentComment.objects.create(document_id=open_room, content=f"{n}") for n in range(4)]
+    with _as(bob):
+        read = await tools.room(room=open_room)
+        assert said(read) == ["0", "1", "2", "3"]
+        for gone in (rows[0], rows[3]):  # one before it, and the very one `after` came from
+            await gone.delete()
+        await OxydeDocumentComment.objects.create(document_id=open_room, content="4")
+        assert said(await tools.room(room=open_room, after=read["after"])) == ["4"]
+
+
+async def test_a_long_room_comes_in_parts(open_room, bob):
+    for n in range(230):
+        await OxydeDocumentComment.objects.create(document_id=open_room, content=f"{n}")
+    with _as(bob):
+        latest = await tools.room(room=open_room)
+        assert said(latest) == [f"{n}" for n in range(180, 230)]
+        assert latest["earlier"] == 180
+        # From when it opened: all of it, in order, none twice.
+        seen, after = [], latest["opened_at"]
+        while True:
+            part = await tools.room(room=open_room, after=after)
+            seen += said(part)
+            after = part["after"]
+            if "more" not in part:
+                break
+        assert seen == [f"{n}" for n in range(230)]
+
+
+async def test_an_ended_room_can_be_read_but_not_spoken_in(open_room, test_user, bob):
+    from app.services.document_service import DocumentService
+
+    await room_service.end(await DocumentService().get_by_id(open_room), test_user, "ISO.")
+    with _as(bob):
+        read = await tools.room(room=open_room)
+        assert read["outcome"] == "ISO."
+        refused = await tools.room(room=open_room, say="Wait")
+        assert "ended" in refused["error"]["message"]
+        assert (await tools.room(room=open_room))["comment_count"] == read["comment_count"]
+        assert (await tools.room())["rooms"] == []
+
+
+@pytest.mark.parametrize("args, about", [
+    ({"say": "hi"}, "which room"), ({"after": "2026-12-25T10:00:00Z"}, "which room"), ({"leave": True}, "which room"),
+    ({"room": " "}, "blank"), ({"room": "x", "say": " "}, "blank"), ({"room": "x", "after": "12"}, "is a time"),
+])
+async def test_what_it_refuses(args, about, test_project, bob):
+    with _as(bob):
+        error = (await tools.room(**args))["error"]
+    assert error["error_code"] == "tool_input" and about in error["message"]
+
+
+async def test_a_mention_that_reaches_nobody_is_said(open_room, bob):
+    with _as(bob):
+        assert "nobody-here" in str((await tools.room(room=open_room, say="@nobody-here look"))["warnings"])
