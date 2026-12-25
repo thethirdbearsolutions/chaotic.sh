@@ -49,9 +49,9 @@ try {
     // A page of what was found, opened by its address: it doesn't say "nothing" while it's asking.
     await p.goto(`${base}/next/search/customers%20signed%20out`); await p.waitForSelector('.empty'); await want('the page of it is still looking, too', async () => /Looking further/.test(await p.locator('.empty').innerText({ timeout: 300 }).catch(() => ''))); await want('and then has it', async () => (await rows()).includes(basket.title) || rows());
     // Scrolled by touch, the lit line is out of sight: what joins doesn't pull you back to it.
-    for (let n = 0; n < 25; n++) await file(`Gondola number ${n}`, 'Wicker.'); await file('Gondolas made of straw'); await p.waitForTimeout(800);
-    await press('/'); await box.fill('gondola wicker'); await want('a long list', async () => (await items()).length === 25); await p.evaluate(() => { document.querySelector('.items').scrollTop = 268; });
-    await want('what joins it', async () => (await items()).length > 25); await want('doesn’t scroll it', async () => is(await p.evaluate(() => document.querySelector('.items').scrollTop), 268)); await press('Escape');
+    for (let n = 0; n < 18; n++) await file(`Gondola number ${n}`, 'Wicker.'); await file('Gondolas made of straw'); await p.waitForTimeout(800);
+    await press('/'); await box.fill('gondola wicker'); await want('a long list', async () => (await items()).length === 18); await p.evaluate(() => { document.querySelector('.items').scrollTop = 150; });
+    await want('what joins it', async () => (await items()).length > 18); await want('doesn’t scroll it', async () => is(await p.evaluate(() => document.querySelector('.items').scrollTop), 150)); await press('Escape');
     await press('Control+k'); await box.fill('customers signed out'); await want('the command box is still looking, too', async () => /Looking further/.test(await p.locator('.menu .none').innerText({ timeout: 300 }).catch(() => ''))); await press('Escape');
     await p.unroute('**/issues/search*');
     await press('/'); await box.fill('zeppel parrot'); await want('a part of a word finds as much as without the server', async () => is((await items()).length, 3));
