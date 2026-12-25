@@ -96,9 +96,14 @@ function WhatWasSaid({ issue: i }: { issue: Issue }) {
         {d.note && <Prose md={d.note} />}
     </section>;
 }
-function Place({ issue: i }: { issue: Issue }) {
+export function Place({ issue: i }: { issue: Issue }) {
     const d = decisionOn(i);
-    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d} more={(keys) => <button onClick={() => show(pickRepeat(i))}>A repeat of… {keys && <Keys k="m m" />}</button>}><p className="note">{unplaced(i) ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
+    // Still in front of you, so that no click lands on another: say why the list goes on without it.
+    const held = where().view === 'triage' && !current.ids.includes(i.id) && d?.kind !== 'approval';
+    const says = held ? `${d ? unplaced(i) ? 'It doesn’t fit this list any more' : 'It has been placed' : `It’s ${statusName[i.status]} now`}, and stays here until you go on.${d ? ' Accept moves it to Todo.' : ''}`
+        : unplaced(i) ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.';
+    if (d?.kind === 'triage') return <Choice yes="Accept" no="Cancel ticket" on={d} more={(keys) => <button onClick={() => show(pickRepeat(i))}>A repeat of… {keys && <Keys k="m m" />}</button>}><p className="note">{says}</p></Choice>;
+    return held && <section className="decide" aria-label="Nothing to decide"><p className="note">{says}</p></section>;
 }
 
 function Description({ issue: i }: { issue: Issue }) {
