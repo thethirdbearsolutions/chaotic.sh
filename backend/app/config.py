@@ -228,6 +228,22 @@ class Settings(BaseSettings):
             "CHAOTIC_ATTACHMENT_SWEEP_INTERVAL_SECONDS", "attachment_sweep_interval_seconds",
         ),
     )
+    # A bucket to keep attachment files in, at any S3-compatible service,
+    # instead of on disk (CHT-2712; app.services.attachment_bucket). The
+    # first four go together. A bucket belongs to one server.
+    s3_endpoint: str = Field("", validation_alias=AliasChoices("CHAOTIC_S3_ENDPOINT", "s3_endpoint"))
+    s3_bucket: str = Field("", validation_alias=AliasChoices("CHAOTIC_S3_BUCKET", "s3_bucket"))
+    s3_access_key_id: str = Field("", validation_alias=AliasChoices("CHAOTIC_S3_ACCESS_KEY_ID", "s3_access_key_id"))
+    s3_secret_access_key: str = Field(
+        "", repr=False, validation_alias=AliasChoices("CHAOTIC_S3_SECRET_ACCESS_KEY", "s3_secret_access_key"),
+    )
+    # What the service calls its region: AWS insists, others mostly take "auto".
+    s3_region: str = Field("auto", min_length=1, validation_alias=AliasChoices("CHAOTIC_S3_REGION", "s3_region"))
+    # The most disk space for files read from the bucket lately.
+    attachment_cache_bytes: int = Field(
+        256 * 1024 * 1024, ge=0,
+        validation_alias=AliasChoices("CHAOTIC_ATTACHMENT_CACHE_BYTES", "attachment_cache_bytes"),
+    )
 
     # Agent self-registration (CHT-1498). A key minted by POST
     # /agents/register expires after this many seconds (7 days); the
@@ -346,6 +362,28 @@ class Settings(BaseSettings):
         start rather than guess."""
         if not self.attachments_dir and not self.database_url.startswith("sqlite"):
             raise ValueError("CHAOTIC_ATTACHMENTS_DIR must be set when DATABASE_URL is not a SQLite database")
+        return self
+
+    @model_validator(mode="after")
+    def _check_s3(self) -> "Settings":
+        """All of the bucket's settings or none: with some of them missing,
+        files would go to the disk, and nobody would know (CHT-2712)."""
+        needed = {
+            "CHAOTIC_S3_ENDPOINT": self.s3_endpoint, "CHAOTIC_S3_BUCKET": self.s3_bucket,
+            "CHAOTIC_S3_ACCESS_KEY_ID": self.s3_access_key_id,
+            "CHAOTIC_S3_SECRET_ACCESS_KEY": self.s3_secret_access_key,
+        }
+        missing = [name for name, value in needed.items() if not value]
+        if len(missing) == len(needed):
+            return self
+        if missing:
+            raise ValueError(f"attachments in a bucket also need {', '.join(missing)}")
+        url = urlsplit(self.s3_endpoint)
+        if url.scheme not in ("https", "http") or not url.hostname or url.username is not None \
+                or url.path.strip("/") or url.query or url.fragment:
+            raise ValueError("CHAOTIC_S3_ENDPOINT must be like https://s3.example.com, without the bucket")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,62}", self.s3_bucket):
+            raise ValueError("CHAOTIC_S3_BUCKET must be a bucket's name")
         return self
 
     @model_validator(mode="after")
