@@ -500,6 +500,17 @@ class TestIssueRelationTools:
         rels = await tools.issue_relations(identifier=a["identifier"])
         assert rels["relations"][0]["relation_type"] == "duplicates"
 
+    async def test_a_duplicate_the_other_way_says_which_one_to_keep(self, test_project):
+        """CHT-2718."""
+        a = (await tools.issue_create(title="Dupe", status="todo"))["identifier"]
+        b = (await tools.issue_create(title="Original", status="todo"))["identifier"]
+        await tools.issue_block(identifier=a, blocked=b, relation_type="duplicates")
+
+        refused = await tools.issue_block(identifier=b, blocked=a, relation_type="duplicates")
+        assert refused["error"]["message"] == (
+            f"{a} is already a duplicate of {b}, so {b} can't be a duplicate of {a}. "
+            f"Keep {b} open until the work is done.")
+
     async def test_block_upgrades_the_auto_link_from_a_description(self, test_project):
         """CHT-2013: naming B in A's description auto-links A -> B as
         relates_to; issue_block must still set the block."""

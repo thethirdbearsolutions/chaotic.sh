@@ -228,6 +228,32 @@ class TestRelations:
         relations = api_client.get_relations(issue1["id"])
         assert not any(r["id"] == relation["id"] for r in relations)
 
+    def test_the_second_of_two_duplicates_of_each_other_stays_open(self, api_client, test_team, test_project, auth_token):
+        """CHT-2718: refused with the server's own words, before the
+        comment and the cancel, which older command lines do in that order too."""
+        from unittest.mock import patch
+        from click.testing import CliRunner
+        from cli.main import cli
+        from conftest import TEST_BASE_URL
+
+        first, second = (api_client.create_issue(test_project["id"], t) for t in ("One", "Other"))
+        a, b = first["identifier"], second["identifier"]
+        with patch("cli.client.get_api_url", return_value=TEST_BASE_URL), \
+             patch("cli.client.get_token", return_value=auth_token), \
+             patch("cli.main.get_token", return_value=auth_token), \
+             patch("cli.main.get_current_team", return_value=test_team["id"]), \
+             patch("cli.main.get_current_project", return_value=test_project["id"]):
+            done = CliRunner().invoke(cli, ["issue", "duplicate", a, b])
+            refused = CliRunner().invoke(cli, ["issue", "duplicate", b, a])
+        assert done.exit_code == 0, done.output
+        assert refused.exit_code == 1
+        assert " ".join(refused.output.split()) == (
+            f"Error: {a} is already a duplicate of {b}, so {b} can't be a duplicate of {a}. "
+            f"Keep {b} open until the work is done.")
+        assert api_client.get_issue(first["id"])["status"] == "canceled"
+        assert api_client.get_issue(second["id"])["status"] == second["status"]
+        assert api_client.get_comments(second["id"]) == []
+
     def test_relations_shape_end_to_end(self, api_client, test_team, test_project, auth_token):
         """CHT-1431: pin the relations wire shape and drive the real CLI over it.
 
