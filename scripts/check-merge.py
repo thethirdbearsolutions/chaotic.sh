@@ -6,15 +6,17 @@ itself, the file names differ, so git merges both without a conflict, and
 main is broken. This merges in memory, touching no file and no branch, and
 looks at the migrations in the result.
 
-    just before-merge              # the branch you are on, into origin/main
+    just before-merge              # the branch you are on
     just before-merge some-branch
 
-It reads commits: what you haven't committed isn't looked at. It is right
-until something else is merged, so run it last. Exit 1: don't merge.
+It fetches both from origin and looks at those, because that is what GitHub
+merges: push first. It is right until something else is merged, so run it
+last. Exit 1: don't merge.
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import subprocess
 import sys
@@ -29,8 +31,13 @@ class CannotTell(Exception):
 
 
 def depends_on(source: str) -> str | None:
-    found = re.search(r'^depends_on = (?:"(.+)"|None)$', source, re.M)
-    return found and found[1]
+    """What the migration says it follows; none, like Oxyde, if it doesn't."""
+    said = None
+    for node in ast.parse(source).body:
+        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
+        if any(isinstance(t, ast.Name) and t.id == "depends_on" for t in targets):
+            said = ast.literal_eval(node.value)
+    return said
 
 
 def wrong(migrations: dict[str, str | None]) -> list[str]:
@@ -44,44 +51,78 @@ def wrong(migrations: dict[str, str | None]) -> list[str]:
     return said
 
 
-def _git(*args: str, ok: tuple[int, ...] = (0,)) -> str:
-    ran = subprocess.run(["git", *args], capture_output=True, text=True)
-    if ran.returncode not in ok:
-        raise CannotTell(f"git {args[0]} failed: {ran.stderr.strip() or ran.stdout.strip()}")
+def _run(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], capture_output=True, encoding="utf-8", errors="replace")
+
+
+def _git(*args: str) -> str:
+    ran = _run(*args)
+    if ran.returncode:
+        raise CannotTell(f"git {args[0]} failed: {ran.stderr.strip()}")
     return ran.stdout
 
 
-def merged(branch: str, base: str) -> dict[str, str | None]:
-    """The migrations there would be, name to depends_on."""
-    out = _git("merge-tree", "--write-tree", "--name-only", base, branch, ok=(0, 1))
-    tree, *rest = out.split("\n")
-    if conflicts := rest[:rest.index("")]:
-        raise CannotTell("they conflict, so merge main in first: " + ", ".join(conflicts))
-    paths = _git("ls-tree", "--name-only", "--full-tree", tree, f"{MIGRATIONS}/").split("\n")
-    names = [m[1] for p in paths if (m := re.fullmatch(rf"{MIGRATIONS}/(\d.*)\.py", p))]
+def _merge(branch: str, base: str) -> str:
+    """The tree that merging ``branch`` into ``base`` would leave."""
+    ran = _run("merge-tree", "--write-tree", base, branch)
+    if ran.returncode == 1:  # its list of files can be empty even so
+        raise CannotTell(f"they conflict, so merge main in first.\n{ran.stdout.partition(chr(10) * 2)[2].strip()}")
+    if ran.returncode:
+        raise CannotTell(f"this needs git 2.38 or newer and the whole history. git said: {ran.stderr.strip()}")
+    return ran.stdout.split("\n")[0]
+
+
+def _names(tree: str) -> list[str]:
+    paths = _git("ls-tree", "-z", "--name-only", "--full-tree", tree, f"{MIGRATIONS}/").split("\0")
+    return [m[1] for p in paths if (m := re.fullmatch(rf"{MIGRATIONS}/(\d.*)\.py", p))]
+
+
+def after_merging(branch: str, base: str) -> tuple[str, list[str]]:
+    """The last migration there would be, and what would be wrong."""
+    tree = _merge(branch, base)
+    names = _names(tree)
     if not names:
         raise CannotTell(f"no migrations found in {MIGRATIONS}")
-    return {name: depends_on(_git("show", f"{tree}:{MIGRATIONS}/{name}.py")) for name in names}
+    migrations = {}
+    for name in names:
+        try:
+            migrations[name] = depends_on(_git("show", f"{tree}:{MIGRATIONS}/{name}.py"))
+        except (SyntaxError, ValueError) as e:
+            raise CannotTell(f"can't read depends_on in {name}: {e}") from e
+    gone = [f"{name} is on main and would be gone: databases may have applied it"
+            for name in _names(base) if name not in migrations]
+    return max(migrations), gone + wrong(migrations)
+
+
+def _fetch(branch: str) -> str:
+    """The commit ``branch`` is at on origin now."""
+    _git("fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+    return _git("rev-parse", f"refs/remotes/origin/{branch}").strip()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check what a merge into main would leave.")
-    parser.add_argument("branch", nargs="?", default="HEAD")
+    parser.add_argument("branch", nargs="?", help="a branch on origin (the one you are on)")
     parser.add_argument("--base", default="main", help="the branch on origin to merge into (main)")
     args = parser.parse_args()
     try:
-        _git("fetch", "--quiet", "origin", f"+refs/heads/{args.base}:refs/remotes/origin/{args.base}")
-        base = _git("rev-parse", f"refs/remotes/origin/{args.base}").strip()
-        branch = _git("rev-parse", "--verify", f"{args.branch}^{{commit}}").strip()
-        migrations = merged(branch, base)
+        name = args.branch or _git("branch", "--show-current").strip()
+        if not name:
+            raise CannotTell("you are on no branch, so name one")
+        base, branch = _fetch(args.base), _fetch(name)
+        local = _run("rev-parse", "--verify", "--quiet", f"refs/heads/{name}").stdout.strip()
+        if local and local != branch:
+            print(f"Note: your {name} ({local[:8]}) is not what is on origin, which is what is looked at.",
+                  file=sys.stderr)
+        last, said = after_merging(branch, base)
     except CannotTell as e:
         print(f"Can't tell: {e}", file=sys.stderr)
         return 1
-    what = f"{args.branch} ({branch[:8]}) into {args.base} ({base[:8]})"
-    if said := wrong(migrations):
+    what = f"{name} ({branch[:8]}) into {args.base} ({base[:8]})"
+    if said:
         print(f"Don't merge {what}:", *said, sep="\n  ", file=sys.stderr)
         return 1
-    print(f"The migrations are in order after merging {what}; the last is {max(migrations)}.")
+    print(f"The migrations are in order after merging {what}; the last is {last}.")
     return 0
 
 
