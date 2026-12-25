@@ -502,7 +502,7 @@ class RitualService:
                 percentage=ritual_in.percentage,
             )
             # In a group that draws one, a new member can change the draw.
-            await sprint_rotation.authorize_moving_on(project_id)
+            await sprint_rotation.rituals_changed(project_id)
         return ritual
 
     async def get_by_id(self, ritual_id: str, include_inactive: bool = False) -> OxydeRitual | None:
@@ -611,12 +611,8 @@ class RitualService:
         # A mode change moves what each issue waits on (CHT-1626).
         mode_changed = update_data.get("approval_mode", ritual.approval_mode) != ritual.approval_mode
         owners_changed = update_data.get("owner_review", ritual.owner_review) != ritual.owner_review
-        # A sprint ritual's entries (CHT-2032) follow its mode and trigger,
-        # and its coming back: a limbo may now wait on it, or no longer.
         was_sprint = ritual.trigger == RitualTrigger.EVERY_SPRINT
         is_sprint = update_data.get("trigger", ritual.trigger) == RitualTrigger.EVERY_SPRINT
-        activating = update_data.get("is_active") is True and not ritual.is_active
-        sprint_moved = (was_sprint or is_sprint) and (mode_changed or was_sprint != is_sprint or activating)
 
         # What it decided may stand no more, or again, or under another name.
         renews = {"name", "trigger", "approval_mode", "is_active"} & set(update_data)
@@ -635,11 +631,13 @@ class RitualService:
                 await self._carry_decisions_to_mode(ritual)
             elif owners_changed and ritual.is_active:
                 await self.ask_again(ritual.project_id, ritual=ritual)
-            if sprint_moved and not deactivating:
-                await self._resync_sprint_ritual_entries(ritual)
+            if mode_changed and was_sprint:
+                # What its entries offer fits no more: a gate is signed off,
+                # a review approved. Asked again below, in the new mode.
+                await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
             if deactivating:
                 await tell(RitualGone(ritual_id=ritual.id))
-            await sprint_rotation.authorize_moving_on(ritual.project_id)
+            await sprint_rotation.rituals_changed(ritual.project_id)
 
         stands = await decided.standing(ritual.id) if renews else set()
         await self._show_again(sorted({*let_go, *stood, *stands}))
@@ -757,7 +755,7 @@ class RitualService:
             ritual.is_active = False
             await ritual.save(update_fields={"is_active"})
             let_go = await self._let_claims_go(ritual)
-            await sprint_rotation.authorize_moving_on(ritual.project_id)
+            await sprint_rotation.rituals_changed(ritual.project_id)
 
             await waiting_move.ritual_deleted(ritual, deleted_by_id)
             await tell(RitualGone(ritual_id=ritual.id))
@@ -826,7 +824,7 @@ class RitualService:
             for field, value in update_data.items():
                 setattr(group, field, value)
             await group.save(update_fields=set(update_data.keys()))
-            await sprint_rotation.authorize_moving_on(group.project_id)
+            await sprint_rotation.rituals_changed(group.project_id)
         await self._recheck_limbo(group.project_id)
         return await self.get_group_by_id(group.id)
 
@@ -835,7 +833,7 @@ class RitualService:
         project_id = group.project_id
         async with atomic():
             await group.delete()
-            await sprint_rotation.authorize_moving_on(project_id)
+            await sprint_rotation.rituals_changed(project_id)
         await self._recheck_limbo(project_id)
 
     # =========================================================================
@@ -1013,22 +1011,6 @@ class RitualService:
         waiting = await sprint_rotation.limbo_sprint(ritual.project_id)
         if waiting is None or waiting.id == sprint_id:
             await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
-
-    async def _resync_sprint_ritual_entries(self, ritual: OxydeRitual) -> None:
-        """A sprint ritual changed mode: what its entries offer no longer
-        fits (a gate is signed off, a review approved). Settle them, and
-        if the project is in limbo on it, ask again in the new mode. In
-        the transaction that saves the change, so that the admins are not
-        left with neither (CHT-2497)."""
-        await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
-        sprint = await sprint_rotation.limbo_sprint(ritual.project_id)
-        if sprint is None:
-            return
-        pending = await self.get_pending_rituals(ritual.project_id, sprint.id)
-        if any(r.id == ritual.id for r in pending):
-            project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
-            if project is not None:
-                await sprint_rotation.ask_admins_about(ritual, sprint, project)
 
     async def _recheck_limbo(self, project_id: str) -> None:
         """The project's sprint rituals, or the groups that choose among

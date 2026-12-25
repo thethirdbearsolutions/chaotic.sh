@@ -431,10 +431,19 @@ class TestConfigChangesWaitTheirTurn:
 
 
 _HOLDER_WITH_A_CHILD = textwrap.dedent("""
-    import sys
+    import signal, subprocess, sys, time
     from pathlib import Path
     from cli import system
     lock, child_pid, caught = (Path(a) for a in sys.argv[1:4])
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # a shell's `&` passes it on ignored
+
+    class Popen(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            # On a busy machine the child can be well under way before we are.
+            time.sleep(float(sys.argv[4]))
+    subprocess.Popen = Popen
+
     system.UPGRADE_LOCK = lock
     assert system.hold_upgrade_lock("upgrade")
     try:
@@ -465,12 +474,13 @@ def _alive(pid: int) -> bool:
 
 
 @pytest.fixture
-def holder_with_a_child(tmp_path):
+def holder_with_a_child(tmp_path, request):
     """A CLI process holding the lock while a child of run_command(own_group)
-    works. Yields (cli process, the child's pid)."""
+    works. Yields (cli process, the child's pid). Its parameter: how long
+    after the child starts the CLI gets to run again."""
     child_file, caught = tmp_path / "child.pid", tmp_path / "caught"
     proc = subprocess.Popen([sys.executable, "-c", _HOLDER_WITH_A_CHILD, str(system.UPGRADE_LOCK),
-                             str(child_file), str(caught)],
+                             str(child_file), str(caught), str(getattr(request, "param", 0))],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     child = None
     try:
@@ -486,17 +496,41 @@ def holder_with_a_child(tmp_path):
 
 
 class TestTheLockOutlivesNoWork:
-    @pytest.mark.parametrize("signum", [signal.SIGHUP, signal.SIGTERM])
+    @pytest.mark.parametrize("holder_with_a_child", [0, 1], indirect=True, ids=["", "caught-while-starting-it"])
+    @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGHUP, signal.SIGTERM])
     def test_a_hangup_or_term_stops_the_children_then_frees_it(self, holder_with_a_child, signum):
         """An ssh session dropping used to kill only the CLI: the lock went
-        with it while the migrate went on writing."""
+        with it while the migrate went on writing. So did a signal between
+        the child's start and the `try` that stops it (CHT-2667)."""
         proc, child = holder_with_a_child
         assert not _lock_free()
         proc.send_signal(signum)
-        proc.wait(timeout=20)
-        assert proc.caught.read_text() == "_HangupOrTerminate"
+        proc.wait(timeout=60)
+        assert proc.caught.read_text() == ("KeyboardInterrupt" if signum == signal.SIGINT else "_HangupOrTerminate")
         assert _wait_for(lambda: not _alive(child))
         assert _lock_free()
+
+    def test_one_signal_while_handlers_are_put_back_loses_no_other(self, monkeypatch):
+        """Ctrl-C between two of them raised out of the loop, and a hangup or
+        a stop did nothing from then on."""
+        def handlers():
+            return [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)]
+
+        assert system.hold_upgrade_lock("upgrade")
+        try:
+            before, real = handlers(), signal.signal
+
+            def interrupted(signum, handler):
+                was = real(signum, handler)
+                os.kill(os.getpid(), signal.SIGINT)
+                return was
+
+            with pytest.raises(KeyboardInterrupt), system._signals_held():
+                monkeypatch.setattr(signal, "signal", interrupted)
+            monkeypatch.undo()
+            assert handlers() == before
+        finally:
+            system.release_upgrade_lock()
 
     def test_a_cli_killed_outright_leaves_it_held_until_the_child_ends(self, holder_with_a_child):
         proc, child = holder_with_a_child

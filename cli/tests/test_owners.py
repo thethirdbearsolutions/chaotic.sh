@@ -2,13 +2,14 @@
 the CLI share, and `chaotic owner`."""
 import itertools
 import json
+import re
 import subprocess
-import time
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from chaotic_mcp_tools import owners as rule
+from run_away import assert_keeps_pace
 
 
 def _owner(name, builds=(), reviews=(), here=True, asleep=False, said=None):
@@ -44,7 +45,14 @@ class TestPaths:
         assert rule.matches(pattern, path) is hit
 
     def test_a_hostile_pattern_is_quick(self):
-        assert not rule.matches("/".join(["**", "*a" * 100] * 2), "/".join(["a" * 200 + "b"] * 50))
+        pattern = "/".join(["**", "*a" * rule.MAX_STARS] * 2)
+
+        def almost(length):
+            path = "/".join(["a" * length + "b"] * 50)
+            return lambda: rule.matches(pattern, path)
+
+        assert_keeps_pace(almost, 10, 300, power=0)
+        assert not almost(300)()
 
     @pytest.mark.parametrize("given, kept", [
         ("./src/", "src"), ("/src//a", "src/a"), (".", "**"), ("/", "**"), (" a b ", "a b"),
@@ -110,16 +118,23 @@ class TestWho:
                 else:
                     assert had.get(met["name"], set()) == both and not had.get(met["inside_name"]), (one, two)
 
-    def test_quick_at_the_most_a_project_can_hold(self):
-        plain = [_owner(f"P{i}", [f"src/part{i}/dir{j}" for j in range(rule.MAX_PATHS)]) for i in range(20)]
-        hostile = _owner("H", ["*a" * rule.MAX_STARS + str(j) for j in range(rule.MAX_PATHS)])
-        files = [f"src/part{n % 20}/dir{n % 100}/x/file{n}.py" for n in range(4990)] + ["a" * 1000 + "b"] * 10
-        began = time.process_time()
-        found = rule.for_paths([*plain, hostile], files)
-        rule.overlaps([*plain, hostile])
-        # Half a second when written, over 5 under coverage on CI's Python 3.10.
-        assert time.process_time() - began < 30, "a runaway match takes minutes"
-        assert len(found["builds"]) == 20
+    def test_a_full_project_is_looked_up_not_tried_path_by_path(self):
+        def crowd(owners):
+            crew = [_owner(f"P{i}", [f"src/part{i}/dir{j}" for j in range(rule.MAX_PATHS)]) for i in range(owners)]
+            files = [f"src/part{n % owners}/dir{n % 100}/x/file{n}.py" for n in range(owners * rule.MAX_FILES // 20)]
+            return lambda: (rule.for_paths(crew, files), rule.overlaps(crew))
+
+        assert_keeps_pace(crowd, 1, 20)
+        assert len(crowd(20)()[0]["builds"]) == 20
+
+    def test_stars_do_not_run_away_on_a_name_that_almost_matches(self):
+        def almost(length):
+            hostile = _owner("H", ["*a" * rule.MAX_STARS + str(n) for n in range(10)])
+            # Another owner's path can be such a name as well as a file.
+            crew = [hostile, _owner("P", ["a" * length + "b"])]
+            return lambda: (rule.for_paths(crew, ["a" * length + "b", "a" * length + "c"]), rule.overlaps(crew))
+
+        assert_keeps_pace(almost, 10, 1000, power=0)
 
     @pytest.mark.parametrize("given, name", [
         ('"docs/caf\\303\\251.md"', "docs/café.md"), ('"a\\"b\\\\c\\td"', 'a"b\\c\ufffdd'),
@@ -132,22 +147,25 @@ class TestWho:
         assert rule.file_names(["src/a\n\nsrc/b", '"src/c\\nd"', "x\u202ey\x1b"]) == [
             "src/a\ufffd\ufffdsrc/b", "src/c\ufffdd", "x\ufffdy\ufffd"]
 
-    @pytest.mark.parametrize("depth, owners", [(400, 1), (10, 20)])
-    def test_deep_folders_are_quick(self, depth, owners):
-        files = ["/".join(f"d{i % 7}" for _ in range(depth)) + f"/{i}.py" for i in range(5000)]
-        crew = [_owner(f"O{n}", [], reviews=["d1/**/*.py"]) for n in range(owners)]
-        began = time.process_time()
-        rule.shortened(rule.for_paths(crew, files), files)
-        assert time.process_time() - began < 30
+    def test_deep_folders_are_quick(self):
+        def files(depth, many):
+            return ["/".join(f"d{i % 7}" for _ in range(depth)) + f"/{i}.py" for i in range(many)]
+
+        def shorten(names, owners):
+            crew = [_owner(f"O{n}", [], reviews=["d1/**/*.py"]) for n in range(owners)]
+            return lambda: rule.shortened(rule.for_paths(crew, names), names)
+
+        assert_keeps_pace(lambda depth: shorten(files(depth, 500), 1), 12, 400)
+        assert_keeps_pace(lambda many: shorten(files(10, many), 20), 200, rule.MAX_FILES)
+        # Each folder above a file is a string as long as its path: no more than this many.
+        assert sum(rule.folder_counts(files(400, 500)).values()) == 500 * rule.MAX_FOLDERS
 
     def test_a_server_stops_before_it_takes_minutes(self):
         paths = [f"**/*{i}a*b*a*b*a*b" for i in range(100)]
         crew = [_owner(f"O{n}", paths) for n in range(20)]
         deep = ["/".join(["ab" * 5] * 300) + f"/{i}" for i in range(100)]
-        began = time.process_time()
         with pytest.raises(rule.TooMuch, match="takes too long"):
             rule.for_paths(crew, deep, rule.MAX_STEPS)
-        assert time.process_time() - began < 60
         usual = [_owner(f"O{n}", [f"src/part{n}", f"**/part{n}/*.py", f"tests/**/test_part{n}*"]) for n in range(20)]
         rule.for_paths(usual, [f"src/part{i % 30}/a/b/c/{i}.py" for i in range(5000)], rule.MAX_STEPS)
 
@@ -373,13 +391,16 @@ class TestWhosePartATicketIs:
         assert rule.named_in("github.com/a/b.git example.com/x.html src/a.py#L12 src/b.py:12-20 .github/x.yml") == [
             "src/a.py", "src/b.py", ".github/x.yml"]
 
-    def test_a_long_text_takes_no_time(self):
-        import time
+    @pytest.mark.parametrize("shape", ["a/{:1}x", "{a.}/", "{a/b.c }", "a/{b.}1"])
+    def test_a_long_text_takes_no_time(self, shape):
+        before, unit, after = re.split("[{}]", shape)
 
-        began = time.monotonic()
-        for text in ("a/" + ":1" * 500_000 + "x", "a." * 500_000 + "/", "a/b.c " * 200_000):
-            rule.named_in(text)
-        assert time.monotonic() - began < 2
+        def long(length):
+            text = before + unit * (length // len(unit)) + after
+            return lambda: rule.named_in(text)
+
+        assert_keeps_pace(long, 2000, rule._TEXT_READ)
+        assert rule.named_in("a " * rule._TEXT_READ + "src/a.py") == []  # and no more of it is read
 
     def test_a_folder_somebody_has_part_of_is_not_nobodys(self):
         owners = [_owner("Ada", ["src/inbox"])]
