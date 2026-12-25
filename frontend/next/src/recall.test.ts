@@ -37,6 +37,25 @@ it('keeps each answer with its own question, however late', async () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect([r.of('quick'), r.of('slow')]).toEqual([{ hits: [{ id: 'quick' }] }, { hits: [{ id: 'slow' }] }]);
 });
+it('one that can’t even be asked has failed, and isn’t waited for', async () => {
+    const { r, heard } = set(() => { throw new Error('URI malformed'); });
+    r.of('lamp'); await vi.advanceTimersByTimeAsync(300);
+    expect([r.of('lamp'), heard.mock.calls.length]).toEqual([{ hits: [], failed: true }, 1]);
+});
+it('doesn’t ask again what’s on its way, nor what nobody needs any more', async () => {
+    const { r, asked } = set((q) => new Promise((done) => setTimeout(() => done([{ id: q }]), 5000)));
+    for (const q of ['lamp', 'rope', 'lamp', 'rope']) { r.of(q); await vi.advanceTimersByTimeAsync(300); }
+    r.of('curtain'); r.rest();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(asked).toEqual(['lamp', 'rope']);
+});
+it('an answer from before you began again doesn’t count', async () => {
+    let n = 0;
+    const { r } = set((q) => new Promise((done) => { const id = `${q}${++n}`; setTimeout(() => done([{ id }]), n === 1 ? 1000 : 10); }));
+    r.of('lamp'); await vi.advanceTimersByTimeAsync(300); r.forget();
+    r.of('lamp'); await vi.advanceTimersByTimeAsync(3000);
+    expect(r.of('lamp')).toEqual({ hits: [{ id: 'lamp2' }] });
+});
 it('says when the server couldn’t be asked, and forgets for the next search', async () => {
     let up = false;
     const { r, heard } = set(async (q) => { if (!up) throw new Error('down'); return [{ id: q }]; });

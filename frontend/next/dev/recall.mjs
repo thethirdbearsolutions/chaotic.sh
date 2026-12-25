@@ -44,17 +44,29 @@ try {
     await want('a slow server holds nothing up', async () => (await items()).length === 2 || items());
     await want('and adds its own when it answers', async () => (await items()).length === 3 || items()); await want('asked once for all that typing', async () => is(asked, ['zeppelin mooring']));
     await box.fill('customers signed out'); await want('it says it is still looking', async () => /Looking further/.test(await p.locator('.menu .none').innerText({ timeout: 300 }).catch(() => '')));
-    await press('Escape', '/'); await box.fill('zeppelin mooring'); await p.waitForTimeout(400); await press('Shift+Enter');
+    await press('Escape', '/'); await box.fill('zeppelin rope'); await p.waitForTimeout(400); await press('Shift+Enter'); // not searched for before
     await p.waitForTimeout(2000); await want('a list opened before the answer keeps to what you opened', async () => (await rows()).length === 2 || rows());
+    // A page of what was found, opened by its address: it doesn't say "nothing" while it's asking.
+    await p.goto(`${base}/next/search/customers%20signed%20out`); await p.waitForSelector('.empty'); await want('the page of it is still looking, too', async () => /Looking further/.test(await p.locator('.empty').innerText({ timeout: 300 }).catch(() => ''))); await want('and then has it', async () => (await rows()).includes(basket.title) || rows());
+    // Scrolled by touch, the lit line is out of sight: what joins doesn't pull you back to it.
+    for (let n = 0; n < 25; n++) await file(`Gondola number ${n}`, 'Wicker.'); await file('Gondolas made of straw'); await p.waitForTimeout(800);
+    await press('/'); await box.fill('gondola wicker'); await want('a long list', async () => (await items()).length === 25); await p.evaluate(() => { document.querySelector('.items').scrollTop = 268; });
+    await want('what joins it', async () => (await items()).length > 25); await want('doesn’t scroll it', async () => is(await p.evaluate(() => document.querySelector('.items').scrollTop), 268)); await press('Escape');
+    await press('Control+k'); await box.fill('customers signed out'); await want('the command box is still looking, too', async () => /Looking further/.test(await p.locator('.menu .none').innerText({ timeout: 300 }).catch(() => ''))); await press('Escape');
     await p.unroute('**/issues/search*');
+    await press('/'); await box.fill('zeppel parrot'); await want('a part of a word finds as much as without the server', async () => is((await items()).length, 3));
+    await box.fill('a'.repeat(199) + '🪁🪁'); await want('half a character isn’t waited for for ever', async () => /Nothing matches/.test(await p.locator('.menu .none').innerText({ timeout: 300 }).catch(() => '')));
+    // Somebody files a better match while you look: you stay on your line.
+    await box.fill('zeppelin mooring'); await want('three', async () => is((await items()).length, 3)); const mine = (await items())[0]; await file('Zeppelin mooring', 'Zeppelin mooring.'); await want('a new one comes in', async () => (await items()).length === 4 || items());
+    await want('and you stay on yours', async () => (await p.locator('.menu .item[data-on]').innerText()).includes(mine) || p.locator('.menu .item[data-on]').innerText()); await press('Escape');
 
-    await p.route('**/issues/search*', (r) => r.abort()); await press('/'); await box.fill('zeppelin parrot'); await want('without the server it guesses', async () => is([(await items()).length, await heads()], [3, [LOOSE]]));
+    await p.route('**/issues/search*', (r) => r.abort()); await press('/'); await box.fill('zeppelin parrot'); await want('without the server it guesses', async () => is([(await items()).length, await heads()], [4, [LOOSE]]));
     await box.fill('customers nowhere zebra');
     await want('and with nothing to show it says so', async () => /can’t be asked/.test(await p.locator('.menu .none').innerText({ timeout: 300 }).catch(() => ''))); await press('Escape'); await p.unroute('**/issues/search*');
 
     // Among the commands: only where the page finds none itself.
     asked = []; p.on('request', (r) => { if (r.url().includes('/issues/search')) asked.push(new URL(r.url()).searchParams.get('q')); });
-    await press('Control+k'); await box.fill('customers signed out'); await want('the command box finds it too', async () => (await items()).includes(basket.title) || items()); await shot('3-commands');
+    await press('Control+k'); await box.fill('customers signed out'); await want('the command box finds it too', async () => (await items()).includes(basket.title) || items()); await want('with the line that matched', async () => /log the customer out/.test(await p.locator('.menu .item small').first().innerText())); await want('and as a list', async () => /Open (all|it)/.test(await p.locator('.found').innerText({ timeout: 300 }).catch(() => ''))); await shot('3-commands');
     asked = []; await box.fill('zeppelin mooring'); await p.waitForTimeout(600); await want('and asks nobody when the page has some', async () => is(asked, [])); await press('Escape');
 } catch (e) { bad++; console.log('BAD ', e.message.split('\n')[0], e.stack.split('\n').find((l) => l.includes('recall.mjs'))); }
 await browser.close();

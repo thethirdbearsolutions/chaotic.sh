@@ -12,6 +12,8 @@ export const plainly = (q: string) => q.trim().toLowerCase().replace(/\s+/g, ' '
 
 export function recaller(ask: (q: string) => Promise<Hit[]>, heard: () => void) {
     const answers = new Map<string, Answer>();
+    /** Asked, and not answered yet. */
+    const out = new Set<string>();
     let wanted = '', timer = 0, round = 0;
     return {
         /** What the server said, or null while it hasn't. */
@@ -20,19 +22,23 @@ export function recaller(ask: (q: string) => Promise<Hit[]>, heard: () => void) 
             if (q.length < FEWEST) { clearTimeout(timer); wanted = ''; return { hits: [] }; }
             const had = answers.get(q);
             if (had || wanted === q) return had ?? null;
-            clearTimeout(timer);
+            clearTimeout(timer); wanted = '';
+            if (out.has(q)) return null;
             wanted = q;
             const mine = round;
             timer = setTimeout(async () => {
-                const answer = await ask(q).then((hits) => ({ hits }), () => ({ hits: [], failed: true }));
+                wanted = ''; out.add(q);
+                let answer: Answer;
+                try { answer = { hits: await ask(q) }; } catch { answer = { hits: [], failed: true }; }
                 if (mine !== round) return;
-                answers.set(q, answer);
-                if (wanted === q) wanted = '';
+                out.delete(q); answers.set(q, answer);
                 heard();
             }, PAUSE) as unknown as number;
             return null;
         },
+        /** What was typed needs no asking after all. */
+        rest() { clearTimeout(timer); wanted = ''; },
         /** Another search: tickets may have changed since. */
-        forget() { clearTimeout(timer); answers.clear(); wanted = ''; round++; },
+        forget() { clearTimeout(timer); answers.clear(); out.clear(); wanted = ''; round++; },
     };
 }
