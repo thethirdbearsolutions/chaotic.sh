@@ -973,6 +973,7 @@ async function loadLimboRituals(projectId) {
                 </div>
                 <div class="ritual-info">
                     <div class="ritual-name">${escapeHtml(r.name)} <span class="ritual-mode">(${escapeHtml(r.approval_mode)})</span></div>
+                    ${renderWhoHasIt(r)}
                     <div class="ritual-prompt markdown-body">${renderMarkdown(r.prompt)}</div>
                     ${renderAttestationNote(r.attestation)}
                 </div>
@@ -1005,6 +1006,7 @@ export function showLimboDetailsModal() {
                             <strong>${escapeHtml(r.name)}</strong>
                             <span class="badge badge-ritual-${escapeAttr(r.approval_mode)}">${escapeHtml(r.approval_mode)}</span>
                         </div>
+                        ${renderWhoHasIt(r)}
                         <div class="ritual-prompt markdown-body">${renderMarkdown(r.prompt)}</div>
                         ${renderAttestationNote(r.attestation)}
                         ${renderRitualActions(r, projectId)}
@@ -1025,6 +1027,13 @@ export function showLimboDetailsModal() {
         </div>
     `;
     showModal();
+}
+
+// Who is answering it (CHT-2631), until somebody has.
+function renderWhoHasIt(ritual) {
+    if (ritual.attestation) return '';
+    const who = ritual.claim ? `${principalLabel(ritual.claim.user)} has it` : 'Nobody has it yet';
+    return `<div class="text-muted">${escapeHtml(who)}</div>`;
 }
 
 // Render attestation note inline for sprint rituals.
