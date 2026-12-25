@@ -2,7 +2,11 @@
 /** Links between tickets, against a server that keeps one link to a pair as ours does. */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { COMMANDS, alike, current } from './commands.tsx';
-import { changes, data, load, loadTies, openBlockers, relate, tiesOf, toasts, undo } from './data.ts';
+import { relate, undo } from './acts.ts';
+import { changes, data, openBlockers, tiesOf } from './data.ts';
+import { load, loadTies } from './load.ts';
+import { toasts } from './toasts.ts';
+import './news.ts';
 import { listKey, place, where } from './screen.ts';
 import type { Issue } from './types.ts';
 

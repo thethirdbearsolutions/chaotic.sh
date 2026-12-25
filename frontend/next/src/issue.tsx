@@ -1,6 +1,10 @@
 /** One issue: on its own page, on the desk, beside triage, and in a peek. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { nameOf, openBlockers, tiesOf, answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply, decided, type How } from './data.ts';
+import { answerOn, change } from './acts.ts';
+import { nameOf, openBlockers, tiesOf, changes, childrenOf, data, isNew, isOpen, decided } from './data.ts';
+import { type How } from './kinds.ts';
+import { loadThread } from './load.ts';
+import { flush, renamed, reply } from './writing.ts';
 import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickRepeat, pickStatus, type Decision } from './commands.tsx';
 import { byName, unplaced, type Line } from './desk.ts';
 import { Prose, Shown, Writing, type Hand } from './editor.tsx';

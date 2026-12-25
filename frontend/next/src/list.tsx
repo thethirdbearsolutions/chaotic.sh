@@ -1,6 +1,7 @@
 /** Every list of issues: active, backlog, everything, mine, a sprint, an epic, triage. */
 import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { activeSprint, changed, data, derive, isOpen, openBlockers, decided } from './data.ts';
+import { activeSprint, data, isOpen, openBlockers, decided } from './data.ts';
+import { changed, derive } from './redraw.ts';
 import { leftToPlace, markOf, unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, find, first, listedFurther, listedLooking, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
 import { IssueView } from './issue.tsx';

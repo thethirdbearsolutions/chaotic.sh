@@ -3,7 +3,14 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, loadTies, markRead, nameOf, redo, relate, signOut, tiesOf, toast, undo, until } from './data.ts';
+import { archive, sameAsk, change, closeSprint, decide, gate, markRead, redo, relate, undo } from './acts.ts';
+import { activeSprint, named, changes, childrenOf, data, issueOf, nameOf, tiesOf } from './data.ts';
+import { asksFor } from './kinds.ts';
+import { loadTies } from './load.ts';
+import { changed, until } from './redraw.ts';
+import { dismiss, toast } from './toasts.ts';
+import { signOut } from './visit.ts';
+import { drafts, flush } from './writing.ts';
 import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { plainly, recaller, type Hit } from './recall.ts';

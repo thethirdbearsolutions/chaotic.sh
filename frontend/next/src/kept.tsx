@@ -2,7 +2,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Change } from './changes.ts';
 import { stillMe } from './server.ts';
-import { about, api, changed, changes, data, drafts, reconnect, remark, reply, sendAgain, strays, toast, token } from './data.ts';
+import { sendAgain } from './acts.ts';
+import { changes, data } from './data.ts';
+import { reconnect } from './live.ts';
+import { about } from './news.ts';
+import { changed } from './redraw.ts';
+import { api, token } from './server.ts';
+import { toast } from './toasts.ts';
+import { drafts, remark, reply, strays } from './writing.ts';
 import { draft } from './commands.tsx';
 import { midSentence, openIssue, openPaper, screen } from './screen.ts';
 import type { Issue } from './types.ts';

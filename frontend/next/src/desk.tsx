@@ -1,6 +1,9 @@
 /** The front door: what needs you, and the one you're on with all you need to answer it. */
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { changed, data, loadThread, markRead } from './data.ts';
+import { markRead } from './acts.ts';
+import { data } from './data.ts';
+import { loadThread } from './load.ts';
+import { changed } from './redraw.ts';
 import { PARTS, movedTo, type Line } from './desk.ts';
 import { Prose } from './editor.tsx';
 import { current, putAway } from './commands.tsx';
