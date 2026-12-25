@@ -101,6 +101,25 @@ async def test_attesting_with_a_close_needs_the_close(send, make_ritual, test_is
                                    {"status": "done", "attest": {"r": "n"}})
 
 
+async def test_the_second_answer_goes_by_the_ticket_the_first_one_moved(
+    send, make_ritual, test_issue, test_user, test_user2,  # noqa: F811
+):
+    """The first answer starts the ticket, which makes it the caller's own,
+    and only then may they give the second (CHT-2602)."""
+    await make_ritual("gate", trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.GATE)
+    await make_ritual("tests", trigger=RitualTrigger.TICKET_CLOSE, approval_mode=ApprovalMode.AUTO)
+    await OxydeIssue.objects.filter(id=test_issue.id).update(creator_id=test_user2.id)
+    issue = f"/issues/{test_issue.id}"
+    asked = await send(ALL, "PATCH", issue, {
+        "status": "in_progress", "assignee_id": test_user.id, "lease_seconds": 600})
+    assert asked.status_code == 409, asked.text
+    rules = {"allow": {"*": {}, "ritual.attest": {"own_only": True}}}
+    await _refused_and_unsaved(
+        send, rules, "ritual.attest", "PATCH", issue, {"attest": {"tests": "n"}}, constraint="own_only")
+    done = await send(rules, "PATCH", issue, {"attest": {"gate": "n", "tests": "n"}})
+    assert done.is_success, done.text
+
+
 async def test_rejecting_a_claim_made_ahead_needs_what_undoing_it_needs(
     send, make_ritual, test_issue, test_user,  # noqa: F811
 ):
