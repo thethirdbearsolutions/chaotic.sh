@@ -44,7 +44,7 @@
   };
   move(D);
   const me = D.me, people = new Map(D.people.map((p) => [p.user_id, p]));
-  const who = (id) => { const p = people.get(id); return p ? { id, name: p.name, is_agent: p.is_agent, owner_id: p.owner_id, owner_name: p.owner_name, kind: p.kind } : null; };
+  const who = (id) => { const p = people.get(id) ?? D.people.find((x) => x.user_id === id); return p ? { id, name: p.name, is_agent: p.is_agent, owner_id: p.owner_id, owner_name: p.owner_name, kind: p.kind } : null; };
   const issues = D.issues, find = (id) => issues.find((i) => i.id === id), key = new Map(D.projects.map((p) => [p.id, p.key]));
   const sprintOf = (id) => D.sprints.find((s) => s.id === id), active = (p) => D.sprints.find((s) => s.project_id === p && s.status === 'active');
   const full = (i, list) => ({

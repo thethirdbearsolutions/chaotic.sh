@@ -701,7 +701,7 @@ function news(step: Step) {
 
 // ---- changing things --------------------------------------------------------
 /** Do it, as one step with one undo. `say`: put up a line about it. */
-function act(label: string, parts: Part[], say = true, detail?: string) {
+export function act(label: string, parts: Part[], say = true, detail?: string) {
     data.acts++;
     const step = changes.act(label, parts);
     if (!step) return null;
