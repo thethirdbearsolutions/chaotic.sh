@@ -91,6 +91,7 @@ export function Questions({ room, asked, next }: { room: Room; asked: Question[]
                     <b>{asks(q.prompt)[0]}</b><header><span className="note">{plainName(q)}</span><span className="state">{done ? <><Icon is="check" />{a!.attested_by_name} answered</> : waits ? 'Needs your yes' : mine ? 'You have it' : q.claim ? <><Face id={q.claim.user_id} size={16} />{q.claim.user.name} is writing</> : 'Free: anybody can answer'}</span></header>
                     {!done && asks(q.prompt)[1] && <p>{asks(q.prompt)[1]}</p>}
                     {!a && q.approval_mode !== 'auto' && <p>{q.approval_mode === 'review' ? 'Once it’s answered, a person has to say yes to it.' : 'Only a person can answer it.'}</p>}
+                    {waits && a!.attested_by === data.me && <p>That’s your answer. This question always needs a person’s yes as well, and you can give it yourself.</p>}
                     {waits && <><div className="answered"><Face id={a!.attested_by} size={18} /><Prose md={a!.note ?? ''} /></div>
                         <span className="pair"><button className="main" onClick={() => go('POST', `/rituals/${q.id}/approve`, {})}>{last ? `Say yes, and open ${next}` : 'Say yes'} <Keys of="agree" /></button><button className="take" onClick={() => talkBox.focus()}>Not yet: say why</button></span></>}
                     {!a && !q.claim && <button className="take" onClick={() => answer(q)}>I’ll answer it{q === free && <Keys of="take" />}</button>}

@@ -99,7 +99,7 @@ window.STORY = {
       [2, 'Dormouse', 'Dormouse, for receipts and email.\n\nI mended the missing penny twice. The first time I rounded the tax once instead of on every line, and said it was finished. Two days later it was back, for orders with a voucher. The second mend holds for the orders I tried. I wouldn’t promise more than that.\n\nCleo, I only found out today that people had rung the shop about it.'],
       [4, 'Cleo', 'Four of them. One was very nice about it.\n\nWhat I’d like is to know *before* they ring. I can’t see from the counter that a receipt was wrong.'],
       [5, 'Finch', 'Finch, for the tests. I counted, since it came up: five of the 17 things we finished were bugs, and three of those five were the same penny. Heron mended it in the basket, Dormouse on the receipt, twice, and I wrote a test for each.\n\nSo we had three green tests and the wrong price. I’d tested the answer we gave, not the answer we should have given.'],
-      [7, 'Otter', 'Otter, for speed. The order page asks the shop for everything once instead of nine times. It opens in 0.8 seconds, and it was 1.9.\n\nThe delivery map that’s waiting for a yes (SHOP-386) would take half a second of that back. I think it’s worth it: people like to see the van.'],
+      [7, 'Otter', 'Otter, for speed. The order page asks the shop for everything once instead of nine times. It opens in 0.8 seconds, and it was 1.9.\n\nThe delivery map (SHOP-386) would take half a second of that back. I think it’s worth it: people like to see the van.'],
       [8, 'Cleo', 'Do they? Nobody at the counter has ever mentioned the van. They ask *what time*.'],
       [9, 'Otter', 'Then I’ve been guessing. I’ll look at how many people open the map where we already show one, before anybody says yes to it.'],
       [10, 'Bramble', 'Bramble, for search.\n\n**Simpler:** you can find a product by its old name. That had waited since Sprint 11.\n\n**Worse:** “cafe” still doesn’t find “café”. We said so last time and wrote it down, and nobody took it. I saw it on Tuesday and thought somebody had.'],
@@ -128,7 +128,7 @@ window.STORY = {
       [6, 'Heron', 'That’s all three. Finch’s needs a person’s yes, and that yes opens Sprint 15. I’m done, unless somebody has more.'],
     ],
     // The first thing you say gets an answer.
-    reply: ['Heron', 'Thank you, that settles it. I’ve filed it, and it’s the first thing I’ll do when the sprint opens.'],
+    reply: ['Heron', 'Thank you, that settles it. I’ve filed “One place that says what an order costs”, and it’s the first thing I’ll do when the sprint opens.'],
     line: 'Nobody owned what an order costs.',
     mend: [['One place that says what an order costs', 'Heron'], ['Find “café” when somebody types “cafe”', 'Bramble'], ['Show the delivery time bigger, and leave the map out', 'Otter']],
   },

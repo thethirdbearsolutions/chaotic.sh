@@ -1,6 +1,6 @@
 /** Idea 1. The budget is a piece of ground, and what's finished takes up room on it. */
 import { useState } from 'react';
-import { changed } from '../data.ts';
+import { data, changed } from '../data.ts';
 import { Face } from '../ui.tsx';
 import { points } from '../words.ts';
 import { at, goals, pace, paint } from './live.ts';
@@ -44,7 +44,7 @@ export function Ground({ l }: { l: Look }) {
                     {!small && k === longest(r) && <span><b>{p.title}</b><Face id={p.by} size={16} /></span>}
                 </button>
             )))}
-            {ghosts.map(({ i, r }) => r.map((x, k) => <button key={`${i.id}${k}`} className="lot ghost" style={plot(x)} onClick={() => openPiece(i.id)}>{x.joins !== undefined && <u style={{ left: `${((x.joins - x.from) / wide(x)) * 100}%`, width: `${100 / wide(x)}%` }} />}{k === longest(r) && <span><b>{i.title}</b><em>{l.meant.has(i.id) ? 'what we said we’d fix first' : i.status === 'in_review' ? 'waiting for approval' : i.assignee_id ? 'being worked on' : 'ready to start'}</em></span>}</button>))}
+            {ghosts.map(({ i, r }) => r.map((x, k) => <button key={`${i.id}${k}`} className="lot ghost" style={plot(x)} onClick={() => openPiece(i.id)}>{x.joins !== undefined && <u style={{ left: `${((x.joins - x.from) / wide(x)) * 100}%`, width: `${100 / wide(x)}%` }} />}{k === longest(r) && <span><b>{i.title}</b><em>{l.meant.has(i.id) ? 'what we said we’d fix first' : i.status === 'in_review' ? (data.waiting.get(i.id)?.length ? 'waiting for approval' : 'looked over, nearly done') : i.assignee_id ? 'being worked on' : 'ready to start'}</em></span>}</button>))}
             {!!spill && <p className="spill">{points(spill)} over{!small && `, with “${pieces.at(-1)!.title}”`}</p>}
         </div>
     );
