@@ -20,14 +20,14 @@ from chaotic_mcp_tools.limbo import who_may_answer
 from oxyde import execute_raw
 
 from app import websocket
-from app.db.transactions import atomic, on_commit
+from app.db.transactions import atomic
 from app.oxyde_models.document import OxydeDocument
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.room import OxydeRoom, OxydeRoomPerson
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.document import DocumentCommentCreate, DocumentCreate
 from app.schemas.room import RoomOpen, RoomPerson, RoomResponse
-from app.services.document_service import DocumentService, comment_response
+from app.services.document_service import DocumentService, announce, comment_response
 from app.services.notices import CalledToRoom, tell
 from app.services.principals import fill_principals
 from app.utils import ensure_utc
@@ -220,12 +220,8 @@ async def _end(document: OxydeDocument, user_id: str | None, outcome: str, *, sa
 async def _say(document: OxydeDocument, user_id: str | None, text: str) -> None:
     comment = await DocumentService().create_comment(document.id, DocumentCommentCreate(content=text), user_id)
     said = await fill_principals(comment_response(comment))
-
-    async def show_it():
-        await websocket.broadcast_comment_event(
-            document.team_id, "created", said.model_dump(mode="json"), project_id=document.project_id)
-
-    await on_commit(show_it)
+    await websocket.broadcast_comment_event(
+        document.team_id, "created", said.model_dump(mode="json"), project_id=document.project_id)
 
 
 # -- a sprint's limbo (CHT-2629) --------------------------------------------
@@ -256,8 +252,6 @@ async def open_for_limbo(sprint: OxydeSprint, project: OxydeProject, rituals: li
 
 
 async def _open_for_limbo(sprint: OxydeSprint, project: OxydeProject, rituals: list) -> None:
-    from app.api.documents import build_document_response
-
     owed = "\n".join(
         f"- **{r.name}** ({who_may_answer(r.approval_mode.value)}): {' '.join(r.prompt.split())}" for r in rituals)
     document = await DocumentService().create(
@@ -272,13 +266,7 @@ async def _open_for_limbo(sprint: OxydeSprint, project: OxydeProject, rituals: l
         project.team_id, _whose_request(),
     )
     await OxydeRoom.objects.create(document_id=document.id, sprint_id=sprint.id)
-    shown = await fill_principals(build_document_response(document))
-
-    async def show_it():
-        await websocket.broadcast_document_event(
-            document.team_id, "created", shown.model_dump(mode="json"), project_id=document.project_id)
-
-    await on_commit(show_it)
+    await announce(document, "created")
 
 
 async def say_in_limbo(sprint_id: str, user_id: str, text: str) -> str | None:
