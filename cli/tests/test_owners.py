@@ -51,7 +51,7 @@ class TestPaths:
             path = "/".join(["a" * length + "b"] * 50)
             return lambda: rule.matches(pattern, path)
 
-        assert_keeps_pace(almost, 10, 300)
+        assert_keeps_pace(almost, 10, 300, power=0)
         assert not almost(300)()
 
     @pytest.mark.parametrize("given, kept", [
@@ -130,9 +130,11 @@ class TestWho:
     def test_stars_do_not_run_away_on_a_name_that_almost_matches(self):
         def almost(length):
             hostile = _owner("H", ["*a" * rule.MAX_STARS + str(n) for n in range(10)])
-            return lambda: rule.for_paths([hostile], ["a" * length + "b", "a" * length + "c"])
+            # Another owner's path can be such a name as well as a file.
+            crew = [hostile, _owner("P", ["a" * length + "b"])]
+            return lambda: (rule.for_paths(crew, ["a" * length + "b", "a" * length + "c"]), rule.overlaps(crew))
 
-        assert_keeps_pace(almost, 10, 1000)
+        assert_keeps_pace(almost, 10, 1000, power=0)
 
     @pytest.mark.parametrize("given, name", [
         ('"docs/caf\\303\\251.md"', "docs/café.md"), ('"a\\"b\\\\c\\td"', 'a"b\\c\ufffdd'),

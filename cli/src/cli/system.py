@@ -300,25 +300,40 @@ def _signals_held() -> Iterator[Callable[[], None]]:
 
     A signal raises wherever Python happens to be. Between a child's start
     and the `try` that stops it, that left the child running with nobody to
-    stop it (CHT-2667): a moment, but a long one on a busy machine."""
+    stop it (CHT-2667): a moment, but a long one on a busy machine.
+
+    The handlers are changed and put back with the signals blocked, all or
+    none: one that raised halfway would leave the others swallowed for good."""
+    signals = (signal.SIGINT, *_upgrade_lock_signals())
     held: list[int] = []
     previous = {}
 
+    @contextlib.contextmanager
+    def blocked() -> Iterator[None]:
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
     def release() -> None:
-        for signum, handler in list(previous.items()):
-            signal.signal(signum, handler)
-            del previous[signum]
+        if previous:
+            with blocked():
+                while previous:
+                    signal.signal(*previous.popitem())
         while held:
             signal.raise_signal(held.pop(0))
 
     try:
-        if threading.current_thread() is threading.main_thread():
-            for signum in (signal.SIGINT, *_upgrade_lock_signals()):
-                handler = signal.getsignal(signum)
-                # One left to its default ends the CLI at once, as it always did.
-                if callable(handler):
-                    previous[signum] = handler
-                    signal.signal(signum, lambda n, _frame: held.append(n))
+        # Only the main thread may set handlers, and only it runs them.
+        if threading.current_thread() is threading.main_thread() and hasattr(signal, "pthread_sigmask"):
+            with blocked():
+                for signum in signals:
+                    handler = signal.getsignal(signum)
+                    # One left to its default ends the CLI at once, as it always did.
+                    if callable(handler):
+                        previous[signum] = handler
+                        signal.signal(signum, lambda n, _frame: held.append(n))
         yield release
     finally:
         release()

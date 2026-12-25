@@ -157,7 +157,8 @@ class TestHandshake:
                 "Sec-WebSocket-Version: 13\r\n\r\n"
             ).encode())
             received = b""
-            while chunk := raw.recv(4096):  # raises after 5 s of nothing: held, not dropped
+            raw.settimeout(3)  # raises after that long with nothing: held, not dropped
+            while chunk := raw.recv(4096):
                 received += chunk
         assert received.startswith(b"HTTP/1.1 429"), received[:200]
         assert b"retry-after:" in received.lower()

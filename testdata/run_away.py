@@ -7,11 +7,12 @@ fast is half as fast at both.
 
 Where the code can say how much it did (steps, rows, characters), count that
 instead: it needs no clock at all. For the cli and backend suites; the web
-apps' is run-away.js.
+apps' is run-away.ts.
 """
 from __future__ import annotations
 
 import gc
+import math
 import signal
 import time
 from collections.abc import Callable
@@ -22,7 +23,7 @@ class RanAway(AssertionError):
 
 
 def _cost(work: Callable[[], object], stop_after: float | None = None) -> float:
-    """CPU seconds, so that waiting for a busy machine costs nothing. Past
+    """CPU seconds, or infinity for work that was stopped. CPU, so that waiting for a busy machine costs nothing. Past
     `stop_after` the work is stopped, not waited for: a regular expression
     that has run away can take hours.
 
@@ -34,13 +35,14 @@ def _cost(work: Callable[[], object], stop_after: float | None = None) -> float:
     collects = gc.isenabled()
     gc.disable()
     previous = signal.signal(signal.SIGPROF, stop) if stop_after else None
+    stopped = False
     began = time.thread_time()
     try:
         if stop_after:
             signal.setitimer(signal.ITIMER_PROF, stop_after)
         work()
     except RanAway:
-        pass  # what it had cost by then is the answer
+        stopped = True
     finally:
         cost = time.thread_time() - began
         if stop_after:
@@ -48,21 +50,24 @@ def _cost(work: Callable[[], object], stop_after: float | None = None) -> float:
             signal.signal(signal.SIGPROF, previous)
         if collects:
             gc.enable()
-    return cost
+    return math.inf if stopped else cost
 
 
-def assert_keeps_pace(prepare: Callable[[int], Callable[[], object]], small: int, large: int) -> None:
-    """The work ``prepare(n)`` returns costs in proportion to `n`, or less.
+def assert_keeps_pace(prepare: Callable[[int], Callable[[], object]], small: int, large: int, power: int = 1) -> None:
+    """The work ``prepare(n)`` returns costs in proportion to `n`, or to
+    ``n ** power``, or less. Say ``power=0`` when size should hardly matter.
 
     From `small` to `large`, k times the size, work in proportion costs k
     times as much and work that has run away at least k * k. The line is
     halfway between, k ** 1.5, so choose sizes far apart: at k = 16 a
-    measurement has to be wrong by four times to give the wrong answer.
+    measurement has to be wrong by four times to give the wrong answer. It
+    sees how cost grows, not how much it is: work that is slower at every
+    size alike passes.
     `small` has to be small enough to finish even when the code is broken.
     A busy moment is measured again; what has run away does so every time.
     """
     times = large / small
-    allowed = times ** 1.5
+    allowed = times ** (power + 0.5)
     assert times >= 8, "the two sizes are too close to tell"
     little, much = prepare(small), prepare(large)
     seen = []
@@ -72,7 +77,6 @@ def assert_keeps_pace(prepare: Callable[[int], Callable[[], object]], small: int
         grew = _cost(much, stop_after=2 * allowed * base + 1) / base
         if grew < allowed:
             return
-        seen.append(f"{grew:.0f}")
+        seen.append("more (stopped)" if math.isinf(grew) else f"{grew:.0f}")
     raise RanAway(
-        f"{times:.0f} times the work cost {', then '.join(seen)} times as much "
-        f"(stopped there, if it was still running); up to {allowed:.0f} is in proportion")
+        f"{times:.0f} times the work may cost {allowed:.0f} times as much. It cost {', then '.join(seen)}")

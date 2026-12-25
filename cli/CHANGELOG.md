@@ -9,7 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- Ctrl-C, a dropped connection or a stop that arrives just as `chaotic system upgrade` starts a step now stops that step too. Before, it could keep running after the upgrade had ended. (CHT-2667)
+- Ctrl-C, a dropped connection or a stop that arrives just as `chaotic system upgrade` starts a migration or an install now stops that work too. Before, it could keep running after the upgrade had ended. (CHT-2667)
 
 ## [0.3.0] - 2026-12-25
 

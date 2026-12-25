@@ -431,10 +431,11 @@ class TestConfigChangesWaitTheirTurn:
 
 
 _HOLDER_WITH_A_CHILD = textwrap.dedent("""
-    import subprocess, sys, time
+    import signal, subprocess, sys, time
     from pathlib import Path
     from cli import system
     lock, child_pid, caught = (Path(a) for a in sys.argv[1:4])
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # a shell's `&` passes it on ignored
 
     class Popen(subprocess.Popen):
         def __init__(self, *args, **kwargs):
@@ -508,6 +509,28 @@ class TestTheLockOutlivesNoWork:
         assert proc.caught.read_text() == ("KeyboardInterrupt" if signum == signal.SIGINT else "_HangupOrTerminate")
         assert _wait_for(lambda: not _alive(child))
         assert _lock_free()
+
+    def test_one_signal_while_handlers_are_put_back_loses_no_other(self, monkeypatch):
+        """Ctrl-C between two of them raised out of the loop, and a hangup or
+        a stop did nothing from then on."""
+        def handlers():
+            return [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)]
+
+        assert system.hold_upgrade_lock("upgrade")
+        try:
+            before, real = handlers(), signal.signal
+
+            def interrupted(signum, handler):
+                was = real(signum, handler)
+                os.kill(os.getpid(), signal.SIGINT)
+                return was
+
+            with pytest.raises(KeyboardInterrupt), system._signals_held():
+                monkeypatch.setattr(signal, "signal", interrupted)
+            monkeypatch.undo()
+            assert handlers() == before
+        finally:
+            system.release_upgrade_lock()
 
     def test_a_cli_killed_outright_leaves_it_held_until_the_child_ends(self, holder_with_a_child):
         proc, child = holder_with_a_child

@@ -161,8 +161,8 @@ class TestStatementsOutsideATransaction:
         """The AsyncDatabase.execute patch: SQLite alone would let it wait
         for its busy timeout, five seconds."""
         async with atomic():
-            # "waited" is the line's word; SQLite's timeout says "another process".
-            with pytest.raises(write_queue.WriterBusy, match="waited"):
+            # The line's words, and its own limit; SQLite's timeout says "another process".
+            with pytest.raises(write_queue.WriterBusy, match=r"waited 0\.2 s"):
                 await asyncio.create_task(
                     OxydeProject.objects.filter(id=test_project.id).update(description="x"))
 
