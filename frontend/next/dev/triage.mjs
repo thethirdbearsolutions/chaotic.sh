@@ -32,6 +32,22 @@ await press('j', 'a'); await p.keyboard.type('Juniper'); await press('Enter'); a
 await want('the same with an owner', async () => is([await p.locator('.row.slim[data-placed]').count(), await side()], [2, start - 2]));
 await press('Control+z'); await want('undone, it’s there to be placed', async () => is([await p.locator('.row.slim[data-placed]').count(), await side()], [1, start - 1]));
 await press('2'); await press('Control+z'); await want('an undone cancel says so first', async () => /^Undone\s+ENG-\d+ canceled/.test(await p.locator('.toast').last().innerText()) || await p.locator('.toast').last().innerText()); await picture('undone');
+// By mouse, from the panel beside it: what Accept is about doesn't change under the hand.
+for (const [prop, choice, nth] of [['priority', 'Low', 5], ['assignee', 'Juniper', 6]]) {
+    // One no key has touched.
+    const row = p.locator('.row.slim').nth(nth), id = await row.getAttribute('data-id'), name = await row.locator('.title').innerText(); await row.click();
+    await p.locator(`.issue [data-prop=${prop}]`).click(); await p.locator('.menu .item', { hasText: choice }).first().click(); await p.waitForTimeout(600);
+    await want(`${prop} by mouse: you’re still on the same one`, async () => is([await p.locator('.issue textarea.name').inputValue(), await p.locator(`.row.slim[data-id="${id}"][data-focus]`).count()], [name, 1]));
+    if (prop === 'assignee') { await p.locator('.decide button', { hasText: 'Accept' }).click(); await want('and Accept is about that one', async () => is((await call('GET', `/issues/${id}`)).status, 'todo')); await press('Control+z'); }
+    await press('Control+z');
+}
+// Nor when somebody else places it while you read.
+const theirs = p.locator('.row.slim').nth(7), reading = [await theirs.getAttribute('data-id'), await theirs.locator('.title').innerText()]; await theirs.click();
+await call('PATCH', `/issues/${reading[0]}`, { priority: 'low' }, 'bob'); await want('somebody else places it: the list lets go of it', async () => is(await p.locator(`.row.slim[data-id="${reading[0]}"]`).count(), 0));
+await want('and what you read stays', async () => is(await p.locator('.issue textarea.name').inputValue(), reading[1]));
+await p.waitForTimeout(800); await p.locator('.decide button', { hasText: 'Accept' }).click(); await want('Accept is about that one', async () => is((await call('GET', `/issues/${reading[0]}`)).status, 'todo')); await want('and then the next one comes', async () => (await p.locator('.issue textarea.name').inputValue()) !== reading[1]);
+await press('Control+z'); await want('undone', async () => is((await call('GET', `/issues/${reading[0]}`)).status, 'backlog')); await call('PATCH', `/issues/${reading[0]}`, { priority: 'no_priority' }, 'bob');
+await want('and it’s back', async () => is(await p.locator(`.row.slim[data-id="${reading[0]}"]`).count(), 1));
 await press('f'); await p.keyboard.type('short'); await press('Enter'); await want('with a filter, how many of them', async () => /^\d+ of \d+ to place$/.test(await bar()) || await bar()); await press('Shift+F');
 const some = await p.locator('.row.slim').nth(3).getAttribute('data-id'); await p.locator('.row.slim').nth(3).click(); await press('Shift+T'); await p.keyboard.type('epic'); await press('Enter');
 await want('the list and the page agree on what is placed', async () => is([await p.locator(`.row.slim[data-id="${some}"] .of`).innerText(), /^Placed/.test(await p.locator('.decide .note').innerText())], ['Placed', true])); await press('Control+z');

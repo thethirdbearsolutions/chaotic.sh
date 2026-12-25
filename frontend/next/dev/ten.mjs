@@ -60,20 +60,20 @@ await thing('Find a ticket you half remember', async () => { await press('/'); a
 await thing('File one with type, priority, owner and epic', async () => {
     await press('c'); await type('Exports lose their header row'); await press('Tab', 'Tab');
     await press('p', '2', 'a'); await type('jun'); await press('Enter', 'Shift+T', '2', 'Control+Shift+P'); await type('aud'); await press('Enter', 'Control+Enter');
-}, async () => { const [i] = await get(`/issues?project_id=${seed.project}&search=header%20row&limit=1`); const e = i && (i.issue_type === 'bug' && i.priority === 'high' && i.assignee?.name === 'Juniper' && !!i.parent_id); return e || i; });
+}, async () => until(async () => { const [i] = await get(`/issues?project_id=${seed.project}&search=header%20row&limit=1`); const e = i && (i.issue_type === 'bug' && i.priority === 'high' && i.assignee?.name === 'Juniper' && !!i.parent_id); return e || i || 'not filed'; }));
 let ten;
 await thing('Go through ten new tickets', async () => {
     await press('g', 't'); ten = await p.evaluate(() => [...document.querySelectorAll('.row')].slice(0, 10).map((r) => window.chaotic.data.issues.get(r.dataset.id).identifier));
     await press('p', '2', '1'); await press('p', '1', '1'); await press('p', '3', '1');   // choose three
     await press('a'); await type('bob'); await press('Enter', 'j', 'a'); await type('wre'); await press('Enter', 'j'); // hand two over
     await press('2', 'j', 'j', 'j', 'j');                                                    // cancel one, leave the rest
-}, async () => until(async () => { const s = await Promise.all(ten.map(issue)); const say = s.map((i) => `${i.status}/${i.priority}/${i.assignee?.name ?? ''}`); return (s.filter((i) => i.status === 'todo').length === 3 && s.filter((i) => i.assignee).length === 2 && s.filter((i) => i.status === 'canceled').length === 1) || say; }, 3000));
+}, async () => until(async () => { const s = await Promise.all(ten.map(issue)); const say = s.map((i) => `${i.status}/${i.priority}/${i.assignee?.name ?? ''}`); return (s.filter((i) => i.status === 'todo').length === 3 && s.filter((i) => i.assignee).length === 2 && s.filter((i) => i.status === 'canceled').length === 1) || say; }));
 let four;
 await thing('Change several at once', async () => {
     await press('g', 'b', 'j', 'x', 'Shift+J', 'Shift+J', 'Shift+J'); four = await p.evaluate(() => [...document.querySelectorAll('[data-picked]')].map((r) => window.chaotic.data.issues.get(r.dataset.id).identifier));
     await press('s', '2');
-}, async () => until(async () => (four.length === 4 && (await Promise.all(four.map(issue))).every((i) => i.status === 'todo')) || four, 3000));
-await thing('Undo the last thing you did', async () => { await press('Control+z'); }, async () => until(async () => (await Promise.all(four.map(issue))).every((i) => i.status === 'backlog') || 'still todo', 3000));
+}, async () => until(async () => (four.length === 4 && (await Promise.all(four.map(issue))).every((i) => i.status === 'todo')) || four));
+await thing('Undo the last thing you did', async () => { await press('Control+z'); }, async () => until(async () => (await Promise.all(four.map(issue))).every((i) => i.status === 'backlog') || 'still todo'));
 let was;
 await thing('Read one, go on to the next, come back', async () => {
     await press('g', 'a', 'j', 'j', 'j'); was = await p.evaluate(() => document.querySelector('[data-focus]').dataset.id);
