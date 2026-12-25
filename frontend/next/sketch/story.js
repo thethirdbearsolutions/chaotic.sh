@@ -129,7 +129,7 @@ window.STORY = {
     ],
     // The first thing you say gets an answer.
     reply: ['Heron', 'Thank you, that settles it. I’ve filed it, and it’s the first thing I’ll do when the sprint opens.'],
-    line: 'A dish with two cooks has none.',
+    line: 'Nobody owned what an order costs.',
     mend: [['One place that says what an order costs', 'Heron'], ['Find “café” when somebody types “cafe”', 'Bramble'], ['Show the delivery time bigger, and leave the map out', 'Otter']],
   },
 

@@ -1,9 +1,8 @@
 /** Idea 2. Change laid down over time: each finished thing is a layer, a full sprint is a cliff or a slope, and between them are the doors where everybody stopped. */
 import { useLayoutEffect, useRef, useState } from 'react';
 import { changed } from '../data.ts';
-import { openIssue } from '../screen.ts';
 import { at, pace, paint, type Piece, type Sprint } from './live.ts';
-import { About, Head, Legend, Promise_, enter, focusOn, type Look, type Past } from './parts.tsx';
+import { About, Head, Legend, Promise_, enter, openPiece, focusOn, type Look, type Past } from './parts.tsx';
 import { Here, Questions, Talk } from './talk.tsx';
 
 const HOUR = 5.2, DOOR = 216, AHEAD = 230, TOP = 47, MEANT = 58;
@@ -19,6 +18,7 @@ export function Tape({ l }: { l: Look }) {
     useLayoutEffect(() => { const el = box.current!; el.scrollLeft = el.scrollWidth; }, [end > 0, l.stopped, l.s.id]);
     // The one you've moved to by key comes into view.
     useLayoutEffect(() => { const el = box.current!, s = focus ? spot.current(focus) : undefined; if (s !== undefined && (s < el.scrollLeft || s > el.scrollLeft + el.clientWidth - 60)) el.scrollTo({ left: s - 260, behavior: 'smooth' }); }, [focus]);
+    const [more, setMore] = useState(true);
     const [tall, setTall] = useState(500);
     useLayoutEffect(() => { const o = new ResizeObserver(([e]) => setTall(e.contentRect.height - 68)); o.observe(box.current!); return () => o.disconnect(); }, []);
     const left = (st: Stretch, p: Piece) => st.x + Math.min(st.wide - 5, Math.max(0, ((p.at - Date.parse(st.s.activated_at!)) / 36e5) * HOUR));
@@ -28,7 +28,7 @@ export function Tape({ l }: { l: Look }) {
     const pct = (y: number) => `${(y / TOP) * 100}%`, shown = l.pieces.find((p) => p.id === focus) ?? l.past.flatMap((p) => p.pieces).find((p) => p.id === focus);
     let up = l.spent; const ghosts = l.stopped ? [] : l.coming.flatMap((i) => { const k = i.estimate ?? 1; if (up + k > l.budget) return []; const y = up; up += k; return [{ i, y, k }]; });
     const tape = (
-        <div className="tape" ref={box} tabIndex={-1}><div className="ribbon" style={{ width: end }}>
+        <div className="tape" onScroll={() => setMore(box.current!.scrollLeft > 30)} ref={box} tabIndex={-1}><div className="ribbon" style={{ width: end }}>
             {all.map((st) => {
                 let y = 0; const days: number[] = []; const from = Date.parse(st.s.activated_at!), to = from + (st.wide / HOUR) * 36e5; const d = new Date(from); d.setHours(24, 0, 0, 0); for (; d.getTime() < to - 6 * 36e5; d.setDate(d.getDate() + 1)) days.push(d.getTime());
                 return (
@@ -36,7 +36,7 @@ export function Tape({ l }: { l: Look }) {
                         <div className="hill">
                             {st.pieces.map((p) => { const at0 = left(st, p) - st.x, bottom = y; y += p.points; const w = st.wide - at0; return (
                                 <button key={p.id} className="layer" data-on={p.id === focus || undefined} data-off={(goal !== null && goal !== p.goal.id) || undefined} aria-label={p.title} style={{ left: at0, width: w, bottom: pct(bottom), height: pct(p.points), '--c': paint(p.goal) } as React.CSSProperties}
-                                    onMouseEnter={() => { focusOn(p.id); changed(); }} onClick={() => openIssue(p.id)}>{w > 90 && p.points > 1 && <span>{p.title}</span>}</button>
+                                    onMouseEnter={() => { focusOn(p.id); changed(); }} onClick={() => openPiece(p.id)}>{p.points > 1 && (w > 90 ? <span>{p.title}</span> : <em>{p.title}</em>)}</button>
                             ); })}
                             <div className="full-at" style={{ bottom: pct(st.s.budget ?? 40) }}>{st === here && <span>Full at {st.s.budget}</span>}</div>
                         </div>
@@ -48,21 +48,21 @@ export function Tape({ l }: { l: Look }) {
             {all.slice(0, -1).map((st) => { const p = st.past!; return (
                 <div key={st.s.id} className="door" style={{ left: st.x + st.wide, width: DOOR }}>
                     <button className="line" onClick={() => p.room && enter(p.room)}><small>Everybody stopped</small>“{p.line}”</button>
-                    <div className="meants">{p.meant.map((m) => <Promise_ key={m.issue.id} m={m} now={p === l.past.at(-1)} />)}</div>
+                    <div className="meants">{p.meant.map((m) => <div key={m.issue.id} onMouseEnter={() => { focusOn(m.issue.id); changed(); }}><Promise_ m={m} now={p === l.past.at(-1)} /></div>)}</div>
                 </div>
             ); })}
             <svg className="threads" width={end} height={tall}>
-                {all.slice(0, -1).flatMap((st) => st.past!.meant.map((m, k, all) => { const to = spots.get(m.issue.id), x0 = st.x + st.wide + DOOR - 16, y0 = tall - (all.length - k) * MEANT + 9, y1 = to ? tall * (1 - to.y / TOP) : 0; return to && to.x >= x0 - 20 ? <path key={m.issue.id} d={`M${x0} ${y0} C ${x0 + 40} ${y0}, ${Math.max(x0 + 4, to.x - 50)} ${y1}, ${to.x + 4} ${y1}`} /> : null; }))}
+                {all.slice(0, -1).flatMap((st) => st.past!.meant.map((m, k, all) => { const to = spots.get(m.issue.id), x0 = st.x + st.wide + DOOR - 16, y0 = tall - (all.length - k) * MEANT + 9, y1 = to ? tall * (1 - to.y / TOP) : 0; return to && to.x >= x0 - 20 ? <path key={m.issue.id} data-on={m.issue.id === focus || undefined} d={`M${x0} ${y0} C ${x0 + 40} ${y0}, ${Math.max(x0 + 4, to.x - 50)} ${y1}, ${to.x + 4} ${y1}`} /> : null; }))}
             </svg>
             {!l.stopped && <div className="ahead" style={{ left: here.x + here.wide, width: AHEAD }}><div className="hill"><i className="now" /><b className="nowis">{l.s.name}, now</b>
-                {ghosts.map(({ i, y, k }) => <button key={i.id} className="layer ghost" style={{ left: 8, right: 12, bottom: pct(y), height: pct(k) }} onClick={() => openIssue(i.id)}><span>{i.title}</span></button>)}
+                {ghosts.map(({ i, y, k }) => <button key={i.id} className="layer ghost" style={{ left: 8, right: 12, bottom: pct(y), height: pct(k) }} onClick={() => openPiece(i.id)}><span>{i.title}</span></button>)}
                 <div className="full-at" style={{ bottom: pct(l.budget) }} /></div><footer><span>{ghosts.length ? 'Under way, and would fit' : l.left <= 0 ? 'No room for more' : ''}</span></footer></div>}
         </div></div>
     );
     const seen = [...l.pieces, ...l.past.flatMap((p) => p.pieces)];
     return (
         <div className="p-page" data-stopped={l.stopped || undefined}>
-            <div className="p-main"><Head l={l} />{tape}<div className="under-land">{shown ? <About p={shown} /> : <Legend pieces={l.pieces.length ? l.pieces : seen} on={goal} set={setGoal} />}</div></div>
+            <div className="p-main"><Head l={l} /><div className="reel" data-more={more || undefined}>{tape}{more && !l.stopped && <button className="earlier float" onClick={() => box.current!.scrollBy({ left: -box.current!.clientWidth * 0.7, behavior: 'smooth' })}>Earlier sprints</button>}</div><div className="under-land">{shown ? <About p={shown} /> : <Legend says={l.pieces.length ? '' : `The last ${l.past.length} sprints`} pieces={l.pieces.length ? l.pieces : seen} on={goal} set={setGoal} />}</div></div>
             {l.stopped && l.room && <div className="p-door"><header className="t-head"><b>The room is open</b><Here room={l.room} /></header><Questions room={l.room} asked={l.asked} next={l.next} /><Talk room={l.room} asked={l.asked} /></div>}
         </div>
     );

@@ -1,16 +1,22 @@
 /** Idea 3. The budget is a ring that closes. When it has, it's the table everybody sits down at. */
 import { useState } from 'react';
 import { changed, data } from '../data.ts';
-import { openIssue } from '../screen.ts';
 import { Face, Icon } from '../ui.tsx';
 import { plain, points } from '../words.ts';
 import { at, clock, dayName, goals, live, pace, paint, useLive, type Goal, type Piece } from './live.ts';
-import { Head, enter, focusOn, type Look } from './parts.tsx';
+import { Head, enter, focusOn, openPiece, type Look } from './parts.tsx';
 import { talkBox } from './keys.tsx';
-import { Questions, Talk } from './talk.tsx';
+import { Questions, Talk, plainName } from './talk.tsx';
 
 const TAU = Math.PI * 2, on = (r: number, a: number) => [300 + r * Math.sin(a), 300 - r * Math.cos(a)];
 const arc = (r0: number, r1: number, a: number, b: number) => { const [x0, y0] = on(r1, a), [x1, y1] = on(r1, b), [x2, y2] = on(r0, b), [x3, y3] = on(r0, a), big = b - a > Math.PI ? 1 : 0; return `M${x0} ${y0}A${r1} ${r1} 0 ${big} 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 ${big} 0 ${x3} ${y3}Z`; };
+/** What somebody's asking, if they are, or how what they said begins. Whole sentences: the rest is beside it. */
+function gist(md: string) {
+    const took = /^I've got \*\*([\w-]+)\*\*/.exec(md); if (took) return `I’ll answer “${plainName({ name: took[1] })}”.`;
+    const ask = /\*\*([^*]+\?)\*\*/.exec(md); if (ask) return ask[1];
+    let out = ''; for (const s of plain(md).match(/[^.?!]+[.?!]+[”’]?\s*|.+$/g) ?? []) { if (out && out.length + s.length > 130) break; out += s; }
+    return out.trim();
+}
 function Small({ pieces, budget }: { pieces: Piece[]; budget: number }) {
     let n = 0; return <svg viewBox="0 0 600 600" width="52" height="52" aria-hidden>{pieces.map((p) => { const a = n; n += p.points; const cut = Math.min(n, budget); return cut > a ? <path key={p.id} d={arc(170, 290, (a / budget) * TAU, (cut / budget) * TAU - 0.02)} fill={paint(p.goal)} /> : null; })}</svg>;
 }
@@ -18,35 +24,37 @@ export function Table({ l }: { l: Look }) {
     useLive(...(l.room ? [`said:${l.room.id}`] : []));
     const [who, setWho] = useState<string | null>(null), [goal, setGoal] = useState<Goal | null>(null), focus = at().focus, piece = l.pieces.find((p) => p.id === focus);
     const step = TAU / l.budget; let n = 0;
-    const arcs = l.pieces.map((p) => { const a = n; n += p.points; return { p, a, b: n }; });
+    // Everybody's part of it together, so they can stand beside what they did.
+    const names = [...new Set([...l.pieces].sort((a, b) => a.byName.localeCompare(b.byName)).map((p) => p.by))];
+    const arcs = names.flatMap((id) => l.pieces.filter((p) => p.by === id)).map((p) => { const a = n; n += p.points; return { p, a, b: n }; });
     // Whoever did some of it, or asked for some of it. In the pause, whoever came.
     const did = new Map<string, number>(), asked = new Map<string, number>();
     for (const p of l.pieces) { if (p.by) did.set(p.by, (did.get(p.by) ?? 0) + p.points); if (p.asked && p.asked !== p.by) asked.set(p.asked, (asked.get(p.asked) ?? 0) + p.points); }
-    const came = l.room?.people.filter((p) => p.joined_at || p.wanted) ?? [], ids = l.stopped ? [...new Set([...came.map((p) => p.user_id), data.me])] : [...new Set([...did.keys(), ...asked.keys()])];
+    const came = l.room?.people.filter((p) => p.joined_at || p.wanted) ?? [], ids = l.stopped ? [...new Set([...came.map((p) => p.user_id), data.me])] : [...did.keys()];
     const seats = ids.sort((a, b) => Number(data.known.get(a)?.is_agent ?? 0) - Number(data.known.get(b)?.is_agent ?? 0) || (data.known.get(a)?.name ?? '').localeCompare(data.known.get(b)?.name ?? ''));
     const said = l.room ? live.said.get(l.room.id) ?? [] : [], last = said.at(-1), hers = who ? [...said].reverse().find((c) => c.author_id === who) : last;
     const lit = (p: Piece) => (piece ? p === piece : who && !l.stopped ? p.by === who || p.asked === who : goal ? p.goal.id === goal.id : true);
     const name = (id: string) => data.known.get(id)?.name ?? '?', yes = l.asked.find((q) => q.attestation && q.approval_mode === 'review' && !q.attestation.approved_at);
-    const middle = piece && !l.stopped ? <button className="mid" onClick={() => openIssue(piece.id)}><small style={{ color: paint(piece.goal) }}>{piece.goal.name}</small><b>{piece.title}</b><span>{points(piece.points)}, {piece.byName}, {dayName(piece.at)}</span><span className="note">{piece.asked === piece.by ? `${piece.byName} found it` : `${name(piece.asked!)} asked for it`}</span></button>
+    const middle = piece && !l.stopped ? <button className="mid" onClick={() => openPiece(piece.id)}><small style={{ color: paint(piece.goal) }}>{piece.goal.name}</small><b>{piece.title}</b><span>{points(piece.points)}, {piece.byName}, {dayName(piece.at)}</span><span className="note">{piece.asked === piece.by ? `${piece.byName} found it` : `${name(piece.asked!)} asked for it`}</span></button>
         : who && !l.stopped ? <div className="mid"><b>{name(who)}</b>{!!did.get(who) && <span>finished {points(did.get(who)!)} of it</span>}{!!asked.get(who) && <span>asked for {points(asked.get(who)!)} of it</span>}</div>
-        : l.stopped ? hers && <div className="mid saying"><small>{hers.author_name}, {clock(hers.created_at)}</small><p>{((t) => (t.length > 230 ? `${t.slice(0, 220).replace(/\s\S*$/, '')}…` : t))(plain(hers.content))}</p></div>
-        : <div className="mid count"><strong>{l.spent}</strong><span>of {l.budget} points spent</span>{l.left <= 0 && <em>Time to sit down</em>}</div>;
+        : l.stopped ? hers && <div className="mid saying"><small>{hers.author_name}, {clock(hers.created_at)}</small><p>{gist(hers.content)}</p></div>
+        : <div className="mid count" data-over={l.left < 0 || undefined}><strong>{l.spent}</strong><span>of {l.budget} points spent</span>{l.left <= 0 && <em>Time to sit down</em>}</div>;
     const ring = (
         <div className="ring" data-stopped={l.stopped || undefined} onMouseLeave={() => { focusOn(null); changed(); }}>
             <svg viewBox="0 0 600 600" role="img" aria-label={`${l.spent} of ${l.budget} points`}>
-                {l.stopped && <circle cx="300" cy="300" r="152" className="top" />}
+                {l.stopped && <circle cx="300" cy="300" r="140" className="top" />}
                 {Array.from({ length: l.budget }, (_, k) => <path key={k} className="notch" d={arc(176, 214, k * step + 0.012, (k + 1) * step - 0.012)} />)}
                 {arcs.map(({ p, a, b }) => { const over = a >= l.budget, cut = Math.min(b, l.budget); return [
-                    !over && <path key={p.id} className="arc" data-off={!lit(p) || undefined} data-on={p === piece || undefined} fill={paint(p.goal)} d={arc(176, 214, a * step + 0.012, cut * step - 0.012)} onMouseEnter={() => { focusOn(p.id); changed(); }} onClick={() => openIssue(p.id)} />,
-                    b > l.budget && <path key={`${p.id}+`} className="arc" data-off={!lit(p) || undefined} fill={paint(p.goal)} d={arc(160, 171, (Math.max(a, l.budget) - l.budget) * step + 0.012, (b - l.budget) * step - 0.012)} onMouseEnter={() => { focusOn(p.id); changed(); }} />]; })}
+                    !over && <path key={p.id} className="arc" data-off={!lit(p) || undefined} data-on={p === piece || undefined} fill={paint(p.goal)} d={arc(176, 214, a * step + 0.012, cut * step - 0.012)} onMouseEnter={() => { focusOn(p.id); changed(); }} onClick={() => openPiece(p.id)} />,
+                    b > l.budget && <path key={`${p.id}+`} className="arc" data-off={!lit(p) || undefined} fill={paint(p.goal)} d={arc(148, 168, (Math.max(a, l.budget) - l.budget) * step + 0.012, (b - l.budget) * step - 0.012)} onMouseEnter={() => { focusOn(p.id); changed(); }} />]; })}
             </svg>
             <div className="middle">{middle}</div>
-            {seats.map((id, k) => { const a = (k / seats.length) * TAU + TAU / seats.length / 2, r = l.stopped ? 258 : 268, [x, y] = on(r, a), p = came.find((c) => c.user_id === id), away = l.stopped && !p?.here, talking = l.stopped && last?.author_id === id, holds = l.asked.find((q) => q.claim?.user_id === id);
+            {seats.map((id, k) => { const mine = arcs.filter((x) => x.p.by === id), beside = mine.length ? ((mine[0].a + Math.min(mine.at(-1)!.b, l.budget)) / 2) * step : 0, a = l.stopped ? (k / seats.length) * TAU + TAU / seats.length / 2 : beside, r = l.stopped ? 258 : 264, [x, y] = on(r, a), p = came.find((c) => c.user_id === id), away = l.stopped && !p?.here, talking = l.stopped && last?.author_id === id, holds = l.asked.find((q) => q.claim?.user_id === id);
                 return <button key={id} className="seat" data-away={away || undefined} data-talks={talking || undefined} style={{ left: `${x / 6}%`, top: `${y / 6}%` }} onMouseEnter={() => { focusOn(null); setWho(id); }} onMouseLeave={() => setWho(null)} onClick={() => { if (id === data.me && l.stopped) talkBox.focus(); }}>
                     <Face id={id} size={42} /><span>{id === data.me ? (away ? 'Sit down' : 'You') : name(id)}</span>{holds && <i title={`Writing ${holds.name}`}><Icon is="edit" /></i>}{away && id !== data.me && <small>called</small>}</button>; })}
         </div>
     );
-    const past = <div className="olds">{[...l.past].reverse().map((p) => <button key={p.s.id} onClick={() => p.room && enter(p.room)}><Small pieces={p.pieces} budget={p.s.budget ?? 40} /><span><small>{p.s.name}</small>“{p.line}”<em>{p.meant.filter((m) => m.done).length} of {p.meant.length} things we’d mend are mended</em></span></button>)}</div>;
+    const past = <div className="olds">{[...l.past].reverse().map((p) => <button key={p.s.id} onClick={() => p.room && enter(p.room)}><Small pieces={p.pieces} budget={p.s.budget ?? 40} /><span><small>{p.s.name}</small>“{p.line}”<em>{p.meant.filter((m) => m.done).length} of {p.meant.length} things we said we’d fix are fixed</em></span></button>)}</div>;
     if (l.stopped && l.room) return (
         <div className="r-pause"><div className="r-left"><Head l={l} />{ring}{yes && <p className="asks">One answer is waiting for your yes. It’s on the right.</p>}</div>
             <div className="r-right"><Questions room={l.room} asked={l.asked} next={l.next} /><Talk room={l.room} asked={l.asked} /></div></div>

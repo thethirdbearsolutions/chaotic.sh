@@ -51,7 +51,7 @@ export const tell = async <T,>(method: string, path: string, body?: unknown) => 
 export interface Goal { id: string; name: string; hue: number | null }
 /** One finished thing. */
 export interface Piece { id: string; key: string; title: string; points: number; by: string | null; byName: string; asked: string | null; goal: Goal; at: number }
-const NONE: Goal = { id: '', name: 'Upkeep, for no goal', hue: null };
+const NONE: Goal = { id: '', name: 'Not for any goal', hue: null };
 const HUES = [262, 62, 158, 12, 305, 200];
 export const paint = (g: Goal) => (g.hue === null ? 'var(--upkeep)' : `oklch(var(--gl) var(--gc) ${g.hue})`);
 /** Each epic in the project keeps its colour, whatever the sprint. */
@@ -94,7 +94,7 @@ export function pace(all: Piece[]): string {
     for (const p of all) { const r = runs.at(-1); if (r && p.at - r.at(-1)!.at < 10 * HOUR) r.push(p); else runs.push([p]); }
     const sum = (r: Piece[]) => r.reduce((a, p) => a + p.points, 0), of = (r: Piece[]) => `${sum(r)} points ${dayName(r[0].at)}`;
     if (runs.length === 1) return `All of it ${dayName(all[0].at)}, in ${span(all.at(-1)!.at - all[0].at || 1)}.`;
-    if (runs.length > 3) return `Steadily: something finished in ${runs.length} stretches of work.`;
+    if (runs.length > 3) return `Steadily, over ${span(all.at(-1)!.at - all[0].at)}.`;
     return runs.map((r, n) => (n ? `then nothing for ${span(r[0].at - runs[n - 1].at(-1)!.at)}, then ${of(r)}` : of(r))).join(', ').replace(/^./, (c) => c.toUpperCase()) + '.';
 }
 export const at = () => place(`sprint/`);
