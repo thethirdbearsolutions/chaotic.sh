@@ -51,7 +51,7 @@ await want('what somebody else links shows by itself', async () => /Related\s+So
 
 const chain = await make('Round once, at the end', { status: 'todo', priority: 'low' });
 await call('POST', `/issues/${colour.id}/relations`, { related_issue_id: chain.id, relation_type: 'blocks' });
-await want('a circle', async () => true); await press('m', 'b'); await p.keyboard.type('Round once at the end'); await press('Enter');
+await press('m', 'b'); await p.keyboard.type('Round once at the end'); await press('Enter');
 await want('is refused, and it says why', async () => /cycle|circular/i.test(await text('.toast')) || await text('.toast'));
 await want('and nothing is left of it', async () => !/Round once/.test(await text('.details')) || await text('.details'));
 
@@ -59,4 +59,15 @@ await p.goto(`${base}/next/ENG/triage`); await p.waitForSelector('.row.slim'); c
 await press('x', 'j', 'x', 'm', 'm'); await p.keyboard.type('Round once at the end'); await press('Enter');
 await want('several at once', async () => is(await ties(chain).then((l) => l.filter((x) => x.startsWith('duplicates incoming')).map((x) => x.split(' ')[2]).sort()), [...two].sort()));
 await press('Control+z'); await want('and one undo', async () => is(await ties(chain).then((l) => l.filter((x) => x.startsWith('duplicates')).length), 0));
+
+// The server says no to canceling: then nothing has happened. Its answer is lost: then it's asked again, and it's there once.
+const lone = await make('Rounded down, then up', { status: 'todo', priority: 'low' }), quick = () => call('GET', `/issues/${lone.id}`).then((i) => i.status);
+await p.goto(`${base}/next/issue/${lone.identifier}`); await want('open another', async () => (await p.locator('.page .name').inputValue()) === lone.title);
+let refused = 0; const no = (r) => (r.request().method() !== 'GET' && !r.request().url().includes('/relations') ? (refused++, r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: 'The sprint is over its budget.' }) })) : r.fallback());
+await p.route('**/api/issues/**', no); await press('m', 'm'); await p.keyboard.type('Round once at the end'); await press('Enter');
+await want('a cancel that’s refused says why', async () => /over its budget/.test(await text('.toast')) || await text('.toast'));
+await want('and leaves no half of it', async () => is([refused > 0, await quick(), await ties(lone), await p.locator('.page .up', { hasText: 'A repeat of' }).count()], [true, 'todo', [], 0])); await p.unroute('**/api/issues/**', no);
+let lost = 0; const drop = async (r) => { if (r.request().method() === 'POST' && !lost++) { await r.fetch(); return r.abort(); } return r.fallback(); };
+await p.route('**/relations', drop); await press('m', 'm'); await p.keyboard.type('Round once at the end'); await press('Enter');
+await want('an answer that’s lost: it’s there once', async () => is([lost > 1, await quick(), await ties(lone), await p.locator('.page .up', { hasText: 'A repeat of' }).count()], [true, 'canceled', [`duplicates outgoing ${chain.identifier}`], 1]), 60);
 await browser.close(); process.exit(bad ? 1 : 0);
