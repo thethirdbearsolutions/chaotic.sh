@@ -16,7 +16,7 @@ from app.enums import (
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
-from app.services import claim_review, issue_responses, owner_review, sprint_rotation, waiting_move
+from app.services import claim_review, decided, issue_responses, owner_review, sprint_rotation, waiting_move
 from app.services.notices import (
     AnswerersChanged, GateCompleted, RitualApproved, RitualAttested, RitualGone, RitualModeChanged,
     RitualRejected, SprintRitualApproved, SprintRitualsDecided, tell, tickets_asked_about, try_to_tell,
@@ -616,6 +616,10 @@ class RitualService:
         activating = update_data.get("is_active") is True and not ritual.is_active
         sprint_moved = (was_sprint or is_sprint) and (mode_changed or was_sprint != is_sprint or activating)
 
+        # What it decided may stand no more, or again, or under another name.
+        renews = {"name", "trigger", "approval_mode", "is_active"} & set(update_data)
+        stood = await decided.standing(ritual.id) if renews else set()
+
         async with atomic():
             if leaving or deactivating:
                 await self._repoint_group_past(ritual)
@@ -633,7 +637,8 @@ class RitualService:
                 await self._resync_sprint_ritual_entries(ritual)
             await sprint_rotation.authorize_moving_on(ritual.project_id)
 
-        await self._show_again(let_go)
+        stands = await decided.standing(ritual.id) if renews else set()
+        await self._show_again(sorted({*let_go, *stood, *stands}))
         if deactivating:
             await try_to_tell(RitualGone(ritual_id=ritual.id))
         if was_sprint or is_sprint:
@@ -744,6 +749,7 @@ class RitualService:
         # holding an open blocker that no pending list shows and that the
         # orphan cleanup (which requires an approved attestation) can
         # never recover.
+        stood = await decided.standing(ritual.id)
         async with atomic():
             await self._repoint_group_past(ritual)
             ritual.is_active = False
@@ -753,7 +759,7 @@ class RitualService:
 
             await waiting_move.ritual_deleted(ritual, deleted_by_id)
 
-        await self._show_again(let_go)
+        await self._show_again(sorted({*let_go, *stood}))
         await try_to_tell(RitualGone(ritual_id=ritual.id))
 
     async def list_by_project(self, project_id: str, include_inactive: bool = False) -> list[OxydeRitual]:

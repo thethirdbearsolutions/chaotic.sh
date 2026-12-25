@@ -165,7 +165,7 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     # claim. Filled in by app.services.issue_responses.issues_to_responses.
     claim_pending_review: bool = False
     last_decision: IssueDecision | None = Field(default=None, description=(
-        "What was last decided about the work, while it's news: sent back, until somebody asks for approval again; "
+        "What was last decided about the work, while it's news: sent back, until somebody asks for approval again or it's finished; "
         "or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
     ))
     created_at: DateTimeUTC

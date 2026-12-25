@@ -30,7 +30,7 @@ export interface Approval {
     requested_by_name: string; requested_at: string | null; attestation_note: string | null; rejected_at: string | null;
 }
 /** `at` is null for one of your own that the server hasn't got yet. */
-export interface Said { verdict: string; ritual_name: string; by_id: string | null; by_name: string | null; at: string | null; note: string | null }
+export interface Said { verdict: string; ritual_id: string; ritual_name: string; by_id: string | null; by_name: string | null; at: string | null; note: string | null }
 /** Work waiting for approval, and what you said to it. */
 export interface Decision extends Approval { id: string; issue_id: string; verdict: string | null; note: string | null }
 export type Patch = Partial<Pick<Issue, 'title' | 'description' | 'status' | 'priority' | 'issue_type' | 'estimate' | 'assignee_id' | 'sprint_id' | 'parent_id'>> & { label_ids?: string[] };

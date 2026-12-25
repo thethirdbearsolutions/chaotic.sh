@@ -16354,7 +16354,7 @@
                 "type": "null"
               }
             ],
-            "description": "What was last decided about the work, while it's news: sent back, until somebody asks for approval again; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
+            "description": "What was last decided about the work, while it's news: sent back, until somebody asks for approval again or it's finished; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
           },
           "created_at": {
             "type": "string",
@@ -17404,7 +17404,7 @@
                 "type": "null"
               }
             ],
-            "description": "What was last decided about the work, while it's news: sent back, until somebody asks for approval again; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
+            "description": "What was last decided about the work, while it's news: sent back, until somebody asks for approval again or it's finished; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
           },
           "created_at": {
             "type": "string",
@@ -17938,7 +17938,7 @@
                 "type": "null"
               }
             ],
-            "description": "What was last decided about the work, while it's news: sent back, until somebody asks for approval again; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
+            "description": "What was last decided about the work, while it's news: sent back, until somebody asks for approval again or it's finished; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
           },
           "created_at": {
             "type": "string",

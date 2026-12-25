@@ -216,8 +216,13 @@ export const data = {
     get approvals() { return data.decides ? data.waiting : derive('approvals', () => new Map<string, Decision[]>()); },
     /** The same, whoever may answer. */
     get waiting() { return derive('waiting', () => groupBy([...views.decision.view.values()].filter((d) => !d.verdict && !d.rejected_at), (d) => d.issue_id)); },
-    /** What you've said to the work on a ticket, until the server says it. */
-    get said() { return derive('said', () => new Map([...views.decision.view.values()].filter((d) => d.verdict).map((d): [string, Said] => [d.issue_id, { verdict: d.verdict === 'reject-issue' ? 'sent_back' : 'approved', ritual_name: d.ritual_name, by_id: data.me, by_name: null, at: null, note: d.note }]))); },
+    /** What you've said to the work on a ticket, until the server says it. Of two, the one that sent it back. */
+    get said() {
+        return derive('said', () => {
+            const all = [...views.decision.view.values()].filter((d) => d.verdict).map((d): [string, Said] => [d.issue_id, { verdict: d.verdict === 'reject-issue' ? 'sent_back' : 'approved', ritual_id: d.ritual_id, ritual_name: d.ritual_name, by_id: data.me, by_name: null, at: null, note: d.note }]);
+            return new Map(all.sort(([, a], [, b]) => Number(a.verdict === 'sent_back') - Number(b.verdict === 'sent_back')));
+        });
+    },
     /** Every comment since then is here. */ heard: new Date().toISOString(),
     /** Goes up with everything you do. */ acts: 0,
     /** The server tells every member what waits, and takes an answer only from a person who runs the team. */
@@ -241,7 +246,9 @@ export const isOpen = (i: Issue) => i.status !== 'done' && i.status !== 'cancele
 export const openBlockers = (id: string) => (data.blockers.get(id) ?? []).filter((b) => { const i = data.issues.get(b); return i && isOpen(i); });
 /** What was last decided about it, while that's news. Not approved yet while more of it waits. */
 export function decided(i: Issue): Said | null {
-    const d = data.said.get(i.id) ?? i.last_decision;
+    const mine = data.said.get(i.id), was = i.last_decision;
+    // Your yes to one thing doesn't undo a no to another.
+    const d = mine && !(mine.verdict === 'approved' && was?.verdict === 'sent_back' && was.ritual_id !== mine.ritual_id) ? mine : was;
     return d && isOpen(i) && (d.verdict === 'sent_back' || (d.verdict === 'approved' && !data.waiting.get(i.id)?.length)) ? d : null;
 }
 export const isNew = (id: string) => id.startsWith('new:');

@@ -64,5 +64,11 @@ try {
     await press('1'); await want('approved here', has(/Approved by you/), 3);
     await call('ada', 'POST', `/rituals/${rite}/reject-issue/${rotate.id}`, { note: 'Not yet.' });
     await want('but sent back before that got there: it says what is true', has(/Sent back by you[\s\S]*Not yet/), 80);
+
+    // Two checks on one ticket: a yes to the second doesn't hide the no to the first.
+    const two = await call('ada', 'POST', `/projects/${csv.project_id}/rituals`, { name: 'second-look', prompt: 'Look again.', trigger: 'ticket_close', approval_mode: 'review' });
+    await call('juniper', 'POST', `/rituals/${two.id}/attest-issue/${rotate.id}`, { note: 'Looked again.' });
+    await want('the second one asks', async () => /Looked again/.test(await p.locator('.theirs').innerText({ timeout: 300 }).catch(() => ''))); await wait(1200);
+    await press('1'); await want('approved, and still sent back', has(/Sent back by you[\s\S]*Not yet/), 3);
 } catch (e) { bad++; console.log('BAD ', e.message); }
 clearTimeout(late); await browser.close(); console.log(bad ? `${bad} BAD` : 'all ok'); process.exit(bad ? 1 : 0);
