@@ -2,12 +2,12 @@
 /** Links between tickets, against a server that keeps one link to a pair as ours does. */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { COMMANDS, alike, current } from './commands.tsx';
-import { changes, data, loadTies, openBlockers, relate, tiesOf, toasts, undo } from './data.ts';
+import { changes, data, load, loadTies, openBlockers, relate, tiesOf, toasts, undo } from './data.ts';
 import { listKey, place, where } from './screen.ts';
 import type { Issue } from './types.ts';
 
 interface Row { id: string; issue_id: string; related_issue_id: string; relation_type: string }
-let rows: Row[], state: Map<string, string>, refuse: ((method: string, path: string) => string | undefined) | null, n = 0, tick = 0;
+let rows: Row[], state: Map<string, string>, refuse: ((method: string, path: string) => string | undefined) | null, n = 0, tick = 0, /** How long making a link's answer takes to come back. */ slow = 0;
 const wait = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r)); };
 const stamp = () => new Date(Date.UTC(2026, 0, 1) + ++tick * 1000).toISOString();
 const ticket = (id: string, title = id, status = state.get(id)!) => ({ id, identifier: id.toUpperCase(), title, status, project_id: 'p', updated_at: stamp(), label_ids: [], labels: [] }) as unknown as Issue;
@@ -29,13 +29,15 @@ function serve(method: string, path: string, body: any): unknown {
     return ticket(id);
 }
 beforeEach(async () => {
-    rows = []; refuse = null; state = new Map(['a', 'b', 'c'].map((id) => [id, 'todo'])); toasts.length = 0;
+    rows = []; refuse = null; slow = 0; state = new Map(['a', 'b', 'c'].map((id) => [id, 'todo'])); toasts.length = 0;
     vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
         const method = init.method ?? 'GET', no = refuse?.(method, path);
         if (no) return new Response(JSON.stringify({ detail: no }), { status: 409 });
         const body = init.body ? JSON.parse(init.body as string) : undefined;
         if (path.includes('/batch')) return new Response('', { status: 404 });
+        if (path.includes('/issues/query')) return new Response(JSON.stringify({ issues: [] }));
         const answer = serve(method, path, body);
+        if (slow && method === 'POST') await new Promise((r) => setTimeout(r, slow));
         return answer === null ? new Response(null, { status: 204 }) : new Response(JSON.stringify(answer));
     });
     for (const id of ['a', 'b', 'c']) changes.take('issue', ticket(id), changes.ask());
@@ -89,11 +91,21 @@ it('forgets a link somebody took off', async () => {
     row('a', 'relates_to', 'b'); await loadTies('a'); expect(tiesOf('b', 'relates_to')).toEqual(['a']); rows = []; await loadTies('a'); expect(tiesOf('b', 'relates_to')).toEqual([]);
 });
 it('shows a link once while its answer is on the way', async () => {
-    relate(['a'], 'blocks', 'b'); await Promise.resolve(); expect(tiesOf('a', 'blocks')).toEqual(['b']); await loadTies('a'); expect(tiesOf('a', 'blocks')).toEqual(['b']); await wait(); expect(tiesOf('a', 'blocks')).toEqual(['b']);
+    slow = 30; relate(['a'], 'blocks', 'b'); await wait(); expect(said()).toEqual(['a blocks b']);
+    await loadTies('a'); expect(tiesOf('a', 'blocks')).toEqual(['b']);
+    await new Promise((r) => setTimeout(r, 60)); expect(tiesOf('a', 'blocks')).toEqual(['b']);
 });
-it('finds what is alike by the words few tickets have', () => {
-    for (const [id, title] of Object.entries({ a: 'Invoices rounded down', b: 'Invoices export header', c: 'Totals rounded wrongly', d: 'Invoices overdue', e: 'Invoices colour', f: 'Invoices rounded in another way' })) changes.take('issue', ticket(id, title, 'todo'), changes.ask());
-    expect(alike([data.issues.get('a')!]).map((i) => i.id).filter((id) => id !== 'a')).toEqual(['f', 'c']);
+it('keeps what it knows of other tickets, whatever it loads', async () => {
+    row('a', 'relates_to', 'b'); await loadTies('a'); row('c', 'duplicates', 'b'); await loadTies('c');
+    expect([tiesOf('a', 'relates_to'), tiesOf('c', 'duplicates')]).toEqual([['b'], ['b']]);
+    await load.blockers(); expect([tiesOf('a', 'relates_to'), tiesOf('c', 'duplicates')]).toEqual([['b'], ['b']]);
+});
+it('finds what is alike, by the words few tickets have before those many do', () => {
+    // Two that half the tickets have, or two that hardly any does.
+    for (const [id, title] of Object.entries({ a: 'Kettle boils: invoices export', b: 'Invoices export header', c: 'Kettle never boils', d: 'Invoices export overdue', e: 'Export invoices colour', f: 'Invoices paid' })) changes.take('issue', ticket(id, title, 'todo'), changes.ask());
+    for (const id of ['b', 'd', 'e']) changes.take('issue', ticket(id, data.issues.get(id)!.title, 'todo'), changes.ask());
+    const got = alike([data.issues.get('a')!]).map((i) => i.id).filter((id) => id !== 'a');
+    expect([got[0], got.length, got.includes('f')]).toEqual(['c', 4, false]);
 });
 it('has no keys for it while you fill in a new ticket', () => {
     const can = () => COMMANDS.filter((c) => c.keys?.[0].startsWith('m ')).map((c) => !!c.when?.()), at = place(listKey(where())); at.focus = 'a';

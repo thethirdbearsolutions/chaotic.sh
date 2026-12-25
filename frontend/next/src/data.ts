@@ -319,7 +319,7 @@ export function decided(i: Issue): Said | null {
 export const isNew = (id: string) => id.startsWith('new:');
 
 // ---- asking the server ------------------------------------------------------------
-const load = {
+export const load = {
     async issues() {
         const asked = changes.ask();
         changes.takeAll('issue', await api<Issue[]>('GET', `/issues?team_id=${data.team.id}&limit=20000`), asked, () => true);
