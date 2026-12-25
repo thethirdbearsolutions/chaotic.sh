@@ -45,3 +45,6 @@
 .going .other { margin-top: 24px; color: var(--quiet); } .going .other + .flow { margin-top: 12px; } .eye .who { margin-right: 3px; }
 /* The crew scrolls by itself, so what's under it is always in sight. */
 .side > section.crewside { flex: 0 1 auto; min-height: 140px; overflow-y: auto; scrollbar-width: thin; align-content: start; } .going .other b { color: var(--ink); }
+.piece .latest { margin: 0; padding: 0; list-style: none; } .piece .latest button { width: 100%; height: 26px; gap: 8px; text-align: left; color: var(--ink); } .piece .latest button:hover span { text-decoration: underline; text-underline-offset: 3px; } .piece .latest span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .piece .latest .icon { color: var(--done, var(--quiet)); } .piece .latest time { color: var(--quiet); font-size: var(--s); } .piece .latest .note { padding-left: 24px; font-size: var(--s); }
+.crewside .fold { color: var(--quiet); gap: 6px; margin-top: 4px; } .crewside .fold .icon { transition: transform 0.12s; } .crewside .fold[aria-expanded=true] .icon { transform: rotate(-90deg); }
+.flow { padding-top: 22px; } .flow .plot { margin: 0 0 22px; } .plot .side-of[data-side=asked] { top: -22px; } .plot .side-of[data-side=found] { bottom: -22px; }

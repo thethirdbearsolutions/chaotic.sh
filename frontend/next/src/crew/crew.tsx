@@ -1,7 +1,7 @@
 /** Who's here, what they're on, and whether anybody needs you. */
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { prefix, draft, current, keyOf, type Command } from '../commands.tsx';
-import { answerOn, change, data, decide, useData } from '../data.ts';
+import { answerOn, change, changed, data, decide, useData } from '../data.ts';
 import { Prose } from '../editor.tsx';
 import { Bar } from '../list.tsx';
 import { go, openIssue, screen, show, where, type MenuSpec } from '../screen.ts';
@@ -29,19 +29,24 @@ function words(s: Stand) {
 
 // ---- down the side ------------------------------------------------------------
 /** The same crews, small enough to glance at: a line for whoever has one to say, and the rest only as faces. */
+const WHOLE = 'chaotic_next_crew_whole';
 export function CrewSide() {
     useData();
     useEffect(watch, [data.ready]);
     if (!floor.ready) return null;
     const on = where().view === 'crew' ? person()?.id : undefined, eye = wanting().filter((s) => s.is === 'asks').length;
+    const whole = !!localStorage.getItem(WHOLE), resting = [...everyone().values()].filter((s) => s.is === 'rests').length;
+    const row = (s: Stand) => <button key={s.id} data-is={s.is} aria-current={s.id === on || undefined} title={words(s)} onClick={() => openPerson(s.id)}><Who s={s} size={16} /><b>{s.name}</b><span>{s.is === 'asks' ? 'waiting on you' : s.is === 'stopped' ? 'stopped halfway' : s.issue!.title}</span></button>;
     return (
         <section className="crewside" aria-label="Crew">
             <a href="/next/crew" title={`Crew: ${keyOf('crew')?.toUpperCase().replace(' ', ' then ')}`} aria-current={(where().view === 'crew' && !where().key) || undefined} onClick={(e) => { e.preventDefault(); go('/next/crew'); }}><Icon is="person" /><span>Crew</span>{prefix.on ? <em><Keys k={keyOf('crew')!.slice(2)} /></em> : !!eye && <em data-warn title={`${eye} waiting on you`}>{eye}</em>}</a>
-            {groups().map((g) => { const awake = g.people.filter((s) => s.is !== 'rests'), rest = g.people.filter((s) => s.is === 'rests'); return (
+            {!whole && <div role="group" aria-label="Who needs you, and who’s at work">{[...wanting(), ...[...everyone().values()].filter((s) => s.is === 'works').sort((a, b) => a.name.localeCompare(b.name))].map(row)}</div>}
+            {whole && groups().map((g) => { const awake = g.people.filter((s) => s.is !== 'rests'), rest = g.people.filter((s) => s.is === 'rests'); return (
                 <div key={g.id} role="group" aria-label={g.name}>
                     <p><span>{g.name}</span><span className="faces" title={rest.length ? `Resting: ${rest.map((s) => s.name).join(', ')}` : undefined}>{rest.slice(0, 8).map((s) => <Who key={s.id} s={s} size={13} />)}</span></p>
-                    {awake.map((s) => <button key={s.id} data-is={s.is} aria-current={s.id === on || undefined} title={words(s)} onClick={() => openPerson(s.id)}><Who s={s} size={16} /><b>{s.name}</b><span>{s.is === 'asks' ? 'waiting on you' : s.is === 'stopped' ? 'stopped halfway' : s.issue!.title}</span></button>)}
+                    {awake.map(row)}
                 </div>); })}
+            <button className="fold" aria-expanded={whole} onClick={() => { localStorage.setItem(WHOLE, whole ? '' : 'yes'); changed(); }}><Icon is="right" />{whole ? 'Only who needs you, or is at work' : `${resting} resting`}</button>
         </section>
     );
 }

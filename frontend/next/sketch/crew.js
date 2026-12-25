@@ -100,6 +100,18 @@
     theirs.forEach((c, n) => { c.created_at = c.updated_at = ago(h + (theirs.length - 1 - n)); }); i.updated_at = ago(h);
   }
 
+  // Another week to look at: ?day=drift.
+  const day = new URLSearchParams(window.location.search).get('day');
+  if (day === 'drift') for (const i of D.issues) if (i.project_id === SHOP && i.completed_at) for (const k of ['completed_at', 'created_at', 'updated_at']) i[k] = new Date(Date.parse(i[k]) - 5 * 24 * 36e5).toISOString();
+  const tidy = day === 'drift' && epic({ project: SHOP, title: 'One way to write a price', from: 'Bittern', filed: 24 * 5, description: 'Prices are written eleven ways in the code. It works, but it’s untidy.' }).id;
+  const DAYS = {
+    drift: [[1, 5, tidy, 'Bittern', 'Prices in the basket', 'Bittern'], [6, 3, tidy, 'Beaver', 'Prices on the product page', 'Bittern'], [19, 5, tidy, 'Bittern', 'Prices in the emails', 'Bittern'], [28, 3, tidy, 'Beaver', 'Prices in the reports', 'Bittern'], [31, 2, checkout, 'Curlew', 'Pay with a saved card'], [47, 5, tidy, 'Quail', 'Prices for the stockroom', 'Bittern'], [52, 2, null, 'Finch', 'Rename the old folders', 'Finch'], [70, 3, receipts, 'Hare', 'Send the receipt again']],
+  };
+  for (const [h, points, under, by, title, from] of DAYS[day] ?? []) { const i = ticket({ project: SHOP, title, points, under, by, from, done: h }); did(i, agent(by), h, 'status_changed', 'status', 'in_progress', 'done'); }
+  // Nobody's on search that day.
+  if (tidy) for (const i of D.issues) if (i.project_id === SHOP && i.parent_id === search && ['in_progress', 'in_review'].includes(i.status)) { i.parent_id = null; if (i.title.startsWith('Suggest a spelling')) i.title = 'Show bigger photos on a phone'; }
+  if (tidy) ticket({ project: SHOP, title: 'Prices in the search results', points: 5, under: tidy, from: 'Bittern', status: 'todo', filed: 60 });
+
   // They asked when their notice says they did.
   for (const a of D.asks) { const e = D.inbox.find((x) => x.issue_id === a.issue_id); if (e) a.at = e.created_at; }
 

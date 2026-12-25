@@ -26,6 +26,11 @@ handed the shop and answers with routes, which come before the ones here:
 
 Made-up names and words only.
 
+## A week that drifts
+
+`?day=drift` is a week when most of what the Web shop finished was the agents'
+own ideas. Look at How it's going (`G H`).
+
 ## The crew without crews
 
 Open it with `?nocrews` (http://127.0.0.1:24500/?nocrews) to see the crew on a

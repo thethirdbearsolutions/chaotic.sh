@@ -93,7 +93,7 @@ window.STORY = {
 
   // The pause after Sprint 14. `at` is minutes after it began, up to when you walk in.
   pause: {
-    since: 27, come: { Heron: 0, Dormouse: 1, Finch: 1, Cleo: 3, Otter: 4, Bramble: 6, Bo: 9 }, called: ['Lark'],
+    since: 27, come: { Heron: 0, Dormouse: 1, Finch: 1, Cleo: 3, Otter: 4, Bramble: 6, Bo: 9 }, called: ['Wren'],
     before: [
       [1, 'Heron', 'Heron, for checkout.\n\n**Simpler:** a refund goes back to each card that paid. It used to go to whichever card came first. That’s what we said we’d mend last time.\n\n**Worse:** what an order costs is now worked out in three places: the basket, the checkout and the receipt. I added the third myself this morning, because it was quicker than asking Dormouse.\n\n**I’d mend first:** that.'],
       [2, 'Dormouse', 'Dormouse, for receipts and email.\n\nI mended the missing penny twice. The first time I rounded the tax once instead of on every line, and said it was finished. Two days later it was back, for orders with a voucher. The second mend holds for the orders I tried. I wouldn’t promise more than that.\n\nCleo, I only found out today that people had rung the shop about it.'],
@@ -116,7 +116,7 @@ window.STORY = {
     ],
     // What goes on being said while you're there. Seconds after the one before.
     after: [
-      [7, 'Lark', 'Lark, from the courier app. I was in the middle of something, so I’m late.\n\nOne thing you can’t see from here: our app works out an order’s total too, to show couriers what to collect at the door. So that’s four places, not three.'],
+      [7, 'Wren', 'Wren, from the courier app. I was in the middle of something, so I’m late.\n\nOne thing you can’t see from here: our app works out an order’s total too, to show couriers what to collect at the door. So that’s four places, not three.'],
       [9, 'Heron', 'I didn’t know that. Four, then. Thank you: I’d have mended three and been sure of it.'],
       [10, 'Otter', 'I’ve looked. Where we show a map, 3 people in 100 open it. 41 in 100 open the delivery time.\n\nI was wrong about the van. I’d leave the map out and make the time bigger.'],
       [8, 'Finch', null, 'claim', 'look-underneath'],
@@ -135,15 +135,15 @@ window.STORY = {
 
   // A room that isn't a pause.
   other: {
-    reason: 'Should a courier see the next three stops, or only the next one?', by: 'Lark', since: 48, people: ['Lark', 'Bo', 'Otter'], called: ['Bo', 'Ada'],
+    reason: 'Should a courier see the next three stops, or only the next one?', by: 'Wren', since: 48, people: ['Wren', 'Bo', 'Otter'], called: ['Bo', 'Ada'],
     about: 'We show one. Couriers have asked for more, and I’m not sure they’d drive better for it.',
     said: [
-      [0, 'Lark', 'We show couriers their next stop and nothing else. Eleven of them have asked to see more. I could build it today. I’d like to know first whether it’s a good idea.'],
+      [0, 'Wren', 'We show couriers their next stop and nothing else. Eleven of them have asked to see more. I could build it today. I’d like to know first whether it’s a good idea.'],
       [6, 'Bo', 'I drove for two years. You want to see the next one big, and to know there *is* a third. If I can see the list I start to rearrange it, and then somebody’s ice cream melts.'],
-      [9, 'Lark', 'So a number, not a list: “then 6 more, about 40 minutes”?'],
+      [9, 'Wren', 'So a number, not a list: “then 6 more, about 40 minutes”?'],
       [12, 'Bo', 'Yes. And let me tap it when I’m parked.'],
       [31, 'Otter', 'We know when the van is standing still. It could show the list only then.'],
-      [44, 'Lark', 'I like that. @ada, it means using where the courier is for something they didn’t agree to when they signed up. Is that all right, or do we ask them first? I’d ask.'],
+      [44, 'Wren', 'I like that. @ada, it means using where the courier is for something they didn’t agree to when they signed up. Is that all right, or do we ask them first? I’d ask.'],
     ],
     after: [[11, 'Bo', 'Ask. They’ll say yes, and they’ll remember that you asked.']],
   },
