@@ -82,7 +82,7 @@ from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
 from app.services import presence
 from app.services.ritual_service import RitualService
-from app.services import room_service, waiting_move
+from app.services import ritual_answers, ritual_responses, room_service, waiting_move
 from app.services.waiting_move import (
     ClaimRitualsError,
     ClaimUnreviewedError,
@@ -91,8 +91,7 @@ from app.services.waiting_move import (
     held_intents,
 )
 from app.services.document_service import DocumentService
-from app.api import rituals as rituals_api
-from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
+from app.services.ritual_responses import pending_ritual_responses, pending_sprint_ritual_responses
 from app.services.issue_relations import RelationConflictError, RelationCycleError
 from app.services.issue_errors import CannotPointAtError, RequirementMissingError
 from app.services.issue_service import (
@@ -1421,7 +1420,7 @@ async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[
     so a call can be repeated. Returns the rituals recorded now, the
     names that wait for a person's approval, and what the answers should
     have set going and did not (CHT-2425)."""
-    status_ = await rituals_api.get_pending_ticket_rituals(issue.id, current_user)
+    status_ = await ritual_responses.ticket_status(issue)
     pending = {r.name: r for r in status_.pending_rituals}
     completed = {r.name for r in status_.completed_rituals}
     unknown = [name for name in attest if name not in pending and name not in completed]
@@ -1443,11 +1442,16 @@ async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[
             continue
         attestation = ritual.attestation
         if attestation is None:
-            gate = ritual.approval_mode == ApprovalMode.GATE
-            record = rituals_api.complete_gate_ritual_for_issue if gate else rituals_api.attest_ritual_for_issue
-            attestation = await record(ritual.id, issue.id, RitualAttestationCreate(note=note), current_user)
+            answer = RitualAttestationCreate(note=note)
+            # Read again each time: the answer before may have moved the ticket.
+            issue, project = await visible_issue(current_user, issue.id)
+            row = await OxydeRitual.objects.get(id=ritual.id)
+            if ritual.approval_mode == ApprovalMode.GATE:
+                attestation = await ritual_answers.complete_gate(row, issue, project, answer, current_user)
+            else:
+                attestation = await ritual_answers.attest(row, issue, answer, current_user)
             unmoved += attestation.warnings
-            recorded.append(await OxydeRitual.objects.get(id=ritual.id))
+            recorded.append(row)
         if attestation.approved_at is None:
             awaiting.append(name)
     return recorded, awaiting, unmoved
