@@ -1443,7 +1443,7 @@ describe('showLimboDetailsModal', () => {
         api.getLimboStatus.mockResolvedValue({
             in_limbo: true,
             pending_rituals: [
-                { ...ritual, id: 'r1', name: 'retro', claim: { user_id: 'u1', user: { id: 'u1', name: 'Wren', is_agent: true } } },
+                { ...ritual, id: 'r1', name: 'retro', who_may_answer: 'anyone can', claim: { user_id: 'u1', user: { id: 'u1', name: 'Wren', is_agent: true } } },
                 { ...ritual, id: 'r2', name: 'budget', claim: null },
                 { ...ritual, id: 'r3', name: 'sign-off', claim: null, attestation: { note: 'Done.' } },
             ],
@@ -1453,6 +1453,8 @@ describe('showLimboDetailsModal', () => {
         showLimboDetailsModal();
         const [retro, budget, signOff] = document.querySelectorAll('.limbo-ritual-detail-item');
         expect(retro.textContent).toContain('Wren (agent) has it');
+        expect(retro.querySelector('.badge').textContent).toBe('anyone');
+        expect(retro.textContent).toContain('Anyone can');
         expect(budget.textContent).toContain('Nobody has it yet');
         expect(signOff.textContent).not.toContain('has it');
     });

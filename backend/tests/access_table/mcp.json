@@ -2165,7 +2165,7 @@
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
-   "sprint_in_limbo: Sprint is in limbo in project PROJ. Complete pending rituals to continue.": "member author admin owner two_teams owner_app team_agent project_agent"
+   "sprint_in_limbo: Sprint is in limbo in project PROJ. Each ritual needs one answer, for the whole team. PROJ-own_retro: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-own_retro_gate: only a person can answer: a team admin; PROJ-sprint_review: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-sprint_pending: answered; a team admin approves it next; PROJ-sprint_gate: only a person can answer: a team admin.": "member author admin owner two_teams owner_app team_agent project_agent"
   }
  },
  "issue_start {\"identifier\": \"{free_identifier}\"}": {
@@ -2204,7 +2204,7 @@
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
-   "sprint_in_limbo: Sprint is in limbo in project PROJ. Complete pending rituals to continue.": "member author admin owner two_teams owner_app team_agent project_agent"
+   "sprint_in_limbo: Sprint is in limbo in project PROJ. Each ritual needs one answer, for the whole team. PROJ-own_retro: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-own_retro_gate: only a person can answer: a team admin; PROJ-sprint_review: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-sprint_pending: answered; a team admin approves it next; PROJ-sprint_gate: only a person can answer: a team admin.": "member author admin owner two_teams owner_app team_agent project_agent"
   }
  },
  "issue_unblock {\"identifier\": \"{identifier}\", \"related\": \"{own_identifier}\"}": {
@@ -2434,7 +2434,7 @@
    "issue_not_found: Issue not found. It may not exist, or it is in a team or project this identity can't see: an agent sees only the teams it was added to, and a project-scoped key only its project. project_list shows the projects you can reach.": "no_team outsider sibling_agent other_team_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
-   "sprint_in_limbo: Sprint is in limbo in project PROJ. Complete pending rituals to continue.": "member author admin owner two_teams owner_app team_agent project_agent"
+   "sprint_in_limbo: Sprint is in limbo in project PROJ. Each ritual needs one answer, for the whole team. PROJ-own_retro: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-own_retro_gate: only a person can answer: a team admin; PROJ-sprint_review: anyone on the team can answer, agent or person, and then a person approves: a team admin; PROJ-sprint_pending: answered; a team admin approves it next; PROJ-sprint_gate: only a person can answer: a team admin.": "member author admin owner two_teams owner_app team_agent project_agent"
   }
  },
  "issue_update {\"identifier\": \"{identifier}\", \"title\": \"x\"}": {

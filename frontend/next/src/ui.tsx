@@ -56,8 +56,10 @@ const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 export const pretty = (k: string) => k.split('+').map((p) => ({ mod: MAC ? '⌘' : 'Ctrl ', shift: '⇧', alt: MAC ? '⌥' : 'Alt ', enter: '↵', backspace: '⌫', escape: 'Esc', space: 'Space', up: '↑', down: '↓' } as Record<string, string>)[p] ?? p.toUpperCase()).join('');
 
 // ---- the row ----------------------------------------------------------------
-export const Row = memo(({ issue: i, focused, picked, parent, blocked, asks, on }: {
-    issue: Issue; focused: boolean; picked: boolean; parent?: string; blocked?: boolean; asks?: boolean;
+export const verdictName: Record<string, string> = { approved: 'Approved', sent_back: 'Sent back' };
+export const Verdict = ({ is }: { is: string }) => <span className="tag" data-verdict={is}><Icon is={is === 'approved' ? 'check' : 'reply'} />{verdictName[is]}</span>;
+export const Row = memo(({ issue: i, focused, picked, parent, blocked, asks, said, on }: {
+    issue: Issue; focused: boolean; picked: boolean; parent?: string; blocked?: boolean; asks?: boolean; said?: string;
     on: (what: 'open' | 'hover' | 'pick' | 'range' | 'status' | 'priority' | 'assignee', id: string, at: Element) => void;
 }) => {
     const part = (name: 'status' | 'priority' | 'assignee', kid: React.ReactNode) => (
@@ -74,6 +76,7 @@ export const Row = memo(({ issue: i, focused, picked, parent, blocked, asks, on 
             {parent && <span className="under">› {parent}</span>}
             <span className="gap" />
             {asks && <span className="tag say">Waiting on you</span>}
+            {!asks && said && <Verdict is={said} />}
             {blocked && <span className="tag"><Icon is="blocked" c="var(--urgent)" />Blocked</span>}
             {i.issue_type === 'epic' && <span className="tag"><Icon is="parent" />Epic</span>}
             {i.issue_type === 'bug' && <span className="tag"><Dot c="var(--urgent)" />Bug</span>}
