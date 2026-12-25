@@ -166,6 +166,8 @@ async def notify_children_closed(parent_id: str | None, actor_id: str | None, ho
     if not parent_id:
         return
     try:
+        if await open_child_count(parent_id):
+            return  # as a rule, and without waiting for the lock
         async with atomic():
             # What is asked must still be so when it is written (CHT-2677).
             await take_writer_lock()

@@ -410,3 +410,27 @@ class TestWhatIsAskedRightAfter:
 
         assert (await OxydeRitual.objects.get(id=gate.id)).is_active
         assert await _open_titles() == ["Sign-off needed: plan for Sprint 12", "Sign-off needed: retro for Sprint 12"]
+
+    @pytest.mark.parametrize("mode", [ApprovalMode.GATE, ApprovalMode.REVIEW])
+    async def test_an_answer_that_comes_after_its_sprint_moved_on(
+        self, db, test_project, test_user, active_sprint, mode,
+    ):
+        """An admin cleared the limbo, and the next one asks the same."""
+        ritual = await _ritual(test_project, "retro", mode)
+        rituals = RitualService()
+        await SprintService().close_sprint(active_sprint)
+        await active_sprint.refresh()
+        attestation = mode is ApprovalMode.REVIEW and await rituals.attest(
+            ritual, active_sprint.id, test_user.id, note="n")
+
+        await SprintService().complete_limbo(active_sprint)
+        new = await _now_active(test_project)
+        await SprintService().close_sprint(new)
+        if attestation:
+            await rituals.attest(ritual, new.id, test_user.id, note="n")
+            await rituals.approve(attestation, test_user.id)
+        else:
+            await rituals.complete_gate_ritual(ritual, active_sprint.id, test_user.id, note="late")
+
+        [title] = await _open_titles()
+        assert title.endswith(f"retro for {new.name}")

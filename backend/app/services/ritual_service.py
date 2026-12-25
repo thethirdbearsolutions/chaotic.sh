@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 
 from oxyde import IntegrityError, execute_raw
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 
 from app.enums import (
     OwnerReview,
@@ -1004,6 +1004,16 @@ class RitualService:
         group.last_selected_ritual_id = pointer_after_removal(siblings, ritual)
         await group.save(update_fields={"last_selected_ritual_id"})
 
+    @staticmethod
+    async def _answered_for_sprint(ritual: OxydeRitual, sprint_id: str) -> None:
+        """``ritual`` is answered for that sprint, so nobody need be asked.
+        Unless the sprint has moved on meanwhile: what is open then is the
+        next one's (CHT-2677)."""
+        await take_writer_lock()
+        waiting = await sprint_rotation.limbo_sprint(ritual.project_id)
+        if waiting is None or waiting.id == sprint_id:
+            await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
+
     async def _resync_sprint_ritual_entries(self, ritual: OxydeRitual) -> None:
         """A sprint ritual changed mode: what its entries offer no longer
         fits (a gate is signed off, a review approved). Settle them, and
@@ -1719,7 +1729,7 @@ class RitualService:
 
         async with atomic():
             await self._approve_atomic(attestation, approver_id, note)
-            await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
+            await self._answered_for_sprint(ritual, attestation.sprint_id)
             await sprint_rotation.authorize_moving_on(ritual.project_id)
 
         _say(warnings, await sprint_rotation.finish_after_answer(attestation.sprint_id))
@@ -2062,7 +2072,7 @@ class RitualService:
                         note=note,
                         artifact_ref=artifact_ref,
                     )
-                await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual_id))
+                await self._answered_for_sprint(ritual, sprint_id)
                 await sprint_rotation.authorize_moving_on(ritual.project_id)
         except IntegrityError:
             existing = await self.get_attestation(ritual_id, sprint_id)
