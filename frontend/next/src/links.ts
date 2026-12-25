@@ -8,7 +8,7 @@ export function inside(url: string | null): { path: string; open: () => void } |
     try { u = new URL(url || '-', location.origin); } catch { return null; }
     if (u.origin !== location.origin) return null;
     const [, what, id] = /^(?:\/next)?\/(document|issue)\/([\w-]+)\/?$/.exec(u.pathname) ?? [];
-    if (what === 'document') return { path: paperPath(id), open: () => openPaper(id) };
+    if (what === 'document') return { path: paperPath(id) + u.hash, open: () => openPaper(id, u.hash) };
     const i = id && issueOf(id);
     return i ? { path: pathOf(i), open: () => openIssue(i.id) } : null;
 }

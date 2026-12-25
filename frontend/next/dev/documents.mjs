@@ -79,6 +79,9 @@ await p.locator('.contents button', { hasText: 'What stays out' }).click(); awai
 await p.locator('.kid').scrollIntoViewIfNeeded(); await p.waitForTimeout(200); const read = await top();
 await p.locator('.kid').click(); await want('its ticket opens', async () => is(at(), `/next/issue/${key.identifier}`));
 await press('Escape'); await want('and Escape comes back to the same place in the document', async () => at() === `/next/document/${plan.id}` ? near(read) : at());
+const before = await call('GET', `/issues/${key.id}`); await press('i', 's', '5', '1'); await p.waitForTimeout(500);
+await want('no key there changes the ticket you came back from', async () => { const now = await call('GET', `/issues/${key.id}`); return is([at() === `/next/document/${plan.id}` || at(), now.assignee_id, now.status, now.updated_at], [true, before.assignee_id, before.status, before.updated_at]); });
+await p.reload(); await p.waitForSelector('.paper'); await want('after a reload it still says where you came from', async () => is(await p.locator('.crumb').first().innerText(), t.identifier)); await p.locator('.kid').scrollIntoViewIfNeeded();
 await p.locator('.paper a', { hasText: 'How we name things' }).click(); await want('a document in a document', async () => is(await p.locator('.page h1').innerText(), '🏷️ How we name things'));
 await press('Escape'); await want('back to the first', async () => is(at(), `/next/document/${plan.id}`));
 await press('Escape'); await want('back to the ticket', async () => is(at(), `/next/issue/${t.identifier}`));
@@ -98,6 +101,26 @@ await call('POST', `/documents/${plan.id}/comments`, { content: 'Then let’s sa
 await call('PATCH', `/documents/${plan.id}`, { content: 'Shorter now.' }, 'bob'); await want('and what they change', async () => is(await p.locator('.paper').innerText(), 'Shorter now.'));
 await picture('comments');
 
+// An older answer, held up on its way, doesn't replace a newer one.
+let held = null; await p.route(`**/api/documents/${plan.id}/comments*`, async (r) => { if (r.request().method() !== 'GET' || held) return r.continue(); const old = await r.fetch(); held = () => r.fulfill({ response: old }); });
+await call('PATCH', `/documents/${plan.id}`, { content: 'The third.' }, 'bob'); await want('one answer is held up', async () => !!held);
+await call('PATCH', `/documents/${plan.id}`, { content: 'The fourth.' }, 'bob'); await want('the next is shown', async () => is(await p.locator('.paper').innerText(), 'The fourth.'));
+await held(); await p.waitForTimeout(500); await want('and stays when the older one comes', async () => is(await p.locator('.paper').innerText(), 'The fourth.')); await p.unrouteAll();
+
+// Refused, and put back to be changed.
+await p.route(`**/api/documents/${plan.id}/comments`, (r) => r.request().method() === 'POST' ? r.fulfill({ status: 422, contentType: 'application/json', body: '{"detail":"Not like this"}' }) : r.continue());
+await press('r'); await p.keyboard.type('Said wrongly'); await press('Control+Enter'); await p.waitForSelector('.kept'); await p.unrouteAll();
+await press('r'); await p.keyboard.type('Begun since'); await p.waitForTimeout(300); await p.locator('.kept button', { hasText: 'Edit' }).click();
+await want('Edit puts a refused comment before what you’ve begun', async () => is([await p.locator('.reply .prose p').allInnerTexts(), await p.locator('.kept').count()], [['Said wrongly', 'Begun since'], 0]));
+await p.locator('.reply .prose').click(); await press('Control+a', 'Delete', 'Escape');
+
+// Links to a part of it, from elsewhere.
+const long = await call('POST', `/teams/${team}/documents`, { title: 'QA', content: `# QA\n\n## Notes\n\n${'One line.\n\n'.repeat(60)}## Notes\n\nThe second.\n\n${'One line.\n\n'.repeat(60)}#### Small print\n\n| ${'Responsible | '.repeat(14)}\n|${'---|'.repeat(14)}\n| ${'Somebody | '.repeat(14)}` }, 'bob');
+const from = await call('POST', `/teams/${team}/documents`, { title: 'Where to look', content: `[second](/document/${long.id}#notes-1), [small](/document/${long.id}#small-print), [top](/document/${long.id}#qa)` }, 'bob');
+for (const [link, heading] of [['second', 1], ['small', 2]]) { await p.goto(`${base}/next/document/${from.id}`); await p.locator('.paper a', { hasText: link }).click(); await want(`a link to a part of another document goes there: ${link}`, async () => p.locator('.paper :is(h2, h4)').nth(heading).evaluate((h) => { const r = h.getBoundingClientRect(); return (r.top > 0 && r.top < innerHeight) || r.top; })); }
+await want('a wide table scrolls, and its words stay whole', async () => is(await p.locator('.paper table').evaluate((x) => [x.scrollWidth > x.clientWidth, Math.round(x.querySelector('th').getBoundingClientRect().height) < 40]), [true, true]));
+await press('g', 'o'); await p.keyboard.type('qa'); await want('two letters are enough to find one', async () => (await p.locator('.menu .item .label').allInnerTexts()).includes('QA')); await press('Escape');
+
 // Told about it on the desk.
 await call('POST', `/documents/${other.id}/comments`, { content: '@ada can you say whether this holds for the API too?' }, 'bob');
 await p.goto(`${base}/next`); await p.waitForSelector('.letter'); const line = p.locator('.letter', { hasText: 'How we name things' });
@@ -108,7 +131,7 @@ await p.waitForSelector('.reply'); await press('r'); await p.keyboard.type('It d
 await want('answered, it leaves the desk', async () => is([at(), await line.count()], ['/next', 0]));
 
 // Finding one.
-await press('g', 'o'); await want('G O lists those changed last', async () => is((await p.locator('.menu .item .label').allInnerTexts()).slice(0, 2).sort(), ['How we name things', 'Release plan for the spring']));
+await press('g', 'o'); await want('G O lists those changed last', async () => is((await p.locator('.menu .item .label').allInnerTexts()).slice(0, 2).sort(), ['QA', 'Where to look']));
 await p.keyboard.type('spring release'); await want('words in any order find one', async () => is(await p.locator('.menu .item .label').allInnerTexts(), ['Release plan for the spring'])); await picture('find');
 await press('Enter'); await want('and Enter opens it', async () => is(at(), `/next/document/${plan.id}`)); await press('Escape'); await want('and Escape is where you were', async () => is(at(), '/next'));
 await press('/'); await p.keyboard.type('spring release'); await want('the search for tickets has it as well', async () => p.locator('.menu .item', { hasText: 'Release plan for the spring' }).count().then((n) => is(n, 1))); await press('Escape');

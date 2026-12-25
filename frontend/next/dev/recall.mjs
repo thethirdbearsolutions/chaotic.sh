@@ -8,9 +8,11 @@ const call = async (method, path, body) => {
     if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
     return r.json();
 };
+/** The first load of a page can be slow on a busy machine. What the app does itself has the short limit. */
+const OPENING = { timeout: 30_000 };
 const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
 await ctx.addInitScript((t) => localStorage.setItem('chaotic_token', t), seed.tok.ada);
-const p = await ctx.newPage(); p.setDefaultTimeout(4000); let bad = 0;
+const p = await ctx.newPage(); p.setDefaultTimeout(4000); p.setDefaultNavigationTimeout(OPENING.timeout); let bad = 0;
 p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
 const press = async (...ks) => { for (const k of ks) { await p.keyboard.press(k); await p.waitForTimeout(60); } };
 const want = async (what, f) => { let got; for (let n = 0; n < 20; n++) { got = await f(); if (got === true) break; await p.waitForTimeout(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
@@ -24,7 +26,7 @@ try {
     const file = (title, description) => call('POST', `/projects/${seed.project}/issues`, { title, description, status: 'todo', priority: 'low' });
     const basket = await file('Till session ends while the card is being confirmed', 'Some banks are slow.\n\nAfter two minutes we log the customer out and they lose the basket.');
     await file('Zeppelin mooring rope', 'Frayed.'); await file('Moor the zeppelins at night'); await file('Rope for the big zeppelin', 'It needs mooring twice.');
-    await p.goto(`${base}/next`); await p.waitForSelector('.letter'); await p.waitForTimeout(1200);
+    await p.goto(`${base}/next`); await p.waitForSelector('.letter', OPENING); await p.waitForTimeout(1200);
 
     await press('/'); await box.fill('customers signed out');
     await want('a half-remembered ticket is found', async () => is((await items())[0], basket.title));
@@ -36,7 +38,7 @@ try {
     await want('nothing moved from under you', async () => (await p.locator('.menu .item[data-on]').getAttribute('id')) === 'item-1'); await shot('2-both');
     await want('it counts them all', async () => /Open all 3/.test(await p.locator('.found').innerText()) || p.locator('.found').innerText());
     await press('Shift+Enter'); await want('and lists them all', async () => is((await rows()).length, 3));
-    await p.reload(); await p.waitForSelector('.row'); await want('after a reload too', async () => is((await rows()).length, 3));
+    await p.reload(); await p.waitForSelector('.row', OPENING); await want('after a reload too', async () => is((await rows()).length, 3));
 
     // The page's own come at once, however slow the server is, and it's asked once.
     let asked = []; await p.route('**/issues/search*', async (r) => { asked.push(new URL(r.request().url()).searchParams.get('q')); await new Promise((d) => setTimeout(d, 1500)); await r.continue(); });
@@ -47,7 +49,7 @@ try {
     await press('Escape', '/'); await box.fill('zeppelin rope'); await p.waitForTimeout(400); await press('Shift+Enter'); // not searched for before
     await p.waitForTimeout(2000); await want('a list opened before the answer keeps to what you opened', async () => (await rows()).length === 2 || rows());
     // A page of what was found, opened by its address: it doesn't say "nothing" while it's asking.
-    await p.goto(`${base}/next/search/customers%20signed%20out`); await p.waitForSelector('.empty'); await want('the page of it is still looking, too', async () => /Looking further/.test(await p.locator('.empty').innerText({ timeout: 300 }).catch(() => ''))); await want('and then has it', async () => (await rows()).includes(basket.title) || rows());
+    await p.goto(`${base}/next/search/customers%20signed%20out`); await p.waitForSelector('.empty', OPENING); await want('the page of it is still looking, too', async () => /Looking further/.test(await p.locator('.empty').innerText({ timeout: 300 }).catch(() => ''))); await want('and then has it', async () => (await rows()).includes(basket.title) || rows());
     // Scrolled by touch, the lit line is out of sight: what joins doesn't pull you back to it.
     for (let n = 0; n < 18; n++) await file(`Gondola number ${n}`, 'Wicker.'); await file('Gondolas made of straw'); await p.waitForTimeout(800);
     await press('/'); await box.fill('gondola wicker'); await want('a long list', async () => (await items()).length === 18); await p.evaluate(() => { document.querySelector('.items').scrollTop = 150; });

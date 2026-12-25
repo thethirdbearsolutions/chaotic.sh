@@ -12,14 +12,16 @@ const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 let bad = 0;
 const want = async (what, f) => { let got; for (let n = 0; n < 25; n++) { got = await f(); if (got === true) break; await wait(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
 const is = (a, b) => JSON.stringify(a) === JSON.stringify(b) || { got: a, not: b };
+/** The first load of a page can be slow on a busy machine. What the app does itself has the short limit. */
+const OPENING = { timeout: 30_000 };
 const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const hours = (n) => new Date(Date.now() - n * 3600e3).toISOString();
 async function open(path = '/next', c = ctx, behind = 0) {
     const p = await c.newPage(); if (behind) await p.addInitScript((ms) => { const now = Date.now, D = Date; window.Date = class extends D { constructor(...a) { super(...(a.length ? a : [now() - ms])); } static now() { return now() - ms; } }; }, behind);
-    p.on('request', (r) => { const m = /issues\/([^/]+)\/activities/.exec(r.url()); if (m) p.asked = [...(p.asked ?? []), m[1]]; }); p.setDefaultTimeout(4000);
+    p.on('request', (r) => { const m = /issues\/([^/]+)\/activities/.exec(r.url()); if (m) p.asked = [...(p.asked ?? []), m[1]]; }); p.setDefaultTimeout(4000); p.setDefaultNavigationTimeout(OPENING.timeout);
     p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
     await p.goto(`${base}/health`); await p.evaluate(([t, team]) => { localStorage.setItem('chaotic_token', t); localStorage.setItem('chaotic_next_team', team); }, [seed.tok.ada, seed.team]);
-    await p.goto(base + path); await p.waitForSelector('.app'); await wait(1500);
+    await p.goto(base + path); await p.waitForSelector('.app', OPENING); await wait(1500);
     return p;
 }
 const press = async (p, ...ks) => { for (const k of ks) { await p.keyboard.press(k); await wait(80); } };
@@ -73,7 +75,7 @@ try {
     await press(p, 'j'); await want('and J to the next', async () => /2 of 4/.test(await text(p, '.bar')) || await text(p, '.bar'));
     await press(p, 'Escape'); await want('Escape comes back to the line', async () => /has drifted/.test(await on(p)) || await on(p));
     await press(p, 'Backspace'); await want('put away', async () => is((await lines(p, 'look')).some((t) => /drifted/.test(t)), false));
-    await wait(500); await p.reload(); await p.waitForSelector('.letter'); await wait(1500);
+    await wait(500); await p.reload(); await p.waitForSelector('.letter', OPENING); await wait(1500);
     await want('it stays away after a reload', async () => is((await lines(p, 'look')).some((t) => /drifted/.test(t)), false));
     await to(p, 'Alert before the disk'); await press(p, 'Backspace'); await wait(200); await press(p, 'Control+z');
     await want('and undo brings one back', async () => (await lines(p, 'look')).includes('Alert before the disk is full') || await lines(p, 'look'));

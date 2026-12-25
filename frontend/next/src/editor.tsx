@@ -4,7 +4,7 @@ import { Placeholder } from '@tiptap/extensions';
 import { EditorState } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { data, issueOf } from './data.ts';
+import { data, issueOf, toast } from './data.ts';
 import { again, fileOf, mark, open, show } from './files.ts';
 import { safeHtml } from './prose.ts';
 import { RICH, editable } from './rich.ts';
@@ -145,6 +145,17 @@ export function Prose({ md }: { md: string }) {
 export const headings = (el: Element) => [...el.querySelectorAll<HTMLElement>('h1, h2, h3')].filter((h) => h.textContent?.trim());
 /** What a heading is called in a link to it, as GitHub does it. */
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+/** Go to the part of a text that the end of a link names. The second of two with one name is `name-1`. */
+export function toPart(box: Element, hash: string) {
+    const wanted = decode(hash.slice(1)).toLowerCase(), seen = new Map<string, number>(), page = box.closest('.issue');
+    const at = [...box.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')].find((h) => { const s = slug(h.textContent ?? ''), n = seen.get(s) ?? 0; seen.set(s, n + 1); return (n ? `${s}-${n}` : s) === wanted; });
+    if (at) return reach(at);
+    page?.querySelector('.scroll')?.scrollTo({ top: 0 });
+    // Its own title may have been the first heading, which isn't said twice.
+    if (wanted && slug(page?.getAttribute('aria-label') ?? '') !== wanted) toast('That part isn’t here', { detail: 'The heading the link names may have been changed.' });
+}
+/** To a heading, with the keyboard and a screen reader as well. */
+export function reach(h: HTMLElement) { h.tabIndex = -1; h.focus({ preventScroll: true }); h.scrollIntoView({ block: 'start' }); }
 const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 /** Safe HTML on the page, with its files. */
 export function Shown({ html, className = 'prose' }: { html: string; className?: string }) {
@@ -159,7 +170,8 @@ export function Shown({ html, className = 'prose' }: { html: string; className?:
         if (!a) return;
         const to = a.getAttribute('href') ?? '';
         // To another part of the same text.
-        if (to[0] === '#') { e.preventDefault(); headings(box.current!).find((h) => slug(h.textContent ?? '') === decode(to.slice(1)).toLowerCase())?.scrollIntoView({ block: 'start' }); return; }
+        const [page, part] = (to[0] === '#' ? to : inside(to)?.path ?? '').split('#');
+        if (part && !e.metaKey && !e.ctrlKey && (!page || page === location.pathname)) { e.preventDefault(); toPart((page && document.querySelector('.paper')) || box.current!, `#${part}`); return; }
         if (follow(a, e)) return;
         if (e.metaKey || e.ctrlKey) return;
         e.preventDefault();

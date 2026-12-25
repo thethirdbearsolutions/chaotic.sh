@@ -361,19 +361,26 @@ async function threadOf(id: string) {
 }
 
 /** A document, what was said on it, and its tickets. */
+const landed = new Map<string, number>();
 export async function loadPaper(id: string) {
-    const asked = changes.ask(), at = `/documents/${id}`;
+    const asked = changes.ask(), at = `/documents/${id}`, late = () => asked < (landed.get(id) ?? 0);
     try {
         const paper = await api<Paper>('GET', at).catch(orNull);
         if (paper) {
             const [said, tickets] = await Promise.all([api<Comment[]>('GET', `${at}/comments?limit=1000000`), api<Issue[]>('GET', `${at}/issues`)]);
+            // One asked for after this has come in already, and knows more.
+            if (late()) return;
             changes.takeAll('comment', said, asked, (c: Comment) => c.document_id === id);
             data.linked.set(id, tickets.map((i) => i.id));
         }
+        if (late()) return;
+        landed.set(id, asked);
+        const had = data.papers.get(id);
+        if (!paper && had) gone.set(id, `“${short(had.title)}”`);
         data.papers.set(id, paper);
         data.unread.delete(id);
         learned();
-    } catch (e) { data.unread.add(id); unheard(e); changed(); throw e; }
+    } catch (e) { if (late()) return; data.unread.add(id); unheard(e); changed(); throw e; }
 }
 
 const LAST = 'chaotic_next_me';
@@ -621,7 +628,7 @@ export function strays(open?: string) {
         if (d.about.team !== data.team.id) return !data.teams.length || data.teams.some((t) => t.id === d.about!.team) ? [] : lone('You are not in that team any more.');
         if (what === 'remark') {
             if (data.papers.get(id) === null) return lone('The document isn’t here any more.');
-            if (!data.papers.has(id) && !looked.has(id)) { looked.add(id); loadPaper(id).catch(() => looked.delete(id)); }
+            if (!data.papers.has(id) && !looked.has(id)) { looked.add(id); loadPaper(id).catch(() => setTimeout(() => { looked.delete(id); changed(); }, 30_000)); }
             return [];
         }
         const now = changes.real(id);
@@ -651,11 +658,11 @@ export function toast(text: string, more: Partial<Omit<Toast, 'text'>> = {}) {
 export function dismiss(id: string) { fading.delete(id); const at = toasts.findIndex((t) => t.id === id); if (at >= 0) { toasts.splice(at, 1); changed(); } }
 
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s);
-/** What a deleted ticket was called. */
+/** What a deleted ticket or document was called. */
 const gone = new Map<string, string>();
 export const nameOf = (id: string) => { const i = data.issues.get(changes.real(id)) ?? views.issue.truth.get(changes.real(id)); return !i ? gone.get(id) ?? 'an issue' : isNew(i.id) ? `“${short(i.title)}”` : i.identifier; };
 /** A document, by its title. */
-export const titled = (id: string) => { const p = data.papers.get(id); return p ? `“${short(p.title)}”` : 'a document'; };
+export const titled = (id: string) => { const p = data.papers.get(id); return p ? `“${short(p.title)}”` : gone.get(id) ?? 'a document'; };
 export const named = (ids: string[]) => (ids.length === 1 ? nameOf(ids[0]) : `${ids.length} issues`);
 /** The server names people by their ids. */
 const readable = (s: string) => s.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => data.known.get(id)?.name ?? 'someone');
@@ -667,7 +674,7 @@ export function about(c: Change): { what: string; issue: string | null; paper?: 
     switch (c.kind) {
         case 'issue': return c.does === 'make' ? { what: `New issue “${short(s('title'))}”`, issue: null, text: s('description') }
             : { what: c.does === 'drop' ? `Deleting ${on}` : `The ${Object.keys(c.to).map((f) => FIELD[f] ?? f).join(' and ')} of ${on}`, issue: of, text: s('description') || s('title') };
-        case 'comment': if (c.to.document_id) { const paper = c.to.document_id as string; return { what: `Your comment on ${titled(paper)}`, issue: null, paper, text: s('content') }; }
+        case 'comment': if (c.to.document_id) { const paper = c.to.document_id as string; return { what: `${c.does === 'drop' ? 'Taking back your' : 'Your'} comment on ${titled(paper)}`, issue: null, paper, text: s('content') }; }
             return { what: c.does === 'drop' ? `Taking back your comment on ${on}` : `Your comment on ${on}`, issue: of, text: s('content') };
         case 'decision': return { what: `Your decision on ${on}`, issue: of, text: s('note') };
         case 'answer': return { what: `Your answer on ${on} for ${s('ritual')}`, issue: of, text: s('note') };
@@ -805,9 +812,11 @@ export function answerOn(id: string, content: string, back: string | null, asked
 }
 /** Say something on a document. What you were told about it has been dealt with then. */
 export function remarkOn(id: string, content: string) {
+    // Only what you've had in front of you is answered. Another may have come in since.
+    const read = new Set(data.remarks.get(id)?.map((c) => c.id));
     return act(`Commented on ${titled(id)}`, [
         { kind: 'comment', make: { document_id: id, content }, line: `paper:${id}` },
-        ...data.inbox.filter((e) => e.document_id === id && e.kind === 'mention').map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() }, line: `paper:${id}` })),
+        ...data.inbox.filter((e) => e.document_id === id && e.kind === 'mention' && (!e.comment_id || read.has(e.comment_id))).map((e) => ({ kind: 'entry', ref: e.id, set: { archived_at: now() }, line: `paper:${id}` })),
     ]);
 }
 export function decide(id: string, a: Approval, yes: boolean, note: string) {

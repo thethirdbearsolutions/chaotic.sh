@@ -7,10 +7,10 @@
 export interface Hit { id: string; excerpt?: string | null }
 export interface Answer { hits: Hit[]; failed?: boolean }
 
-const PAUSE = 200, FEWEST = 3;
+const PAUSE = 200;
 export const plainly = (q: string) => q.trim().toLowerCase().replace(/\s+/g, ' ');
 
-export function recaller(ask: (q: string) => Promise<Hit[]>, heard: () => void) {
+export function recaller(ask: (q: string) => Promise<Hit[]>, heard: () => void, /** Letters it takes before it's worth asking. */ fewest = 3) {
     const answers = new Map<string, Answer>();
     /** Asked, and not answered yet. */
     const out = new Set<string>();
@@ -19,7 +19,7 @@ export function recaller(ask: (q: string) => Promise<Hit[]>, heard: () => void) 
         /** What the server said, or null while it hasn't. */
         of(typed: string): Answer | null {
             const q = plainly(typed);
-            if (q.length < FEWEST) { clearTimeout(timer); wanted = ''; return { hits: [] }; }
+            if (q.length < fewest) { clearTimeout(timer); wanted = ''; return { hits: [] }; }
             const had = answers.get(q);
             if (had || wanted === q) return had ?? null;
             clearTimeout(timer); wanted = '';
