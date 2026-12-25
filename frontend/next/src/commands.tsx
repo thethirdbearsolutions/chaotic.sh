@@ -30,7 +30,7 @@ const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) =
     if (where().view === 'triage') { if (ids.length === 1) p.stay.add(ids[0]); }
     p.whole = undefined;
     change(ids, patch, label);
-    if (where().view === 'triage') for (const id of ids) { const i = data.issues.get(changes.real(id)); if (i) p.mine.set(id, how(i)); }
+    if (where().view === 'triage') for (const id of ids) { const i = data.issues.get(changes.real(id)); if (i) p.mine.set(id, (p.mine.get(id) ?? new Set()).add(how(i))); }
 } });
 export const subject = (): Subject => current.draft ?? real(targets());
 const some = () => !!(current.draft || targets().length);
