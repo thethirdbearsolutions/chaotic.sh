@@ -7,6 +7,11 @@ name: Publish CLI to PyPI
 # version: once it is on main, `gh workflow run publish-cli.yml --ref main`
 # tries again. Publishing a GitHub release by hand still works.
 #
+# If PyPI has the files and only the tag failed, use "Re-run failed jobs" on
+# that run: a new run could tag a commit those files weren't built from, so
+# `plan` refuses it. If the tag is refused because main's workflow files have
+# changed since, publish the release by hand, on the commit of that run.
+#
 # How this publishes (CHT-1356). Both publish jobs try, in order:
 #   1. an API token, if the environment defines the PYPI_API_TOKEN /
 #      TEST_PYPI_API_TOKEN secret (what the out-of-band a16/a18 uploads used);
@@ -35,7 +40,8 @@ permissions:
 
 concurrency:
   # One run per tag, or for main: a global group keeps only one pending run,
-  # so a burst of releases would silently drop all but the last.
+  # so a burst of releases would silently drop all but the last. On main that
+  # can still skip a version whose bump is replaced by a newer one in minutes.
   group: publish-cli-${{ github.ref }}
   cancel-in-progress: false
 
@@ -69,6 +75,11 @@ jobs:
               echo "::notice::v$version is already released; nothing to do."
               run=false
             else
+              status=$(curl -sS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/chaotic-cli/$version/json")
+              if [ "$status" != 404 ]; then
+                echo "::error::v$version has no tag, but PyPI answered $status for it, not 404. If it is there, see the top of publish-cli.yml."
+                exit 1
+              fi
               publish=true
               python3 scripts/release-notes.py "$version" > /dev/null
             fi
@@ -151,8 +162,8 @@ jobs:
 
       - name: Check the tag matches the package version
         # skip-existing (below) would turn a tag/version mismatch into a green
-        # run that publishes nothing, so refuse it here. Only real publishes
-        # (a release, or a dispatch from a v* tag) can reach PyPI at all.
+        # run that publishes nothing, so refuse it here. On main
+        # there is no tag yet: `plan` read the version, and it names the tag.
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
@@ -267,8 +278,12 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           python3 scripts/release-notes.py "$VERSION" > "$RUNNER_TEMP/notes.md"
-          if gh release view "v$VERSION" > /dev/null 2>&1; then
+          # The tag, not `gh release view`: that finds drafts, which have none.
+          tags=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+          if [ -n "$tags" ]; then
             echo "::notice::v$VERSION was released by hand meanwhile."
             exit 0
           fi
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "chaotic-cli $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          prerelease=""
+          case "$VERSION" in *[a-z]*) prerelease=--prerelease ;; esac
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "chaotic-cli $VERSION" --notes-file "$RUNNER_TEMP/notes.md" $prerelease
