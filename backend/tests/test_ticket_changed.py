@@ -10,6 +10,7 @@ from app.enums import ApprovalMode, IssueStatus, IssueType, RitualTrigger
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueRelation
 from app.oxyde_models.project import OxydeProject
 from app.schemas.issue import IssueCreate, IssueUpdate
+from app.services import issue_responses
 from app.services import ticket_changed
 from app.services.claim_leases import release_lease_if_expired
 from app.services.issue_service import IssueService
@@ -144,3 +145,52 @@ async def test_the_change_stands_when_nothing_after_it_works(test_issue, test_us
     monkeypatch.setattr("app.websocket.broadcast_activity_event", fails)
     await ticket_changed.follow(saved, reviewers=False)
     assert "broadcast activity" in caplog.text
+
+
+@pytest.fixture
+def built(monkeypatch):
+    """The tickets whose whole response was built, in order."""
+    real, ids = issue_responses.issues_to_responses, []
+
+    async def count(issues):
+        ids.extend(i.id for i in issues)
+        return await real(issues)
+    monkeypatch.setattr(issue_responses, "issues_to_responses", count)
+    return ids
+
+
+@pytest.mark.parametrize("body", [None, {"title": "New"}, {"status": "in_progress"}, {"status": "done", "estimate": 1}])
+async def test_one_build_does_for_open_pages_and_whoever_asked(
+    client, auth_headers, test_project, test_issue, built, monkeypatch, body,
+):
+    """CHT-2696."""
+    heard = []
+
+    async def sent(team_id, message):
+        if message["entity"] == "issue":
+            heard.append(message["data"])
+    monkeypatch.setattr(websocket.manager, "_send_to_team", sent)
+    if body is None:
+        r = await client.post(f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={"title": "A"})
+    else:
+        r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json=body)
+    assert r.status_code in (200, 201), r.text
+    answer = r.json()
+    assert built == [answer["id"]]
+    [told] = heard
+    assert told and {k: answer[k] for k in told} == told
+    now = (await client.get(f"/api/issues/{answer['id']}", headers=auth_headers)).json()
+    assert {k: answer[k] for k in now} == now
+
+
+async def test_open_pages_cannot_be_told_but_whoever_asked_is(client, auth_headers, test_issue, monkeypatch):
+    real, calls = issue_responses.issues_to_responses, []
+
+    async def fails_once(issues):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError
+        return await real(issues)
+    monkeypatch.setattr(issue_responses, "issues_to_responses", fails_once)
+    r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"title": "New"})
+    assert (r.status_code, r.json()["title"]) == (200, "New")
