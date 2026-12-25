@@ -9,6 +9,7 @@ from app import websocket
 from app.enums import ApprovalMode, IssueStatus, IssueType, RitualTrigger
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueRelation
 from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.ritual import OxydeRitual
 from app.schemas.issue import IssueCreate, IssueUpdate
 from app.services import issue_responses
 from app.services import ticket_changed
@@ -194,3 +195,20 @@ async def test_open_pages_cannot_be_told_but_whoever_asked_is(client, auth_heade
     monkeypatch.setattr(issue_responses, "issues_to_responses", fails_once)
     r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"title": "New"})
     assert (r.status_code, r.json()["title"]) == (200, "New")
+
+
+async def test_the_one_build_has_what_the_same_request_attested(
+    client, auth_headers, test_project, test_issue, built,
+):
+    """A claim ahead of its review, attested in the request that starts it."""
+    await OxydeRitual.objects.create(
+        project_id=test_project.id, name="plan", prompt="p", trigger=RitualTrigger.TICKET_CLAIM,
+        approval_mode=ApprovalMode.REVIEW, claim_before_approval=True)
+    r = await client.patch(
+        f"/api/issues/{test_issue.id}", headers={**auth_headers, "X-Chaotic-Interactive": "0"},
+        json={"status": "in_progress", "attest": {"plan": "A plan"}})
+    assert r.status_code == 200, r.text
+    answer = r.json()
+    assert (answer["status"], answer["claim_pending_review"], built) == ("in_progress", True, [test_issue.id])
+    now = (await client.get(f"/api/issues/{test_issue.id}", headers=auth_headers)).json()
+    assert {k: answer[k] for k in now} == now
