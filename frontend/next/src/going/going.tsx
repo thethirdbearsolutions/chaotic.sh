@@ -77,6 +77,8 @@ const inOrder = (l: Look) => [...l.pieces.filter((p) => p.asked), ...l.pieces.fi
 function PieceRow({ p, span }: { p: Piece; span: Span }) {
     const who = [...new Set([...p.doing, ...p.done].map((i) => i.assignee_id).filter(Boolean) as string[])].slice(0, 4), still = !p.done.length && !p.doing.length, size = Math.max(1, p.before + sum(p.done) + sum(p.doing) + sum(p.todo));
     const facts = [p.epic ? `${p.before + sum(p.done)} of ${points(size)} done${p.done.length ? `, ${sum(p.done)} in ${during[span]}` : ''}` : p.done.length && `${points(sum(p.done))} done`, p.doing.length && `${points(sum(p.doing))} under way`, p.todo.length && !still && (left(p) ? 'the rest left for later' : !p.epic && `${points(sum(p.todo))} not started`)].filter(Boolean).join(', ');
+    // You put it next: somebody has it and hasn't begun.
+    const next = still ? p.todo.find((i) => i.status === 'todo' && i.priority === 'urgent' && i.assignee_id && data.known.get(i.assignee_id)?.is_agent) : undefined;
     const box = useRef<HTMLDivElement>(null), on = p.id === state.focus;
     useEffect(() => { if (on) box.current?.scrollIntoView({ block: 'nearest' }); }, [on]);
     return (
@@ -84,9 +86,9 @@ function PieceRow({ p, span }: { p: Piece; span: Span }) {
             <button className="what" onClick={() => p.epic && openIssue(p.epic.id)}><b>{called(p)}</b><span className="faces">{who.map((id) => <Face key={id} id={id} size={16} />)}</span></button>
             {p.epic && <span className="amount" data-side={p.asked ? 'asked' : 'found'} role="img" aria-label={`${Math.round((100 * (p.before + sum(p.done))) / size)}% done`} title={`${p.before + sum(p.done)} of ${points(size)} done${p.before && p.done.length ? `, ${sum(p.done)} of them lately` : ''}`}><i data-before style={{ width: `${(100 * p.before) / size}%` }} /><i style={{ width: `${(100 * sum(p.done)) / size}%` }} /></span>}
             {p.done.length > 0 && <ul className="latest">{p.done.slice(0, 3).map((i) => <li key={i.id}><button onClick={() => openIssue(i.id)}><Icon is="check" /><span>{i.title}</span><time>{when(i.completed_at!)}</time></button></li>)}{p.done.length > 3 && <li className="note">and {p.done.length - 3} more</li>}</ul>}
-            <p>{!still ? facts : p.before ? `${p.before} of ${points(size)} done, and nobody is on it now.` : `Nobody has started. You asked ${lasting(p.epic!.created_at)} ago.`}</p>
+            <p>{!still ? facts : next ? `${data.known.get(next.assignee_id!)!.name} has the next of it: “${next.title}”.` : p.before ? `${p.before} of ${points(size)} done, and nobody is on it now.` : `Nobody has started. You asked ${lasting(p.epic!.created_at)} ago.`}</p>
             {!p.asked && p.epic?.description && <p className="reason">{p.epic.description}</p>}
-            {p.asked && p.epic && p.todo.length > 0 && !p.doing.length && <div className="answers" data-quiet={!still || undefined}><button onClick={() => putNext(p)}>Put this next <Keys of="going-next" /></button></div>}
+            {p.asked && p.epic && p.todo.length > 0 && !p.doing.length && !next && <div className="answers" data-quiet={!still || undefined}><button onClick={() => putNext(p)}>Put this next <Keys of="going-next" /></button></div>}
             {!p.asked && p.epic && !left(p) && <div className="answers"><button title="From now on it counts as something you asked for" onClick={() => carryOn(p)}>Carry on <Keys of="going-yes" /></button><button title="What’s under way gets finished, and the rest goes to the backlog" onClick={() => enough(p)}>That’s enough <Keys of="going-no" /></button>{p.todo.length > 0 && <span className="note">leaves the last {points(sum(p.todo))} for later</span>}</div>}
         </div>
     );
