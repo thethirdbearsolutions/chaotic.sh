@@ -1,4 +1,5 @@
-"""When a project last lost somebody who reviewed something (CHT-2659).
+"""When a project last lost somebody who reviewed something, or cut a part
+somebody may have reviewed (CHT-2659).
 
 `projects.reviewers_left_at` is NULL in every existing project: nothing
 was written down when a reviewer went before this. A downgrade forgets the

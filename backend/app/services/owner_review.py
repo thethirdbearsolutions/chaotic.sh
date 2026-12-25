@@ -24,8 +24,10 @@ there never was anybody to ask (``never_anybody``). Whatever took a
 reviewer away may have been done by whoever would gain from it, so then
 it waits. What leaves no trace by itself is written down when it goes: an
 owner whose account is deleted, in the ticket's history
-(``OwnerService.leaving``); a reviewer who is cleared, cut or deleted, in
-``projects.reviewers_left_at``, which holds for every ticket filed before.
+(``OwnerService.leaving``); a reviewer who is cleared, cut or deleted, or
+no longer meets a part that was cut, in ``projects.reviewers_left_at``,
+which holds for every ticket filed before. A ticket that came from another
+project waits too: whoever could be asked there is not looked up.
 """
 from dataclasses import dataclass
 
@@ -122,10 +124,11 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
     history = await OxydeIssueActivity.objects.filter(issue_id=issue.id).order_by("created_at").all()
     named = [row for row in history if row.field_name == "owner_id" and row.activity_type == ActivityType.UPDATED]
     had_another = any(row.old_value for row in named)
+    moved = any(row.activity_type == ActivityType.MOVED for row in history)
     if not issue.owner_id:
         had_one = had_another or any(row.new_value for row in named)
         why = "the ticket has no owner any more" if had_one else "the ticket has no owner"
-        return Answers(why_nobody=why, never_anybody=not had_one)
+        return Answers(why_nobody=why, never_anybody=not had_one and not moved)
     project = await OxydeProject.objects.get(id=issue.project_id)
     owners = everyone if everyone is not None else await OwnerService().in_project(project)
     owner = next((o for o in owners if o.user_id == issue.owner_id), None)
@@ -164,7 +167,9 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
         for o in owners if o.user_id != owner.user_id
         for theirs in (*o.reviews, *o.always_review) for part in owner.builds
     )
-    a_reviewer_left = project.reviewers_left_at is not None and issue.created_at <= project.reviewers_left_at
+    somebody_left = (
+        moved or any(row.old_value and row.old_value != owner.user_id for row in named)
+        or project.reviewers_left_at is not None and issue.created_at <= project.reviewers_left_at)
     if owner.user_id in worked:
         did = f"{name} did the work"
     elif owner.user_id in run:
@@ -173,5 +178,8 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
         did = f"{name} is no longer here"
     return Answers(
         why_nobody=f"{did}, and nobody else who can answer reviews that part",
-        never_anybody=attested_by == owner.user_id and not has_a_piece and not a_reviewer_left,
+        # In ``run``, the owner may be whoever did the work, attesting as
+        # an agent they created.
+        never_anybody=(
+            attested_by == owner.user_id and owner.user_id not in run and not has_a_piece and not somebody_left),
     )

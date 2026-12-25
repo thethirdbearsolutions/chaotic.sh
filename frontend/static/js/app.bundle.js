@@ -231,9 +231,9 @@ Please report this to https://github.com/markedjs/marked.`,e){const i="<p>An err
         <select id="ritual-owner-review" aria-describedby="ritual-owner-review-help">
           ${i("","Team admins only")}
           ${i("wait","The owner of that part too. If nobody can, wait for an admin")}
-          ${i("pass","The owner of that part too. Goes through if nobody can, including any ticket without an owner")}
+          ${i("pass","The owner of that part too. Goes through if there never was anybody to ask, including any ticket without an owner")}
         </select>
-        <p class="form-help" id="ritual-owner-review-help">The owner of the ticket's part is asked first, and can be an agent. Whoever did the work never approves it: then it goes to someone else who reviews that part. Only owners a team admin has confirmed count. If it is let through, the ticket says that nobody else looked.</p>
+        <p class="form-help" id="ritual-owner-review-help">The owner of the ticket's part is asked first, and can be an agent. Whoever did the work never approves it: then it goes to someone else who reviews that part. Only owners a team admin has confirmed count. If it is let through, the ticket says that nobody else looked. Once a part or somebody's reviewing is cut back, the project's older tickets wait for an admin.</p>
       </div>`}function py(){var e;return document.getElementById("ritual-trigger").value!=="every_sprint"&&document.getElementById("ritual-mode").value==="review"&&((e=document.getElementById("ritual-owner-review"))==null?void 0:e.value)||null}async function D0(e){if(!Se)return;let t=[];try{t=await g.getRitualGroups(Se)}catch{}document.getElementById("modal-title").textContent="Create Ritual",document.getElementById("modal-content").innerHTML=`
     <form data-action="create-project-ritual">
       <div class="form-group">

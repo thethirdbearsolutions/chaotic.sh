@@ -483,8 +483,7 @@ class AgentService:
             await TeamService().void_privileged_invitations_sent_by(agent.id, actor_id=agent.id)
             projects = await OwnerService().leaving([agent.id])
             await agent.delete()
-        await OwnerService().ask_anew(projects)
-        await OwnerService().ask_anew(of=[i.id for i in identities])
+        await OwnerService().ask_anew(projects, of=[i.id for i in identities])
         self._log_retired(identities, agent.id, None)
         return len(identities)
 

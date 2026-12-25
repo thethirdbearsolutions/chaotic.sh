@@ -36,7 +36,8 @@ class OxydeProject(Model):
     # nobody looks after. Off: it only says so.
     require_owners: bool = Field(default=False)
     # When somebody last stopped reviewing something here: their paths were
-    # cleared or cut, or their account deleted. Their row says nothing of it
+    # cleared or cut, their account deleted, or the part they met was cut
+    # (its owner's `builds`). The rows say nothing of it
     # afterwards, and a review may pass by itself only where there never was
     # anybody to ask (app.services.owner_review, CHT-2659).
     reviewers_left_at: DateTimeUTC | None = Field(default=None)

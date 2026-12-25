@@ -14,12 +14,13 @@ the one rule in ``chaotic_mcp_tools.owners``.
 import asyncio
 import json
 import logging
+from collections.abc import Iterable
 from datetime import datetime, timezone
 
-from chaotic_mcp_tools.owners import MAX_STEPS, TooMuch, file_names, for_paths, shortened
+from chaotic_mcp_tools.owners import MAX_STEPS, TooMuch, file_names, for_paths, matches, shortened
 from fastapi import HTTPException
 
-from app.db.transactions import atomic
+from app.db.transactions import atomic, on_commit
 from app.enums import ActivityType
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.project import OxydeProject
@@ -38,6 +39,16 @@ logger = logging.getLogger(__name__)
 
 def _reviewed(row) -> set[str]:
     return {*json.loads(row.reviews), *json.loads(row.always_review)} if row else set()
+
+
+def _built(row) -> set[str]:
+    return set(json.loads(row.builds)) if row else set()
+
+
+def _cut(before: set[str], after: set[str]) -> bool:
+    """Whether something in ``before`` is outside every path in ``after``."""
+    return any(not any(matches(new, old) for new in after) for old in before)
+
 
 
 class OwnerService:
@@ -60,7 +71,7 @@ class OwnerService:
             kept = await self._row(project.id, user_id)
             self._check_may_change(kept, actor, admin)
             row = kept or OxydeProjectOwner(project_id=project.id, user_id=user_id)
-            before = _reviewed(kept)
+            reviewed, built = _reviewed(kept), _built(kept)
             for field, value in sent.items():
                 setattr(row, field, value)
             if row.rule is None and row.builds == row.reviews == row.always_review == "[]":
@@ -77,7 +88,7 @@ class OwnerService:
                 await row.save(update_fields=[*sent, "set_by_id", "set_by_admin", "updated_at"])
             else:
                 await OxydeProjectOwner.objects.create(**row.model_dump(exclude={"project", "user", "set_by"}))
-            if before - _reviewed(row):
+            if _cut(reviewed, _reviewed(row)) or _cut(built, _built(row)):
                 await self._a_reviewer_left([project.id])
             if not kept or sent.keys() & {"builds", "reviews", "always_review"}:
                 await RitualService.ask_again(project.id)
@@ -89,7 +100,7 @@ class OwnerService:
         async with atomic():
             row = await self._row(project.id, user_id)
             self._check_may_change(row, actor, admin)
-            if _reviewed(row):
+            if _reviewed(row) or _built(row):
                 await self._a_reviewer_left([project.id])
             had = bool(await OxydeProjectOwner.objects.filter(project_id=project.id, user_id=user_id).delete())
             await RitualService.ask_again(project.id)
@@ -117,19 +128,19 @@ class OwnerService:
             ], batch_size=500)  # one INSERT has room for 3,640 of them
         return list({row.project_id for row in rows})
 
-    async def ask_anew(self, project_ids: list[str] | None = None, *, of: list[str] | None = None) -> None:
+    async def ask_anew(self, project_ids: Iterable[str] = (), *, of: Iterable[str] = ()) -> None:
         """Somebody left, or is back: ask who can answer the reviews that
-        wait in these projects, or where ``of`` look after something. After
-        the change is saved: it stands, whether or not they hear."""
-        try:
-            if project_ids is None:
-                rows = await OxydeProjectOwner.objects.filter(user_id__in=of or []).all()
-                project_ids = list({row.project_id for row in rows})
-            for project_id in project_ids:
-                async with atomic():
-                    await RitualService.ask_again(project_id)
-        except Exception:
-            logger.exception("Failed to ask who answers the reviews in projects %s", project_ids)
+        wait in these projects, and where ``of`` look after something. Once
+        the change is committed: it stands, whether or not they hear."""
+        async def ask():
+            rows = await OxydeProjectOwner.objects.filter(user_id__in=list(of)).all() if of else []
+            for project_id in {*project_ids, *(row.project_id for row in rows)}:
+                try:
+                    async with atomic():
+                        await RitualService.ask_again(project_id)
+                except Exception:
+                    logger.exception("Failed to ask who answers the reviews in project %s", project_id)
+        await on_commit(ask)
 
     @staticmethod
     async def _is_admin(actor, project) -> bool:

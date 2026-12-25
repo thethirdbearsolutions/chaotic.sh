@@ -647,7 +647,7 @@ class UserService:
             if key_ids:
                 await OxydeAPIKey.objects.filter(id__in=key_ids).update(is_active=False)
             await OxydeUser.objects.filter(id=user.id).update(is_active=False)
-            await AgentService()._retire_identities(
+            identities = await AgentService()._retire_identities(
                 user.id, actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED,
             )
             revocations = RevocationService()
@@ -658,6 +658,9 @@ class UserService:
             agent_keys = [k.id for k in held if k.principal_user_id != user.id]
             if agent_keys:
                 await revocations.revoke_for_keys(agent_keys, actor_id=actor_id, reason=REASON_PRINCIPAL_DEACTIVATED)
+        from app.services.owner_service import OwnerService  # it imports this module
+
+        await OwnerService().ask_anew(of=[user.id, *(i.id for i in identities)])
         user.is_active = False
         return key_ids
 
@@ -786,8 +789,7 @@ class UserService:
             from app.services.avatar_service import AvatarService
             await AvatarService.forget([user.id, *(agent.id for agent in agents)])
             await user.delete()
-        await OwnerService().ask_anew(projects)
-        await OwnerService().ask_anew(of=[i.id for i in retired])
+        await OwnerService().ask_anew(projects, of=[i.id for i in retired])
         # Their address is free now: an account 0034 left without one,
         # at the same address ignoring case, takes it (CHT-1827).
         # Fail-soft: the delete has happened; startup retries.
