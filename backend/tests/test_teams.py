@@ -1,5 +1,10 @@
 """Tests for team endpoints."""
+import asyncio
+
 import pytest
+from oxyde import AsyncDatabase, PoolSettings
+
+from app.config import get_settings
 from app.enums import TeamRole, InvitationStatus
 
 
@@ -843,7 +848,10 @@ async def test_delete_invitation_not_found(client, auth_headers, test_team):
 
 async def test_invitations_sent_together_to_one_address(client, auth_headers, test_team):
     """One goes through; the others are told which (CHT-2599)."""
-    import asyncio
+    # Several connections, as in production: on the harness's one the
+    # requests would queue for it, lock or no lock.
+    url = get_settings().database_url.replace("sqlite+aiosqlite:///", "sqlite:///")
+    await AsyncDatabase(url, overwrite=True, settings=PoolSettings(max_connections=4)).connect()
 
     addresses = ["ada@example.com", "Ada@example.com", "ada@EXAMPLE.com"]
     answers = await asyncio.gather(*(
