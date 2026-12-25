@@ -183,7 +183,7 @@ class TestALimbosRoom:
         room = await call("GET", f"/rooms/{limbo['room_id']}")
         assert room["sprint_id"] == sprint["id"] and room["people"] == []
         assert room["opened_by_id"] == test_user.id  # closed the sprint
-        assert sprint["name"] in room["reason"] and "**retro**: What did we learn?" in room["about"]
+        assert sprint["name"] in room["reason"] and "**retro** (anyone on the team can answer, agent or person): What did we learn?" in room["about"]
 
         issue = await call("POST", f"/projects/{test_project.id}/issues", {"title": "Next"}, status=201)
         refused = await call("PATCH", f"/issues/{issue['id']}", {"status": "in_progress"}, headers=crew["Wren"][1], status=409)

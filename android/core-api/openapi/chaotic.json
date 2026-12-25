@@ -19260,6 +19260,17 @@
           "approval_mode": {
             "$ref": "#/components/schemas/ApprovalMode"
           },
+          "who_may_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Who May Answer"
+          },
           "note_required": {
             "type": "boolean",
             "title": "Note Required"

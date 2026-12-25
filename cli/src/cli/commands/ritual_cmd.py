@@ -510,7 +510,7 @@ def register(cli):
                 console.print(f"  {esc(who_may_answer(next_r.get('approval_mode', 'auto')).capitalize())}. One answer serves the whole team.")
                 print_ritual_prompt(next_r['prompt'])
                 if next_r.get("approval_mode") == "gate":
-                    console.print(f"\n  [dim]Only a person can answer it, a team admin: chaotic ritual complete {esc(next_r['name'])}[/dim]")
+                    console.print(f"\n  [dim]Usage: chaotic ritual complete {esc(next_r['name'])}[/dim]")
                     raise SystemExit(1)
                 if "claim" in next_r and not next_r["claim"]:
                     console.print(f"\n  [dim]Say that you are answering it, so nobody else does: chaotic ritual claim {esc(next_r['name'])}[/dim]")

@@ -14,7 +14,7 @@ _WHO = {
     "gate": ("person", "only a person can answer: a team admin"),
 }
 
-ONE_ANSWER = "Each needs one answer, for the whole team."
+ONE_ANSWER = "Each ritual needs one answer, for the whole team."
 
 _QUOTED = 200
 
