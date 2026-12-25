@@ -9,7 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Changes
 
-- Searching documents finds those whose title has all the words you give, in any order: `chaotic doc list --search "spring release"` finds "Release plan for the spring". It used to want them side by side, as typed. MCP's `doc_list` too. (CHT-2676)
+- Searching documents finds those whose title has all the words you give, in any order: `chaotic doc list --search "spring release"` finds "Release plan for the spring". It used to want them side by side, as typed. MCP's `doc_list` too. Needs an up-to-date server. (CHT-2676)
 
 ## [0.3.0] - 2026-12-25
 

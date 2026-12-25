@@ -205,6 +205,12 @@ class TestDocumentCRUD:
             response = await client.get(f"/api/teams/{test_team.id}/documents", params={"search": search}, headers=auth_headers)
             assert sorted(d["title"] for d in response.json()) == found, search
 
+    async def test_a_search_longer_than_any_title_finds_nothing(self, client, auth_headers, test_team):
+        await client.post(f"/api/teams/{test_team.id}/documents", headers=auth_headers, json={"title": "Release plan"})
+        for search, found in ((" ".join(f"w{n}" for n in range(1200)), 0), ("release " * 1200, 1)):
+            response = await client.get(f"/api/teams/{test_team.id}/documents", params={"search": search}, headers=auth_headers)
+            assert (response.status_code, len(response.json())) == (200, found)
+
     async def test_list_documents_search(self, client, auth_headers, test_team, db, test_user):
         """Test searching documents."""
         doc = await OxydeDocument.objects.create(
