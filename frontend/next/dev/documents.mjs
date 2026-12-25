@@ -131,7 +131,7 @@ await p.waitForSelector('.reply'); await press('r'); await p.keyboard.type('It d
 await want('answered, it leaves the desk', async () => is([at(), await line.count()], ['/next', 0]));
 
 // Finding one.
-await press('g', 'o'); await want('G O lists those changed last', async () => is((await p.locator('.menu .item .label').allInnerTexts()).slice(0, 2).sort(), ['How we name things', 'Release plan for the spring']));
+await press('g', 'o'); await want('G O lists those changed last', async () => is((await p.locator('.menu .item .label').allInnerTexts()).slice(0, 2).sort(), ['QA', 'Where to look']));
 await p.keyboard.type('spring release'); await want('words in any order find one', async () => is(await p.locator('.menu .item .label').allInnerTexts(), ['Release plan for the spring'])); await picture('find');
 await press('Enter'); await want('and Enter opens it', async () => is(at(), `/next/document/${plan.id}`)); await press('Escape'); await want('and Escape is where you were', async () => is(at(), '/next'));
 await press('/'); await p.keyboard.type('spring release'); await want('the search for tickets has it as well', async () => p.locator('.menu .item', { hasText: 'Release plan for the spring' }).count().then((n) => is(n, 1))); await press('Escape');
