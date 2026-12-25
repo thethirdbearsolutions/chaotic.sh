@@ -50,3 +50,5 @@
 .flow { padding-top: 22px; } .flow .plot { margin: 0 0 22px; } .plot .side-of[data-side=asked] { top: -22px; } .plot .side-of[data-side=found] { bottom: -22px; }
 .urgent { margin-top: 14px; display: grid; gap: 4px; } .urgent p { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 5px 6px 5px 12px; border: 1px solid var(--line); border-radius: 6px; } .urgent .name-of { color: var(--ink); font-weight: 550; text-decoration: none; } .urgent .name-of:hover { text-decoration: underline; } .urgent .give { flex: none; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); font-size: var(--s); font-weight: 500; } .urgent .give:hover { background: var(--hover); }
 .plot .none { position: absolute; top: calc(50% + 6px); text-align: center; font-size: var(--s); color: var(--quiet); pointer-events: none; }
+.plot .side-of[data-side=span] { top: -22px; }
+.piece .latest .more { padding-left: 24px; font-size: var(--s); color: var(--quiet); } .piece .latest .more:hover { color: var(--ink); text-decoration: underline; }

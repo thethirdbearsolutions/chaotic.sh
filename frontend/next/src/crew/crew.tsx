@@ -24,7 +24,7 @@ export function Who({ s, size = 18 }: { s: Stand; size?: number }) {
 /** What they're saying, asking or doing, in one line. */
 function words(s: Stand) {
     if (s.is === 'asks') { const text = s.ask!.words?.text ?? s.said?.content ?? s.ask!.title; return s.ask!.kind === 'approve' ? `Wants your approval: ${s.issue!.title}` : plain(text); }
-    return s.is === 'stopped' ? `Stopped halfway, and nobody has it now: ${s.issue!.title}` : s.is === 'works' ? s.issue!.title : '';
+    return s.is === 'stopped' ? `Stopped halfway, and nobody has it now: ${s.issue!.title}` : s.is === 'told' ? `Has your answer: ${s.issue!.title}` : s.is === 'works' ? s.issue!.title : '';
 }
 
 // ---- down the side ------------------------------------------------------------
@@ -36,11 +36,11 @@ export function CrewSide() {
     if (!floor.ready) return null;
     const on = where().view === 'crew' ? person()?.id : undefined;
     const whole = !!localStorage.getItem(WHOLE), resting = [...everyone().values()].filter((s) => s.is === 'rests').length;
-    const row = (s: Stand) => <button key={s.id} data-is={s.is} aria-current={s.id === on || undefined} title={words(s)} onClick={() => openPerson(s.id)}><Who s={s} size={16} /><b>{s.name}</b><span>{s.is === 'asks' ? `waiting on you${s.wants! > 1 ? (s.wants === 2 ? ', twice' : `, ${s.wants} times`) : ''}` : s.is === 'stopped' ? 'stopped halfway' : s.issue!.title}</span></button>;
+    const row = (s: Stand) => <button key={s.id} data-is={s.is} aria-current={s.id === on || undefined} title={words(s)} onClick={() => openPerson(s.id)}><Who s={s} size={16} /><b>{s.name}</b><span>{s.is === 'asks' ? `waiting on you${s.wants! > 1 ? (s.wants === 2 ? ', twice' : `, ${s.wants} times`) : ''}` : s.is === 'stopped' ? 'stopped halfway' : s.is === 'told' ? 'has your answer' : s.issue!.title}</span></button>;
     return (
         <section className="crewside" aria-label="Crew">
             <a href="/next/crew" title={`Crew: ${keyOf('crew')?.toUpperCase().replace(' ', ' then ')}`} aria-current={(where().view === 'crew' && !where().key) || undefined} onClick={(e) => { e.preventDefault(); go('/next/crew'); }}><Icon is="person" /><span>Crew</span>{prefix.on && <em><Keys k={keyOf('crew')!.slice(2)} /></em>}</a>
-            {!whole && <div role="group" aria-label="Who needs you, and who’s at work">{[...wanting(), ...[...everyone().values()].filter((s) => s.is === 'works').sort((a, b) => a.name.localeCompare(b.name))].map(row)}</div>}
+            {!whole && <div role="group" aria-label="Who needs you, and who’s at work">{[...wanting(), ...[...everyone().values()].filter((s) => s.is === 'works' || s.is === 'told').sort((a, b) => a.name.localeCompare(b.name))].map(row)}</div>}
             {whole && groups().map((g) => { const awake = g.people.filter((s) => s.is !== 'rests'), rest = g.people.filter((s) => s.is === 'rests'); return (
                 <div key={g.id} role="group" aria-label={g.name}>
                     <p><span>{g.name}</span><span className="faces" title={rest.length ? `Resting: ${rest.map((s) => s.name).join(', ')}` : undefined}>{rest.slice(0, 8).map((s) => <Who key={s.id} s={s} size={13} />)}</span></p>
@@ -70,7 +70,7 @@ export function CrewPage() {
             <div className="body">
                 <div className="floor" ref={box}>
                     <h2>{asks.length ? <><Names all={asks} /> {asks.length === 1 ? 'is' : 'are'} waiting on you.</> : 'Nobody is waiting on you.'}{half.length > 0 && <> <Names all={half} /> stopped halfway.</>}</h2>
-                    <p className="note">{worded(some('works').length)} {some('works').length === 1 ? 'agent' : 'agents'} at work. {some('rests').length} resting, with nothing to do.</p>
+                    <p className="note">{worded(some('works').length)} {some('works').length === 1 ? 'agent' : 'agents'} at work.{some('told').length > 0 && ` ${worded(some('told').length)} ${some('told').length === 1 ? 'has' : 'have'} your answer to start on.`} {some('rests').length} resting, with nothing to do.</p>
                     {groups().map((g) => <Bunch key={g.id} g={g} on={on?.id} />)}
                 </div>
                 {on ? <Person key={on.id} s={on} /> : <div className="person" />}
@@ -119,7 +119,7 @@ function Person({ s }: { s: Stand }) {
     const send = () => { if (!text.trim()) return field.current?.focus(); if (approval) decide(i!.id, approval, false, text.trim()); else reply(s, text.trim()); setText(''); };
     write.focus = () => field.current?.focus();
     const next = wanting().find((x) => x.id !== s.id);
-    const state = s.is === 'asks' ? `Waiting on you for ${lasting(s.at!)}${s.wants! > 1 ? `. ${worded(s.wants!)} things: this one first` : ''}` : s.is === 'stopped' ? `Stopped halfway, ${lasting(s.at!)} ago` : s.is === 'works' ? 'At work' : s.hears === 'asleep' ? 'Asleep' : 'Resting';
+    const state = s.is === 'asks' ? `Waiting on you for ${lasting(s.at!)}${s.wants! > 1 ? `. ${worded(s.wants!)} things: this one first` : ''}` : s.is === 'stopped' ? `Stopped halfway, ${lasting(s.at!)} ago` : s.is === 'told' ? 'Has your answer, and hasn’t started yet' : s.is === 'works' ? 'At work' : s.hears === 'asleep' ? 'Asleep' : 'Resting';
     return (
         <article className="person" aria-label={s.name} ref={top}>
             <header><Who s={s} size={40} /><div><h2>{s.name}</h2><p className="note">{[crews.map((c) => c.name).join(', '), p.owner_name && `${p.owner_name === data.people.get(data.me)?.name ? 'yours' : `of ${p.owner_name}`}`].filter(Boolean).join(' · ')}</p></div></header>

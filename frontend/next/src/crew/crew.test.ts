@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
 import type { Line } from '../desk.ts';
-import type { Issue, Person } from '../types.ts';
+import type { Comment, Issue, Person } from '../types.ts';
 import '../commands.tsx';
 import { say } from '../going/going.tsx';
 import { around, gaps, left, lookAt } from '../going/look.ts';
@@ -10,7 +10,7 @@ import { byCrew, byPart, standings, type Floor, type World } from './stand.ts';
 const T = Date.parse('2030-03-06T12:00:00Z'), ago = (h: number) => new Date(T - h * 36e5).toISOString();
 const issue = (o: Partial<Issue>): Issue => ({ id: 'i', project_id: 'p', identifier: 'APP-1', number: 1, title: 'A thing', description: null, status: 'todo', priority: 'medium', issue_type: 'task', estimate: null, assignee_id: null, creator_id: 'ada', creator_name: 'Ada', sprint_id: null, parent_id: null, labels: [], created_at: ago(200), updated_at: ago(5), completed_at: null, ...o });
 const bot = (id: string, asleep = false) => ({ user_id: id, name: id, is_agent: true, asleep }) as unknown as Person;
-const world = (o: Partial<Omit<World, 'floor'>> & { floor?: Partial<Floor>; list?: Issue[] }): World => ({ people: [bot('wren'), bot('moss')], comments: new Map(), needs: [], now: T, ...o, issues: new Map((o.list ?? []).map((i) => [i.id, i])), floor: { seen: new Map(), owners: [], crews: [], ranOut: [], ...o.floor } });
+const world = (o: Partial<Omit<World, 'floor'>> & { floor?: Partial<Floor>; list?: Issue[] }): World => ({ comments: new Map(), needs: [], now: T, ...o, people: [...(o.people ?? [bot('wren'), bot('moss')])].values(), /* as the app hands them over: to be read once */ issues: new Map((o.list ?? []).map((i) => [i.id, i])), floor: { seen: new Map(), owners: [], crews: [], ranOut: [], ...o.floor } });
 const seen = (h: number) => new Map([['wren', { user_id: 'wren', seen_at: ago(h), kind: 'project', issue_id: null, issue_identifier: null }]]);
 const is = (w: World) => standings(w).get('wren')!.is;
 
@@ -95,4 +95,12 @@ it('counts what they ask you in a room, and has somewhere to answer it', () => {
     expect(standings(world({ list: [a], needs: [room, on] })).get('wren')).toMatchObject({ is: 'asks', wants: 2, issue: { id: 'q' } });
     const only = standings(world({ needs: [room] })).get('wren')!;
     expect(only).toMatchObject({ is: 'asks', wants: 1, ask: { paper: 'd' } }); expect(only.issue).toBeUndefined();
+});
+it('says who has your answer, until they start on it', () => {
+    const said = (author_id: string, h: number) => ({ id: `${author_id}${h}`, issue_id: 'i', author_id, author_name: null, content: 'x', created_at: ago(h) }) as Comment;
+    const at = (o: Partial<Issue>, ...list: Comment[]) => is(world({ list: [issue({ assignee_id: 'wren', ...o })], comments: new Map([['i', list]]) }));
+    expect(at({}, said('wren', 6), said('ada', 1))).toBe('told');
+    expect(at({ status: 'in_progress' }, said('wren', 6), said('ada', 1))).toBe('works');
+    expect(at({}, said('ada', 6), said('wren', 1))).toBe('rests');
+    expect(at({}, said('wren', 200), said('ada', 100))).toBe('rests');
 });

@@ -81,13 +81,14 @@ function PieceRow({ p, span }: { p: Piece; span: Span }) {
     const facts = [p.epic ? `${p.before + sum(p.done)} of ${points(size)} done${p.done.length ? `, ${sum(p.done)} in ${during[span]}` : ''}` : p.done.length && `${points(sum(p.done))} done`, p.doing.length && `${points(sum(p.doing))} under way`, p.todo.length && !still && (left(p) ? 'the rest left for later' : !p.epic && `${points(sum(p.todo))} not started`)].filter(Boolean).join(', ');
     // You put it next: somebody has it and hasn't begun.
     const next = still ? p.todo.find((i) => i.status === 'todo' && i.priority === 'urgent' && i.assignee_id && data.known.get(i.assignee_id)?.is_agent) : undefined;
+    const [all, setAll] = useState(false);
     const box = useRef<HTMLDivElement>(null), on = p.id === state.focus;
     useEffect(() => { if (on) box.current?.scrollIntoView({ block: 'nearest' }); }, [on]);
     return (
         <div ref={box} className="piece" data-focus={on || undefined} data-still={still || undefined} onMouseEnter={() => { if (state.focus !== p.id) { state.focus = p.id; changed(); } }}>
             <button className="what" onClick={() => p.epic && openIssue(p.epic.id)}><b>{called(p)}</b><span className="faces">{who.map((id) => <Face key={id} id={id} size={16} />)}</span></button>
             {p.epic && <span className="amount" data-side={p.asked ? 'asked' : 'found'} role="img" aria-label={`${Math.round((100 * (p.before + sum(p.done))) / size)}% done`} title={`${p.before + sum(p.done)} of ${points(size)} done${p.before && p.done.length ? `, ${sum(p.done)} of them lately` : ''}`}><i data-before style={{ width: `${(100 * p.before) / size}%` }} /><i style={{ width: `${(100 * sum(p.done)) / size}%` }} /></span>}
-            {p.done.length > 0 && <ul className="latest">{p.done.slice(0, 3).map((i) => <li key={i.id}><button onClick={() => openIssue(i.id)}><Icon is="check" /><span>{i.title}</span><time>{when(i.completed_at!)}</time></button></li>)}{p.done.length > 3 && <li className="note">and {p.done.length - 3} more</li>}</ul>}
+            {p.done.length > 0 && <ul className="latest">{p.done.slice(0, all ? undefined : 3).map((i) => <li key={i.id}><button onClick={() => openIssue(i.id)}><Icon is="check" /><span>{i.title}</span><time>{when(i.completed_at!)}</time></button></li>)}{p.done.length > 3 && <li><button className="more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `and ${p.done.length - 3} more`}</button></li>}</ul>}
             <p>{!still ? facts : next ? `${data.known.get(next.assignee_id!)!.name} has the next of it: “${next.title}”.` : p.before ? `${p.before} of ${points(size)} done, and nobody is on it now.` : `Nobody has started. You asked ${lasting(p.epic!.created_at)} ago.`}</p>
             {!p.asked && p.epic?.description && <p className="reason">{p.epic.description}</p>}
             {p.asked && p.epic && p.todo.length > 0 && !p.doing.length && !next && <div className="answers" data-quiet={!still || undefined}><button onClick={() => putNext(p)}>Put this next <Keys of="going-next" /></button></div>}
@@ -135,6 +136,7 @@ const TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digi
 /** What got finished, as it happened: what you asked for above the line, what they found below. A gap is a gap. */
 function Chart({ l }: { l: Look }) {
     const [on, setOn] = useState<number | null>(null), top = Math.max(4, ...l.bars.flatMap((b) => [sum(b.asked), sum(b.found)])), b = on == null ? null : l.bars[on];
+    const tallest = Math.max(...l.bars.flatMap((x) => [sum(x.asked), sum(x.found)]));
     const part = (list: Issue[], name: string) => list.length > 0 && <><b>{points(sum(list))} {name}</b>{list.slice(0, 5).map((i) => <span key={i.id}>{i.title}<em>{worth(i)}</em></span>)}{list.length > 5 && <span>and {list.length - 5} more</span>}</>;
     // A day is named under its own middle, a date under each fifth.
     const labels = l.span === 'day' ? Array.from({ length: 6 }, (_, n) => { const d = new Date(l.from); d.setHours(d.getHours() + 1, 0, 0, 0); d.setHours(Math.ceil(d.getHours() / 4) * 4 + n * 4); return [+d, TIME.format(d)] as const; })
@@ -143,7 +145,7 @@ function Chart({ l }: { l: Look }) {
     return (
         <figure className="flow" data-span={l.span} aria-label={`Points finished over ${during[l.span]}: ${sum(l.asked)} asked for, ${sum(l.found)} found`} onMouseLeave={() => setOn(null)}>
             <div className="plot">
-                <span className="side-of" data-side="asked">You asked for</span><span className="side-of" data-side="found">They found</span>
+                <span className="side-of" data-side="asked">You asked for</span><span className="side-of" data-side="found">They found</span>{tallest > 0 && <span className="side-of" data-side="span">Tallest bar: {points(tallest)}</span>}
                 {l.bars.map((x, n) => <span key={n} className="bar-of" data-on={n === on || undefined} onMouseEnter={() => setOn(x.asked.length || x.found.length ? n : null)}>
                     <span><i data-side="asked" style={{ height: `${(100 * sum(x.asked)) / top}%` }} /></span><span><i data-side="found" style={{ height: `${(100 * sum(x.found)) / top}%` }} /></span>
                 </span>)}
