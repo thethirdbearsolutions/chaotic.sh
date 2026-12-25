@@ -1,5 +1,12 @@
 name: Publish CLI to PyPI
 
+# When this publishes (CHT-2657): when cli/pyproject.toml on main names a
+# version that has no v* tag, so merging a version bump is the release. The
+# tag and the GitHub release are made last, once PyPI has the files: a run
+# that fails leaves neither behind, so the fix can ship under the same
+# version: once it is on main, `gh workflow run publish-cli.yml --ref main`
+# tries again. Publishing a GitHub release by hand still works.
+#
 # How this publishes (CHT-1356). Both publish jobs try, in order:
 #   1. an API token, if the environment defines the PYPI_API_TOKEN /
 #      TEST_PYPI_API_TOKEN secret (what the out-of-band a16/a18 uploads used);
@@ -16,6 +23,9 @@ name: Publish CLI to PyPI
 # back to OIDC.
 
 on:
+  push:
+    branches: [main]
+    paths: [cli/pyproject.toml]
   release:
     types: [published]
   workflow_dispatch:
@@ -24,16 +34,51 @@ permissions:
   contents: read
 
 concurrency:
-  # One run per tag: a global group keeps only one pending run, so a burst
-  # of releases would silently drop all but the last.
+  # One run per tag, or for main: a global group keeps only one pending run,
+  # so a burst of releases would silently drop all but the last.
   group: publish-cli-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      run: ${{ steps.plan.outputs.run }}
+      publish: ${{ steps.plan.outputs.publish }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decide whether to test and build, and whether to publish
+        id: plan
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('cli/pyproject.toml','rb'))['project']['version'])")
+          run=true publish=false
+          if [ "$REF_TYPE" = "tag" ]; then
+            # Only a CLI release (a v* tag). The Android app's are tagged
+            # android-v* (scripts/android-release.sh, CHT-1729).
+            case "$REF_NAME" in v*) publish=true ;; *) run=false ;; esac
+          elif [ "$REF_NAME" = "main" ]; then
+            # A failed lookup must stop the run, not read as "no such tag".
+            tags=$(git ls-remote --tags origin "refs/tags/v$version")
+            if [ -n "$tags" ]; then
+              echo "::notice::v$version is already released; nothing to do."
+              run=false
+            else
+              publish=true
+              python3 scripts/release-notes.py "$version" > /dev/null
+            fi
+          fi
+          echo "chaotic-cli $version: run=$run publish=$publish"
+          { echo "version=$version"; echo "run=$run"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
+
   test-backend:
-    # Only a CLI release (a v* tag). The Android app's releases are tagged
-    # android-v* (scripts/android-release.sh, CHT-1729) and publish nothing here.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -57,15 +102,15 @@ jobs:
         run: uv run pytest -v
 
   test-cli:
-    # Only a CLI release: see test-backend.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     # The same jobs as ci.yml's cli check (CHT-1834): the matrix of the oldest
     # and newest supported Python, and each test file run on its own.
     uses: ./.github/workflows/cli-tests.yml
 
   test-frontend:
-    # Only a CLI release: see test-backend.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -88,8 +133,7 @@ jobs:
         run: npm test
 
   build:
-    # Skipped with the test jobs on an Android release (their `if`), so a
-    # release tagged android-v* never reaches the tag check below.
+    # Skipped with the test jobs when `plan` says there is nothing to run.
     needs: [test-backend, test-cli, test-frontend]
     runs-on: ubuntu-latest
     defaults:
@@ -135,8 +179,8 @@ jobs:
           path: cli/dist/
 
   publish-test-pypi:
-    needs: build
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment: test-pypi
     permissions:
@@ -167,10 +211,10 @@ jobs:
   publish-pypi:
     # Deliberately NOT `needs: publish-test-pypi`: the smoke publish is
     # informational. Only a green build gates the release.
-    needs: build
-    # Never publish a branch build to PyPI (a dispatch from a feature branch
-    # once tried to): only a release or a dispatch from a v* tag.
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: [plan, build]
+    # Never publish a feature branch's build to PyPI (a dispatch from one once
+    # tried to): only a new version on main, a release, or a v* tag.
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -187,9 +231,8 @@ jobs:
         # With skip-existing a re-run publishes nothing and still goes green;
         # say so on the run instead of letting it look like a fresh publish.
         env:
-          REF_NAME: ${{ github.ref_name }}
+          version: ${{ needs.plan.outputs.version }}
         run: |
-          version="${REF_NAME#v}"
           if curl -fsS -o /dev/null "https://pypi.org/pypi/chaotic-cli/$version/json"; then
             echo "::notice::chaotic-cli $version is already on PyPI; files already there will be skipped, only missing ones uploaded."
           fi
@@ -205,3 +248,27 @@ jobs:
           # than failing with "file exists". Tags made before this change run
           # their own copy of this file and don't have it.
           skip-existing: true
+
+  github-release:
+    # Last, so that a tag always means the version is on PyPI. A release made
+    # with this token starts no other workflow, this one included.
+    needs: [plan, publish-pypi]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag it and publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 scripts/release-notes.py "$VERSION" > "$RUNNER_TEMP/notes.md"
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "::notice::v$VERSION was released by hand meanwhile."
+            exit 0
+          fi
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "chaotic-cli $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

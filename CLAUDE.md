@@ -296,6 +296,18 @@ on pushes or PRs (CHT-2140), so the local run is the gate. Add
 about a minute on four cores, two on Python 3.10 (serial with `-n 0`, like
 the backend's), e2e about two, frontend about one; all of `just ci` takes about 14.
 
+## Releasing the CLI
+
+Merging a new version in `cli/pyproject.toml` to main is the release
+(CHT-2657): `publish-cli.yml` runs the tests, uploads to PyPI, then makes the
+`v*` tag and the GitHub release. Nobody pushes a tag. In the same PR, move
+`[Unreleased]` in `cli/CHANGELOG.md` under the version (its text up to the
+first `###` becomes the release notes) and refresh the three `uv.lock` files
+(`just lock`). If the run fails, nothing is tagged: merge the fix, then
+`gh workflow run publish-cli.yml --ref main`. Before merging the bump, run CI
+on its branch (`gh workflow run CI --ref <branch>`): some tests only run on
+Linux.
+
 ## Project Structure
 
 - `backend/` - FastAPI backend (Python)
