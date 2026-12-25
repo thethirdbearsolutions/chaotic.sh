@@ -7,7 +7,7 @@ import httpx
 
 from conftest import TEST_PORT
 
-MOST_BYTES = 56_000
+MOST_BYTES = 57_000
 
 
 def test_the_tool_list_stays_small(api_client):

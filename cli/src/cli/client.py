@@ -7,6 +7,7 @@ import httpx
 
 from .output import at_a_terminal
 from urllib.parse import urlencode
+from chaotic_mcp_tools.limbo import ONE_ANSWER, owed
 from cli.config import get_api_url, get_token, get_api_key
 from cli import session_identity
 from cli.api_errors import APIError, WriteOutcomeUnknown, issue_not_found_message  # noqa: F401 - and for its callers
@@ -675,8 +676,12 @@ class Client(Routes):
         pending` reads the current project, which may be another one. Where
         the crew is settling it in a room, say where (CHT-2629)."""
         said = cls._limbo_words(detail)
+        rituals = [r for r in detail.get("pending_rituals") or [] if isinstance(r, dict)]
+        if rituals:
+            said = "\n".join([said, ONE_ANSWER, *owed(rituals)])
         room = detail.get("room_id")
-        return f"{said} The crew is settling it in a room: `chaotic room join {room}`." if room else said
+        between = "\n" if rituals else " "
+        return f"{said}{between}The crew is settling it in a room: `chaotic room join {room}`." if room else said
 
     @classmethod
     def _limbo_words(cls, detail: dict) -> str:
