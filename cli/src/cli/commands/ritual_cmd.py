@@ -4,6 +4,7 @@ import sys
 
 import click
 from chaotic_mcp_tools.constants import AWAITING_APPROVAL_NEXT_SPRINT, awaiting_next
+from chaotic_mcp_tools.limbo import ONE_ANSWER, who_label, who_may_answer
 from rich.markup import escape
 from rich.panel import Panel
 from ..client import APIError
@@ -280,7 +281,7 @@ def register(cli):
         if status["in_limbo"]:
             console.print(Panel(
                 "[yellow]Sprint is in LIMBO[/yellow]\n"
-                "Complete pending rituals to continue.\n"
+                f"{esc(ONE_ANSWER)}\n"
                 "Run [bold]chaotic ritual pending[/bold] to see what to do next.",
                 title="Limbo Status"
             ))
@@ -288,7 +289,7 @@ def register(cli):
         if status["pending_rituals"]:
             console.print("\n[bold]Pending Sprint Rituals:[/bold]")
             for r in status["pending_rituals"]:
-                mode_markup = f"[dim]({esc(r['approval_mode'])})[/dim]"
+                mode_markup = f"[dim]({esc(who_label(r['approval_mode']))})[/dim]"
                 if r.get("attestation"):
                     if r["attestation"].get("approved_at"):
                         console.print(f"  [green]\u2713[/green] {esc(r['name'])} {mode_markup}")
@@ -373,9 +374,9 @@ def register(cli):
 
         # Mode
         mode_desc = {
-            "auto": "Auto (agent clears immediately)",
-            "review": "Review (agent attests, human approves)",
-            "gate": "Gate (human only)",
+            "auto": "auto (anyone on the team, agent or person: one answer is enough)",
+            "review": "review (anyone on the team answers, then it needs approval)",
+            "gate": "gate (only a person)",
         }.get(rit.get("approval_mode", "auto"), rit.get("approval_mode", "auto"))
         console.print(f"  Mode: {esc(mode_desc)}")
         if rit.get("claim_before_approval"):
@@ -493,7 +494,7 @@ def register(cli):
             if not next_r:
                 # All attested — show first (pending approval or approved)
                 next_r = pending_rituals[0]
-            mode_markup = f"[dim]({esc(next_r.get('approval_mode', 'auto'))})[/dim]"
+            mode_markup = f"[dim]({esc(who_label(next_r.get('approval_mode', 'auto')))})[/dim]"
             if next_r.get("attestation"):
                 if next_r["attestation"].get("approved_at"):
                     console.print(f"[green]\u2713[/green] {esc(next_r['name'])} {mode_markup} - approved")
@@ -506,9 +507,10 @@ def register(cli):
                     console.print("\nSomebody has each one that is not answered yet, so there is none for you to take.")
                     raise SystemExit(1)
                 console.print(f"\n[bold]Next pending ritual:[/bold] {esc(next_r['name'])} {mode_markup}")
+                console.print(f"  {esc(who_may_answer(next_r.get('approval_mode', 'auto')).capitalize())}. One answer serves the whole team.")
                 print_ritual_prompt(next_r['prompt'])
                 if next_r.get("approval_mode") == "gate":
-                    console.print(f"\n  [dim]Only a person can answer it, a team admin: chaotic ritual complete {esc(next_r['name'])}[/dim]")
+                    console.print(f"\n  [dim]Usage: chaotic ritual complete {esc(next_r['name'])}[/dim]")
                     raise SystemExit(1)
                 if "claim" in next_r and not next_r["claim"]:
                     console.print(f"\n  [dim]Say that you are answering it, so nobody else does: chaotic ritual claim {esc(next_r['name'])}[/dim]")
@@ -588,7 +590,7 @@ def register(cli):
     @click.option("--prompt-file", "prompt_file", metavar="PATH",
                   help="Read the prompt from PATH (- for stdin) instead of RITUAL_PROMPT: safe for `backticks` and $VARS")
     @click.option("--mode", default="auto", type=click.Choice(["auto", "review", "gate"]),
-                  help="Approval mode: auto (agent clears), review (human approves), gate (human only)")
+                  help="Who may answer: auto (anyone on the team), review (anyone, then it needs approval), gate (only a person)")
     @click.option("--trigger", default="every_sprint", type=click.Choice(["every_sprint", "ticket_close", "ticket_claim"]),
                   help="When ritual is required: every_sprint, ticket_close (when closing), or ticket_claim (when claiming, or closing a never-claimed ticket)")
     @click.option("--note-required/--no-note-required", default=True,
