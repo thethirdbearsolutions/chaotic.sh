@@ -19,8 +19,8 @@ MB = 1024 * 1024
 # The new version's packages and web apps, built beside the running server.
 # About 300 MB when measured, more if none of it was downloaded before.
 BUILD = 500 * MB
-# What else is written once the server is stopped: the checkout, the
-# server's own packages, the journal.
+# What else is written once the server is stopped, on either disk: the
+# checkout, the server's own packages, the journal.
 CHANGES = 100 * MB
 
 
@@ -71,9 +71,9 @@ def enough(ops: ServerOps, target_commit: str, *, no_backup: bool, build: bool, 
     same: the server is likely down already, and that is the way up."""
     size = _database_size()
     data, home = _system.DATA_DIR, _system.GLOBAL_CONFIG_DIR
-    for_data, for_home = _copies(ops, target_commit, no_backup) * size, CHANGES + (BUILD if build else 0)
+    for_data, for_home = _copies(ops, target_commit, no_backup) * size, BUILD if build else 0
     needs = [(data, for_data + for_home)] if _same_disk(data, home) else [(data, for_data), (home, for_home)]
-    short = [(path, need, free) for path, need in needs
+    short = [(path, need, free) for path, need in ((path, need + CHANGES) for path, need in needs)
              if (free := ops.probe.free_space(path)) is not None and free < need]
     for path, need, free in short:
         console.print(f"There may not be enough free disk space for this upgrade: it can need {_size(need)}, "

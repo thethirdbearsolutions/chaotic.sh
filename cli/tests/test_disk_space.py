@@ -112,7 +112,7 @@ def test_a_nightly_run_holds_back_and_records_why(size, monkeypatch):
 def test_a_data_folder_on_a_disk_of_its_own_is_counted_apart(size, monkeypatch):
     monkeypatch.setattr(disk_space, "_same_disk", lambda one, other: False)
     ops = MagicMock()
-    frees = {system.DATA_DIR: 500 * MB, system.GLOBAL_CONFIG_DIR: 600 * MB}
+    frees = {system.DATA_DIR: 600 * MB, system.GLOBAL_CONFIG_DIR: 600 * MB}
     ops.probe.free_space.side_effect = frees.get
     assert disk_space.enough(ops, NEW, no_backup=False, build=True)
     for path in frees:
