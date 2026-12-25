@@ -12,20 +12,17 @@ name: Publish CLI to PyPI
 # `plan` refuses it. If the tag is refused because main's workflow files have
 # changed since, publish the release by hand, on the commit of that run.
 #
-# How this publishes (CHT-1356). Both publish jobs try, in order:
-#   1. an API token, if the environment defines the PYPI_API_TOKEN /
-#      TEST_PYPI_API_TOKEN secret (what the out-of-band a16/a18 uploads used);
-#   2. otherwise PyPI trusted publishing (OIDC). For that to work the PyPI
-#      project must list a trusted publisher matching EXACTLY these claims,
-#      which is what every run so far has failed on ("invalid-publisher"):
+# How this signs in (CHT-1356). The publish job tries, in order:
+#   1. an API token, if the `pypi` environment defines the PYPI_API_TOKEN
+#      secret;
+#   2. otherwise PyPI trusted publishing (OIDC), for which the PyPI project
+#      must list a trusted publisher matching EXACTLY these claims:
 #        owner: thethirdbearsolutions   repository: chaotic.sh
-#        workflow: publish-cli.yml      environment: pypi   (test-pypi on TestPyPI)
-# The TestPyPI job is a smoke test and cannot block the real publish: a17
-# never shipped because publish-pypi `needs`ed a TestPyPI job that failed.
-# Nothing `needs` it now, so its failure is visible on the run but gates
-# nothing. Note the token path has no safety net: a secret that is SET but
-# invalid or expired fails the upload outright; only an empty secret falls
-# back to OIDC.
+#        workflow: publish-cli.yml      environment: pypi
+# The token path has no safety net: a secret that is SET but invalid or
+# expired fails the upload outright; only an empty secret falls back to OIDC.
+# Every publish so far used the token. OIDC has never worked here: its one try
+# on PyPI (July 2026) was refused as "invalid-publisher".
 
 on:
   push:
@@ -189,39 +186,7 @@ jobs:
           name: dist
           path: cli/dist/
 
-  publish-test-pypi:
-    needs: [plan, build]
-    if: needs.plan.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    environment: test-pypi
-    permissions:
-      id-token: write
-    # Smoke test only: nothing `needs` this job, so its failure cannot decide
-    # whether the real publish runs (CHT-1356), and it stays visible as a
-    # failed job rather than being hidden by continue-on-error.
-
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist/
-
-      - name: Publish to Test PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          repository-url: https://test.pypi.org/legacy/
-          # Empty when the secret is unset, which makes the action fall back
-          # to trusted publishing (OIDC).
-          password: ${{ secrets.TEST_PYPI_API_TOKEN }}
-          # Re-running a release must not fail on files already there. (A
-          # release event runs the workflow file from the tagged commit, so
-          # tags made before this change don't have this.)
-          skip-existing: true
-
   publish-pypi:
-    # Deliberately NOT `needs: publish-test-pypi`: the smoke publish is
-    # informational. Only a green build gates the release.
     needs: [plan, build]
     # Never publish a feature branch's build to PyPI (a dispatch from one once
     # tried to): only a new version on main, a release, or a v* tag.

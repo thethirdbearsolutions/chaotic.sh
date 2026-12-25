@@ -10,6 +10,7 @@ import logging
 from app import websocket
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.user import OxydeUser
+from app.schemas.issue import IssueResponse
 from app.services import issue_relations, issue_responses
 
 logger = logging.getLogger(__name__)
@@ -24,11 +25,15 @@ async def ask_though_canceled(issue: OxydeIssue) -> None:
     await RitualService.ask_again(issue.project_id, issue_id=issue.id, of_admins=True)
 
 
-async def follow(issue: OxydeIssue, *, reviewers: bool, reopened: bool = False, event: str = "updated") -> None:
+async def follow(
+    issue: OxydeIssue, *, reviewers: bool, reopened: bool = False, event: str = "updated",
+    shown: list[IssueResponse] | None = None,
+) -> None:
     """Call it after the change, with the ticket as it is now.
     ``reviewers``: its owner, its holder or its status is another, so other
     people may answer its reviews. ``reopened``: it was canceled, which asks
-    nobody, so whoever answers is asked again, admins too."""
+    nobody, so whoever answers is asked again, admins too. ``shown``, when
+    given, gets the ticket as open pages are told it."""
     if reviewers:
         from app.services.ritual_service import RitualService  # it moves tickets, so it imports this
 
@@ -36,7 +41,7 @@ async def follow(issue: OxydeIssue, *, reviewers: bool, reopened: bool = False, 
             await RitualService.ask_again(issue.project_id, issue_id=issue.id, of_admins=reopened)
         except Exception:
             logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
-    team_id = await issue_responses.broadcast_issue(issue, event)
+    team_id = await issue_responses.broadcast_issue(issue, event, shown=shown)
     if team_id is None:
         return
     try:

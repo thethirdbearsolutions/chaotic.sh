@@ -1,5 +1,7 @@
 """CHT-2695: an upgrade that may run out of disk while it puts the old
 version back does not begin."""
+import os
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -42,9 +44,9 @@ def test_refuses_before_it_touches_anything_and_says_how_much(size):
     said = _flat(result.output)
     assert result.exit_code == 1
     # Five times the database, 100 MB for the changes and 500 for the build.
-    assert "it can need 1100 MB, and 1099 MB is free" in said
-    assert "Free at least 1 MB more" in said
-    assert "The database is 100 MB" in said
+    assert "this can need 1100 MB, and 1099 MB is free" in said
+    assert "That is 500 MB for copies of the database, 500 MB to build the new version, 100 MB to spare." in said
+    assert "Free at least 1 MB more there" in said
     assert "Nothing was changed and the server was not stopped." in said
     for name in _CHANGED_SOMETHING:
         m[name].assert_not_called()
@@ -66,7 +68,9 @@ def test_looks_again_once_the_new_version_is_built(size):
     """The build used up what the check had seen."""
     result, m = _try([1100 * MB, 599 * MB])
     assert result.exit_code == 1
-    assert "it can need 600 MB, and 599 MB is free" in _flat(result.output)
+    said = _flat(result.output)
+    # What the next run asks for, which looks at the build again.
+    assert "this can need 1100 MB, and 599 MB is free" in said and "Free at least 501 MB more" in said
     m["prepare_release"].assert_called_once()
     for name in _CHANGED_SOMETHING[1:]:
         m[name].assert_not_called()
@@ -109,8 +113,106 @@ def test_a_nightly_run_holds_back_and_records_why(size, monkeypatch):
     m["stop_service"].assert_not_called()
 
 
+def test_one_that_is_put_back_warns_too(size, backup, database):  # noqa: F811
+    database("0001", "0002")
+    _killed(upgrade_journal.ROLLING_BACK, backup)
+    result, m = _again(free_space=dict(return_value=299 * MB))
+    said = _flat(result.output)
+    assert "Putting" in said and "this can need 300 MB, and 299 MB is free" in said, said
+    m["restore_backup"].assert_called_once()
+
+
+@pytest.mark.parametrize("state, code", [("failed", 0), ("activating", 0), ("inactive", 1)])
+def test_a_server_that_keeps_failing_is_not_kept_down(size, state, code):
+    """This may be what mends it. One that was stopped is as good as up."""
+    result, _ = _try(MB, is_service_running=dict(return_value=False), service_state=dict(return_value=state))
+    assert result.exit_code == code, result.output
+
+
+def test_finishing_one_that_looks_done_only_warns(size, monkeypatch):
+    monkeypatch.setattr(upgrade_journal, "whats_missing", lambda *a: "the database is behind")
+    result, _ = _try(MB, resolve_commit=dict(return_value=OLD))
+    assert "Finishing the upgrade" in _flat(result.output) and result.exit_code == 0, result.output
+
+
+def test_nothing_is_built_for_a_version_that_is_there(size, database):  # noqa: F811
+    database()
+    assert _try(600 * MB, ("--fake-initial",), resolve_commit=dict(return_value=OLD))[0].exit_code == 0
+    assert _try(599 * MB, ("--fake-initial",), resolve_commit=dict(return_value=OLD))[0].exit_code == 1
+
+
+def test_going_back_changes_the_database_too(size, database, monkeypatch):  # noqa: F811
+    database("0001", "0002")
+    monkeypatch.setattr(upgrade_journal, "migrations_at", lambda *a: ["0001"])
+    assert disk_space._copies(MagicMock(), OLD, False) == 5
+
+
+def _file(path, count):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * count)
+    return path
+
+
+def test_a_build_that_is_there_is_not_asked_for_again(size, tmp_path, monkeypatch):
+    monkeypatch.setattr(system, "STAGING_DIR", tmp_path / "staging")
+    assert disk_space._for_build() == 500 * MB
+    _file(tmp_path / "staging" / "deep" / "file", 2 * MB)
+    assert 497 * MB < disk_space._for_build() <= 498 * MB
+
+
+def test_counts_what_the_upgrade_removes_itself(size, tmp_path, monkeypatch):
+    size(3 * MB)
+    monkeypatch.setattr(disk_space, "_copies", lambda *a: 5)
+    monkeypatch.setattr(system, "DATA_DIR", tmp_path)
+    need = lambda: round(disk_space._for_copies(None, NEW, False) / MB)  # noqa: E731
+    assert need() == 15
+    for n in range(system.MAX_BACKUPS + 1):
+        os.utime(_file(tmp_path / f"chaotic.db.backup-2026010{n + 1}-000000", MB), (n, n))
+    assert need() == 13  # the two oldest go once there is a new one
+    _file(tmp_path / f"{system._UNFINISHED_BACKUP}20260201-000000", 4 * MB)
+    assert need() == 9
+    monkeypatch.setattr(disk_space, "_copies", lambda *a: 1)
+    assert need() == 0  # the leftovers go first
+    system._clear_unfinished_backups()
+    assert need() == 3  # but no other goes before the backup is made
+
+
+def test_a_nightly_run_asks_before_it_hands_over(size, monkeypatch):
+    monkeypatch.setattr(auto_upgrade, "_run", auto_upgrade.UnattendedRun())
+    for name in ("check_server", "check_holds"):
+        monkeypatch.setattr(auto_upgrade, name, lambda *a, **k: None)
+    monkeypatch.setattr(auto_upgrade, "hand_over", lambda *a: pytest.fail("it built the new CLI first"))
+    assert "enough free disk space" in _flat(_try(MB)[0].output)
+
+
+def test_sizes_never_say_there_is_enough_when_there_is_not():
+    assert (disk_space._size(1100 * MB, up=True), disk_space._size(1100 * MB - 1)) == ("1100 MB", "1099 MB")
+    assert disk_space._size(100 * MB + 1, up=True) == "101 MB"
+    count = 15 * 1024 * MB + 1
+    assert (disk_space._size(count, up=True), disk_space._size(count - 2)) == ("15.1 GB", "14.9 GB")
+
+
+def test_which_folders_share_a_disk(tmp_path, monkeypatch):
+    here, there = SimpleNamespace(st_dev=1), SimpleNamespace(st_dev=2)
+    monkeypatch.setattr(disk_space, "os", SimpleNamespace(stat=lambda path: here if path == "a" else there))
+    space = {"a": SimpleNamespace(total=9, free=5 * MB), "b": SimpleNamespace(total=8, free=5 * MB),
+             "pool": SimpleNamespace(total=9, free=5 * MB)}
+    monkeypatch.setattr(disk_space, "shutil", SimpleNamespace(disk_usage=space.get))
+    assert disk_space._same_disk("b", "b")
+    assert not disk_space._same_disk("a", "b")
+    assert disk_space._same_disk("a", "pool")  # volumes of one pool
+
+
+def test_a_missing_data_folder_does_not_turn_it_off(size, tmp_path, monkeypatch):
+    monkeypatch.setattr(system, "DATA_DIR", tmp_path / "gone" / "data")
+    ops = MagicMock()
+    ops.probe.free_space.side_effect = lambda path: MB if path.exists() else None
+    assert not disk_space.enough(ops, NEW, no_backup=False, build=True)
+
+
 def test_a_data_folder_on_a_disk_of_its_own_is_counted_apart(size, monkeypatch):
     monkeypatch.setattr(disk_space, "_same_disk", lambda one, other: False)
+    system.DATA_DIR.mkdir(parents=True, exist_ok=True)
     ops = MagicMock()
     frees = {system.DATA_DIR: 600 * MB, system.GLOBAL_CONFIG_DIR: 600 * MB}
     ops.probe.free_space.side_effect = frees.get
@@ -129,5 +231,5 @@ def test_the_size_counts_what_is_still_in_the_wal(tmp_path, monkeypatch):
 
 
 def test_free_space_is_what_the_system_says(tmp_path):
-    assert disk_space.free_space(tmp_path) > 0
-    assert disk_space.free_space(tmp_path / "gone") is None
+    assert system.free_space(tmp_path) > 0
+    assert system.free_space(tmp_path / "gone") is None

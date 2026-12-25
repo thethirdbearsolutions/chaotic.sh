@@ -457,12 +457,14 @@ async def create_issue(
     # Ritual and constraint checks are now enforced in create() when status
     # is DONE or IN_PROGRESS (CHT-536)
     warnings: list[str] = []
+    shown: list[IssueResponse] = []
     try:
-        issue = await issue_service.create(issue_in, project, current_user.id, is_human_request, warnings=warnings)
+        issue = await issue_service.create(
+            issue_in, project, current_user.id, is_human_request, warnings=warnings, shown=shown)
     except REFUSED as e:
         raise await _refusal(e, created_as=issue_in.status) from e
 
-    base = await issue_response(issue)
+    base = shown[0] if shown else await issue_response(issue)
     return IssueCreateResponse(**base.model_dump(), warnings=warnings)
 
 
@@ -1379,14 +1381,15 @@ async def _update_issue(
     is_human_request = actor_is_human_request() and not current_user.is_agent
 
     warnings: list[str] = []
+    shown: list[IssueResponse] = []
     try:
         issue = await issue_service.update(
-            issue, issue_in, current_user.id, is_human_request=is_human_request, warnings=warnings,
+            issue, issue_in, current_user.id, is_human_request=is_human_request, warnings=warnings, shown=shown,
         )
     except REFUSED as e:
         raise await _refusal(e) from e
 
-    base = await issue_response(issue)
+    base = shown[0] if shown else await issue_response(issue)
     return IssueUpdateResponse(
         **base.model_dump(), **await _close_followups(issue, old_status), warnings=warnings,
     )

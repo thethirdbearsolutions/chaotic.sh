@@ -44,11 +44,11 @@ output is on the server: `journalctl --user -u chaotic-upgrade`.
   night until you run that command. Added tables, columns and indexes do not
   count.
 - **The disk is too full.** An upgrade can need up to five times the
-  database's size, plus 600 MB to build the new version. Most of that is for
-  putting the old version back if the new one fails, which copies the
-  database. It needs less when the new version doesn't change the database.
-  An upgrade by hand stops too, before anything is touched, and says how much
-  to free. Finishing an upgrade that was cut short only warns.
+  database's size, for putting the old version back if the new one fails, and
+  600 MB to build and install the new version. It needs less when the new
+  version doesn't change the database. An upgrade by hand stops too, before
+  anything is touched, and says how much to free and where. If the server is
+  down already, or an upgrade was cut short, it only warns.
 - **This version already failed here.** It is not tried again every night. The
   next version is, or run the command it gives to retry this one.
 

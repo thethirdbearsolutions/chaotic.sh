@@ -554,6 +554,7 @@ def _finish_rollback(ops: ServerOps, unfinished: "upgrade_journal.Unfinished", y
     else:
         console.print(f"[yellow]An earlier upgrade to {esc(ops.git.describe_commit(unfinished.to_commit))} stopped without a "
                       f"word, and that version does not answer. Putting {esc(old)} back.[/yellow]")
+    disk_space.warn_before_going_back(ops)
     if not yes:
         try:
             confirmed = _system._confirm_action(f"\nFinish going back to {old}?")
@@ -620,6 +621,11 @@ def _refuse_if_disk_is_short(ops: ServerOps, target_commit: str, **how) -> None:
         auto_upgrade.not_enough_space()  # ends it here, if nobody is watching
         console.print("Nothing was changed and the server was not stopped.")
         raise SystemExit(1)
+
+
+def _keeps_failing(ops: ServerOps) -> bool:
+    """The server is down, and nobody stopped it."""
+    return not ops.service.is_service_running() and ops.service.service_state() in ("failed", "activating")
 
 
 def _cli_state(progress: dict) -> str:
@@ -818,6 +824,10 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
 
     if unfinished is None:  # else it passed when it began
         auto_upgrade.check_holds(ops, target_commit)
+    builds = not already_current and unfinished is None
+    room = dict(no_backup=no_backup, finishing=bool(unfinished or superseded or missing) or _keeps_failing(ops))
+    if auto_upgrade.unattended():  # the hand-over builds the new CLI
+        _refuse_if_disk_is_short(ops, target_commit, build=builds, **room)
     auto_upgrade.phase("preparing the new version")
     auto_upgrade.hand_over(target_commit)
 
@@ -866,9 +876,8 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         console.print(f"Going back undoes {esc(len(undoing.undo))} database change(s). Work done since is kept, except "
                       "what only the newer version can store. A full backup is taken first.")
 
-    builds = not already_current and unfinished is None
-    finishing = unfinished is not None or bool(missing)
-    _refuse_if_disk_is_short(ops, target_commit, no_backup=no_backup, build=builds, finishing=finishing)
+    if not auto_upgrade.unattended():
+        _refuse_if_disk_is_short(ops, target_commit, build=builds, **room)
 
     # CHT-2025: every question is asked before anything is stopped or
     # gated. Asked after the stop, an unanswered prompt (no tty over ssh:
@@ -915,7 +924,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             if prepared.next_message:
                 console.print(f"  [dim]new web app (/next): {escape(prepared.next_message)}[/dim]")
         # Again, now that the build has taken its share.
-        _refuse_if_disk_is_short(ops, target_commit, no_backup=no_backup, build=False, finishing=finishing)
+        _refuse_if_disk_is_short(ops, target_commit, build=False, built=True, **room)
 
     # Stop server FIRST (before backup to ensure consistent db state).
     # Stop anything that is not settled-stopped (CHT-1474): a crash-looping
