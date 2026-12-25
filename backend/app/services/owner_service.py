@@ -114,7 +114,7 @@ class OwnerService:
                     issue_id=t["id"], user_id=None, activity_type=ActivityType.UPDATED,
                     field_name="owner_id", old_value=t["owner_id"])
                 for t in tickets
-            ])
+            ], batch_size=500)  # one INSERT has room for 3,640 of them
         return list({row.project_id for row in rows})
 
     async def ask_anew(self, project_ids: list[str] | None = None, *, of: list[str] | None = None) -> None:

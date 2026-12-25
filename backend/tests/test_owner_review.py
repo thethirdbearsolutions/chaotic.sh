@@ -534,6 +534,16 @@ async def test_deleting_the_owner_does_not_let_it_pass(part, crew, ticket, passi
     assert answer["no_owner_because"] == "the ticket has no owner any more"
 
 
+async def test_an_owner_of_very_many_tickets_can_be_deleted(crew, ticket, client, auth_headers, test_user):
+    """One INSERT would go over SQLite's limit on values."""
+    n = 3641
+    row = ticket.model_dump(exclude={"id", "number", "identifier", "creator", "labels"})
+    await OxydeIssue.objects.bulk_create(
+        [OxydeIssue(**row, number=10 + i, identifier=f"BIG-{i}") for i in range(n)], batch_size=500)
+    await _delete(client, auth_headers, crew["Post"])
+    assert await OxydeIssueActivity.objects.filter(field_name="owner_id", old_value=crew["Post"].id).count() == n + 1
+
+
 async def test_a_ticket_that_never_had_an_owner_still_passes(
     part, crew, ticket, passing, attest, client, auth_headers,
 ):
