@@ -57,7 +57,7 @@ export function GoingPage() {
                     ? <button className="strip" data-warn onClick={() => go(`/next/${p.key}/sprint`)}><Icon is="sprint" /><b>{sprint.name} is full, and everything has paused.</b><span>Nothing can start or finish until its questions are answered.</span><Icon is="right" /></button>
                     : <button className="strip" onClick={() => go(`/next/${p.key}/sprint`)}><Icon is="sprint" /><b>{sprint.name}</b>{sprint.budget ? <><span className="meter" role="img" aria-label={`${sprint.points_spent} of ${sprint.budget} points`}><i style={{ width: `${Math.min(100, (100 * sprint.points_spent) / sprint.budget)}%` }} /></span><span>{sprint.points_spent} of {points(sprint.budget)}{sprint.points_spent > sprint.budget ? ', so it has to close before anything else can finish' : `. At ${sprint.budget}, everybody pauses and you look back together`}</span></> : <span>{points(sprint.points_spent)} so far</span>}<Icon is="right" /></button>)}
                 {eye.length > 0 && <p className="eye">{eye.map((s) => <button key={s.id} data-is={s.is} onClick={() => openPerson(s.id)}><Who s={s} size={16} />{s.name} {s.is === 'asks' ? 'is waiting on you' : 'stopped halfway'}</button>)}</p>}
-                {told !== l && <p className="other">Nothing was finished in {during[told!.span]}, so this is {during[l.span]}.</p>}
+                {told !== l && <p className="other"><b>{during[l.span].replace('the last', 'The last')}</b>, because nothing was finished in {during[told!.span]}</p>}
                 <Chart l={l} />
                 <div className="sides">
                     {[true, false].map((asked) => <section key={String(asked)} aria-label={asked ? 'What you asked for' : 'What agents found for themselves'}>
