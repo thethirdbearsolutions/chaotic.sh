@@ -168,6 +168,29 @@ async def test_the_newest_of_two_on_any_number_of_tickets(client, auth_headers, 
         test_issue.id: "a-first", other.id: "b-second"}
 
 
+async def test_a_claim_sent_back(client, auth_headers, ritual, seen, test_issue, test_user, test_project, agent):  # noqa: F811
+    """Until the work starts anyway: nobody is asked about a claim twice."""
+    await OxydeProject.objects.filter(id=test_project.id).update(human_rituals_required=False)
+    r = await ritual(trigger=RitualTrigger.TICKET_CLAIM)
+    await _attest(r, test_issue, agent)
+    await _reject(client, auth_headers, r, test_issue)
+    assert (await seen())["verdict"] == "sent_back"
+    await _move(test_issue, IssueStatus.IN_PROGRESS, test_user)
+    assert await seen() is None
+
+
+async def test_a_claim_that_was_undone(client, auth_headers, ritual, seen, test_issue, agent):  # noqa: F811
+    r = await ritual(trigger=RitualTrigger.TICKET_CLAIM)
+    await OxydeRitual.objects.filter(id=r.id).update(claim_before_approval=True)
+    await _attest(r, test_issue, agent)
+    await IssueService().update(
+        await OxydeIssue.objects.get(id=test_issue.id), IssueUpdate(status=IssueStatus.IN_PROGRESS), user_id=agent.id, is_human_request=False)
+    assert (await OxydeIssue.objects.get(id=test_issue.id)).claimed_at
+    await _reject(client, auth_headers, r, test_issue)
+    now = await OxydeIssue.objects.get(id=test_issue.id)
+    assert (now.status, now.claimed_at, (await seen())["verdict"]) == (IssueStatus.TODO, None, "sent_back")
+
+
 @pytest.mark.parametrize("how", ["delete", "rename"])
 async def test_open_pages_hear_that_a_ritual_changed(client, auth_headers, ritual, told, test_issue, agent, how):  # noqa: F811
     r = await ritual()

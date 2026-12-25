@@ -16,6 +16,7 @@ _CHUNK = 400
 # agent who has taken it up is still answering it. Approved stands until the
 # status moves. A ritual that no longer decides about this ticket (it's in
 # another project now, say) leaves nothing standing: nobody could ask again.
+# Nor does a no to a claim that went ahead: a claim is asked about once.
 # Its conditions aren't looked at, so one that stopped applying by those does.
 #
 # An automatic answer has whoever gave it as its approver, and its ritual may
@@ -26,7 +27,8 @@ _CHUNK = 400
 # tables are indexed.
 _DECIDED = """
     WITH asked AS (
-        SELECT i.id AS issue_id, r.id AS ritual_id, r.name AS ritual_name, r.approval_mode AS mode
+        SELECT i.id AS issue_id, r.id AS ritual_id, r.name AS ritual_name, r.approval_mode AS mode,
+            r.trigger = 'TICKET_CLAIM' AND i.claimed_at IS NOT NULL AS claimed
         FROM issues i CROSS JOIN rituals r
         WHERE i.id IN ({ids}) AND i.status NOT IN ('DONE', 'CANCELED') AND r.project_id = i.project_id
         AND r.is_active = 1 AND r.trigger IN ('TICKET_CLOSE', 'TICKET_CLAIM') AND r.approval_mode IN ('REVIEW', 'GATE')
@@ -35,7 +37,7 @@ _DECIDED = """
         d.rejected_by_id AS by_id, u.name AS by_name, d.rejected_at AS at, d.note AS note
     FROM asked q CROSS JOIN ritual_rejections d ON d.ritual_id = q.ritual_id AND d.issue_id = q.issue_id
     LEFT JOIN users u ON u.id = d.rejected_by_id
-    WHERE d.superseded_at IS NULL AND NOT EXISTS (
+    WHERE d.superseded_at IS NULL AND NOT q.claimed AND NOT EXISTS (
         SELECT 1 FROM issue_activities m WHERE m.issue_id = q.issue_id AND m.created_at >= d.rejected_at
         AND m.activity_type = 'STATUS_CHANGED' AND LOWER(m.new_value) IN ('done', 'canceled')
     )
