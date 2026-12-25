@@ -63,6 +63,8 @@ await want('a link in the rich editor is saved as well', async () => is([(await 
 const v = await call('POST', `/projects/${seed.project}/issues`, { title: 'A whole page', status: 'todo' }); const q = await browser.newPage({ viewport: { width: 900, height: 6000 } }); await q.setContent('<body style="background:#cfe3ff">');
 const tall = await put(v, `${'a long name '.repeat(15)}.png`, await q.screenshot()); await q.close();
 await call('PATCH', `/issues/${v.id}`, { description: `![the page](${tall.url})` });
+// The page before may still be asking for a picture, and would take the one refusal.
+await p.goto('about:blank');
 await p.route('**/api/attachments/*/content', (r) => r.fulfill({ status: 503, body: '{}' }), { times: 1 });
 await p.goto(`${base}/next/issue/${v.identifier}`); await want('busy, it says so', async () => /could not be loaded Try again/.test(await p.locator('.description').innerText()));
 await p.locator('.description button', { hasText: 'Try again' }).click(); await want('and can be asked for again', async () => is([await loaded('.description img'), await p.locator('textarea.plain').count()], [[900], 0]));
