@@ -1,4 +1,4 @@
-"""Which document, sprint, project or label a value means, among the ones the
+"""Which document, sprint, team, project or label a value means, among the ones the
 caller can see: one rule and one set of words (CHT-2486).
 
 The CLI (and through it ``chaotic mcp``) and the hosted server fetch their
@@ -108,18 +108,34 @@ def find_label(labels, value: str):
 
 
 def projects_shown(projects) -> str:
+    """Projects, or teams, by name and key."""
     return _listed([f"{_get(p, 'name')} ({_get(p, 'key')})" for p in projects])
+
+
+def _by_id_key_or_name(rows, value: str, what: str):
+    """By id, key, name, then the start of an id. A key is one row's alone;
+    a name may be several rows', and which was meant is a guess, so it is
+    refused: a ticket would go to the wrong one (CHT-2487)."""
+    value = value.strip()
+    return (
+        _only(_by_id(rows, value), f"{what} ID", value, "name")
+        or _only(_called(rows, value, "key"), f"{what} key", value, "name")
+        or _only(_called(rows, value, "name"), f"{what} name", value, "name")
+        or _only(_by_prefix(rows, value), f"{what} ID prefix", value, "name")
+    )
+
+
+def find_team(teams, value: str):
+    """By id, key, name, then the start of an id."""
+    found = _by_id_key_or_name(teams, value, "team")
+    if found is None:
+        raise NotFound(f"Team '{value}' not found or not accessible. Accessible teams: {projects_shown(teams)}.")
+    return found
 
 
 def find_project(projects, value: str):
     """By id, key, name, then the start of an id."""
-    value = value.strip()
-    found = (
-        _only(_by_id(projects, value), "project ID", value, "name")
-        or _only(_called(projects, value, "key"), "project key", value, "name")
-        or _only(_called(projects, value, "name"), "project name", value, "name")
-        or _only(_by_prefix(projects, value), "project ID prefix", value, "name")
-    )
+    found = _by_id_key_or_name(projects, value, "project")
     if found is None:
         raise NotFound(f"Project '{value}' not found in this team. Available: {projects_shown(projects)}.")
     return found

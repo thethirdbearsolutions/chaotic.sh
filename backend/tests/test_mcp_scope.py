@@ -104,6 +104,15 @@ class TestResolveTeam:
         # explicit team disambiguates fine
         assert await resolve_team(test_user, other_team.key) == other_team.id
 
+    async def test_a_name_two_teams_share_is_refused(self, test_user, test_team):
+        """CHT-2487: it took the first, so the call went to a team nobody chose."""
+        twin = await OxydeTeam.objects.create(name=test_team.name.upper(), key="TWIN")
+        await OxydeTeamMember.objects.create(team_id=twin.id, user_id=test_user.id, role=TeamRole.MEMBER)
+        with pytest.raises(ToolContextError, match="Ambiguous team name") as exc:
+            await resolve_team(test_user, test_team.name)
+        assert test_team.id in str(exc.value) and twin.id in str(exc.value)
+        assert await resolve_team(test_user, "twin") == twin.id
+
 
 class TestResolveProject:
     async def test_project_scoped_agent_defaults_to_its_project(self, project_scoped_agent, test_project):
@@ -133,8 +142,27 @@ class TestResolveProject:
         assert project_id == other_project.id
 
     async def test_human_unknown_project_errors(self, test_user, test_project):
-        with pytest.raises(ToolContextError, match="not found in this team"):
+        with pytest.raises(ToolContextError, match="not found in this team") as exc:
             await resolve_project(test_user, "NOPE")
+        assert exc.value.error_code == "project_not_found"
+
+    async def test_a_name_two_projects_share_is_refused(self, test_user, test_team, test_project):
+        """CHT-2487: it took the first, so a ticket could go to the wrong one."""
+        twin = await OxydeProject.objects.create(team_id=test_team.id, name=test_project.name.upper(), key="TWIN")
+        with pytest.raises(ToolContextError, match="Ambiguous project name") as exc:
+            await resolve_project(test_user, test_project.name)
+        assert exc.value.error_code == "ambiguous_project"
+        assert test_project.key in str(exc.value) and "TWIN" in str(exc.value)
+        for says_which in (twin.id, "twin", twin.id[:13]):
+            assert (await resolve_project(test_user, says_which))[0] == twin.id
+
+    async def test_a_hidden_namesake_is_not_mentioned(self, project_scoped_agent, test_team, test_project):
+        """A key confined to one project isn't told of another by the same name."""
+        twin = await OxydeProject.objects.create(team_id=test_team.id, name=test_project.name, key="TWIN")
+        assert (await resolve_project(project_scoped_agent, test_project.name))[0] == test_project.id
+        with pytest.raises(ToolContextError, match="not accessible to it") as exc:
+            await resolve_project(project_scoped_agent, twin.id)
+        assert exc.value.error_code == "project_not_found"
 
     async def test_human_multiple_projects_requires_disambiguation(self, test_user, test_project, other_project):
         with pytest.raises(ToolContextError, match="multiple projects"):
@@ -275,18 +303,18 @@ class TestResolveAssignee:
             messages.append(str(caught.value).replace(address, "<address>"))
         assert len(set(messages)) == 1, messages
         assert "Secret" not in messages[0]
-        assert "Could not resolve assignee" in messages[0]
+        assert "Assignee not found" in messages[0]
 
     async def test_by_name_among_team_members(self, test_user, test_team, test_user2):
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
         assert await resolve_assignee(test_user, test_team.id, test_user2.name.upper()) == test_user2.id
 
     async def test_unresolvable_errors(self, test_user, test_team):
-        with pytest.raises(ToolContextError, match="Could not resolve assignee"):
+        with pytest.raises(ToolContextError, match="Assignee not found"):
             await resolve_assignee(test_user, test_team.id, "nobody-like-this")
 
     async def test_email_with_no_matching_user_falls_through_and_errors(self, test_user, test_team):
-        with pytest.raises(ToolContextError, match="Could not resolve assignee"):
+        with pytest.raises(ToolContextError, match="Assignee not found"):
             await resolve_assignee(test_user, test_team.id, "nobody@example.com")
 
 
@@ -350,7 +378,7 @@ class TestResolveAssigneeEligibility:
             await _bot(test_user, test_team, name="Sib Bot", project=sibling),
         ]
         expected = await _not_found(test_user, test_team.id, "no-such-user", test_project.id)
-        assert expected == "Could not resolve assignee '<value>' to a user on this team."
+        assert expected == "Assignee not found: '<value>'. Use a user/agent ID, name, @handle, email, or 'me'."
         for outsider in outsiders:
             for value in (outsider.id, outsider.email, outsider.name, outsider.email.upper()):
                 got = await _not_found(test_user, test_team.id, value, test_project.id)
@@ -503,7 +531,7 @@ class TestResolveAssigneeForAFilter:
         sibling = await OxydeProject.objects.create(team_id=test_team.id, name="Sibling", key="SIB")
         sib_bot = await _bot(test_user, test_team, name="Sib Bot", project=sibling)
         proj_bot = await _bot(test_user, test_team, name="Proj Bot", project=test_project)
-        expected = "Could not resolve assignee '<value>' to a user on this team."
+        expected = "Assignee not found: '<value>'. Use a user/agent ID, name, @handle, email, or 'me'."
         for caller, outsiders in [(test_user, [test_user2, far]), (proj_bot, [test_user2, far, sib_bot])]:
             for outsider in outsiders:
                 for value in (outsider.id, outsider.email, outsider.name):
