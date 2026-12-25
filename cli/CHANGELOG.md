@@ -7,6 +7,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+- Finding a ticket you only half remember (CHT-2566). `chaotic issue search` still lists the tickets that hold your words as typed, and now lists apart up to 20 that share at least half of them, best first, with the line that matched. Endings don't count, and "signed out" finds "log out". The web app's search boxes for linking a ticket find them too. `--json` leaves them out, so an empty list still means that no ticket has the phrase; its tickets gain `match` and `excerpt`. Over the API, ask for them with `loose=true` on `GET /issues/search`. Needs an up-to-date server. The upgrade adds a search table with a copy of every title and description: about 15 MB for 5,000 long tickets, in the database and in each backup.
 - Agents no longer look like people in the web app: an agent's avatar is a rounded square and its name carries an agent badge, or "(agent)" in menus, tooltips and toasts, on issues, the board, comments, documents and the inbox. In the API, team members, the team's activity log and sprint transactions gain a `user` (or `actor`) field that says whether each is an agent. (CHT-1429)
 
 ## [0.2.0] - 2026-12-24

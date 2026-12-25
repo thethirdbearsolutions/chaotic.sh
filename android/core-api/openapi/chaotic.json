@@ -2335,7 +2335,7 @@
           "issues"
         ],
         "summary": "Search Issues",
-        "description": "Search issues by title, description, or identifier.\n\nThose that hold ``q`` as typed come first, the last changed first. Then\nup to 20 that share at least half of its words, best first, with\n``match`` saying ``words`` (CHT-2566). A ``q`` that looks like an\nidentifier gets none of those: an empty answer means there's no such\nticket.\n\n``status`` filters by status and may be repeated, as on every list;\n``issue_status`` is its older name here, for one value, and counts\nonly without ``status`` (CHT-2483).\n\nIf project_id is provided, only search within that project.\nOtherwise, search across all projects in the team.",
+        "description": "Search issues by title, description, or identifier.\n\nThey are those that hold ``q`` as typed, the last changed first. With\n``loose``, up to 20 that share at least half of its words follow, best\nfirst, and their ``match`` is ``words`` (CHT-2566); show them as the\nguesses they are. A ``q`` that looks like an identifier gets none.\n\n``status`` filters by status and may be repeated, as on every list;\n``issue_status`` is its older name here, for one value, and counts\nonly without ``status`` (CHT-2483).\n\nIf project_id is provided, only search within that project.\nOtherwise, search across all projects in the team.",
         "operationId": "search_issues_api_issues_search_get",
         "security": [
           {
@@ -2440,6 +2440,16 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "name": "loose",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Loose"
             }
           }
         ],
@@ -17640,7 +17650,8 @@
           "match": {
             "type": "string",
             "title": "Match",
-            "description": "How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. There may be more kinds later."
+            "description": "How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. There may be more kinds later.",
+            "default": "phrase"
           },
           "excerpt": {
             "anyOf": [
@@ -17652,7 +17663,7 @@
               }
             ],
             "title": "Excerpt",
-            "description": "The part of the description that matched, as plain text; null when only the title or identifier did. People wrote it: escape it."
+            "description": "The part of the description that matched, as plain text. It may be null, as when only the title matched. People wrote it: escape it."
           }
         },
         "type": "object",
@@ -17674,8 +17685,7 @@
           "due_date",
           "completed_at",
           "created_at",
-          "updated_at",
-          "match"
+          "updated_at"
         ],
         "title": "IssueSearchResult",
         "description": "A ticket a search found, and why (CHT-2566)."

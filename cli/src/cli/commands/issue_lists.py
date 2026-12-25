@@ -552,8 +552,10 @@ def register(issue):
     def issue_search(query, status, search_all, limit):
         """Search issues.
 
-        Searches issue titles, descriptions, and identifiers. Issues that hold
-        the query as typed come first, then those that share some of its words.
+        Searches issue titles, descriptions, and identifiers. Issues that share
+        only some of the words are listed apart, under those that have the query
+        as typed. --json gives just the latter, so an empty list means that no
+        issue has it.
         If a project is selected (via 'chaotic project use'), searches only that project.
         Use --all to search across all projects in the team.
         """
@@ -563,7 +565,7 @@ def register(issue):
         team_id = m.get_current_team()
 
         def search(confined_to):
-            return _client().search_issues(team_id, query, confined_to or project_id, limit=limit, status=status)
+            return _client().search_issues(team_id, query, confined_to or project_id, limit=limit, status=status, loose=not m.is_json_output())
 
         # Without a project the search is team-wide; a project-scoped
         # agent gets its own project (CHT-1955).
@@ -579,7 +581,6 @@ def register(issue):
         # An older server sends no `match`: all it finds has the phrase.
         loose = [i for i in issues if i.get("match", "phrase") != "phrase"]
         exact = [i for i in issues if i.get("match", "phrase") == "phrase"]
-        where = " (all projects)" if search_all else ""
 
         def table_of(found, title):
             table = Table(title=title)
@@ -596,9 +597,10 @@ def register(issue):
             return table
 
         if exact:
-            console.print(table_of(exact, f"Search Results: '{query}'{where}"))
+            console.print(table_of(exact, f"Search Results: '{query}'" + (" (all projects)" if search_all else "")))
         else:
-            console.print(f"[yellow]No issue has '{esc(query)}' as typed{esc(where)}.[/yellow]")
+            scope = " in current project" if project_id else ""
+            console.print(f"[yellow]No issue has '{esc(query)}' as typed{esc(scope)}.[/yellow]")
         if loose:
             console.print()
             console.print(table_of(loose, "These share some of the words, best first"))

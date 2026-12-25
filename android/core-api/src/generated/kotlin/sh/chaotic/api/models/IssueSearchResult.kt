@@ -59,7 +59,6 @@ import kotlinx.serialization.encoding.Encoder
  * @param completedAt 
  * @param createdAt 
  * @param updatedAt 
- * @param match How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. There may be more kinds later.
  * @param url 
  * @param ownerId 
  * @param creatorName 
@@ -75,7 +74,8 @@ import kotlinx.serialization.encoding.Encoder
  * @param statusPinned 
  * @param claimPendingReview 
  * @param labels 
- * @param excerpt The part of the description that matched, as plain text; null when only the title or identifier did. People wrote it: escape it.
+ * @param match How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. There may be more kinds later.
+ * @param excerpt The part of the description that matched, as plain text. It may be null, as when only the title matched. People wrote it: escape it.
  */
 @Serializable
 
@@ -135,10 +135,6 @@ data class IssueSearchResult (
     @SerialName(value = "updated_at")
     val updatedAt: kotlin.String,
 
-    /* How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. There may be more kinds later. */
-    @SerialName(value = "match")
-    val match: kotlin.String,
-
     @SerialName(value = "url")
     val url: kotlin.String? = null,
 
@@ -184,7 +180,11 @@ data class IssueSearchResult (
     @SerialName(value = "labels")
     val labels: kotlin.collections.List<LabelResponse>? = null,
 
-    /* The part of the description that matched, as plain text; null when only the title or identifier did. People wrote it: escape it. */
+    /* How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. There may be more kinds later. */
+    @SerialName(value = "match")
+    val match: kotlin.String? = "phrase",
+
+    /* The part of the description that matched, as plain text. It may be null, as when only the title matched. People wrote it: escape it. */
     @SerialName(value = "excerpt")
     val excerpt: kotlin.String? = null
 

@@ -126,6 +126,9 @@ def _trigger_writes(connection, name, table, before) -> set[str]:
         connection.set_authorizer(None)
     if not actions:
         return {f"adds a trigger this test can't read: {name}"}
+    if any(re.search(r"\bRAISE\s*\(", sql, re.I) for sql, in connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name = ? UNION SELECT sql FROM sqlite_temp_master WHERE name = ?", (name, name))):
+        return {f"adds a trigger that can stop a write: {name}"}
     writes = {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE}
     return {f"adds a trigger that writes to {t}" for action, t in actions if action in writes and t in before}
 
@@ -329,6 +332,7 @@ def _check(tmp_path, current, body, declaration="changes_existing_data = False",
      'ctx.execute("UPDATE main.sqlite_master SET sql = sql WHERE name = \'issues\'")', "edits the stored schema"),
     ('ctx.execute("CREATE TRIGGER tidy AFTER INSERT ON labels BEGIN DELETE FROM issues; END")',
      "adds a trigger that writes to issues"),
+    ('ctx.execute("CREATE TRIGGER keep BEFORE DELETE ON labels BEGIN SELECT RAISE(IGNORE); END")', "can stop a write"),
     ('ctx.execute("CREATE TABLE copies (name TEXT)")\nctx.execute("CREATE TRIGGER tidy AFTER DELETE ON labels BEGIN '
      'INSERT INTO copies VALUES (OLD.name); UPDATE issues SET title = 1; END")', "adds a trigger that writes to issues"),
     ('import shutil\nshutil.rmtree("/nowhere", ignore_errors=True)', "imports shutil"),

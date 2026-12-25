@@ -181,13 +181,13 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
 class IssueSearchResult(IssueResponse):
     """A ticket a search found, and why (CHT-2566)."""
 
-    match: str = Field(description=(
+    match: str = Field(default="phrase", description=(
         "How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. "
         "There may be more kinds later."
     ))
     excerpt: str | None = Field(default=None, description=(
-        "The part of the description that matched, as plain text; null when only the title or identifier did. "
-        "People wrote it: escape it."
+        "The part of the description that matched, as plain text. It may be null, as when only the title "
+        "matched. People wrote it: escape it."
     ))
 
 

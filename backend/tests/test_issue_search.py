@@ -35,7 +35,7 @@ def file(test_user):
 @pytest.fixture
 def find(client, auth_headers, test_team):
     async def ask(q, headers=auth_headers, **params):
-        r = await client.get("/api/issues/search", params={"team_id": test_team.id, "q": q, **params}, headers=headers)
+        r = await client.get("/api/issues/search", params={"team_id": test_team.id, "q": q, "loose": "true", **params}, headers=headers)
         assert r.status_code == 200, r.text
         return r.json()
     return ask
@@ -55,6 +55,24 @@ async def test_a_half_remembered_ticket_is_found_and_says_why(find, file, test_p
     assert titles(await find("customer signed out")) == [one["title"]]
     assert titles(await find("expiring sessions")) == [one["title"]]
     assert (await find("expiring sessions"))[0]["excerpt"] is None  # only the title has them
+
+
+async def test_only_who_asks_gets_loose_ones(find, file, test_project):
+    """A client from before them can't tell them apart."""
+    await file(test_project, "Red lamp")
+    await file(test_project, "Lamps, all of them red")
+    assert titles(await find("red lamp", loose="false")) == ["Red lamp"]
+    assert await find("lamp red one", loose="false") == [] != await find("lamp red one")
+
+
+async def test_signing_out_is_logging_out_and_nothing_else(find, file, test_project):
+    await file(test_project, "The log file fills the disk")
+    await file(test_project, "Sign the contract")
+    await file(test_project, "Users are logged out at night")
+    await file(test_project, "Logout button is hidden")
+    await file(test_project, "Login page is slow")
+    assert sorted(titles(await find("sign out"))) == ["Logout button is hidden", "Users are logged out at night"]
+    assert titles(await find("signing in")) == ["Login page is slow"]
 
 
 async def test_the_phrase_comes_first_then_what_shares_most(find, file, test_project):
@@ -146,9 +164,10 @@ async def test_the_query_syntax_means_nothing(find, file, test_project):
 
 async def test_the_words_searched_for():
     assert issue_search.terms("the log file is full") == ['"log"', '"file"', '"full"*']
-    assert issue_search.terms("signed out while paying")[1:] == ['"out"', '"paying"*']
+    assert issue_search.terms("signed out while paying") == [issue_search._GOING, '"paying"*']
+    assert issue_search.terms("log-in") == issue_search.terms("signed on") == issue_search.terms("logins") == [issue_search._COMING]
+    assert issue_search.terms("login then logout") == [issue_search._COMING, issue_search._GOING]
     assert issue_search.terms("sign the contract") == ['"sign"', '"contract"*']
-    assert '"log"' in issue_search.terms("signed out while paying")[0]
     assert issue_search.terms("which of these") == ['"which"', '"of"', '"these"*']  # nothing else to go by
     assert issue_search.terms("lamp ") == ['"lamp"']  # a finished word
     assert issue_search.terms("ENG-12") == issue_search.terms("#12") == issue_search.terms("ENG-") == []

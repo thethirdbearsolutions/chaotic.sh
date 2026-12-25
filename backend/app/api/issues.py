@@ -812,14 +812,14 @@ async def search_issues(
     skip: SkipParam = 0,
     limit: LimitParam = 50,
     statuses: Annotated[list[IssueStatus] | None, Query(alias="status")] = None,
+    loose: bool = False,
 ) -> list[IssueSearchResult]:
     """Search issues by title, description, or identifier.
 
-    Those that hold ``q`` as typed come first, the last changed first. Then
-    up to 20 that share at least half of its words, best first, with
-    ``match`` saying ``words`` (CHT-2566). A ``q`` that looks like an
-    identifier gets none of those: an empty answer means there's no such
-    ticket.
+    They are those that hold ``q`` as typed, the last changed first. With
+    ``loose``, up to 20 that share at least half of its words follow, best
+    first, and their ``match`` is ``words`` (CHT-2566); show them as the
+    guesses they are. A ``q`` that looks like an identifier gets none.
 
     ``status`` filters by status and may be repeated, as on every list;
     ``issue_status`` is its older name here, for one value, and counts
@@ -839,7 +839,7 @@ async def search_issues(
         raise await team_data_refused(current_user, team_id)
 
     wanted = statuses or ([issue_status] if issue_status else None)
-    found = await issue_search.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted)
+    found = await issue_search.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted, loose=loose)
     responses = await issues_to_responses([f.issue for f in found])
     return [
         IssueSearchResult.model_validate({**dict(response), "match": f.match, "excerpt": f.excerpt})

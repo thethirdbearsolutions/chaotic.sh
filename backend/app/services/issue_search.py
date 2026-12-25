@@ -36,8 +36,9 @@ _COMMON = frozenset(
 )
 # "Signed out" and "logged out" are the same event. Only with "in" or "out"
 # beside it: a log is also a file, and a sign is also a sign.
-_ACCOUNT = re.compile(r"\b(?:sign|signed|signing|signs|log|logged|logging|logs)(?=[\s-]+(?:in|out|on|off)\b)|\b(?:sign|log)(?:in|out)s?\b")
-_ACCOUNT_WORDS = ("log", "sign", "login", "logout", "signin", "signout")
+_ACCOUNT = re.compile(r"\b(?:sign|signed|signing|signs|log|logged|logging|logs)[\s-]+(in|on|out|off)\b|\b(?:sign|log)(in|out)s?\b")
+_COMING = '("log" OR "sign") AND ("in" OR "on") OR "login" OR "signin"'
+_GOING = '("log" OR "sign") AND ("out" OR "off") OR "logout" OR "signout"'
 
 
 @dataclass(frozen=True)
@@ -55,8 +56,10 @@ def terms(query: str) -> list[str]:
         return []
     text = unicodedata.normalize("NFC", query).lower()
     out: list[str] = []
-    if _ACCOUNT.search(text):
-        out.append(" OR ".join(f'"{w}"' for w in _ACCOUNT_WORDS))
+    ways = ["".join(found) for found in _ACCOUNT.findall(text)]
+    if ways:
+        out = [_COMING if way in ("in", "on") else _GOING for way in dict.fromkeys(ways)]
+        out = list(dict.fromkeys(out))
         text = _ACCOUNT.sub(" ", text)
     words = _WORD.findall(text)
     counting = [w for w in words if w not in _COMMON] or ([] if out else words)
@@ -92,9 +95,11 @@ async def search(
     limit: int = 50,
     project_id: str | None = None,
     statuses: list[IssueStatus] | None = None,
+    loose: bool = False,
 ) -> list[Found]:
-    """The tickets `query` finds in the team, or in one project of it.
-    `skip` and `limit` count through one list, the loose ones last."""
+    """The tickets `query` finds in the team, or in one project of it; with
+    `loose`, those that only share some of its words as well. `skip` and
+    `limit` count through one list, the loose ones last."""
     scope, scope_params = ["p.team_id = ?"], [team_id]
     if project_id:
         scope.append("i.project_id = ?")
@@ -116,7 +121,7 @@ async def search(
     exact = set(order)
 
     excerpts: dict[str, str | None] = {}
-    words = terms(query) if len(order) < limit else []
+    words = terms(query) if loose and len(order) < limit else []
     if words:
         before = 0  # how many of the loose ones earlier pages had
         if not order and skip:
@@ -134,7 +139,7 @@ async def search(
             # Half its words at least. What the caller may see is settled
             # here, before anything is counted or cut off.
             # raw: a full-text table, which the ORM can't query
-            loose = await execute_raw(
+            sharing = await execute_raw(
                 f"WITH hits AS MATERIALIZED ({hits}) "
                 f"SELECT i.id, r.id AS row FROM hits JOIN issue_search_rows r ON r.id = hits.row "
                 f"JOIN issues i ON i.id = r.issue_id JOIN projects p ON i.project_id = p.id "
@@ -143,8 +148,8 @@ async def search(
                 f"ORDER BY COUNT(*) DESC, SUM(hits.score) DESC, i.updated_at DESC, i.id LIMIT ? OFFSET ?",
                 [*words, *scope_params, *phrase_params, len(words), room, before],
             )
-            order += [r["id"] for r in loose]
-            excerpts = await _loose_excerpts({r["row"]: r["id"] for r in loose}, words)
+            order += [r["id"] for r in sharing]
+            excerpts = await _loose_excerpts({r["row"]: r["id"] for r in sharing}, words)
     if not order:
         return []
 
