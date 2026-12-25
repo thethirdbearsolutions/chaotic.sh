@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Line } from '../desk.ts';
-import type { Comment, Issue, Person } from '../types.ts';
+import type { Issue, Person } from '../types.ts';
 import { around, lookAt } from '../going/look.ts';
 import { byCrew, byPart, standings, type Floor, type World } from './stand.ts';
 
