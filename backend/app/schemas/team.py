@@ -4,6 +4,7 @@ from typing import ClassVar
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from app.schemas.partial import PartialUpdate
 from app.enums import AgentKind, TeamActivityAction, TeamRole, InvitationStatus
+from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
 
@@ -71,8 +72,13 @@ class TeamResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class TeamMemberResponse(BaseModel):
-    """Schema for team member response."""
+class TeamMemberResponse(HasPrincipals, BaseModel):
+    """Schema for team member response.
+
+    ``user`` is the member as a principal summary, so a client can tell a
+    person from an agent without a second lookup (CHT-1429)."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"user": "user_id"}
 
     id: str
     user_id: str
@@ -86,6 +92,7 @@ class TeamMemberResponse(BaseModel):
     # The @handle that mentions exactly this member in the team (CHT-1731);
     # null where not computed.
     mention_handle: str | None = None
+    user: PrincipalSummary | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -245,7 +252,7 @@ class InvitationPreviewResponse(BaseModel):
         return _coerce_enum(TeamRole, v)
 
 
-class TeamActivityResponse(BaseModel):
+class TeamActivityResponse(HasPrincipals, BaseModel):
     """One row of a team's administrative log (CHT-1843, CHT-1845).
 
     ``actor_*`` did it, ``target_user_*`` it concerns (the same user when
@@ -257,7 +264,11 @@ class TeamActivityResponse(BaseModel):
     (on invitation_invalidated never granted: the admin or owner
     invitation was voided, CHT-1868); ``old_role`` only on role_changed and
     ownership_transferred (the new owner's role before it). Names are
-    null for a user since deleted."""
+    null for a user since deleted. ``actor`` and ``target_user`` are the
+    same two as principal summaries, null for a user since deleted
+    (CHT-1429)."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"actor": "actor_id", "target_user": "target_user_id"}
 
     id: str
     team_id: str
@@ -271,6 +282,8 @@ class TeamActivityResponse(BaseModel):
     role: TeamRole | None = None
     old_role: TeamRole | None = None
     created_at: DateTimeUTC
+    actor: PrincipalSummary | None = None
+    target_user: PrincipalSummary | None = None
 
     @field_validator("action", mode="before")
     @classmethod

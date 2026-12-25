@@ -1,5 +1,6 @@
 """Sprint API routes."""
 from fastapi import APIRouter, HTTPException, status
+from app.services.principals import fill_principals
 from app.auth.access import reads, writes
 from app.auth.authorize import authorize
 from app.api.idempotency import IdempotentRoute, idempotent
@@ -201,4 +202,4 @@ async def list_transactions(
     transactions = await OxydeBudgetTransaction.objects.filter(
         sprint_id=sprint_id
     ).order_by("-created_at").offset(skip).limit(limit).all()
-    return [BudgetTransactionResponse.model_validate(t) for t in transactions]
+    return await fill_principals([BudgetTransactionResponse.model_validate(t) for t in transactions])

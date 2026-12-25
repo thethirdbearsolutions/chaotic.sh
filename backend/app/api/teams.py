@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
+from app.services.principals import fill_principals
 from app.auth.access import reads, writes
 from app.auth.authorize import authorize, policy_allows
 from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
@@ -151,7 +152,7 @@ async def list_team_members(
     members = all_members[skip:skip + limit]
     # Handles are unique across the whole team, agents included (CHT-1731).
     directory = await MentionDirectory.for_team(team_id, members=all_members)
-    return [
+    return await fill_principals([
         TeamMemberResponse(
             id=m.id,
             user_id=m.user_id,
@@ -164,7 +165,7 @@ async def list_team_members(
             mention_handle=directory.handle_for(m.user_id),
         )
         for m in members
-    ]
+    ])
 
 
 _ROLE_ORDER = {TeamRole.OWNER: 0, TeamRole.ADMIN: 1, TeamRole.MEMBER: 2}
@@ -362,13 +363,13 @@ async def update_member_role(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Member not found",
         )
-    return TeamMemberResponse(
+    return await fill_principals(TeamMemberResponse(
         id=member.id,
         user_id=member.user_id,
         team_id=member.team_id,
         role=member.role,
         joined_at=member.joined_at,
-    )
+    ))
 
 
 @router.delete("/{team_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -562,7 +563,7 @@ async def transfer_ownership(
         # Also a target deactivated meanwhile: the promotion requires an
         # active person in the write itself.
         raise _membership_changed() from None
-    return TeamMemberResponse(
+    return await fill_principals(TeamMemberResponse(
         id=target.id,
         user_id=target.user_id,
         team_id=target.team_id,
@@ -570,7 +571,7 @@ async def transfer_ownership(
         joined_at=target.joined_at,
         user_name=candidate and candidate.name,
         user_email=candidate and candidate.email,
-    )
+    ))
 
 
 @router.get("/{team_id}/presence", response_model=TeamPresenceResponse)
@@ -684,7 +685,7 @@ async def list_team_activity(
         u["id"]: u["name"]
         for u in await OxydeUser.objects.filter(id__in=sorted(user_ids)).values("id", "name").all()
     } if user_ids else {}
-    return [
+    return await fill_principals([
         TeamActivityResponse(
             id=r.id,
             team_id=r.team_id,
@@ -700,7 +701,7 @@ async def list_team_activity(
             created_at=r.created_at,
         )
         for r in rows
-    ]
+    ])
 
 
 # Invitations
@@ -922,13 +923,13 @@ async def accept_invitation(
         ) from None
     if member is None:
         raise _invitation_gone()
-    return TeamMemberResponse(
+    return await fill_principals(TeamMemberResponse(
         id=member.id,
         user_id=member.user_id,
         team_id=member.team_id,
         role=member.role,
         joined_at=member.joined_at,
-    )
+    ))
 
 
 @router.delete(

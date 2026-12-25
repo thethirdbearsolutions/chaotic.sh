@@ -312,3 +312,47 @@ async def test_pending_rituals_load_principals_once_for_all_rows(
         _is_agent_of(att["attester"], agent, test_user)
         assert att["attested_by_name"] == agent.name
     assert len(loads) <= 2, f"{len(loads)} principal loads for one response"
+
+
+class TestTeamSurfaces:
+    """Team members, the team's admin log and a sprint's transactions name
+    their principal as a summary too (CHT-1429)."""
+
+    async def test_team_members(self, client, auth_headers, test_user, test_team, agent):
+        from app.enums import TeamRole
+        from app.oxyde_models.team import OxydeTeamMember
+
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=agent.id, role=TeamRole.MEMBER)
+        members = _ok(await client.get(f"/api/teams/{test_team.id}/members", headers=auth_headers))
+        by_id = {m["user_id"]: m for m in members}
+        _is_person(by_id[test_user.id]["user"], test_user)
+        _is_agent_of(by_id[agent.id]["user"], agent, test_user)
+
+    async def test_team_activity(self, client, auth_headers, test_user, test_team, agent):
+        from app.enums import TeamActivityAction
+        from app.oxyde_models.team import OxydeTeamActivity
+
+        await OxydeTeamActivity.objects.create(
+            team_id=test_team.id, action=TeamActivityAction.MEMBER_REMOVED,
+            actor_id=agent.id, target_user_id=test_user.id,
+        )
+        rows = _ok(await client.get(f"/api/teams/{test_team.id}/activity", headers=auth_headers))
+        row = next(r for r in rows if r["actor_id"] == agent.id)
+        _is_agent_of(row["actor"], agent, test_user)
+        _is_person(row["target_user"], test_user)
+
+    async def test_budget_transactions(self, client, auth_headers, test_user, test_sprint, agent):
+        from app.oxyde_models.issue import OxydeBudgetTransaction
+
+        await OxydeBudgetTransaction.objects.create(
+            sprint_id=test_sprint.id, user_id=agent.id, points=2, issue_identifier="ENG-1",
+            issue_title="t", sprint_name=test_sprint.name,
+        )
+        await OxydeBudgetTransaction.objects.create(
+            sprint_id=test_sprint.id, user_id=None, points=1, issue_identifier="ENG-2",
+            issue_title="u", sprint_name=test_sprint.name,
+        )
+        rows = _ok(await client.get(f"/api/sprints/{test_sprint.id}/transactions", headers=auth_headers))
+        by_issue = {r["issue_identifier"]: r for r in rows}
+        _is_agent_of(by_issue["ENG-1"]["user"], agent, test_user)
+        assert by_issue["ENG-2"]["user"] is None
