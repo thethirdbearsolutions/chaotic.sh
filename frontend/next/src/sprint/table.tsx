@@ -6,7 +6,8 @@ import { Face, Icon } from '../ui.tsx';
 import { plain, points } from '../words.ts';
 import { at, clock, dayName, goals, live, pace, paint, useLive, type Goal, type Piece } from './live.ts';
 import { Head, enter, focusOn, type Look } from './parts.tsx';
-import { Questions, Talk, talkBox } from './talk.tsx';
+import { talkBox } from './keys.tsx';
+import { Questions, Talk } from './talk.tsx';
 
 const TAU = Math.PI * 2, on = (r: number, a: number) => [300 + r * Math.sin(a), 300 - r * Math.cos(a)];
 const arc = (r0: number, r1: number, a: number, b: number) => { const [x0, y0] = on(r1, a), [x1, y1] = on(r1, b), [x2, y2] = on(r0, b), [x3, y3] = on(r0, a), big = b - a > Math.PI ? 1 : 0; return `M${x0} ${y0}A${r1} ${r1} 0 ${big} 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 ${big} 0 ${x3} ${y3}Z`; };

@@ -9,7 +9,7 @@ import { Here, Questions, Talk } from './talk.tsx';
 const HOUR = 5.2, DOOR = 216, AHEAD = 230, TOP = 47, MEANT = 58;
 interface Stretch { s: Sprint; pieces: Piece[]; x: number; wide: number; past?: Past }
 export function Tape({ l }: { l: Look }) {
-    const [goal, setGoal] = useState<string | null>(null), box = useRef<HTMLDivElement>(null), focus = at().focus;
+    const [goal, setGoal] = useState<string | null>(null), box = useRef<HTMLDivElement>(null), focus = at().focus, spot = useRef((_: string): number | undefined => undefined);
     const now = Date.now(); let x = 24;
     const all: Stretch[] = [...l.past.map((p) => ({ s: p.s, pieces: p.pieces, past: p })), { s: l.s, pieces: l.pieces }].map((e) => {
         const from = Date.parse(e.s.activated_at!), to = 'past' in e && e.past?.room ? Date.parse(e.past.room.opened_at) : l.room ? Date.parse(l.room.opened_at) : now;
@@ -17,11 +17,14 @@ export function Tape({ l }: { l: Look }) {
     });
     const here = all.at(-1)!, end = here.x + here.wide + (l.stopped ? 0 : AHEAD);
     useLayoutEffect(() => { const el = box.current!; el.scrollLeft = el.scrollWidth; }, [end > 0, l.stopped, l.s.id]);
+    // The one you've moved to by key comes into view.
+    useLayoutEffect(() => { const el = box.current!, s = focus ? spot.current(focus) : undefined; if (s !== undefined && (s < el.scrollLeft || s > el.scrollLeft + el.clientWidth - 60)) el.scrollTo({ left: s - 260, behavior: 'smooth' }); }, [focus]);
     const [tall, setTall] = useState(500);
     useLayoutEffect(() => { const o = new ResizeObserver(([e]) => setTall(e.contentRect.height - 68)); o.observe(box.current!); return () => o.disconnect(); }, []);
     const left = (st: Stretch, p: Piece) => st.x + Math.min(st.wide - 5, Math.max(0, ((p.at - Date.parse(st.s.activated_at!)) / 36e5) * HOUR));
     const spots = new Map<string, { x: number; y: number }>();
     for (const st of all) { let y = 0; for (const p of st.pieces) { spots.set(p.id, { x: left(st, p), y: y + p.points / 2 }); y += p.points; } }
+    spot.current = (id) => spots.get(id)?.x;
     const pct = (y: number) => `${(y / TOP) * 100}%`, shown = l.pieces.find((p) => p.id === focus) ?? l.past.flatMap((p) => p.pieces).find((p) => p.id === focus);
     let up = l.spent; const ghosts = l.stopped ? [] : l.coming.flatMap((i) => { const k = i.estimate ?? 1; if (up + k > l.budget) return []; const y = up; up += k; return [{ i, y, k }]; });
     const tape = (
@@ -36,7 +39,6 @@ export function Tape({ l }: { l: Look }) {
                                     onMouseEnter={() => { focusOn(p.id); changed(); }} onClick={() => openIssue(p.id)}>{w > 90 && p.points > 1 && <span>{p.title}</span>}</button>
                             ); })}
                             <div className="full-at" style={{ bottom: pct(st.s.budget ?? 40) }}>{st === here && <span>Full at {st.s.budget}</span>}</div>
-                            {st.pieces.length === 0 && <p className="note bare">Nothing finished yet</p>}
                         </div>
                         {days.map((t) => <i key={t} className="day" style={{ left: ((t - from) / 36e5) * HOUR }} />)}
                         <footer><b>{st.s.name}</b> <span>{st.wide > 250 ? pace(st.pieces) : `${st.s.points_spent} points`}</span></footer>
@@ -46,7 +48,7 @@ export function Tape({ l }: { l: Look }) {
             {all.slice(0, -1).map((st) => { const p = st.past!; return (
                 <div key={st.s.id} className="door" style={{ left: st.x + st.wide, width: DOOR }}>
                     <button className="line" onClick={() => p.room && enter(p.room)}><small>Everybody stopped</small>“{p.line}”</button>
-                    <div className="meants">{p.meant.map((m) => <Promise_ key={m.issue.id} m={m} />)}</div>
+                    <div className="meants">{p.meant.map((m) => <Promise_ key={m.issue.id} m={m} now={p === l.past.at(-1)} />)}</div>
                 </div>
             ); })}
             <svg className="threads" width={end} height={tall}>

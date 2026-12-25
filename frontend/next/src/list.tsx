@@ -1,6 +1,6 @@
 /** Every list of issues: active, backlog, everything, mine, a sprint, an epic, triage. */
-import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { activeSprint, changed, data, isOpen, openBlockers, decided } from './data.ts';
+import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { activeSprint, changed, data, hands, isOpen, openBlockers, decided } from './data.ts';
 import { unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, find, first, listedFurther, listedLooking, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
 import { IssueView } from './issue.tsx';
@@ -85,7 +85,10 @@ export function List({ version }: { version: number }) {
     // An issue that left the list hands its place to the one that took its spot.
     const held = (split || screen.peek) && !!p.focus && p.hold === p.focus && !ids.includes(p.focus) && data.issues.has(p.focus);
     if (p.focus && !ids.includes(p.focus) && !held) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
-    if (split && !p.focus) p.focus = ids[0] ?? null;
+    // Come by key, you're on the first one already.
+    const came = useRef(hands.keys);
+    if ((split || came.current) && !p.focus) p.focus = ids[0] ?? null;
+    came.current = false;
     if (p.focus && !held) p.at = ids.indexOf(p.focus);
     if (p.picked.size) {
         // Deleted. If none are left, the next key must not be about whichever ticket is nearest.
@@ -101,13 +104,19 @@ export function List({ version }: { version: number }) {
         if (grow) { p.picked = new Set(p.picked); if (p.picked.has(next) && p.focus) p.picked.delete(p.focus); else { if (p.focus) p.picked.add(p.focus); p.picked.add(next); } }
         p.focus = next; setByKey(true); changed();
     };
+    current.stride = (d) => {
+        // The first of the next group; going back, the first of this one before the one above.
+        const heads = lines.flatMap((l, n) => ('head' in l ? (lines[n + 1] && 'issue' in lines[n + 1] ? [n + 1] : []) : n === 0 ? [0] : [])), now = lines.findIndex((l) => 'issue' in l && l.issue.id === p.focus);
+        const to = d > 0 ? heads.find((n) => n > now) ?? lines.length - 1 : heads.findLast((n) => n < now) ?? heads[0], l = lines[to];
+        if (l && 'issue' in l) { p.focus = l.issue.id; setByKey(true); changed(); }
+    };
     useLayoutEffect(() => {
         if (!byKey || !p.focus) return;
         const n = lines.findIndex((l) => 'issue' in l && l.issue.id === p.focus), el = ref.current!;
         const top = n * TALL, head = split ? 0 : TALL;
         if (top - head * 2 < el.scrollTop) el.scrollTop = Math.max(0, top - head * 2);
         else if (top + TALL * 3 > el.scrollTop + el.clientHeight) el.scrollTop = top + TALL * 3 - el.clientHeight;
-    }, [p.focus, lines, byKey]);
+    }, [p.focus, lines, byKey, screen.menu?.low, screen.prompt?.low]);
     const on = useCallback((what: string, id: string, el: Element) => {
         const q = place(key);
         if (what === 'open' && !q.picked.size) { q.focus = id; if (where().view === 'triage') changed(); else openIssue(id, { ids: current.ids, title: current.title }); return; }
@@ -135,7 +144,7 @@ export function List({ version }: { version: number }) {
                         : head(l))}
                 </div>
             </div>
-            {!ids.length && !lines.length && <div className="empty">{w.view === 'triage' ? <><b>Nothing new</b><p>Tickets with no priority and no owner wait here until someone places them.</p></> : w.view === 'search' && !p.filters.length ? <><b>{p.asked && !p.unheard ? `Nothing matches “${w.key}”` : listedLooking(w.key!) ?? `Nothing matches “${w.key}”`}</b><p>Search again with <Keys k="/" /></p></> : p.filters.length ? <><b>Nothing matches these filters</b><p>Clear them with <Keys k="shift+f" /></p></> : <><b>Nothing here yet</b><p>Write the first one with <Keys k="c" /></p></>}</div>}
+            {!ids.length && !lines.length && <div className="empty">{w.view === 'triage' ? <><b>Nothing new</b><p>Tickets with no priority and no owner wait here until someone places them.</p></> : w.view === 'search' && !p.filters.length ? <><b>{p.asked && !p.unheard ? `Nothing matches “${w.key}”` : listedLooking(w.key!) ?? `Nothing matches “${w.key}”`}</b><p>Search again with <Keys of="search" /></p></> : p.filters.length ? <><b>Nothing matches these filters</b><p>Clear them with <Keys of="unfilter" /></p></> : <><b>Nothing here yet</b><p>Write the first one with <Keys of="create" /></p></>}</div>}
         </div>
     );
     return (
@@ -145,21 +154,21 @@ export function List({ version }: { version: number }) {
                 <span className="note">{total}</span>
                 {p.filters.map((f) => <span className="chip" key={f.field}>{f.label} {f.field === 'title' ? 'has' : 'is'} <b>{f.values.map((v) => v.label).join(' or ')}</b><button aria-label={`Remove ${f.label} filter`} onClick={() => { p.filters = p.filters.filter((x) => x !== f); changed(); }}><Icon is="x" /></button></span>)}
                 <span className="gap" />
-                {!split && <><Tool id="filter" icon="filter" name="Filter" k="f" /><Tool id="display" icon="sliders" name="Group and order" k="shift+v" /></>}
-                {w.view === 'sprint' && <Tool id="details" icon="side" name="Details" k="mod+i" />}
+                {!split && <><Tool id="filter" icon="filter" name="Filter" /><Tool id="display" icon="sliders" name="Group and order" /></>}
+                {w.view === 'sprint' && <Tool id="details" icon="side" name="Details" />}
             </Bar>
             <div className="body">{rows}{split && (focus ? <IssueView issue={focus} /> : <div className="issue" />)}{w.view === 'sprint' && screen.details && <SprintSide />}</div>
-            {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{odd > 0 && <span className="note">{odd} no longer {odd === 1 ? 'fits' : 'fit'} this list</span>}{fit.some((id) => !p.picked.has(id)) ? <button onClick={() => { p.picked = new Set(fit); changed(); }}>Select all {fit.length} <Keys k="mod+a" /></button> : ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}{split && <><button onClick={once(() => first())}>Accept <Keys k="1" /></button><button onClick={once(() => second())}>Cancel <Keys k="2" /></button></>}<button onClick={() => show(pickStatus())}>Status <Keys k="s" /></button><button onClick={() => show(pickPriority())}>Priority <Keys k="p" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys k="a" /></button><span className="note">More <Keys k="mod+k" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
+            {p.picked.size > 0 && !screen.peek && <div className="picked float"><b>{p.picked.size} selected</b>{odd > 0 && <span className="note">{odd} no longer {odd === 1 ? 'fits' : 'fit'} this list</span>}{fit.some((id) => !p.picked.has(id)) ? <button onClick={() => { p.picked = new Set(fit); changed(); }}>Select all {fit.length} <Keys of="pickall" /></button> : ids.length < total && <span className="note">{total - ids.length} more in closed groups</span>}{split && <><button onClick={once(() => first())}>Accept <Keys of="first" /></button><button onClick={once(() => second())}>Cancel <Keys of="second" /></button></>}<button onClick={() => show(pickStatus())}>Status <Keys of="status" /></button><button onClick={() => show(pickPriority())}>Priority <Keys of="priority" /></button><button onClick={() => show(pickAssignee())}>Assignee <Keys of="assign" /></button><span className="note">More <Keys of="menu" /></span><button className="quiet" aria-label="Clear the selection" onClick={() => { p.picked = new Set(); changed(); }}><Icon is="x" /></button></div>}
             {screen.peek && focus && <div className="peek float"><IssueView issue={focus} /></div>}
         </main>
     );
 }
 
-export const Tool = ({ id, icon, name, k }: { id: string; icon: Parameters<typeof Icon>[0]['is']; name: string; k: string }) => (
-    <button className="quiet tool" data-part={id} aria-label={name} title={name} onClick={() => { const n = COMMANDS.find((c) => c.id === id)!.run(); if (n) show(n); }}><Icon is={icon} /><Keys k={k} /></button>
+export const Tool = ({ id, icon, name }: { id: string; icon: Parameters<typeof Icon>[0]['is']; name: string }) => (
+    <button className="quiet tool" data-part={id} aria-label={name} title={name} onClick={() => { const n = COMMANDS.find((c) => c.id === id)!.run(); if (n) show(n); }}><Icon is={icon} /><Keys of={id} /></button>
 );
 export const Bar = ({ title, children }: { title: string; children?: React.ReactNode }) => (
-    <header className="bar">{!screen.side && <Tool id="side" icon="side" name="Sidebar" k="[" />}<h1>{title}</h1>{children}</header>
+    <header className="bar">{!screen.side && <Tool id="side" icon="side" name="Sidebar" />}<h1>{title}</h1>{children}</header>
 );
 
 /** Is this sprint going well, and what is in the way? */

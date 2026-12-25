@@ -27,7 +27,7 @@ export function Head({ l }: { l: Look }) {
                 <p>{l.stopped ? `${l.s.name} is over. Nobody starts or finishes anything until ${l.asked.length} questions are answered, once each, for everybody. Then ${l.next} opens.`
                     : full ? 'Nothing else can be finished until everybody has stopped to look at what changed.'
                     : `Every finished thing uses up some of the sprint’s ${l.budget} points. When they’re gone, everybody stops and looks at what they’ve done before doing more.`}</p></div>
-            {!l.stopped && (full ? <button className="main" onClick={() => stop(l)}>Stop and look <Keys k="e" /></button> : l.pieces.length > 0 && <button className="quiet" onClick={() => stop(l)} title="End the sprint now, though it isn’t full">Stop early</button>)}
+            {!l.stopped && (full ? <button className="main" onClick={() => stop(l)}>Stop and look <Keys of="agree" /></button> : l.pieces.length > 0 && <button className="quiet" onClick={() => stop(l)} title="End the sprint now, though it isn’t full">Stop early</button>)}
         </header>
     );
 }
@@ -38,7 +38,7 @@ const nameOf = (id: string | null) => (id && data.known.get(id)?.name) || 'someb
 /** One finished thing, said in a line. */
 export function About({ p, open }: { p: Piece; open?: boolean }) {
     const own = p.asked === p.by;
-    return <div className="aboutit"><i style={{ background: paint(p.goal) }} /><div><b>{p.title}</b><span>{points(p.points)}, finished by {p.byName} {dayName(p.at)} at {clock(p.at)}. {own ? `Nobody asked for it: ${p.byName} found it.` : `${nameOf(p.asked)} asked for it.`} {p.goal.id ? `For ${p.goal.name}.` : ''}</span></div>{open !== false && <button className="quiet" onClick={() => openIssue(p.id)}>Open {p.key} <Keys k="enter" /></button>}</div>;
+    return <div className="aboutit"><i style={{ background: paint(p.goal) }} /><div><b>{p.title}</b><span>{points(p.points)}, finished by {p.byName} {dayName(p.at)} at {clock(p.at)}. {own ? `Nobody asked for it: ${p.byName} found it.` : `${nameOf(p.asked)} asked for it.`} {p.goal.id ? `For ${p.goal.name}.` : ''}</span></div>{open !== false && <button className="quiet" onClick={() => openIssue(p.id)}>Open {p.key} <Keys of="open" /></button>}</div>;
 }
 export const Promise_ = ({ m, now }: { m: Past['meant'][number]; now?: boolean }) => (
     <button className="meant" data-done={m.done || undefined} data-lost={(!m.done && !(now && m.issue.assignee_id)) || undefined} onClick={() => openIssue(m.issue.id)}><Icon is={m.done ? 'check' : 'right'} /><span>{m.issue.title}</span><small>{m.done ? `done in ${m.sprint ?? 'a later sprint'}` : now && m.issue.assignee_id ? `${nameOf(m.issue.assignee_id)} has it` : now ? 'nobody has it' : 'still not done'}</small></button>
