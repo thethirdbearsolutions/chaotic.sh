@@ -1,7 +1,7 @@
 /** Putting into words what was undone, and what couldn't be done and why. When a ritual wants an answer first, it asks. */
 import { act, gate } from './acts.ts';
 import type { Change, Left, Step } from './changes.ts';
-import { changes, data, nameOf, named, short, tell, titled } from './data.ts';
+import { changes, data, named, nameOf, short, some, tell, titled } from './data.ts';
 import { dismiss, toast } from './toasts.ts';
 import type { Status } from './types.ts';
 import { count, statusName, turned } from './words.ts';
@@ -47,7 +47,6 @@ function reasons(left: Left[], all: boolean): string[] {
     return [...said.slice(0, 3), ...(said.length > 3 ? [`And ${count(said.length - 3, 'more reason')}.`] : [])];
 }
 
-const some = (keys: string[]) => (keys.length < 6 ? keys.join(', ') : `${keys.slice(0, 4).join(', ')} and ${keys.length - 4} more`);
 /** The same words, about just these. */
 const ofOnly = (label: string, refs: string[]) => { const ids = [...new Set(refs)]; return ids.length ? label.replace(/^\d+ issues (?=\S)/, `${named(ids)} `) : label; };
 /** Steps whose question waits until all of it is answered. */

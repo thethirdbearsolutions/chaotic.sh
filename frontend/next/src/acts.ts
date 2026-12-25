@@ -1,6 +1,6 @@
 /** Every way a screen may change something. Each is one step, with one undo. */
 import type { Change, Part } from './changes.ts';
-import { changes, data, isNew, isOpen, kinds, nameOf, named, short, tiesOf, titled, views } from './data.ts';
+import { changes, data, isNew, isOpen, kinds, nameOf, named, short, some, tiesOf, titled, views } from './data.ts';
 import { SAYS, asksFor, joins, now } from './kinds.ts';
 import { changed } from './redraw.ts';
 import { dismiss, toast, toasts } from './toasts.ts';
@@ -44,7 +44,7 @@ export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label
 
 /**
  * Say what tickets have to do with another, or, if all of them have it already, that they don't.
- * A repeat is canceled too. Two tickets have one thing to do with each other: the new one takes the old one's place.
+ * A repeat is canceled too, so never one the other is a repeat of: nothing open would be left for the work. (Through a third ticket the server refuses it, and knows better.) Two tickets have one thing to do with each other: the new one takes the old one's place.
  */
 export function relate(ids: string[], how: 'blocks' | 'blocked_by' | 'duplicates' | 'relates_to', other: string) {
     const parts: Part[] = [], names: string[] = [], type = how === 'blocked_by' ? 'blocks' : how;
@@ -52,8 +52,11 @@ export function relate(ids: string[], how: 'blocks' | 'blocked_by' | 'duplicates
     if (!data.issues.has(other) || !ids.some((id) => data.issues.has(changes.real(id)))) { toast(`${data.issues.has(other) ? named(ids) : nameOf(other)} isn’t there any more`, { bad: true }); return null; }
     const between = (id: string) => [...views.tie.view.values()].filter((t) => joins(t, id, other));
     const is = (id: string) => tiesOf(id, how).includes(other), closes = (id: string) => how === 'duplicates' && isOpen(data.issues.get(id)!);
-    const over = all.every((id) => is(id) && !closes(id)), closed = all.filter(closes).length;
-    for (const id of all) {
+    const over = all.every((id) => is(id) && !closes(id)), kept = how === 'duplicates' && !over ? all.filter((id) => tiesOf(other, how).includes(id)) : [];
+    const rest = all.filter((id) => !kept.includes(id)), closed = rest.filter(closes).length;
+    const keys = some(kept.map(nameOf)), why = kept.length ? `${nameOf(other)} is a repeat of ${keys} already, so ${keys} ${kept.length > 1 ? 'stay as they are' : 'stays as it is'}.` : '';
+    if (kept.length && !rest.some((id) => !is(id) || closes(id))) { toast(why, { bad: true, detail: `If that’s the wrong way round, ${isOpen(data.issues.get(other)!) ? '' : `reopen ${nameOf(other)} and `}take that link off first.` }); return null; }
+    for (const id of rest) {
         const on = { line: `issue:${id}`, whole: true }, has = is(id);
         if (!over && has && !closes(id)) continue;
         names.push(id);
@@ -64,9 +67,9 @@ export function relate(ids: string[], how: 'blocks' | 'blocked_by' | 'duplicates
         for (const { id: ref, ...body } of between(id)) if (over ? body.type === type && (how === 'relates_to' || (how === 'blocked_by' ? body.to : body.from) === id) : body.type !== 'relates_to') parts.push({ kind: 'tie', ref, drop: body, ...on });
         if (!over) parts.push({ kind: 'tie', make: how === 'blocked_by' ? { from: other, to: id, type } : { from: id, to: other, type }, ...on });
     }
-    const says = `${SAYS[how]} ${nameOf(other)}`, many = names.length > 1, it = data.issues.get(other)!;
+    const shut = names.filter((id) => data.issues.get(id)!.status === 'canceled').map(nameOf), says = `${SAYS[how]} ${nameOf(other)}`, many = names.length > 1, it = data.issues.get(other)!;
     const done = over ? `no longer ${says}` : how !== 'duplicates' ? `${many ? 'are' : 'is'} ${says}` : `${closed === names.length ? 'canceled' : 'marked'} as ${says}`;
-    const notes = [closed && closed < names.length ? `${closed} of them ${closed === 1 ? 'was' : 'were'} still open, and ${closed === 1 ? 'is' : 'are'} canceled now` : '', how === 'duplicates' && !over && it.status === 'canceled' ? `${it.identifier} is canceled itself` : ''].filter(Boolean).join('\n');
+    const notes = [closed && closed < names.length ? `${closed} of them ${closed === 1 ? 'was' : 'were'} still open, and ${closed === 1 ? 'is' : 'are'} canceled now` : '', how === 'duplicates' && !over && it.status === 'canceled' ? `${it.identifier} is canceled itself` : '', over && how === 'duplicates' && shut.length ? `${some(shut)} ${shut.length > 1 ? 'are' : 'is'} still canceled` : '', why].filter(Boolean).join('\n');
     return parts.length ? act(`${named(names)} ${done}`, parts, true, notes || undefined) : null;
 }
 

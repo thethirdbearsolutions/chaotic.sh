@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /** Links between tickets, against a server that keeps one link to a pair as ours does. */
 import { beforeEach, expect, it, vi } from 'vitest';
-import { COMMANDS, alike, current } from './commands.tsx';
+import { COMMANDS, alike, current, pickTie } from './commands.tsx';
 import { relate, undo } from './acts.ts';
 import { changes, data, openBlockers, tiesOf } from './data.ts';
 import { load, loadTies } from './load.ts';
 import { toasts } from './toasts.ts';
-import { listKey, place, where } from './screen.ts';
+import { go, listKey, place, where } from './screen.ts';
 import type { Issue } from './types.ts';
 
 interface Row { id: string; issue_id: string; related_issue_id: string; relation_type: string }
@@ -22,6 +22,10 @@ function serve(method: string, path: string, body: any): unknown {
     if (path.includes('/relations')) {
         if (method === 'GET') return rows.filter((r) => r.issue_id === id || r.related_issue_id === id).map((r) => seen(id, r));
         if (method === 'DELETE') { rows = rows.filter((r) => r.id !== tie); return null; }
+        if (body.relation_type === 'duplicates') {
+            const seen = new Set([body.related_issue_id]); for (const at of seen) for (const r of rows) if (r.issue_id === at && r.relation_type === 'duplicates') seen.add(r.related_issue_id);
+            if (seen.has(id)) throw new Error(`${body.related_issue_id.toUpperCase()} is already a duplicate of ${id.toUpperCase()} through one or more other tickets`);
+        }
         const to = body.related_issue_id, type = body.relation_type, held = rows.find((r) => r.issue_id === id && r.related_issue_id === to), back = rows.find((r) => r.issue_id === to && r.related_issue_id === id);
         if (held) { if (type !== 'relates_to') { held.relation_type = type; if (back?.relation_type === 'relates_to') rows = rows.filter((r) => r !== back); } return seen(id, held); }
         if (type === 'relates_to' && back) return seen(id, back);
@@ -39,7 +43,7 @@ beforeEach(async () => {
         const body = init.body ? JSON.parse(init.body as string) : undefined;
         if (path.includes('/batch')) return new Response('', { status: 404 });
         if (path.includes('/issues/query')) return new Response(JSON.stringify({ issues: [] }));
-        const answer = serve(method, path, body);
+        let answer: unknown; try { answer = serve(method, path, body); } catch (e) { return new Response(JSON.stringify({ detail: (e as Error).message }), { status: 400 }); }
         if (slow && method === 'POST') await new Promise((r) => setTimeout(r, slow));
         return answer === null ? new Response(null, { status: 204 }) : new Response(JSON.stringify(answer));
     });
@@ -81,6 +85,49 @@ it('doesn’t undo what somebody has made of it since', async () => {
 it('says what it did to a ticket that was closed, and about an original that is', async () => {
     state.set('a', 'done'); state.set('b', 'canceled'); for (const id of ['a', 'b']) changes.take('issue', ticket(id), changes.ask());
     relate(['a'], 'duplicates', 'b'); expect(toast()).toBe('A marked as a repeat of B B is canceled itself'); await wait(); expect(state.get('a')).toBe('done');
+});
+const canceled = (...ids: string[]) => { for (const id of ids) { state.set(id, 'canceled'); changes.take('issue', ticket(id), changes.ask()); } };
+it('never cancels the one that was kept as a repeat of its own repeat', async () => {
+    row('a', 'duplicates', 'b'); canceled('a'); await loadTies('b');
+    expect(relate(['b'], 'duplicates', 'a')).toBeNull(); await wait();
+    expect([said(), state.get('b'), toast()]).toEqual([['a duplicates b'], 'todo', 'A is a repeat of B already, so B stays as it is. If that’s the wrong way round, reopen A and take that link off first.']);
+    // Doing as it says, one of them is open at every step.
+    toasts.length = 0; relate(['a'], 'duplicates', 'b'); expect(toast()).toBe('A no longer a repeat of B A is still canceled');
+});
+it('looks first when it didn’t know', async () => {
+    row('a', 'duplicates', 'b'); canceled('a'); relate(['b'], 'duplicates', 'a'); await wait();
+    expect([said(), state.get('b'), toast()]).toEqual([['a duplicates b'], 'todo', expect.stringContaining('A is a repeat of B already')]);
+});
+it('leaves a longer circle to the server, which knows if it’s still there', async () => {
+    row('a', 'duplicates', 'c'); row('c', 'duplicates', 'b'); canceled('a', 'c'); await loadTies('c'); relate(['b'], 'duplicates', 'a'); await wait();
+    expect([said(), state.get('b'), toast()]).toEqual([['a duplicates c', 'c duplicates b'], 'todo', expect.stringContaining('through one or more other tickets')]);
+    rows = [rows[1]]; relate(['b'], 'duplicates', 'a'); await wait(); expect([said(), state.get('b')]).toEqual([['b duplicates a', 'c duplicates b'], 'canceled']);
+});
+it('does the rest of what was selected, and names what it left', async () => {
+    row('c', 'duplicates', 'b'); await loadTies('c'); relate(['a', 'b'], 'duplicates', 'c'); await wait();
+    expect([said(), state.get('a'), state.get('b')]).toEqual([['a duplicates c', 'c duplicates b'], 'canceled', 'todo']);
+    expect(toast()).toBe('A canceled as a repeat of C C is a repeat of B already, so B stays as it is.');
+    toasts.length = 0; expect(relate(['a', 'b'], 'duplicates', 'c')).toBeNull(); expect(toast()).toContain('C is a repeat of B already');
+    row('c', 'duplicates', 'a'); await loadTies('c'); toasts.length = 0; relate(['a', 'b'], 'duplicates', 'c'); expect(toast()).toContain('C is a repeat of A, B already, so A, B stay as they are.');
+});
+it('keeps what it left selected in triage', async () => {
+    data.projects = [{ id: 'p', key: 'ENG', name: 'Engine', color: '' }] as typeof data.projects; go('/next/ENG/triage'); expect(where().view).toBe('triage');
+    row('c', 'duplicates', 'b'); await loadTies('c'); const p = place(listKey(where())), s = { issues: ['a', 'b'].map((id) => data.issues.get(id)!) } as Parameters<typeof pickTie>[2]; p.picked = new Set(['a', 'b']);
+    pickTie('duplicates', '', s).items('c').find((i) => i.id === 'c')!.run!(); expect([...p.picked]).toEqual(['b']);
+    go('/next');
+});
+it('only a repeat is refused so: anything else takes its place', async () => {
+    row('a', 'duplicates', 'b'); await loadTies('a'); relate(['b'], 'blocks', 'a'); await wait(); expect(said()).toEqual(['b blocks a']);
+    relate(['a'], 'blocks', 'b'); await wait(); expect(said()).toEqual(['a blocks b']);
+});
+it('still takes a repeat off when each is one of the other', async () => {
+    row('a', 'duplicates', 'b'); row('b', 'duplicates', 'a'); canceled('a'); await loadTies('a');
+    relate(['a'], 'duplicates', 'b'); await wait(); expect(said()).toEqual(['b duplicates a']);
+});
+it('doesn’t offer its own repeat as what it’s like', async () => {
+    for (const [id, title] of [['a', 'Kettle boils dry'], ['b', 'Kettle boils over'], ['c', 'Something else']]) changes.take('issue', ticket(id, title), changes.ask());
+    const like = () => pickTie('duplicates', '', { issues: [data.issues.get('b')!] } as Parameters<typeof pickTie>[2]), alikes = (m = like()) => [m.items('').filter((i) => i.section === 'Alike').length, m.unsure];
+    expect(alikes()).toEqual([1, false]); row('a', 'duplicates', 'b'); await loadTies('b'); expect(alikes()).toEqual([0, true]);
 });
 it('adds it to those that lack it before it takes it off all', async () => {
     row('a', 'relates_to', 'c'); await loadTies('a'); relate(['a', 'b'], 'relates_to', 'c'); await wait(); expect(said()).toEqual(['a relates_to c', 'b relates_to c']);

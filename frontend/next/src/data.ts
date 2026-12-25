@@ -113,3 +113,5 @@ export const nameOf = (id: string) => { const i = data.issues.get(changes.real(i
 /** A document, by its title. */
 export const titled = (id: string) => { const p = data.papers.get(id); return p ? `“${short(p.title)}”` : gone.get(id) ?? 'a document'; };
 export const named = (ids: string[]) => (ids.length === 1 ? nameOf(ids[0]) : `${ids.length} issues`);
+/** The first few by name. */
+export const some = (keys: string[]) => (keys.length < 6 ? keys.join(', ') : `${keys.slice(0, 4).join(', ')} and ${keys.length - 4} more`);

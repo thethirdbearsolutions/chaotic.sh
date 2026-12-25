@@ -5,7 +5,7 @@ import { nameOf, openBlockers, tiesOf, changes, childrenOf, data, isNew, isOpen,
 import { type How } from './kinds.ts';
 import { loadThread } from './load.ts';
 import { flush, renamed, reply } from './writing.ts';
-import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickRepeat, pickStatus, type Decision } from './commands.tsx';
+import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickRepeat, pickStatus, real, type Decision } from './commands.tsx';
 import { byName, unplaced, type Line } from './desk.ts';
 import { Prose, Shown, Writing, type Hand } from './editor.tsx';
 import { mark } from './files.ts';
@@ -241,7 +241,8 @@ function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words'
 }
 
 export function Properties({ issue: i, on }: { issue: Issue; on?: Subject }) {
-    const s: Subject = on ?? { get issues() { return [data.issues.get(changes.real(i.id)) ?? i]; }, apply: (p, label) => { change([i.id], p, label); } };
+    // As by key: in triage a ticket you've placed stays under your hand.
+    const s: Subject = on ?? real([i.id]);
     const sprint = data.sprints.find((x) => x.id === i.sprint_id), epic = i.parent_id ? data.issues.get(i.parent_id) : null;
     const row = (part: string, name: string, make: (s: Subject) => MenuSpec, icon: React.ReactNode, value: React.ReactNode, empty = false) => (
         <button className="prop" data-prop={part} data-empty={empty || undefined} title={name} onClick={(e) => show({ ...make(s), at: e.currentTarget.getBoundingClientRect(), about: undefined })}>{icon}<span>{value}</span></button>

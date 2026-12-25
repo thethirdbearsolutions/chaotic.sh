@@ -12,7 +12,7 @@ let p = await ctx.newPage(), bad = 0;
 p.on('pageerror', (e) => { bad++; console.log('page error', e.message); });
 const press = async (...ks) => { for (const k of ks) { await p.keyboard.press(k); await p.waitForTimeout(60); } };
 const type = async (t) => { await p.keyboard.type(t); await p.waitForTimeout(60); };
-const want = async (what, f) => { let got; for (let n = 0; n < 20; n++) { got = await f(); if (got === true) break; await p.waitForTimeout(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
+const want = async (what, f, tries = 20) => { let got; for (let n = 0; n < tries; n++) { got = await f(); if (got === true) break; await p.waitForTimeout(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
 const shot = (name) => shots && p.screenshot({ path: `${shots}/${name}.png` });
 const chip = () => p.locator('.picked b').innerText({ timeout: 300 }).catch(() => 'none');
 const toast = () => p.locator('.toast').innerText({ timeout: 300 }).catch(() => 'none');
@@ -83,10 +83,10 @@ await press('f'); await type('lantern oil'); await press('Enter'); await want('u
 await press('Escape', 'Shift+F'); await press('f'); await type('candle'); await press('Enter', 'Control+a');
 await want('everything the filter shows, far more than fits the screen', async () => (await chip()) === '70 selected'); await shot('5-seventy');
 sent.length = 0;
-await press('s', '2'); await want('seventy at once', () => every(crowd, (i) => i.status === 'todo'));
+await press('s', '2'); await want('seventy at once', () => every(crowd, (i) => i.status === 'todo'), 100); // All of them, before undo: else it asks for more.
 await want('in two requests', async () => (sent.length === 2 && sent.every((x) => x.endsWith('/batch'))) || sent);
 sent.length = asked.length = 0;
-await press('Control+z'); await want('and back with one key', () => every(crowd, (i) => i.status === 'backlog'));
+await press('Control+z'); await want('and back with one key', () => every(crowd, (i) => i.status === 'backlog'), 100);
 await want('in as few', async () => (sent.length <= 2 && asked.filter((x) => !x.includes('activities')).length <= 2) || [sent, asked]);
 // The line goes, and the server does it all the same.
 let gone = 1; await p.route('**/issues/batch', async (r) => { if (gone-- > 0) { void fetch(r.request().url(), { method: 'POST', headers: r.request().headers(), body: r.request().postData() }); await p.waitForTimeout(20); await r.abort(); } else await r.continue(); });

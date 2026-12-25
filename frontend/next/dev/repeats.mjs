@@ -103,4 +103,11 @@ const odd = await make('Xylophone', { status: 'todo', priority: 'low' }); await 
 await press('m', 'm'); await want('nothing is chosen for you', async () => is([await p.locator('.menu .item').count() > 0, await p.locator('.menu .item[data-on]').count()], [true, 0])); await press('Enter'); await want('so Enter does nothing', async () => is(await state(odd), 'todo')); await press('ArrowDown'); await want('down goes to the first', async () => is(await p.locator('.menu .item').first().getAttribute('data-on'), 'true')); await press('Escape');
 const long = await make(`Repeat of something ${'very '.repeat(60)}long`, { status: 'todo', priority: 'low' }); await call('POST', `/issues/${odd.id}/relations`, { related_issue_id: long.id, relation_type: 'duplicates' });
 await want('a long title ends in the column', async () => { const [a, b] = await Promise.all(['.page .up', '.page .name'].map((x) => p.locator(x).first().boundingBox())); return a.x + a.width <= b.x + b.width + 1 || [a, b]; });
+// Kept as the one to do: it can't be canceled in favour of its own repeat.
+const kept = await make('Printer prints upside down', { status: 'todo', priority: 'low' }), closed = await make('Printer: everything upside down', { status: 'todo', priority: 'low' });
+await call('POST', `/issues/${closed.id}/relations`, { related_issue_id: kept.id, relation_type: 'duplicates' }); await call('PATCH', `/issues/${closed.id}`, { status: 'canceled' });
+await p.goto(`${base}/next/issue/${kept.identifier}`); await want('open the one that was kept', async () => (await p.locator('.page .name').inputValue()) === kept.title && (await text('body')).includes(closed.title));
+await pickOne(['m', 'm'], closed); await press('Enter'); await want('it says which is a repeat of which', async () => (await text('.toast')).includes(`${closed.identifier} is a repeat of ${kept.identifier} already`) || await text('.toast'));
+await want('and how to turn it round', async () => (await text('.toast')).includes(`reopen ${closed.identifier} and take that link off first`) || await text('.toast'));
+await p.waitForTimeout(800); await want('and it stays open, with its link', async () => is([await state(kept), await ties(kept)], ['todo', [`duplicates incoming ${closed.identifier}`]]));
 await browser.close(); process.exit(bad ? 1 : 0);
