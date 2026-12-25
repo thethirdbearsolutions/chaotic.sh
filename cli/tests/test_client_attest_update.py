@@ -197,6 +197,7 @@ def test_a_refusal_after_a_note_was_kept_says_which(older_server):
     with pytest.raises(APIError, match="Pending ritual: docs(.|\n)*Recorded: run-tests") as caught:
         Client().update_issue("i1", status="done", attest={"run-tests": "n"})
     assert (server.notes, server.status) == ({"run-tests": "n"}, "backlog")
+    assert "other changes" not in str(caught.value)
     assert caught.value.detail["attested"] == ["run-tests"]
     assert caught.value.error_code == "ticket_rituals_pending"
 
