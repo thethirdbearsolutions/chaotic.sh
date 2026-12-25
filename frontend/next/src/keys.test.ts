@@ -4,7 +4,7 @@ import { COMMANDS, MODES, keyOf } from './commands.tsx';
 
 it('has one meaning for a key, wherever two of them could be meant at once', () => {
     // These share a key and say themselves when each is meant. Any other pair is a mistake.
-    const shared: Record<string, string[]> = { y: ['crew-yes', 'going-yes', 'first'], n: ['crew-no', 'going-no', 'second'], p: ['going-next', 'priority'], enter: ['crew-ticket', 'going-open', 'open'], o: ['crew-ticket', 'going-open', 'open'], r: ['crew-write', 'reply'], d: ['crew-you', 'archive', 'done'], down: ['line', 'down'], up: ['lineup', 'up'], 'mod+shift+c': ['copyurl', 'copypaper'] };
+    const shared: Record<string, string[]> = { y: ['crew-yes', 'going-yes', 'first'], n: ['crew-no', 'going-no', 'second'], p: ['going-next', 'priority'], enter: ['crew-ticket', 'going-open', 'open'], o: ['crew-ticket', 'going-open', 'open'], r: ['crew-write', 'reply'], d: ['crew-you', 'done'], down: ['line', 'down'], up: ['lineup', 'up'], 'mod+shift+c': ['copyurl', 'copypaper'] };
     const by = new Map<string, string[]>();
     for (const c of COMMANDS) for (const k of c.keys ?? []) by.set(k, [...(by.get(k) ?? []), c.id]);
     for (const [k, ids] of by) if (ids.length > 1) expect(ids, k).toEqual(shared[k]);
