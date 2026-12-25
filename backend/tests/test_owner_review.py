@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import pytest_asyncio
 
-from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueStatus, IssueType, OwnerReview, RitualTrigger
+from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueStatus, IssueType, OwnerReview, RitualTrigger, TeamRole
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.project import OxydeProject
@@ -17,6 +17,7 @@ from app.oxyde_models.user import OxydeUser
 from app.services import owner_review
 from app.services.issue_service import IssueService
 from app.services.ritual_service import RitualService
+from app.services.team_service import TeamService
 
 from .test_claim_before_approval import _headers, web  # noqa: F401
 
@@ -115,6 +116,40 @@ async def test_an_edit_does_not_look_again_who_is_asleep(
     assert set(await _asked(ticket)) == {crew["Post"].id, test_user.id, user2_in_team.id}
     monkeypatch.setattr(owner_service, "is_asleep", lambda use: False)
     assert await rename_and_promote("two", "member") == {crew["Post"].id, test_user.id}
+
+
+async def test_an_admin_who_owns_it_is_asked_alone(
+    crew, ticket, ritual, attest, client, web, test_user, test_team, test_project, user2_in_team,  # noqa: F811
+):
+    """Every admin was asked, and not because the owner was asleep."""
+    async def patch(path, **body):
+        r = await client.patch(f"/api/{path}", headers=web, json=body)
+        assert r.status_code == 200, r.text
+    await patch(f"teams/{test_team.id}/members/{user2_in_team.id}", role="admin")
+    await patch(f"rituals/{ritual.id}", owner_review=None)
+    await patch(f"projects/{test_project.id}/owners/{test_user.id}", builds=["src/inbox"])
+    await patch(f"issues/{ticket.id}", owner_id=test_user.id)
+    await attest(crew["Ada"])
+    assert set(await _asked(ticket)) == {test_user.id, user2_in_team.id}
+    await patch(f"rituals/{ritual.id}", owner_review="wait")
+    asked = await _asked(ticket)
+    assert set(asked) == {test_user.id} and "asleep" not in asked[test_user.id].body
+
+
+async def test_an_owner_who_is_back_in_the_team_is_asked(
+    crew, ticket, attest, client, web, test_user, test_team, test_project, user2_in_team,  # noqa: F811
+):
+    r = await client.patch(
+        f"/api/projects/{test_project.id}/owners/{user2_in_team.id}", headers=web, json={"builds": ["src/inbox"]})
+    assert r.status_code == 200, r.text
+    r = await client.patch(f"/api/issues/{ticket.id}", headers=web, json={"owner_id": user2_in_team.id})
+    assert r.status_code == 200, r.text
+    await attest(crew["Ada"])
+    assert set(await _asked(ticket)) == {user2_in_team.id}
+    r = await client.delete(f"/api/teams/{test_team.id}/members/{user2_in_team.id}", headers=web)
+    assert r.status_code == 204 and set(await _asked(ticket)) == {test_user.id}
+    await TeamService().add_member(test_team, user2_in_team, TeamRole.MEMBER)
+    assert set(await _asked(ticket)) == {user2_in_team.id}
 
 
 async def test_a_sleeping_owner_is_not_the_only_one_told(part, crew, ticket, attest, decide, test_user, monkeypatch):

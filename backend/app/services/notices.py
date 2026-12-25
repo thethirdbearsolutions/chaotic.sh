@@ -283,6 +283,10 @@ def _new_words(entry: OxydeInboxEntry, notice: Notice) -> dict:
     return {name: value for name, value in _words(notice).items() if getattr(entry, name) != value}
 
 
+#: Why the admins are asked beside a ticket's owners.
+MAY_BE_ASLEEP = "can answer it, but may be asleep"
+
+
 async def correct(
     waits: Sequence[Event], *, only: str | None = None, wake: bool = True, asleep_as_asked: bool = False,
 ) -> None:
@@ -296,7 +300,7 @@ async def correct(
     ``only``: where nobody has been asked at all, as of a review older than
     the inbox, nobody else is now. ``asleep_as_asked``: the change is no
     reason to look again whether a ticket's owner is asleep, so the admins
-    are asked beside them only where they were."""
+    are asked beside them only where the entries say so."""
     entries = defaultdict(list)
     for chunk in in_chunks({wait.ritual.id for wait in waits}):
         for e in await OxydeInboxEntry.objects.filter(
@@ -305,10 +309,9 @@ async def correct(
             entries[e.kind, e.issue_id, e.ritual_id].append(e)
     for wait in waits:
         if asleep_as_asked and isinstance(wait, ReviewRequested) and wait.answers:
-            owners = {o.user_id for o in wait.answers.owners}
-            asked = {e.recipient_user_id for e in entries[InboxEntryKind.REVIEW_REQUESTED, wait.issue.id, wait.ritual.id]}
-            if owners and owners <= asked:
-                wait = replace(wait, admins_too=asked != owners)
+            asked = entries[InboxEntryKind.REVIEW_REQUESTED, wait.issue.id, wait.ritual.id]
+            if {o.user_id for o in wait.answers.owners} <= {e.recipient_user_id for e in asked}:
+                wait = replace(wait, admins_too=any((e.body or "").endswith(f"{MAY_BE_ASLEEP}._") for e in asked))
         for asks in await wait.notices():
             standing = entries[asks.kind, asks.issue_id, asks.ritual_id]
             if reworded := [e for e in standing if e.recipient_user_id in asks.to and _new_words(e, asks)]:
@@ -744,7 +747,7 @@ class ReviewRequested(Event):
             if answers.owners and (answers.all_asleep if self.admins_too is None else self.admins_too):
                 to = list(dict.fromkeys([*to, *await _the_admins(self)]))
                 names = " and ".join(name_of(o.model_dump()) for o in answers.owners)
-                why = f"{names} can answer it, but may be asleep"
+                why = f"{names} {MAY_BE_ASLEEP}"
             if why:
                 body = f"{body}\n\n_Asked of the team admins because {why}._".strip()
         return [Notice(

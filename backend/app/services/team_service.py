@@ -301,11 +301,15 @@ class TeamService:
     async def _role_changed(team_id: str, user_id: str, old: TeamRole | None, new: TeamRole | None) -> None:
         """Somebody became an admin of the team or stopped being one: what
         waits on the admins is asked of them now, or no more (CHT-2716).
-        Inside the transaction that changes it."""
-        from app.services import waits  # it imports this module
+        Somebody who is back may look after something still. Inside the
+        transaction that changes it."""
+        from app.services import waits  # they import this module
+        from app.services.owner_service import OwnerService
 
         if (old in _PRIVILEGED) != (new in _PRIVILEGED):
             await waits.admin_changed(team_id, user_id)
+        if old is None:
+            await OwnerService().ask_anew(of=[user_id])
 
     async def update_member_role(
         self, member: OxydeTeamMember, role: TeamRole, *, actor_id: str | None,

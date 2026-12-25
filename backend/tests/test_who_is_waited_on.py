@@ -134,7 +134,7 @@ class Team:
                 statuses.append("canceled")
             await self.call("PATCH", f"/issues/{issue.id}", self.one_of(
                 *({"status": s, "estimate": 1} for s in statuses),
-                {"assignee_id": agent.id}, {"assignee_id": None}, {"owner_id": agent.id}, {"owner_id": None},
+                {"assignee_id": agent.id}, {"assignee_id": None}, {"owner_id": (await self.any(OxydeUser)).id}, {"owner_id": None},
                 {"estimate": self.one_of(1, 5)}, {"priority": self.one_of("high", "low")}, {"title": "Another title"},
             ), by=await self.someone())
 
@@ -161,8 +161,7 @@ class Team:
             await self.call("DELETE", f"/teams/{self.team.id}/members/{member.user_id}")
 
     async def change_parts(self):
-        agent = await self.any(OxydeUser, is_agent=True)
-        path = f"/projects/{self.project.id}/owners/{agent.id}"
+        path = f"/projects/{self.project.id}/owners/{(await self.any(OxydeUser)).id}"
         if self.random.random() < 0.2:
             await self.call("DELETE", path)
         else:
@@ -327,6 +326,28 @@ async def test_new_words_ask_nobody_who_was_never_asked(waiting, test_user, push
     await OxydeInboxEntry.objects.filter(ritual_id=waiting.review.id).delete()
     await waiting("PATCH", f"/rituals/{waiting.review.id}", {"name": "look-again", "prompt": "Is it?", "approval_mode": "review"})
     assert (await _asked(test_user), pushed) == (waiting.asks[1:], [])
+
+
+@pytest.mark.asks_by_hand("an entry is taken away by hand")
+async def test_new_words_wake_nobody(waiting, test_team, user2_in_team, pushed):
+    """Somebody who was an admin already when nothing asked a new one finds it in their inbox."""
+    await waiting("PATCH", f"/teams/{test_team.id}/members/{user2_in_team.id}", {"role": "admin"})
+    await OxydeInboxEntry.objects.filter(ritual_id=waiting.review.id, recipient_user_id=user2_in_team.id).delete()
+    pushed.clear()
+    await waiting("PATCH", f"/rituals/{waiting.review.id}", {"name": "look-again"})
+    assert "Review requested: look-again on" in " ".join(await _asked(user2_in_team)) and pushed == []
+
+
+async def test_turned_on_while_somebody_turned_it_off(waiting, test_user):
+    """What changed is told from the row as it is, not as it was read before the change."""
+    from app.schemas.ritual import RitualUpdate
+    from app.services.ritual_service import RitualService
+
+    read_before = await OxydeRitual.objects.get(id=waiting.review.id)
+    await waiting("PATCH", f"/rituals/{waiting.review.id}", {"is_active": False})
+    assert waiting.asks[0] not in await _asked(test_user)
+    await RitualService().update(read_before, RitualUpdate(is_active=True))
+    assert waiting.asks[0] in await _asked(test_user)
 
 
 @pytest.mark.parametrize("away,back", [
