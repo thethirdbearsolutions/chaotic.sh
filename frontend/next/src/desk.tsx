@@ -57,7 +57,7 @@ export function Desk() {
                             <button key={l.id} className="letter" role="option" tabIndex={-1} aria-selected={l.id === p.focus} data-focus={l.id === p.focus || undefined} data-fresh={l.fresh || undefined} data-gone={l === gone || undefined} data-warn={['stopped', 'drift'].includes(l.kind) || undefined} onClick={() => { p.focus = l.id; changed(); }}>
                                 {ICON[l.kind] && !l.who ? <span className="tile"><Icon is={ICON[l.kind]!} /></span> : <Face id={l.who ?? l.issue?.assignee_id ?? null} size={26} />}
                                 <span className="text"><span className="title">{l.title}</span><span className="line">{l === gone ? (under ? `Now under “${under.title}”` : 'No longer waiting here') : l.line}</span></span>
-                                <span className="end">{l.issue && <StatusIcon is={l.issue.status} />}{(!l.issue && !l.paper && l.kind !== 'notice') || !l.at ? null : <time>{ago(l.at)}</time>}</span>
+                                <span className="end">{l.issue && <span className="of">{data.projects.length > 1 && data.projects.find((x) => x.id === l.issue!.project_id)?.key}<StatusIcon is={l.issue.status} /></span>}{(!l.issue && !l.paper && l.kind !== 'notice') || !l.at ? null : <time>{ago(l.at)}</time>}</span>
                             </button>))}
                     </section>; })}
                 </div>

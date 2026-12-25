@@ -605,7 +605,7 @@ export function strays(open?: string) {
 }
 
 // ---- saying what happened ----------------------------------------------------
-export interface Toast { id: string; text: string; detail?: string; bad?: boolean; undo?: boolean; /** Tickets it's about, to go on with. */ these?: string[] }
+export interface Toast { id: string; text: string; detail?: string; /** What it is that was undone. */ was?: string; bad?: boolean; undo?: boolean; /** Tickets it's about, to go on with. */ these?: string[] }
 export const toasts: Toast[] = [];
 const fading = new Map<string, number>();
 export function toast(text: string, more: Partial<Omit<Toast, 'text'>> = {}) {
@@ -680,8 +680,9 @@ function news(step: Step) {
     if (turn === 'undid' || turn === 'redid') {
         const none = !step.changes.length;
         const part = left.length > 0;
-        // What it was comes first: “Undone: moved to Canceled” reads as if it had just been canceled.
-        toast(`${ofOnly(label, step.changes.filter((c) => c.kind === 'issue').map((c) => c.ref))}: ${none ? (turn === 'undid' ? 'could not undo' : 'could not do again') : turn === 'undid' ? (part ? 'only partly undone' : 'undone') : part ? 'only partly done again' : 'done again'}`, { id: step.id, detail, bad: none || left.some((l) => l.reason === 'refused') });
+        // Apart, and struck out if it's undone: in one line with it, “moved to Canceled” reads as if it had just been canceled.
+        const what = ofOnly(label, step.changes.filter((c) => c.kind === 'issue').map((c) => c.ref)), gone = turn === 'undid' && !none && !part;
+        toast(turn === 'undid' ? (none ? 'Could not undo' : part ? 'Only partly undone' : 'Undone') : none ? 'Could not do again' : part ? 'Only partly done again' : 'Done again', { id: step.id, was: gone ? what : undefined, detail: gone ? detail : [what, detail].filter(Boolean).join('\n'), bad: none || left.some((l) => l.reason === 'refused') });
         return;
     }
     // The list of what isn't saved says it already, and stays.

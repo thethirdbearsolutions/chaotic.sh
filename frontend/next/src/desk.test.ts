@@ -28,7 +28,7 @@ it('judges an agent the same when it has dropped off the roster', () => {
     const on = world([a, b], { ...x, people: here }), off = world([a, b], { ...x, people: new Map([person('ada', false)]), known: here });
     const lines = (w: World) => desk(w).map((l) => [l.id, l.part, l.kind, l.who, l.line]);
     expect(lines(off)).toEqual(lines(on));
-    expect(at(off, a.id)).toMatchObject({ who: 'wren', line: 'Wren is stopped until you decide' });
+    expect(at(off, a.id)).toMatchObject({ who: 'wren', line: 'Wren asks for your approval and can’t go on' });
     expect(at(off, b.id)).toMatchObject({ part: 'look', kind: 'told' });
     // A notice may leave the name out.
     const nameless = [entry('mention', b, '@ada is this safe?', { source_user_name: null })];
@@ -72,7 +72,7 @@ describe('what needs you', () => {
     });
     it('has an approval whether or not there was ever a notice of it, and names who asks', () => {
         const i = issue({ assignee_id: 'bob' }), w = (x: Partial<Approval>) => world([i], { approvals: new Map([[i.id, [approval('Rook', x)]]]) });
-        for (const mode of ['gate', 'review'] as const) expect(at(w({ approval_mode: mode }), i.id)).toMatchObject({ kind: 'approve', who: 'rook', line: 'Rook is stopped until you decide' });
+        for (const mode of ['gate', 'review'] as const) expect(at(w({ approval_mode: mode }), i.id)).toMatchObject({ kind: 'approve', who: 'rook', line: 'Rook asks for your approval and can’t go on' });
     });
     it('has nothing for somebody who may not approve, and doesn’t call the one who waits quiet', () => {
         const i = issue({ status: 'in_progress', assignee_id: 'wren', updated_at: h(9) });
@@ -91,7 +91,7 @@ describe('what needs you', () => {
         const [a, b] = [issue(), issue()], w = world([a, b, issue({ status: 'in_progress', assignee_id: 'rook' })], { approvals: new Map([[a.id, [approval('Rook', { requested_at: h(9) })]], [b.id, [approval('Wren')]]]) });
         const needs = desk(w).filter((l) => l.part === 'needs');
         expect(needs.map((l) => l.id)).toEqual([b.id, a.id]);
-        expect(needs[0].line).toBe('Wren is stopped until you decide');
+        expect(needs[0].line).toBe('Wren asks for your approval and can’t go on');
         expect(needs[1].line).toBe('Rook asks for your approval');
     });
     it('is one line for a ticket, however much happened on it', () => {
@@ -102,7 +102,7 @@ describe('what needs you', () => {
     });
     it('counts an agent as stopped while the ticket it asks about is still under way', () => {
         const i = issue({ status: 'in_progress', assignee_id: 'wren' }), approvals = new Map([[i.id, [approval('Wren')]]]);
-        expect(at(world([i], { approvals }), i.id)!.line).toBe('Wren is stopped until you decide');
+        expect(at(world([i], { approvals }), i.id)!.line).toBe('Wren asks for your approval and can’t go on');
         expect(at(world([{ ...i, claim_pending_review: true }], { approvals }), i.id)!.line).toBe('Wren asks for your approval');
     });
     it('takes the last word on your ticket for a question only if it is one, and for you', () => {

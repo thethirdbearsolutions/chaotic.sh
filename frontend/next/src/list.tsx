@@ -10,10 +10,12 @@ import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, Verdict, once, us
 import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
 
 export const TALL = 32;
+/** In triage a title has two lines: reading them is what that page is for. */
+const TALLER = 52;
 const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', search: 'Search', epic: 'Epic', desk: 'Desk', issue: '', document: '' };
 
-/** How many wait in triage, counted as the list counts them: one you have touched stays until you leave. */
-export const newIn = (p: { id: string; key: string }) => { const stay = place(`triage/${p.key}`).stay, there = where().view === 'triage'; return [...data.issues.values()].filter((i) => i.project_id === p.id && (isNew(i) || (there && stay.has(i.id) && i.status === 'backlog'))).length; };
+/** How many are left to place. One you've just placed stays in the list until you leave it, and doesn't count. */
+export const newIn = (p: { id: string }) => [...data.issues.values()].filter((i) => i.project_id === p.id && isNew(i)).length;
 /** What you've selected stays where you can see it, whatever becomes of it, until you let it go. */
 function belongs(w: Where, stay: Set<string>) {
     const p = data.projects.find((x) => x.key === w.project)?.id, sprint = p && activeSprint(p)?.id;
@@ -70,7 +72,7 @@ export function useLines(w: Where, version: number) {
 }
 
 export function List({ version }: { version: number }) {
-    const w = where(), key = listKey(w), p = place(key), split = w.view === 'triage';
+    const w = where(), key = listKey(w), p = place(key), split = w.view === 'triage', tall = split ? TALLER : TALL;
     // Another filter, another selection: what it hides isn't selected.
     if (p.under !== p.filters) {
         const pass = passes(p.filters), left = p.whole?.[1] === p.picked, wider = left && p.filters.length === p.under?.length;
@@ -80,7 +82,7 @@ export function List({ version }: { version: number }) {
         p.under = p.filters;
     }
     const { lines, ids, fit, odd, total } = useLines(w, version);
-    const { ref, from, to, onScroll } = useWindow(lines.length, TALL, p.scroll);
+    const { ref, from, to, onScroll } = useWindow(lines.length, tall, p.scroll);
     const [byKey, setByKey] = useState(true);
     // An issue that left the list hands its place to the one that took its spot.
     const held = (split || screen.peek) && !!p.focus && p.hold === p.focus && !ids.includes(p.focus) && data.issues.has(p.focus);
@@ -104,9 +106,9 @@ export function List({ version }: { version: number }) {
     useLayoutEffect(() => {
         if (!byKey || !p.focus) return;
         const n = lines.findIndex((l) => 'issue' in l && l.issue.id === p.focus), el = ref.current!;
-        const top = n * TALL, head = split ? 0 : TALL;
+        const top = n * tall, head = split ? 0 : tall;
         if (top - head * 2 < el.scrollTop) el.scrollTop = Math.max(0, top - head * 2);
-        else if (top + TALL * 3 > el.scrollTop + el.clientHeight) el.scrollTop = top + TALL * 3 - el.clientHeight;
+        else if (top + tall * 3 > el.scrollTop + el.clientHeight) el.scrollTop = top + tall * 3 - el.clientHeight;
     }, [p.focus, lines, byKey]);
     const on = useCallback((what: string, id: string, el: Element) => {
         const q = place(key);
@@ -119,17 +121,17 @@ export function List({ version }: { version: number }) {
     }, [key]);
     const focus = p.focus ? data.issues.get(p.focus) : null;
     let stuck: Line | undefined;
-    for (let n = Math.floor((ref.current?.scrollTop ?? p.scroll) / TALL); n >= 0 && !stuck; n--) if (lines[n] && 'head' in lines[n]) stuck = lines[n];
+    for (let n = Math.floor((ref.current?.scrollTop ?? p.scroll) / tall); n >= 0 && !stuck; n--) if (lines[n] && 'head' in lines[n]) stuck = lines[n];
     const head = (l: Head) => <button key={`h${l.head}`} className="group" onClick={() => { p.shut = new Set(p.shut); if (!p.shut.delete(l.head)) p.shut.add(l.head); changed(); }}><Icon is={l.shut ? 'right' : 'down'} />{l.icon}<b>{l.name}</b><span className="note">{l.count}</span></button>;
     // Titles line up whatever the numbers: the column fits the longest one.
     const longest = useMemo(() => ids.reduce((was, id) => { const k = data.issues.get(id)?.identifier ?? ''; return k.length > was.length ? k : was; }, ''), [ids]);
     const rows = (
         <div className="rows" ref={ref} role="grid" aria-label={title} data-split={split || undefined} style={{ '--longest': JSON.stringify(longest) } as CSSProperties} onScroll={() => { p.scroll = ref.current!.scrollTop; onScroll(); }}>
             {stuck && <div className="stuck">{head(stuck as Head)}</div>}
-            <div style={{ height: lines.length * TALL + (split ? 0 : 48), position: 'relative' }}>
-                <div style={{ transform: `translateY(${from * TALL}px)` }}>
+            <div style={{ height: lines.length * tall + (split ? 0 : 48), position: 'relative' }}>
+                <div style={{ transform: `translateY(${from * tall}px)` }}>
                     {lines.slice(from, to).map((l) => 'issue' in l
-                        ? split ? <button key={l.issue.id} className="row slim" data-id={l.issue.id} data-picked={p.picked.has(l.issue.id) || undefined} aria-pressed={p.picked.size ? p.picked.has(l.issue.id) : undefined} data-focus={l.issue.id === p.focus || undefined} onClick={(e) => on('open', l.issue.id, e.currentTarget)}>{p.picked.size > 0 && <span className="box">{p.picked.has(l.issue.id) && <Icon is="check" />}</span>}<PriorityIcon is={l.issue.priority} /><span className="title">{l.issue.title}</span><span className="gap" />{decided(l.issue) && !data.approvals.get(l.issue.id)?.length && <Verdict is={decided(l.issue)!.verdict} />}{l.issue.assignee_id && <Face id={l.issue.assignee_id} />}<span className="key">{l.issue.identifier}</span></button>
+                        ? split ? <button key={l.issue.id} className="row slim" data-placed={!isNew(l.issue) || undefined} data-id={l.issue.id} data-picked={p.picked.has(l.issue.id) || undefined} aria-pressed={p.picked.size ? p.picked.has(l.issue.id) : undefined} data-focus={l.issue.id === p.focus || undefined} onClick={(e) => on('open', l.issue.id, e.currentTarget)}>{p.picked.size > 0 && <span className="box">{p.picked.has(l.issue.id) && <Icon is="check" />}</span>}<PriorityIcon is={l.issue.priority} /><span className="title" title={l.issue.title}>{l.issue.title}</span><span className="gap" /><span className="end"><span className="key">{l.issue.identifier}</span>{(!isNew(l.issue) || decided(l.issue)) && <span className="of">{decided(l.issue) && !data.approvals.get(l.issue.id)?.length ? <Verdict is={decided(l.issue)!.verdict} /> : !isNew(l.issue) && <><Icon is="check" />Placed</>}{l.issue.assignee_id && <Face id={l.issue.assignee_id} size={16} />}</span>}</span></button>
                             : <Row key={l.issue.id} issue={l.issue} focused={l.issue.id === p.focus} picked={p.picked.has(l.issue.id)} on={on} blocked={isOpen(l.issue) && openBlockers(l.issue.id).length > 0} asks={!!data.approvals.get(l.issue.id)?.length} said={decided(l.issue)?.verdict}
                                 parent={(p.group ?? 'status') !== 'epic' && w.view !== 'epic' && l.issue.parent_id ? data.issues.get(l.issue.parent_id)?.title : undefined} />
                         : head(l))}
@@ -142,7 +144,7 @@ export function List({ version }: { version: number }) {
         <main className="panel">
             <Bar title={title}>
                 {['active', 'backlog', 'all'].includes(w.view) && <nav className="tabs">{(['active', 'backlog', 'all'] as const).map((v) => <button key={v} aria-current={v === w.view || undefined} onClick={() => go(`/next/${w.project}/${v}`)}>{TITLES[v]}</button>)}</nav>}
-                <span className="note">{total}</span>
+                <span className="note">{split && project() ? (total ? newIn(project()!) ? `${newIn(project()!)} to place` : 'All placed' : '') : total}</span>
                 {p.filters.map((f) => <span className="chip" key={f.field}>{f.label} {f.field === 'title' ? 'has' : 'is'} <b>{f.values.map((v) => v.label).join(' or ')}</b><button aria-label={`Remove ${f.label} filter`} onClick={() => { p.filters = p.filters.filter((x) => x !== f); changed(); }}><Icon is="x" /></button></span>)}
                 <span className="gap" />
                 {!split && <><Tool id="filter" icon="filter" name="Filter" k="f" /><Tool id="display" icon="sliders" name="Group and order" k="shift+v" /></>}
@@ -184,7 +186,7 @@ function SprintSide() {
             <dl><dt><Dot c="var(--done)" />Finished</dt><dd>{points(s.points_spent)}{s.budget !== null && <span className="note"> of {s.budget}</span>}</dd><dt><Dot c="var(--in-progress)" />Under way</dt><dd>{points(moving)}</dd><dt><Dot c="var(--faint)" />Not started</dt><dd>{points(sum(open) - moving)}</dd></dl>
             {!asks.length && !stuck.length && <p className="note">Nothing is in the way.</p>}
             {block('Waiting on you', asks, (i) => `${data.approvals.get(i.id)![0].requested_by_name} asks for approval`)}
-            {block('Blocked', stuck, (i) => `by ${openBlockers(i.id).map((b) => { const x = data.issues.get(b)!; return `${x.title}${x.assignee_id === data.me ? ', which is yours' : ''}`; }).join('; ')}`)}
+            {block('Blocked', stuck, (i) => `by ${openBlockers(i.id).map((b) => { const x = data.issues.get(b)!; return `${x.title} (${x.assignee_id === data.me ? 'yours' : x.assignee_id ? data.known.get(x.assignee_id)?.name ?? 'somebody else’s' : 'nobody has it'})`; }).join('; ')}`)}
             <div className="related"><h3>Still open</h3>{people.map((x) => <div className="prop" key={x.id ?? ''}><Face id={x.id} /><span>{x.id ? data.known.get(x.id)?.name ?? 'Someone' : 'No assignee'}</span><span className="gap" /><span className="note">{x.n}</span></div>)}</div>
         </aside>
     );

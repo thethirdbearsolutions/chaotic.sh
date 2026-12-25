@@ -120,7 +120,7 @@ await want('three canceled', () => every(oil, (i) => i.status === 'canceled')); 
 await press('s'); await type('done'); await press('Enter'); await want('two are done, and it asks about the third', async () => (/spill-check/.test(await p.locator('.draft.ask').innerText({ timeout: 300 }).catch(() => '')) && (await now(oil)).filter((i) => i.status === 'done').length === 2) || [await toast(), (await now(oil)).map((i) => i.status)]);
 await type('None did.'); await press('Control+Enter'); await want('then the third', () => every(oil, (i) => i.status === 'done')); await shot('7-answered');
 await want('and says it of that one', async () => { const t = await p.locator('.toast').allInnerTexts(); return (t.some((x) => x.includes(`${oil[2].identifier} moved to Done`)) && !t.some((x) => /[13] issues/.test(x))) || t; });
-await press('Control+z', 'Control+z'); await want('undo counts those it was about', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(' | '); return /2 issues moved to Done: undone/.test(t) || t; });
+await press('Control+z', 'Control+z'); await want('undo counts those it was about', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(' | '); return /Undone\s+2 issues moved to Done/.test(t) || t; });
 
 await press('Escape'); const spill = await call('POST', `/projects/${seed.project}/issues`, { title: 'Oil can 3', estimate: 2, status: 'todo' }), clean = await call('POST', `/projects/${seed.project}/issues`, { title: 'Oil can 4', estimate: 1, status: 'todo' });
 await p.waitForTimeout(800); await press('Control+a', 's'); await type('done'); await p.keyboard.press('Enter'); await p.keyboard.press('Control+z'); await p.waitForTimeout(2500);

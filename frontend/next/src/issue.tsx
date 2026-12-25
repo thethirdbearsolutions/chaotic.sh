@@ -47,8 +47,8 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                     {/* What was asked for stays the same field when an approval comes or goes. */}
                     <div className={wants ? 'beside' : undefined}>
                         <section>{wants && <h3>What was asked for</h3>}<Description key={`d${same}`} issue={i} /></section>
-                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{asker && <Face id={asker} />}{wants.requested_by_name}{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}<span className="gap" />{wants.ritual_name}</h3>
-                            {wants.ritual_prompt && <p className="note">Asked: {wants.ritual_prompt}</p>}
+                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{asker && <Face id={asker} />}{wants.requested_by_name}{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}</h3>
+                            {wants.ritual_prompt && <p className="note">“{wants.ritual_name}” asks: {wants.ritual_prompt}</p>}
                             {wants.attestation_note ? <Prose md={wants.attestation_note} /> : <p className="note">Nothing yet. It waits for your word.</p>}</section>}
                     </div>
                     {wants && <Choice yes="Approve" no="Send back" on={{ kind: 'approval', issue: i, approval: wants }} />}
@@ -90,13 +90,13 @@ export const Choice = ({ yes, no, on, children }: { yes: string; no?: string; on
 function WhatWasSaid({ issue: i }: { issue: Issue }) {
     const d = decided(i);
     return d && <section className="verdict" data-verdict={d.verdict} aria-label="What was decided">
-        <header><Icon is={d.verdict === 'approved' ? 'check' : 'reply'} /><b>{verdictName[d.verdict]} by {d.by_id === data.me ? 'you' : who(d.by_id, d.by_name)}</b>{d.at && <time className="note" title={new Date(d.at).toLocaleString()}>{ago(d.at)}</time>}<span className="gap" /><span className="note">{d.ritual_name}</span></header>
+        <header><Icon is={d.verdict === 'approved' ? 'check' : 'reply'} /><b>{verdictName[d.verdict]} by {d.by_id === data.me ? 'you' : who(d.by_id, d.by_name)}</b>{d.at && <time className="note" title={new Date(d.at).toLocaleString()}>{ago(d.at)}</time>}<span className="gap" /><span className="note">for “{d.ritual_name}”</span></header>
         {d.note && <Prose md={d.note} />}
     </section>;
 }
 function Place({ issue: i }: { issue: Issue }) {
     const d = decisionOn(i);
-    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed in the backlog. Accept moves it to Todo.'}</p></Choice>;
+    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
 }
 
 function Description({ issue: i }: { issue: Issue }) {
@@ -179,6 +179,17 @@ export const Remark = ({ said: c }: { said: Comment }) => (
     <div className="comment" data-unsent={c.unsent || undefined}><header><Face id={c.author_id ?? 'gone'} /><b>{who(c.author_id, c.author_name)}</b><time title={new Date(c.created_at).toLocaleString()}>{ago(c.created_at)}</time></header><Prose md={c.content} /></div>
 );
 type Bit = { at: string; c?: Comment; a?: Activity; text?: string };
+/** Undone a moment later, it's one thing that happened: with the first half folded away, the second says something odd. */
+function thereAndBack(all: Bit[]): Bit[] {
+    const out: Bit[] = [];
+    for (const b of all) {
+        const was = out.at(-1), x = was?.a, y = b.a;
+        const back = x && y && x.activity_type === 'status_changed' && y.activity_type === x.activity_type && x.user_id === y.user_id && x.old_value === y.new_value && x.new_value === y.old_value && Date.parse(b.at) - Date.parse(was!.at) < 10 * 60_000;
+        if (back) out[out.length - 1] = { at: b.at, a: y, text: `moved it to ${statusName[y.old_value as Issue['status']] ?? y.old_value} and back to ${statusName[y.new_value as Issue['status']] ?? y.new_value}` };
+        else out.push(b);
+    }
+    return out;
+}
 
 /** `above`: what somebody said that's shown already, in full. */
 function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words']; /** The report that's shown already. */ shown?: string | null }) {
@@ -190,7 +201,7 @@ function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words'
     useEffect(() => { current.reply = () => { editor.current?.focus(); end.current?.scrollIntoView({ block: 'nearest' }); }; }, []);
     const bits = useMemo(() => {
         const all: Bit[] = [...(comments ?? []).map((c) => ({ at: c.created_at, c })), ...(activity ?? []).map((a) => ({ at: a.created_at, a, text: say(a) ?? undefined })).filter((b) => b.text)];
-        return all.sort((a, b) => a.at.localeCompare(b.at));
+        return thereAndBack(all.sort((a, b) => a.at.localeCompare(b.at)));
     }, [comments, activity]);
     // Long runs of small changes fold; what people said never does.
     const folded = every ? bits : bits.filter((b, n) => b.c || (b.a?.activity_type === 'ritual_attested' && b.a.new_value) || n === 0 || !bits[n + 1]?.a || !bits[n - 1]?.a);
@@ -214,7 +225,7 @@ function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words'
             {data.unread.has(i.id) && <p className="event" role="alert"><span>What was said here could not be loaded. Trying again…</span></p>}
             {!activity && !isNew(i.id) && !data.unread.has(i.id) && <p className="event loading"><span>Loading what was said…</span></p>}
             {folded.map((b) => b.c && above && b.c.author_id === above.by && b.c.content.trim() === above.text.trim() ? (
-                <p key={b.c.id} className="event"><Face id={b.c.author_id ?? 'gone'} size={14} /><span><b>{who(b.c.author_id, b.c.author_name)}</b> said what’s at the top</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
+                <p key={b.c.id} className="event"><Face id={b.c.author_id ?? 'gone'} size={14} /><span><b>{who(b.c.author_id, b.c.author_name)}</b> wrote the words at the top of this page</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
             ) : b.c ? (
                 <Remark key={b.c.id} said={b.c} />
             ) : b.a!.activity_type === 'ritual_attested' && b.a!.new_value && b.a!.new_value !== shown ? (

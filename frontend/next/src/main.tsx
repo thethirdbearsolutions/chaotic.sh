@@ -117,7 +117,7 @@ function Create() {
                 <textarea ref={title} className="name" rows={1} placeholder="Issue title" aria-label="Title" value={d.title} onChange={(e) => set({ title: e.target.value.replace(/\n/g, ' ') })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault(); (document.querySelector('.draft .prose') as HTMLElement)?.focus(); } }} />
                 <Writing key={again} value={d.description ?? ''} label="Description" hint="Add a description…" onChange={(md) => set({ description: md })} onSend={(how) => send(how === 'send+')} onEscape={shut} />
                 <div className="props"><Properties issue={d} on={subject} /></div>
-                <footer><span className="note">Tab past the text, then <Keys k="p" /> <Keys k="a" /> <Keys k="l" /> as anywhere, or <Keys k="mod+k" /></span><span className="gap" /><button className="main" onClick={() => send(false)}>Create issue <Keys k="mod+enter" /></button></footer>
+                <footer><span className="note"><Keys k="mod+k" /> and say it: “high bug”</span><span className="gap" /><button className="main" onClick={() => send(false)}>Create issue <Keys k="mod+enter" /></button></footer>
             </section>
         </div>
     );
