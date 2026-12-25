@@ -1162,7 +1162,6 @@ async def go_on(
             warnings.append(said)
 
 
-@system_work("a request whose rituals are all answered")
 async def _orphans(project_id: str) -> list[tuple[OxydeTicketLimboBlocker, OxydeTicketLimbo, OxydeRitualAttestation]]:
     """The project's open blockers whose ritual has been approved, each
     with its request and that approval."""
