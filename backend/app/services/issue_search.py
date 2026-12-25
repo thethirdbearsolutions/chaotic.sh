@@ -128,8 +128,10 @@ async def search(
         scope.append(f"i.status IN ({', '.join('?' * len(statuses))})")
         scope_params.extend(s.name for s in statuses)
     where = " AND ".join(scope)
-    phrase = "(i.title LIKE ? OR i.description LIKE ? OR i.identifier LIKE ?)"
-    phrase_params = [f"%{query}%"] * 3
+    phrase = " OR ".join(f"i.{c} LIKE ? ESCAPE '!'" for c in ("title", "description", "identifier"))
+    phrase = f"({phrase})"
+    # As typed: "100%" isn't "100" and then anything.
+    phrase_params = ["%" + re.sub(r"[!%_]", r"!\g<0>", query) + "%"] * 3
 
     # raw: a join along a plain id column, which the ORM knows no relation for
     rows = await execute_raw(

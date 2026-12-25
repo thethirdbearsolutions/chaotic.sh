@@ -27,9 +27,11 @@ def upgrade(ctx):
         "CREATE VIRTUAL TABLE issue_search USING fts5(title, description, "
         "tokenize='porter unicode61 remove_diacritics 2')"
     )
+    # The DELETE: something left behind in the index never stops a new ticket.
     ctx.execute(
         "CREATE TRIGGER issue_search_insert AFTER INSERT ON issues BEGIN "
         "INSERT INTO issue_search_rows (issue_id) VALUES (NEW.id); "
+        "DELETE FROM issue_search WHERE rowid = (SELECT id FROM issue_search_rows WHERE issue_id = NEW.id); "
         "INSERT INTO issue_search (rowid, title, description) "
         "SELECT id, NEW.title, NEW.description FROM issue_search_rows WHERE issue_id = NEW.id; "
         "END"
