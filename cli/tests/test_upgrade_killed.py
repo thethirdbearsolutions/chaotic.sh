@@ -864,10 +864,7 @@ class TestAFinishThatFails:
 
     @pytest.mark.parametrize("newer", [
         dict(resolve_commit=dict(side_effect=lambda ref: NEW)),
-        dict(fetch_updates=dict(return_value=False)), dict(get_latest_version=dict(return_value=NEW)),
-        # nor from a checkout that is on the old version, which does not answer
-        dict(get_current_commit=dict(return_value=OLD),
-             verify_deployed_commit=dict(side_effect=lambda port, commit, **k: (commit == NEW, None)))])
+        dict(fetch_updates=dict(return_value=False)), dict(get_latest_version=dict(return_value=NEW))])
     def test_without_a_newer_one_it_tries_again(self, database, backup, newer):
         self._run(database, backup)
         seen = []
@@ -877,6 +874,15 @@ class TestAFinishThatFails:
         assert seen == [True]  # also if this run is killed
         assert _checkouts(m) == [NEW]
         assert upgrade_journal.read() is None
+
+    def test_nor_moves_on_from_the_old_version_which_does_not_answer(self, database, backup):
+        self._run(database, backup)
+        at = [OLD]
+        _, m = self._run(database, backup, journal=False, sync=True,
+                         get_current_commit=dict(side_effect=lambda: at[-1]),
+                         checkout_version=dict(side_effect=lambda commit, **k: at.append(commit) or (True, None)),
+                         verify_deployed_commit=dict(side_effect=lambda port, commit, **k: (commit == NEW, None)))
+        assert _checkouts(m) == [NEW]
 
     def test_a_working_server_is_not_stopped_with_too_little_disk(self, database, backup):
         """Moving on is no repair: it is judged like any upgrade."""
