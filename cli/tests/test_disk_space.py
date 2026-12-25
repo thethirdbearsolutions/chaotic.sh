@@ -1,6 +1,8 @@
 """CHT-2695: an upgrade that may run out of disk while it puts the old
 version back does not begin."""
+import contextlib
 import os
+import sqlite3
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -9,7 +11,7 @@ import pytest
 from cli import auto_upgrade, disk_space, system, upgrade_journal
 from cli.system import PreparedRelease
 from test_service_stop_start import _COMMITS, _flat, _upgrade
-from test_upgrade_killed import _any_ref, _again, _killed, backup, database  # noqa: F401
+from test_upgrade_killed import TestAStuckVersion as _Stuck, _any_ref, _again, _checkouts, _killed, backup, database  # noqa: F401
 
 OLD, NEW = _COMMITS
 MB = disk_space.MB
@@ -118,8 +120,16 @@ def test_one_that_is_put_back_warns_too(size, backup, database):  # noqa: F811
     _killed(upgrade_journal.ROLLING_BACK, backup)
     result, m = _again(free_space=dict(return_value=299 * MB))
     said = _flat(result.output)
-    assert "Putting" in said and "this can need 300 MB, and 299 MB is free" in said, said
+    assert "putting 19ae385 back was cut short" in said and "this can need 300 MB, and 299 MB is free" in said, said
     m["restore_backup"].assert_called_once()
+
+
+def test_the_cure_for_a_version_that_does_not_work_is_let_through(size, backup, database):  # noqa: F811
+    database("0001", "0002")
+    _killed(upgrade_journal.STARTING, backup, served=True, failed=[NEW])
+    result, m = _Stuck()._upgrade_by_hand(free_space=dict(return_value=MB))
+    assert "There may not be enough" in _flat(result.output)
+    assert result.exit_code == 0 and _checkouts(m) == ["fixed"], result.output
 
 
 @pytest.mark.parametrize("state, code", [("failed", 0), ("activating", 0), ("inactive", 1)])
@@ -137,6 +147,9 @@ def test_finishing_one_that_looks_done_only_warns(size, monkeypatch):
 
 def test_nothing_is_built_for_a_version_that_is_there(size, database):  # noqa: F811
     database()
+    with contextlib.closing(sqlite3.connect(system.DATABASE_PATH)) as conn:
+        for table in system._APP_TABLES:
+            conn.execute(f"CREATE TABLE {table} (id TEXT)")
     assert _try(600 * MB, ("--fake-initial",), resolve_commit=dict(return_value=OLD))[0].exit_code == 0
     assert _try(599 * MB, ("--fake-initial",), resolve_commit=dict(return_value=OLD))[0].exit_code == 1
 

@@ -625,7 +625,7 @@ def _refuse_if_disk_is_short(ops: ServerOps, target_commit: str, **how) -> None:
 
 def _keeps_failing(ops: ServerOps) -> bool:
     """The server is down, and nobody stopped it."""
-    return not ops.service.is_service_running() and ops.service.service_state() in ("failed", "activating")
+    return ops.service.service_state() in ("failed", "activating")
 
 
 def _cli_state(progress: dict) -> str:
