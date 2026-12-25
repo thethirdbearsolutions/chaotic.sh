@@ -6,11 +6,11 @@
  */
 import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 import { COMMANDS, MODES, current, followers, prefix, targets, usable } from './commands.tsx';
-import { echo, undo, useData } from './data.ts';
-import { screen, show, writing } from './screen.ts';
+import { data, echo, undo, useData } from './data.ts';
+import { listKey, place, screen, show, where, writing } from './screen.ts';
 import { Keys } from './ui.tsx';
 
-interface Hint { id: string; keys: string[]; word: string; run?: () => void }
+interface Hint { id: string; /** Not about this one: it does the same anywhere. */ always?: boolean; keys: string[]; word: string; run?: () => void }
 
 function mode(): keyof typeof MODES | null {
     if (screen.menu) return 'choosing';
@@ -29,9 +29,10 @@ function hints(): Hint[] {
     return COMMANDS.flatMap((c) => {
         if (!c.line || !c.keys || !usable(c)) return [];
         const word = typeof c.line === 'string' ? c.line : c.line();
-        return word ? [{ id: c.id, keys: [c.keys[0]], word, run: () => { const next = c.run(); if (next) show(next.wide ? { ...next, low: true } : next); } }] : [];
+        return word ? [{ id: c.id, always: ALWAYS.includes(c.id), keys: [c.keys[0]], word, run: () => { const next = c.run(); if (next) show(next.wide ? { ...next, low: true } : next); } }] : [];
     });
 }
+const ALWAYS = ['say', 'goto', 'create', 'search', 'help'];
 /** The first to go when there isn't room, last first. What's about this very thing stays. */
 const SPARE = ['search', 'peek', 'priority', 'pick', 'assign', 'status', 'create', 'open', 'goto', 'back', 'done'];
 
@@ -47,12 +48,12 @@ export function Line() {
         for (const x of all.values()) x.hidden = false;
         for (const id of SPARE) { if (el.scrollWidth <= el.clientWidth) break; const x = all.get(id); if (x) x.hidden = true; }
     });
-    const n = !mode() && !current.draft ? targets().length : 0, said = echo.now, tip = echo.tip;
+    const on = !mode() && !current.draft && !screen.peek && where().view !== 'issue' && place(listKey(where())).picked.size ? targets() : [], said = echo.now, tip = echo.tip;
     return (
-        <footer className="line" ref={bar} aria-label="What the keys do now">
+        <footer className="echo" ref={bar} aria-label="What the keys do now">
             {prefix.on ? <div className="says"><Keys k={prefix.on} /><b>Go to</b></div> : <div className="says" role="status">{said ? <><b>{said.text}</b>{said.detail && <span>{said.detail}</span>}{said.undo && <button onClick={() => undo()}><Keys of="undo" />undo</button>}</> : tip ? <span><Keys k={tip.key} /> does that: {tip.does}</span> : null}</div>}
-            <div className="hints">{prefix.on ? <>{followers().map((f) => <button key={f.c.id} data-hint={f.c.id} onClick={() => { prefix.on = ''; f.c.run(); }}><Keys k={f.key} />{f.word}</button>)}<span><Keys k="escape" />stay</span></>
-                : <>{n > 1 && <em>{n} selected</em>}{hints().map((h) => { const kid = <>{h.keys.map((k) => <Keys key={k} k={k} />)}{h.word}</>; return h.run ? <button key={h.id} data-hint={h.id} onClick={h.run}>{kid}</button> : <span key={h.id} data-hint={h.id}>{kid}</span>; })}</>}</div>
+            <div className="hints">{prefix.on ? <>{followers().map((f) => <button key={f.c.id} data-hint={f.c.id} onClick={() => { prefix.on = ''; f.c.run(); }}><Keys k={f.key} />{f.word}</button>)}<span><Keys of="back" />stay</span></>
+                : <>{/* The keys are about what's selected, wherever you've moved to since. */}{on.length > 0 && <em>{on.length === 1 ? data.issues.get(on[0])?.identifier : `${on.length} selected`}</em>}{hints().sort((a, b) => Number(!!a.always) - Number(!!b.always) || (a.always ? ALWAYS.indexOf(a.id) - ALWAYS.indexOf(b.id) : 0)).map((h) => { const kid = <>{h.keys.map((k) => <Keys key={k} k={k} />)}{h.word}</>; return h.run ? <button key={h.id} data-hint={h.id} data-always={h.always || undefined} onClick={h.run}>{kid}</button> : <span key={h.id} data-hint={h.id}>{kid}</span>; })}</>}</div>
         </footer>
     );
 }

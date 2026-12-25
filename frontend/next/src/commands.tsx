@@ -3,14 +3,14 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until, hands, taught } from './data.ts';
+import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until, echo, hands, taught } from './data.ts';
 import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { plainly, recaller, type Hit } from './recall.ts';
 import { api } from './server.ts';
 import { say, type Part, type Said, type Word } from './say.ts';
 import type { Approval, Issue, Paper, Patch, Priority, Status } from './types.ts';
-import { table, Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
+import { pretty, table, Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
 import { KIND, PRIORITY, STATUS, ago, match, points, statusName, kindName, plain } from './words.ts';
 
 // ---- the thing in front of you -----------------------------------------------
@@ -258,7 +258,7 @@ export const second = (on?: Decision) => {
 /** A ticket that a ritual holds asks its question here, then carries on with what you were doing. */
 gate.ask = (issue, rites, answer) => {
     const i = data.issues.get(issue)!, next = rites.find((r) => !r.attestation);
-    if (!next) { toast(`${i.identifier} is waiting for approval`, { detail: data.approvals.get(issue)?.length ? `Approve it first: open it and press ${keyOf('first')!.toUpperCase()}.` : `${rites[0].name} has been answered, and someone has to approve it.`, bad: true }); return true; }
+    if (!next) { toast(`${i.identifier} is waiting for approval`, { detail: data.approvals.get(issue)?.length ? `Approve it first: ${keyOf('first')!.toUpperCase()} when you’re on it.` : `${rites[0].name} has been answered, and someone has to approve it.`, bad: true }); return true; }
     const status = i.status;
     const over = () => { const n = data.issues.get(changes.real(issue)); return !n ? `${i.identifier} was deleted meanwhile` : n.status !== status ? `${i.identifier} was moved to ${statusName[n.status]} meanwhile` : null; };
     const now = ask({ over, slot: `ask:${issue}/${next.id}`, issue, title: `${i.identifier}: ${next.name}`, hint: next.prompt, action: 'Continue', need: true, done: (note) => answer(next, note),
@@ -293,18 +293,21 @@ const triaging = () => where().view === 'triage' && targets().length > 0;
 /** `n`: the place's number in the sidebar, which goes there in one key. */
 const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode, n?: string): Command => ({ id, title, keys: n ? [key, n] : [key], section: 'Go to', icon, run: () => (data.projects.length || !path().includes('undefined') ? go(path()) : void toast('There are no projects here yet', { detail: 'Make one in the current app first.' })) });
 const here = (view: string) => () => `/next/${project()?.key}/${view}`;
-const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void, line?: string): Command => ({ id, title, keys, section: 'Issue', icon, when: some, run, line });
+const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void, line?: Command['line']): Command => ({ id, title, keys, section: 'Issue', icon, when: some, run, line });
+
+/** Letters answer, on the desk. What a ticket is comes up where tickets are. */
+const inPlay = (word: string) => () => (where().view === 'desk' ? null : word);
 
 export const COMMANDS: Command[] = [
     { id: 'first', title: 'Approve or accept', keys: ['y'], section: 'Decide', line: () => plainer(wording('first')), icon: <Icon is="check" />, when: () => !!decision() || triaging() || stopped(), run: () => first() },
     { id: 'second', title: 'Send back or cancel', keys: ['n'], section: 'Decide', line: () => plainer(wording('second')), icon: <Icon is="x" />, when: () => !!decision() || triaging(), run: () => second() },
     { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', line: () => { const l = line(); return l?.words?.asks && l.words.by ? `answer ${data.known.get(l.words.by)?.name.split(' ')[0] ?? 'them'}` : 'reply'; }, icon: <Icon is="reply" />, when: () => (!!only() || (onPaper() && !!document.querySelector('.issue .reply'))) && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
     { id: 'archive', title: 'Put away', keys: ['d', 'backspace'], section: 'Desk', line: () => (line() && ['approve', 'stopped'].includes(line()!.kind) ? null : 'put away'), icon: <Icon is="trash" />, when: () => where().view === 'desk' && !!at().focus, run: () => putAway() },
-    { id: 'done', title: 'Mark done', keys: ['d'], section: 'Issue', line: 'done', icon: <StatusIcon is="done" />, when: () => some() && !current.draft && where().view !== 'triage' && !all(subject(), (i) => i.status === 'done'), run: () => { if (startled()) return; decided = Date.now(); subject().apply({ status: 'done' }, 'moved to Done'); } },
-    prop('status', 'Change status…', ['s'], <StatusIcon is="in_progress" />, pickStatus, 'status'),
-    prop('assign', 'Assign to…', ['a'], <Icon is="person" />, pickAssignee, 'assign'),
+    { id: 'done', title: 'Mark done', keys: ['d'], section: 'Issue', line: () => (decision()?.kind === 'approval' ? null : 'done'), icon: <StatusIcon is="done" />, when: () => some() && !current.draft && !['triage', 'desk'].includes(where().view) && !all(subject(), (i) => i.status === 'done'), run: () => { if (startled()) return; decided = Date.now(); subject().apply({ status: 'done' }, 'moved to Done'); } },
+    prop('status', 'Change status…', ['s'], <StatusIcon is="in_progress" />, pickStatus, inPlay('status')),
+    prop('assign', 'Assign to…', ['a'], <Icon is="person" />, pickAssignee, inPlay('assign')),
     prop('me', 'Assign to me', ['i'], <Icon is="person" />, () => { const s = subject(); if (all(s, (i) => i.assignee_id === data.me)) s.apply({ assignee_id: null }, 'unassigned'); else s.apply({ assignee_id: data.me }, 'assigned to you'); }),
-    prop('priority', 'Change priority…', ['p'], <PriorityIcon is="high" />, pickPriority, 'priority'),
+    prop('priority', 'Change priority…', ['p'], <PriorityIcon is="high" />, pickPriority, inPlay('priority')),
     prop('labels', 'Change labels…', ['l'], <Icon is="tag" />, pickLabels),
     prop('estimate', 'Change estimate…', ['shift+e'], <Icon is="point" />, pickEstimate),
     prop('epic', 'Set epic…', ['mod+shift+p'], <Icon is="parent" />, pickEpic),
@@ -542,7 +545,7 @@ export function onKey(e: KeyboardEvent) {
     if (!c) {
         // It's a key somewhere, so say why it does nothing here.
         const other = !typing && !screen.draft && full !== 'mod+a' && COMMANDS.find((x) => x.keys?.includes(full));
-        if (other) { e.preventDefault(); toast(`“${other.title.replace('…', '')}” does nothing here`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
+        if (other) { e.preventDefault(); toast(`${pretty(full)} does nothing here: ${plainer(other.title)}`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
         return;
     }
     e.preventDefault();
@@ -550,6 +553,9 @@ export function onKey(e: KeyboardEvent) {
     if (e.repeat && ['first', 'second', 'archive', 'done', 'undo'].includes(c.id)) return;
     // Any other key in between says you're looking.
     if (!['first', 'second', 'done'].includes(c.id)) decided = 0;
+    // What can't be undone was said to be read once.
+    if (echo.now && !echo.now.undo) echo.now = null;
+    echo.tip = null;
     const next = c.run();
     // A box you asked for by key is on the bottom line. A picker for one thing opens beside it.
     if (next) show(next.wide || !next.at ? { ...next, low: true } : next);
