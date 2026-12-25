@@ -4,9 +4,10 @@ import type { Activity } from './types.ts';
 
 const moved = (minute: number, from: string, to: string, by = 'ada', type = 'status_changed'): Happened => {
     const at = new Date(Date.UTC(2026, 0, 1, 9, minute)).toISOString();
-    return { at, a: { id: `${minute}`, user_id: by, activity_type: type, old_value: from, new_value: to, created_at: at } as Activity };
+    // As on the page, each has its own words before any are folded.
+    return { at, text: `${from} > ${to}`, a: { id: `${minute}`, user_id: by, activity_type: type, old_value: from, new_value: to, created_at: at } as Activity };
 };
-const told = (...all: Happened[]) => thereAndBack(all).map((b) => b.text ?? `${b.a?.old_value} > ${b.a?.new_value}`);
+const told = (...all: Happened[]) => thereAndBack(all).map((b) => b.text);
 
 it('there and back is one line', () => expect(told(moved(0, 'todo', 'canceled'), moved(1, 'canceled', 'todo'))).toEqual(['moved it to Canceled and back to Todo']));
 it('a third move is told by itself, and a fourth folds with it', () => {
