@@ -10,9 +10,11 @@ from oxyde import AsyncDatabase, PoolSettings
 
 import app.services
 from app.config import get_settings
-from app.enums import ActivityType, LimboType
+from app.enums import ActivityType, ApprovalMode, LimboType, RitualTrigger
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssueActivity, OxydeTicketLimbo, OxydeTicketLimboBlocker
+from app.oxyde_models.project import OxydeProject
+from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation
 from app.services import waiting_move
 
 SERVICES = Path(app.services.__file__).parent
@@ -125,6 +127,72 @@ async def test_asking_again_right_after_a_clear_still_asks_somebody(
 
     assert r.status_code == 200, r.text
     assert await _waiting(test_issue) == (1, 1, 1)
+
+
+@pytest.mark.parametrize("how", ["canceled", "moved"])
+async def test_asking_again_right_after_a_cancel_or_a_move_still_asks_somebody(
+    client, auth_headers, test_issue, test_team, test_user, gate_claim_ritual, monkeypatch, how,
+):
+    """As after a clear (CHT-2604)."""
+    there = await OxydeProject.objects.create(team_id=test_team.id, name="Other", key="OTH")
+    await OxydeRitual.objects.create(
+        project_id=there.id, name="there", prompt="?", trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.GATE)
+
+    async def ask():
+        r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"status": "in_progress"})
+        assert r.status_code == 409, r.text
+    await ask()
+    real = waiting_move.announce
+
+    async def then_ask_again(*args, **kwargs):
+        monkeypatch.setattr(waiting_move, "announce", real)
+        await ask()
+        await real(*args, **kwargs)
+    monkeypatch.setattr(waiting_move, "announce", then_ask_again)
+
+    issue = f"/api/issues/{test_issue.id}"
+    if how == "canceled":
+        r = await client.patch(issue, headers=auth_headers, json={"status": "canceled"})
+    else:
+        r = await client.post(f"{issue}/move", headers=auth_headers, json={"project_id": there.id})
+
+    assert r.is_success, r.text
+    assert await _waiting(test_issue) == (1, 1, 1)
+
+
+async def test_the_sweep_leaves_what_an_admin_ended_meanwhile(
+    test_project, test_issue, test_user, test_user2, gate_claim_ritual, monkeypatch,
+):
+    """The admin clears the request between the sweep's look and its writes
+    (CHT-2605)."""
+    request = await OxydeTicketLimbo.objects.create(
+        issue_id=test_issue.id, limbo_type=LimboType.CLAIM, requested_by_id=test_user.id)
+    await OxydeTicketLimboBlocker.objects.create(limbo_id=request.id, ritual_id=gate_claim_ritual.id)
+    now = datetime.now(timezone.utc)
+    await OxydeRitualAttestation.objects.create(
+        ritual_id=gate_claim_ritual.id, issue_id=test_issue.id, attested_by=test_user.id, attested_at=now,
+        approved_by=test_user.id, approved_at=now)
+    look, looks = OxydeRitualAttestation.objects.filter, []
+
+    def then_clear(**where):
+        query = look(**where)
+
+        class Query:
+            async def all(self):
+                found = await query.all()
+                looks.append(where)
+                if len(looks) == 1:
+                    assert await waiting_move.force_clear(test_issue, test_user2.id) == 1
+                return found
+        return Query()
+    monkeypatch.setattr(OxydeRitualAttestation.objects, "filter", then_clear)
+
+    assert await waiting_move.settle_orphans(test_project.id) == 0
+
+    assert looks
+    request = await OxydeTicketLimbo.objects.get(id=request.id)
+    [blocker] = await OxydeTicketLimboBlocker.objects.filter(limbo_id=request.id).all()
+    assert (request.cleared_by_id, blocker.resolved_by_id) == (test_user2.id, test_user2.id)
 
 
 async def test_an_answered_request_that_has_yet_to_move_is_not_cleared(client, auth_headers, two_requests):

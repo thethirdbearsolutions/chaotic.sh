@@ -47,7 +47,7 @@ from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.services import epics, issue_lookup, ticket_changed, waiting_move
 from app.services.claim_review import held_issue_ids
 from app.services.issue_numbers import count_up_to, last_number_counted, next_free_number
-from app.services.notices import NothingToDecide, try_to_tell
+from app.services.notices import NothingToDecide, tell
 from app.services.ritual_service import RitualService
 
 logger = logging.getLogger(__name__)
@@ -217,9 +217,6 @@ async def move_issue(
         except Exception:
             logger.exception("Failed to broadcast canceled intent issue=%s", intent.issue_id)
     for i in issues:
-        # What waited on a decision was its old project's to decide, a
-        # review asked for ahead of a close too (CHT-2607).
-        await try_to_tell(NothingToDecide(issue_id=i.id))
         try:
             # It may have been here before, with a review that still waits.
             await RitualService.ask_again(target.id, issue_id=i.id, of_admins=True)
@@ -375,6 +372,10 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
 
         ids = [i.id for i in issues]
         await OxydeInboxEntry.objects.filter(issue_id__in=ids).update(project_id=target.id)
+        # What waited on a decision was the old project's to decide, a review
+        # asked for ahead of a close too (CHT-2607). In here, because whoever
+        # asks in the new project opens new ones (CHT-2604).
+        await tell(NothingToDecide(issue_ids=ids))
 
         # Raise the counter, never lower it: `target` was read before this
         # transaction, and a create may have bumped it since (review I2).

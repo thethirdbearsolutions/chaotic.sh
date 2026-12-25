@@ -557,14 +557,14 @@ class PartsChanged(Event):
 
 @dataclass(frozen=True, kw_only=True)
 class NothingToDecide(Event):
-    """No ritual waits on ``issue_id`` now: it was canceled or moved, or
-    its rituals were cleared by hand. Without this a synced device would
+    """No ritual waits on these tickets now: they were canceled or moved,
+    or their rituals were cleared by hand. Without this a synced device would
     keep an approve button whose call 404s (CHT-1607 review, finding 4)."""
 
-    issue_id: str
+    issue_ids: Sequence[str]
 
     async def settles(self) -> Sequence[dict]:
-        return [{"issue_id": self.issue_id, "kind__in": list(DECISIONS)}]
+        return [{"issue_id__in": list(self.issue_ids), "kind__in": list(DECISIONS)}]
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -1163,6 +1163,34 @@ async def go_on(
 
 
 @system_work("a request whose rituals are all answered")
+async def _orphans(project_id: str) -> list[tuple[OxydeTicketLimboBlocker, OxydeTicketLimbo, OxydeRitualAttestation]]:
+    """The project's open blockers whose ritual has been approved, each
+    with its request and that approval."""
+    issues = await OxydeIssue.objects.filter(project_id=project_id).all()
+    open_intents = await OxydeTicketLimbo.objects.filter(
+        issue_id__in=[i.id for i in issues], cleared_at=None,
+    ).all() if issues else []
+    blockers = await OxydeTicketLimboBlocker.objects.filter(
+        limbo_id__in=[i.id for i in open_intents], resolved_at=None,
+    ).all() if open_intents else []
+    if not blockers:
+        return []
+    intent_by_id = {i.id: i for i in open_intents}
+    attestations = await OxydeRitualAttestation.objects.filter(
+        ritual_id__in=list({b.ritual_id for b in blockers}),
+        issue_id__in=list({intent_by_id[b.limbo_id].issue_id for b in blockers}),
+        approved_at__isnull=False,
+    ).all()
+    approved = {(a.ritual_id, a.issue_id): a for a in attestations}
+    found = []
+    for blocker in blockers:
+        intent = intent_by_id[blocker.limbo_id]
+        if attestation := approved.get((blocker.ritual_id, intent.issue_id)):
+            found.append((blocker, intent, attestation))
+    return found
+
+
+@system_work("a request whose rituals are all answered")
 async def settle_orphans(project_id: str) -> int:
     """Resolve orphaned blockers whose ritual is already attested
     and approved. Closes the parent intent if all blockers under it
@@ -1170,70 +1198,37 @@ async def settle_orphans(project_id: str) -> int:
     landed without going through `answered` (e.g. a rollback or
     pre-refactor data).
     """
-    issues = await OxydeIssue.objects.filter(project_id=project_id).all()
-    issue_ids = [i.id for i in issues]
-    if not issue_ids:
-        return 0
-
-    open_intents = await OxydeTicketLimbo.objects.filter(
-        issue_id__in=issue_ids, cleared_at=None,
-    ).all()
-    if not open_intents:
-        return 0
-
-    intent_ids = [i.id for i in open_intents]
-    unresolved_blockers = await OxydeTicketLimboBlocker.objects.filter(
-        limbo_id__in=intent_ids, resolved_at=None,
-    ).all()
-    if not unresolved_blockers:
-        return 0
-
-    intent_by_id = {i.id: i for i in open_intents}
-    # For each unresolved blocker, look up an approved attestation
-    # for that (ritual, issue) and resolve the blocker if found.
-    ritual_ids = list({b.ritual_id for b in unresolved_blockers})
-    issue_lookup = list({intent_by_id[b.limbo_id].issue_id for b in unresolved_blockers})
-    attestations = await OxydeRitualAttestation.objects.filter(
-        ritual_id__in=ritual_ids, issue_id__in=issue_lookup,
-    ).all()
-    att_map = {(a.ritual_id, a.issue_id): a for a in attestations}
-
-    cleared_count = 0
+    if not await _orphans(project_id):
+        return 0  # without waiting for the lock to say so
     now = datetime.now(timezone.utc)
-    affected_intents: dict[str, str | None] = {}
-    for blocker in unresolved_blockers:
-        intent = intent_by_id[blocker.limbo_id]
-        attestation = att_map.get((blocker.ritual_id, intent.issue_id))
-        if attestation and attestation.approved_at is not None:
+    async with atomic():
+        # Read again under the lock: somebody may have ended one since, and
+        # who did must stand (CHT-2605).
+        await take_writer_lock()
+        orphans = await _orphans(project_id)
+        for blocker, _intent, attestation in orphans:
             blocker.resolved_at = now
             blocker.resolved_by_id = attestation.approved_by
             await blocker.save(update_fields={"resolved_at", "resolved_by_id"})
-            cleared_count += 1
-            affected_intents[intent.id] = attestation.approved_by
 
-    # Close any intents whose blockers are now all resolved.
-    for limbo_id, approved_by in affected_intents.items():
-        remaining = await OxydeTicketLimboBlocker.objects.filter(
-            limbo_id=limbo_id, resolved_at=None,
-        ).all()
-        if remaining:
-            continue
-        intent = intent_by_id[limbo_id]
-        intent.cleared_at = now
-        # Best-effort attribution: the approver of a blocker this
-        # sweep resolved for the intent (not necessarily the
-        # historically-final one). A user id, unlike the old literal
-        # "system" which violated the FK; NULL if unknown.
-        intent.cleared_by_id = approved_by
-        await intent.save(update_fields={"cleared_at", "cleared_by_id"})
+        # Close any intents whose blockers are now all resolved.
+        for intent, attestation in {i.id: (i, a) for _b, i, a in orphans}.values():
+            if await OxydeTicketLimboBlocker.objects.filter(limbo_id=intent.id, resolved_at=None).exists():
+                continue
+            intent.cleared_at = now
+            # Best-effort attribution: the approver of a blocker this
+            # sweep resolved for the intent (not necessarily the
+            # historically-final one). A user id, unlike the old literal
+            # "system" which violated the FK; NULL if unknown.
+            intent.cleared_by_id = attestation.approved_by
+            await intent.save(update_fields={"cleared_at", "cleared_by_id"})
 
-    if cleared_count:
+    if orphans:
         logger.info(
             "Cleaned up %d orphaned ticket limbo blockers for project=%s",
-            cleared_count, project_id,
+            len(orphans), project_id,
         )
-
-    return cleared_count
+    return len(orphans)
 
 
 async def claimed_ahead(issue, user_id: str | None) -> list[OxydeTicketLimbo]:
@@ -1424,7 +1419,7 @@ async def force_clear(issue, admin_id: str) -> int:
             # Nothing on the ticket waits on a decision now: settle the gate
             # and review inbox entries, so a syncing client drops them
             # (CHT-1607). In here, because asking again opens new ones.
-            await tell(NothingToDecide(issue_id=issue.id))
+            await tell(NothingToDecide(issue_ids=[issue.id]))
     for intent in intents:
         await announce(
             issue, admin_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
