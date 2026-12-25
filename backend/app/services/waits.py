@@ -70,21 +70,30 @@ async def sprint_renamed(sprint: OxydeSprint) -> None:
     await correct(await _sprint(await OxydeProject.objects.get(id=sprint.project_id)))
 
 
-async def ritual_changed(ritual: OxydeRitual) -> None:
+async def ritual_changed(ritual: OxydeRitual, *, waits_changed: bool) -> None:
     """The same for a ritual that was edited. The tickets that don't wait
     on it any more, or not in this way (a gate can't be approved as a
     review, CHT-1626), ask nobody. What was sent back stays sent back, and
-    whoever did that isn't asked again (CHT-2748)."""
+    whoever did that isn't asked again (CHT-2748).
+
+    ``waits_changed``: the edit changes what waits, not only its words. Then
+    what nobody was asked about until now, such as the reviews of a ritual
+    turned back on, is put in the inbox too, without waking anyone: there
+    can be many, and nobody asked just now."""
     project = await OxydeProject.objects.get(id=ritual.project_id)
     waiting = await _tickets(project, {ritual.id: ritual}) if ritual.is_active else []
-    now = InboxEntryKind.GATE_PENDING if ritual.approval_mode == ApprovalMode.GATE else InboxEntryKind.REVIEW_REQUESTED
-    still = {(now, wait.issue.id) for wait in waiting}
-    await tell(NoLongerAsked(entry_ids=[
-        e.id for e in await OxydeInboxEntry.objects.filter(
-            ritual_id=ritual.id, kind__in=list(ASKS), resolved_at=None).all()
-        if (e.kind, e.issue_id) not in still
-    ]))
-    await correct([*waiting, *(w for w in await _sprint(project) if w.ritual.id == ritual.id)])
+    kind = InboxEntryKind.GATE_PENDING if ritual.approval_mode == ApprovalMode.GATE else InboxEntryKind.REVIEW_REQUESTED
+    still = {wait.issue.id for wait in waiting}
+    entries = await OxydeInboxEntry.objects.filter(
+        ritual_id=ritual.id, kind__in=list(ASKS), resolved_at=None).all()
+    asked = {e.issue_id for e in entries}
+    await tell(NoLongerAsked(entry_ids=[e.id for e in entries if e.kind != kind or e.issue_id not in still]))
+    await correct([
+        *(wait for wait in waiting if wait.issue.id in asked),
+        *(wait for wait in await _sprint(project) if wait.ritual.id == ritual.id),
+    ])
+    if waits_changed:
+        await correct([wait for wait in waiting if wait.issue.id not in asked], wake=False)
 
 
 async def _sprint(project) -> list[SprintWaitsOn]:

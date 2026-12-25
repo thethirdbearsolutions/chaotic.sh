@@ -19,6 +19,7 @@ from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.services import sprint_rotation
+from app.services.inbox_service import InboxService
 from app.services.team_service import TeamService
 
 from .test_claim_before_approval import _headers, web  # noqa: F401
@@ -277,15 +278,35 @@ async def test_new_words_reach_who_was_asked_and_tell_nobody_twice(waiting, test
     assert {e.id for e in now} == {e.id for e in rows} and all(e.read_at for e in now)
 
 
+@pytest.fixture
+def pushed(monkeypatch):
+    """The titles of what was sent to people's devices."""
+    titles = []
+
+    async def push(self, entries, by):
+        titles.extend(e.title for e in entries)
+    monkeypatch.setattr(InboxService, "push", push)
+    return titles
+
+
+@pytest.mark.asks_by_hand("its entries are taken away by hand")
+async def test_new_words_ask_nobody_who_was_never_asked(waiting, test_user, pushed):
+    """A typo mended in a prompt must not ask about every review older than the inbox."""
+    await OxydeInboxEntry.objects.filter(ritual_id=waiting.review.id).delete()
+    await waiting("PATCH", f"/rituals/{waiting.review.id}", {"name": "look-again", "prompt": "Is it?", "approval_mode": "review"})
+    assert (await _asked(test_user), pushed) == (waiting.asks[1:], [])
+
+
 @pytest.mark.parametrize("away,back", [
     ({"is_active": False}, {"is_active": True}), ({"approval_mode": "auto"}, {"approval_mode": "review"}),
     ({"trigger": "every_sprint"}, {"trigger": "ticket_close"}),
 ])
-async def test_a_review_nobody_can_answer_asks_nobody_until_it_can(waiting, test_user, away, back):
+async def test_a_review_nobody_can_answer_asks_nobody_until_it_can(waiting, test_user, pushed, away, back):
     await waiting("PATCH", f"/rituals/{waiting.review.id}", away)
     assert waiting.asks[0] not in await _asked(test_user)
     await waiting("PATCH", f"/rituals/{waiting.review.id}", back)
     assert waiting.asks[0] in await _asked(test_user)
+    assert waiting.asks[0] not in pushed
 
 
 async def test_whoever_sent_it_back_is_not_asked_when_it_becomes_a_gate(

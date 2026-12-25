@@ -610,6 +610,9 @@ class RitualService:
 
         # A mode change moves what each issue waits on (CHT-1626).
         mode_changed = update_data.get("approval_mode", ritual.approval_mode) != ritual.approval_mode
+        waits_changed = any(
+            update_data.get(field, getattr(ritual, field)) != getattr(ritual, field)
+            for field in ("approval_mode", "trigger", "is_active", "owner_review"))
         was_sprint = ritual.trigger == RitualTrigger.EVERY_SPRINT
         is_sprint = update_data.get("trigger", ritual.trigger) == RitualTrigger.EVERY_SPRINT
 
@@ -633,7 +636,7 @@ class RitualService:
             if deactivating:
                 await tell(RitualGone(ritual_id=ritual.id))
             await sprint_rotation.rituals_changed(ritual.project_id)
-            await waits.ritual_changed(ritual)
+            await waits.ritual_changed(ritual, waits_changed=waits_changed)
 
         stands = await decided.standing(ritual.id) if renews else set()
         await self._show_again(sorted({*let_go, *stood, *stands}))

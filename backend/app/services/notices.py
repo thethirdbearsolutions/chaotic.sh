@@ -280,13 +280,13 @@ def _new_words(entry: OxydeInboxEntry, notice: Notice) -> dict:
     return {name: value for name, value in now.items() if getattr(entry, name) != value}
 
 
-async def correct(waits: Sequence[Event], *, only: str | None = None) -> None:
+async def correct(waits: Sequence[Event], *, only: str | None = None, wake: bool = True) -> None:
     """These ``waits`` asked somebody to decide, and still wait, perhaps for
     others or under another name: whoever can't decide one now is not asked
     any more, and whoever wasn't asked is. Those who were are not told again:
     their entry takes the new words and stays read, or put away. Where nobody
     has been asked at all, as of a review older than the inbox, ``only``
-    limits who is. In the transaction that makes the change. The entries are
+    limits who is, and wakes nobody. In the transaction that makes the change. The entries are
     read at once, however many wait."""
     from app.services.inbox_service import InboxService
 
@@ -298,6 +298,7 @@ async def correct(waits: Sequence[Event], *, only: str | None = None) -> None:
         ).all():
             entries[e.kind, e.project_id, e.issue_id, e.ritual_id].append(e)
     for asks in asking:
+        wake_for = wake
         standing = entries[asks.kind, asks.project_id, asks.issue_id, asks.ritual_id]
         for entry in standing:
             if entry.recipient_user_id in asks.to and (words := _new_words(entry, asks)):
@@ -305,9 +306,9 @@ async def correct(waits: Sequence[Event], *, only: str | None = None) -> None:
                     updated_at=datetime.now(timezone.utc), **words)
                 await InboxService().announce(await OxydeInboxEntry.objects.get(id=entry.id), "updated")
         if only and not standing:
-            asks = replace(asks, to=[i for i in asks.to if i == only])
+            asks, wake_for = replace(asks, to=[i for i in asks.to if i == only]), False
         if {e.recipient_user_id for e in standing} != set(asks.to):
-            await tell(_AsksOthers(asks=asks, standing=standing))
+            await tell(_AsksOthers(asks=asks, standing=standing), wake=wake_for)
 
 
 async def _ask_anew(entry: OxydeInboxEntry, notice: Notice) -> OxydeInboxEntry | None:
