@@ -6185,6 +6185,126 @@
         }
       }
     },
+    "/api/rituals/{ritual_id}/claim": {
+      "post": {
+        "tags": [
+          "rituals"
+        ],
+        "summary": "Claim Ritual",
+        "description": "Say that you are answering this ritual of the sprint in limbo, so\nthat nobody else does. It holds for 30 minutes; claiming again renews\nit. While somebody holds it, an answer from anyone else is refused (409\n`ritual_held`). With `to`, hand the one you hold to a teammate. A ritual\nnobody holds can be answered without claiming it.",
+        "operationId": "claim_ritual_api_rituals__ritual_id__claim_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ritual_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ritual Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RitualClaimCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RitualClaimedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "rituals"
+        ],
+        "summary": "Release Ritual",
+        "description": "Let go of a ritual you hold, so that anyone can take it. With\n`holder_id`, a team admin lets go of the claim that user holds.",
+        "operationId": "release_ritual_api_rituals__ritual_id__claim_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ritual_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ritual Id"
+            }
+          },
+          {
+            "name": "holder_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Holder Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RitualReleasedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/rituals/{ritual_id}/approve": {
       "post": {
         "tags": [
@@ -19181,6 +19301,16 @@
               }
             ]
           },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RitualClaimResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_rejection": {
             "anyOf": [
               {
@@ -21788,6 +21918,95 @@
         "title": "RitualChange",
         "description": "One ritual-level line item in an apply report."
       },
+      "RitualClaimCreate": {
+        "properties": {
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "type": "object",
+        "title": "RitualClaimCreate",
+        "description": "Take a sprint ritual, or, with `to`, hand on the one you hold."
+      },
+      "RitualClaimResponse": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "expires_at"
+        ],
+        "title": "RitualClaimResponse",
+        "description": "Who is answering a sprint ritual, and until when (CHT-2631)."
+      },
+      "RitualClaimedResponse": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "room_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "expires_at"
+        ],
+        "title": "RitualClaimedResponse",
+        "description": "A claim just made, renewed or handed on."
+      },
       "RitualCreate": {
         "properties": {
           "name": {
@@ -22157,6 +22376,20 @@
         ],
         "title": "RitualRejectionResponse",
         "description": "A rejected gate request or review attestation (CHT-1606).\n\n``attested_*`` describe what was rejected: the REVIEW attestation that\nwas sent back (deleted on reject, so this is its only record), or for a\nGATE the request that is still waiting. ``superseded_at`` is set once\nthe attester tried again or the gate was completed anyway."
+      },
+      "RitualReleasedResponse": {
+        "properties": {
+          "released": {
+            "type": "boolean",
+            "title": "Released"
+          }
+        },
+        "type": "object",
+        "required": [
+          "released"
+        ],
+        "title": "RitualReleasedResponse",
+        "description": "`released` is false when they did not hold it."
       },
       "RitualResponse": {
         "properties": {

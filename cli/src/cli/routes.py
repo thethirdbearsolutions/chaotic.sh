@@ -800,6 +800,12 @@ class Routes:
             self._attestation_body(note, document_id, url),
         )
 
+    def claim_ritual(self, ritual_id: str, to: str | None = None) -> dict:
+        return self._request("POST", f"/rituals/{ritual_id}/claim", {"to": to} if to else {})
+
+    def release_ritual(self, ritual_id: str, holder_id: str | None = None) -> dict:
+        return self._request("DELETE", self._with_query(f"/rituals/{ritual_id}/claim", holder_id=holder_id))
+
     def approve_ritual(self, ritual_id: str, project_id: str, note: str | None = None) -> dict:
         return self._request(
             "POST", f"/rituals/{ritual_id}/approve?project_id={project_id}", {"note": note} if note else {},

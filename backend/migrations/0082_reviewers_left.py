@@ -12,7 +12,7 @@ Created: 2026-12-25 14:44:43
 
 changes_existing_data = False
 
-depends_on = "0080_rooms"
+depends_on = "0081_ritual_claims"
 
 
 def upgrade(ctx):
