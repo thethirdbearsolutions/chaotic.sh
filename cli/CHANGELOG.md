@@ -13,6 +13,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- Two tickets can no longer each be marked as a duplicate of the other, nor more of them in a circle. Two people doing it at once were both told it worked, and nothing open was left for the work. The second is now refused, and told which ticket to keep open. Older versions of the command line and connected agents show it too, once the server is up to date. (CHT-2718)
 - `chaotic system status` no longer says that an upgrade was cut short once you've put the old version and its backup back by hand and the server works. It told you to upgrade again. (CHT-2664)
 - `chaotic system upgrade` checks for free disk space before it touches anything, and says how much it needs and how much there is. It asks for enough to put the old version back if the new one fails: up to five times the database's size, plus 600 MB to build the new version. Running out at that point could leave the server down. A nightly upgrade holds back and records why. (CHT-2695)
 - When a project's rituals or ritual groups change while a sprint is in limbo, admins are asked in their inbox about each ritual that now waits on them, and no longer about one the sprint doesn't wait on. Before, a ritual added then, or the next one in a group that takes turns, had the sprint waiting with nobody told. (CHT-2690)

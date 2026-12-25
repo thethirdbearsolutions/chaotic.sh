@@ -1135,8 +1135,8 @@ async def issue_block(
     Repeating a relation is a no-op. A plain relates_to on the pair is
     upgraded to the 'blocks' or 'duplicates' you ask for; asking for
     'relates_to' on a pair already related returns that relation. Turning
-    'blocks' into 'duplicates' (or the reverse) is refused: issue_unblock
-    first.
+    'blocks' into 'duplicates' (or the reverse) is refused, and so is a
+    circle of either: issue_unblock first.
     """
     iss = await backend.get_issue(identifier)
     other = await backend.get_issue(blocked)

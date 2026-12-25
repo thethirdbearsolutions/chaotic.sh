@@ -4185,15 +4185,15 @@ class TestParentAndRelationCycles:
         for src, dst in zip(ids, ids[1:]):
             assert (await self._relate(client, auth_headers, src, dst, "blocks")).status_code == 201
 
-    async def test_duplicates_inverse_allowed(self, client, auth_headers, test_project, db):
-        # Only BLOCKS deadlocks readiness, so a non-blocks inverse pair
-        # (A duplicates B, B duplicates A) is allowed — documents the
-        # blocks-only cycle policy.
+    async def test_duplicates_inverse_rejected(self, client, auth_headers, test_project, db):
+        # It deadlocks nothing, but both would be closed in favour of
+        # each other and nothing open left for the work (CHT-2718).
         a = await self._mk(client, auth_headers, test_project, "A")
         b = await self._mk(client, auth_headers, test_project, "B")
         assert (await self._relate(client, auth_headers, a, b, "duplicates")).status_code == 201
         r = await self._relate(client, auth_headers, b, a, "duplicates")
-        assert r.status_code == 201
+        assert r.status_code == 400
+        assert "already a duplicate" in r.json()["detail"]
 
     async def test_inverse_different_type_allowed(self, client, auth_headers, test_project, db):
         a = await self._mk(client, auth_headers, test_project, "A")
@@ -4361,9 +4361,11 @@ class TestBlockingCycleCheckIsAtomic:
         from app.services.issue_service import IssueService
         return await IssueService().create(IssueCreate(title=title, project_id=project.id), project, user.id)
 
-    async def test_a_concurrent_inverse_edge_is_waited_for_and_refused(self, db, test_project, test_user):
-        """A rival connection holds the writer lock with "Y blocks X"
-        inserted but uncommitted. Our "X blocks Y" must block behind it,
+    @pytest.mark.parametrize("kind, words", [("BLOCKS", "blocking cycle"), ("DUPLICATES", "already a duplicate")])
+    async def test_a_concurrent_inverse_edge_is_waited_for_and_refused(self, db, test_project, test_user, kind, words):
+        """A rival connection holds the writer lock with "Y blocks X" (or
+        duplicates it, CHT-2718) inserted but uncommitted. Ours the other
+        way round must block behind it,
         then, once the rival commits, walk a graph that includes the
         rival's edge and refuse; nothing of ours lands."""
         import asyncio
@@ -4389,16 +4391,16 @@ class TestBlockingCycleCheckIsAtomic:
             await execute_raw(
                 "INSERT INTO issue_relations (id, issue_id, related_issue_id, relation_type, created_at) "
                 "VALUES (?, ?, ?, ?, ?)",
-                [str(uuid.uuid4()), y.id, x.id, IssueRelationType.BLOCKS.name, datetime.now(timezone.utc).isoformat()],
+                [str(uuid.uuid4()), y.id, x.id, kind, datetime.now(timezone.utc).isoformat()],
                 client=tx,
             )
             ours = asyncio.create_task(issue_relations.create_relation(
-                x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType.BLOCKS),
+                x.id, IssueRelationCreate(related_issue_id=y.id, relation_type=IssueRelationType[kind]),
             ))
             await asyncio.sleep(0.5)
             assert not ours.done(), "our transaction must wait behind the rival's writer lock"
             await tx.__aexit__(None, None, None)  # the rival commits
-            with pytest.raises(RelationCycleError, match="blocking cycle"):
+            with pytest.raises(RelationCycleError, match=words):
                 await ours
         finally:
             await rival.disconnect()
