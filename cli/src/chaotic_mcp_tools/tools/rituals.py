@@ -239,8 +239,8 @@ async def ritual_attest(
     sprint ritual. By approval_mode (see ritual_list):
 
     - `auto`: anyone on the team may answer, and attesting clears it.
-    - `review`: anyone may answer; attesting asks a human to approve it, so don't wait for a
-      sign-off first; write an honest note.
+    - `review`: anyone on the team may answer, and somebody else then approves
+      it, so don't wait for a sign-off first; write an honest note. `next` says who.
     - `gate`: refused. Only a human can clear it, with ritual_complete.
 
     `approved` says which happened and `next` what comes next.
