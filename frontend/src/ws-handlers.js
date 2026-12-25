@@ -157,9 +157,9 @@ function handleLiveFeedForbidden() {
 /**
  * "You" for the signed-in user, else the name the event carries.
  */
-function actorName(id, name) {
+function actorName(id, name, principal = null) {
     if (id && id === getCurrentUser()?.id) return 'You';
-    return name || 'Someone';
+    return principalLabel(principal, { name, fallback: 'Someone' });
 }
 
 /**
@@ -168,7 +168,7 @@ function actorName(id, name) {
  * "New issue: CHT-N", which said that something happened and nothing else.
  */
 export function describeCreatedIssue(data) {
-    const who = actorName(data.creator_id, data.creator_name);
+    const who = actorName(data.creator_id, data.creator_name, data.creator);
     const head = data.title
         ? `${who} created ${data.identifier}: ${data.title}`
         : `${who} created ${data.identifier}`;
@@ -191,7 +191,8 @@ export function describeCreatedIssue(data) {
 export function describeDeletedIssue(data, title) {
     const label = title ? `${data.identifier}: ${title}` : data.identifier;
     if (data.deleted_by_id || data.deleted_by_name) {
-        return [`${actorName(data.deleted_by_id, data.deleted_by_name)} deleted ${label}`];
+        const who = actorName(data.deleted_by_id, data.deleted_by_name, data.deleted_by);
+        return [`${who} deleted ${label}`];
     }
     return [`Issue ${label} was deleted`];
 }

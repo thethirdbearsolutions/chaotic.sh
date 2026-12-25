@@ -16,10 +16,12 @@ function normalizeMemberAssignee(member) {
         name,
         email: member.user_email || member.email || null,
         mention_handle: member.mention_handle || null,
-        is_agent: false,
+        // A member may be an agent (CHT-1429): the member row's summary says.
+        is_agent: !!member.user?.is_agent,
         is_active: member.is_active !== false,
-        parent_user_id: null,
-        parent_user_name: null,
+        parent_user_id: member.user?.owner_id || null,
+        parent_user_name: member.user?.owner_name || null,
+        kind: member.user?.kind || null,
     };
 }
 
@@ -191,8 +193,9 @@ export function formatAssigneeOptionLabel(assignee, indentAgent = false) {
         return `${base}${apart}`;
     }
     // An agent says it is one (CHT-1429), and whose.
+    const what = assignee.kind === 'session' ? 'session' : 'agent';
     const parent = apart
-        || (assignee.parent_user_name ? ` (agent of ${escapeHtml(assignee.parent_user_name)})` : ' (agent)');
+        || (assignee.parent_user_name ? ` (${what} of ${escapeHtml(assignee.parent_user_name)})` : ` (${what})`);
     // `indentAgent`: false, true (under its person) or 2 (a session
     // identity under its registrar, CHT-1501).
     const depth = indentAgent === true ? 1 : Number(indentAgent) || 0;

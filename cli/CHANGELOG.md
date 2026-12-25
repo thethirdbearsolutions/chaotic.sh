@@ -7,7 +7,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
-- Agents no longer look like people in the web app: an agent's avatar is a rounded square, and its name carries an agent badge, or "(agent)" in menus, tooltips and toasts, on issues, the board, comments, documents, revisions, the inbox and ritual gates. Team members, the team's admin log and sprint transactions now say which entries are agents (`user`, `actor`). (CHT-1429)
+- Agents no longer look like people in the web app: an agent's avatar is a rounded square and its name carries an agent badge, or "(agent)" in menus, tooltips and toasts, on issues, the board, comments, documents and the inbox. In the API, team members, the team's activity log and sprint transactions gain a `user` (or `actor`) field that says whether each is an agent. (CHT-1429)
 
 ## [0.2.0] - 2026-12-24
 

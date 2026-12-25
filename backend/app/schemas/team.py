@@ -79,6 +79,7 @@ class TeamMemberResponse(HasPrincipals, BaseModel):
     person from an agent without a second lookup (CHT-1429)."""
 
     principal_fields: ClassVar[dict[str, str]] = {"user": "user_id"}
+    principal_name_fields: ClassVar[dict[str, str]] = {"user": "user_name"}
 
     id: str
     user_id: str

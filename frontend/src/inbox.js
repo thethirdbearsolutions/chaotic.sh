@@ -1398,7 +1398,7 @@ function renderDecisionBody(entry) {
             return status('Already done. Nothing is waiting on you here.');
         }
         if (d.decided) {
-            const by = d.decided.attestation?.approved_by_name;
+            const by = d.decided.attestation?.approved_by_name && principalLabel(d.decided.attestation.approver, { name: d.decided.attestation.approved_by_name });
             return status(`Already decided${by ? ` by ${escapeHtml(by)}` : ''}. Nothing is waiting on you here.`);
         }
         // Not pending and not completed: the ritual no longer applies to
@@ -1431,7 +1431,7 @@ function renderDecisionBody(entry) {
         // The attestation is the body; who attested is the meta line, the
         // way every other row says who it came from (CHT-2081).
         return {
-            meta: metaLine(att.attested_by_name || 'Someone', 'attested'),
+            meta: metaLine(principalLabel(att.attester, { name: att.attested_by_name, fallback: 'Someone' }), 'attested'),
             body: `<div class="inbox-expanded-body inbox-expanded-markdown">
                 ${att.note ? `<div class="markdown-body">${renderMarkdown(att.note)}</div>` : '<div class="text-muted">No note.</div>'}
                 ${renderArtifact(att)}
@@ -1459,7 +1459,7 @@ function renderDecisionBody(entry) {
 function renderSettledDecisionBody(entry) {
     const d = decisionDetails.get(entry.id);
     const r = d?.decided || d?.ritual || d?.prior || null;
-    const by = d?.decided?.attestation?.approved_by_name;
+    const by = d?.decided?.attestation?.approved_by_name && principalLabel(d.decided.attestation.approver, { name: d.decided.attestation.approved_by_name });
     const rej = d?.ritual?.last_rejection && !d.ritual.last_rejection.superseded_at ? d.ritual.last_rejection : null;
     // Who decided only when the ticket says so: an entry also settles with
     // no decision (its ritual removed, the ticket moved or deleted).
@@ -1485,7 +1485,7 @@ function renderSettledDecisionBody(entry) {
     const att = r.attestation;
     if (decisionMode(entry, r) === 'review' && att) {
         return {
-            meta: metaLine(att.attested_by_name || 'Someone', 'attested'),
+            meta: metaLine(principalLabel(att.attester, { name: att.attested_by_name, fallback: 'Someone' }), 'attested'),
             body: `<div class="inbox-expanded-body inbox-expanded-markdown">
                 ${att.note ? `<div class="markdown-body">${renderMarkdown(att.note)}</div>` : '<div class="text-muted">No note.</div>'}
                 ${renderArtifact(att)}
@@ -2049,7 +2049,7 @@ function rowExcerpt(entry) {
     let text = entry.body ? stripMarkdown(entry.body) : '';
     // Headed by its stored title, which already names whoever did it.
     if (headline === entry.title || !ABOUT_KINDS.has(entry.kind)) return text;
-    const who = entry.source_user_name;
+    const who = entry.source_user_name && principalLabel(entry.source_user, { name: entry.source_user_name });
     if (entry.kind === 'assignment') {
         // Its body is the ticket's title when it was assigned.
         return who ? `${who} assigned you this` : 'Assigned to you';
@@ -2169,7 +2169,7 @@ function renderExpandedPanel(entry, sourceRef, panelId) {
     const gone = deletedReferent(entry);
     const canOpen = (entry.issue_id || entry.document_id)
         && (!settled || referentState.get(entry.id) === 'exists');
-    const from = entry.source_user_name;
+    const from = entry.source_user_name && principalLabel(entry.source_user, { name: entry.source_user_name });
 
     const openLabel = sourceRef ? `Open ${escapeHtml(sourceRef)}` : 'Open';
     const isDecision = isDecisionEntry(entry);

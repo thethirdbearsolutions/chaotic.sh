@@ -19,6 +19,7 @@
  * text) is a link that downloads the file.
  */
 
+import { principalLabel } from './principal.js';
 import { api } from './api.js';
 import { ATTACHMENT_ID_RE } from './attachment-refs.js';
 import { escapeHtml, escapeAttr, formatTimeAgo } from './utils.js';
@@ -293,7 +294,7 @@ function canDelete(attachment, { userId, isAdmin }) {
 function renderItem(a, who) {
     const image = INLINE_IMAGE_TYPES.has(mediaType(a.content_type));
     const name = a.filename || 'attachment';
-    const meta = [formatFileSize(a.size), a.uploader_name || 'Unknown', formatTimeAgo(a.created_at)]
+    const meta = [formatFileSize(a.size), principalLabel(a.uploader, { name: a.uploader_name, fallback: 'Unknown' }), formatTimeAgo(a.created_at)]
         .filter(Boolean).map(escapeHtml).join(' · ');
     return `
         <li class="attachment-item">

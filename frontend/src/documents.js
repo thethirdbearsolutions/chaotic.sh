@@ -70,11 +70,6 @@ function paintSprintNames() {
  * it in the Documents list if shown (CHT-2171).
  * @param {{id?: string, name?: string}} sprint
  */
-// A comment's avatar: the initial in its round box, square for an agent (CHT-1429).
-function commentAvatar(comment) {
-  const face = principalInitial(comment.author, { name: comment.author_name });
-  return `<div class="comment-avatar${face.cls}"${face.title}>${face.initial}</div>`;
-}
 
 export function noteSprintChanged(sprint) {
   if (!sprint?.id || !sprint.name) return;
@@ -981,6 +976,12 @@ export async function bulkDeleteDocuments() {
   // Reload documents
   const teamId = getCurrentTeam()?.id;
   await loadDocuments(teamId);
+}
+
+// A comment's avatar: the initial in its round box, square for an agent (CHT-1429).
+function commentAvatar(comment) {
+  const face = principalInitial(comment.author, { name: comment.author_name });
+  return `<div class="comment-avatar${face.cls}"${face.title}>${face.initial}</div>`;
 }
 
 /**

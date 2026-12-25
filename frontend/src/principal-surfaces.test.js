@@ -4,7 +4,8 @@
  * agent and one person and checks the marks principal.js gives them.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { buildAssignees, resetAssignees } from './assignees.js';
+import { buildAssignees, resetAssignees, getAssigneeById } from './assignees.js';
+import { describeCreatedIssue } from './ws-handlers.js';
 import { renderStateRows } from './issue-fields.js';
 import { renderBoardCard } from './board.js';
 import { renderIssueRow } from './issue-list.js';
@@ -69,5 +70,19 @@ describe('each surface marks an agent and only an agent (CHT-1429)', () => {
         expect(a.querySelector('.comment-avatar').classList.contains('principal-agent')).toBe(true);
         const p = dom(renderTimeline({ comments: [comment(personSummary, 'Ada')], activities: [], issueId: 'i1' }, fmt));
         expect(p.querySelector('.comment-avatar').classList.contains('principal-agent')).toBe(false);
+    });
+
+    it('an agent that is a team member is an agent, from its member row', () => {
+        resetAssignees();
+        buildAssignees(() => [ada, { user_id: 'a2', user_name: 'Helper', user: { ...agentSummary, id: 'a2', name: 'Helper' } }], () => []);
+        expect(getAssigneeById('a2').is_agent).toBe(true);
+        expect(getAssigneeById('a2').parent_user_name).toBe('Ada');
+        expect(dom(renderStateRows(issue('a2'), 'd')).querySelector('.principal-agent')).not.toBeNull();
+        expect(getAssigneeById('u1').is_agent).toBe(false);
+    });
+
+    it('live toast: who created an issue', () => {
+        const lines = describeCreatedIssue({ identifier: 'ENG-2', title: 'T', creator_id: 'a1', creator_name: 'Builder', creator: agentSummary });
+        expect(lines[0]).toContain('Builder (agent) created ENG-2');
     });
 });

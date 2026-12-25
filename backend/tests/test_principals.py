@@ -356,3 +356,26 @@ class TestTeamSurfaces:
         by_issue = {r["issue_identifier"]: r for r in rows}
         _is_agent_of(by_issue["ENG-1"]["user"], agent, test_user)
         assert by_issue["ENG-2"]["user"] is None
+
+    async def test_a_deleted_user_on_the_admin_log(self, client, auth_headers, test_team):
+        from app.enums import TeamActivityAction
+        from app.oxyde_models.team import OxydeTeamActivity
+
+        await OxydeTeamActivity.objects.create(
+            team_id=test_team.id, action=TeamActivityAction.MEMBER_REMOVED,
+            actor_id="gone-user", target_user_id="gone-user",
+        )
+        rows = _ok(await client.get(f"/api/teams/{test_team.id}/activity", headers=auth_headers))
+        row = next(r for r in rows if r["actor_id"] == "gone-user")
+        assert row["actor"] is None and row["target_user"] is None and row["actor_name"] is None
+
+    async def test_a_role_change_names_the_member(self, client, auth_headers, test_user, test_team, agent):
+        from app.enums import TeamRole
+        from app.oxyde_models.team import OxydeTeamMember
+
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=agent.id, role=TeamRole.MEMBER)
+        changed = _ok(await client.patch(
+            f"/api/teams/{test_team.id}/members/{agent.id}", json={"role": "admin"}, headers=auth_headers,
+        ))
+        _is_agent_of(changed["user"], agent, test_user)
+        assert changed["user_name"] == agent.name

@@ -11,6 +11,11 @@
  * - a `*_name` field of an actor (author_name, assignee_name, ...) put
  *   into a template (`${...}`) anywhere else.
  *
+ * What it cannot see, being a line-by-line reading: a name copied into a
+ * local variable first, names joined with `+`, a principal's `.name`, or
+ * a call to principal.js without the summary (`principalLabel(null, ...)`).
+ * Those are for review; this catches the common way a screen goes wrong.
+ *
  * A line may opt out with a `principal-ok:` comment saying why it is
  * right as it is. Each one is listed in OPT_OUTS below, so adding one is a
  * visible change to this test.
@@ -24,7 +29,7 @@ const SRC = dirname(fileURLToPath(import.meta.url));
 const HOME = new Set(['principal.js', 'utils.js']);
 const HELPERS = /\b(renderAvatar|avatarInitial|renderAgentBadge|renderPrincipalBadge)\s*\(/;
 const ACTORS = '(?:author|assignee|creator|actor|attested_by|approved_by|requested_by|rejected_by|claimed_by|'
-    + 'source_user|target_user|user|uploader|opened_by|ended_by|set_by)';
+    + 'source_user|target_user|user|uploader|opened_by|ended_by|set_by|deleted_by)';
 const NAME_IN_TEMPLATE = new RegExp(`\\$\\{[^}]*\\b(?:\\w+\\.)*${ACTORS}_name\\b`);
 
 // Every line that opts out, as `file: count`. Change it on purpose.
@@ -33,7 +38,10 @@ const OPT_OUTS = {
 };
 
 function modules() {
-    return readdirSync(SRC).filter(f => f.endsWith('.js') && !f.endsWith('.test.js') && !HOME.has(f));
+    // The subfolders too (components/, editor/), by their path from src.
+    return readdirSync(SRC, { recursive: true })
+        .map(f => String(f))
+        .filter(f => f.endsWith('.js') && !f.endsWith('.test.js') && !HOME.has(f) && !f.includes('node_modules'));
 }
 
 function strip(line) {

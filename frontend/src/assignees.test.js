@@ -166,17 +166,17 @@ describe('assignees', () => {
 
         it('an idle or deactivated one does not make the one here look ambiguous', () => {
             build(session('a1'), session('b2', { idle: true }), session('c3', { is_active: false }));
-            expect(labels({ toAssign: true })).toEqual(['Alice', 'Search (agent of Alice)']);
+            expect(labels({ toAssign: true })).toEqual(['Alice', 'Search (session of Alice)']);
             expect(labels({ toAssign: true, keepId: 'b2' })).toEqual([
-                'Alice', 'Search (agent of Alice)', 'Search · @search.b2',
+                'Alice', 'Search (session of Alice)', 'Search · @search.b2',
             ]);
         });
 
         it('a deactivated agent is offered to filter by, not to assign to', () => {
             build(session('c3', { is_active: false }));
-            expect(labels()).toEqual(['Alice', 'Search (agent of Alice)']);
+            expect(labels()).toEqual(['Alice', 'Search (session of Alice)']);
             expect(labels({ toAssign: true })).toEqual(['Alice']);
-            expect(labels({ toAssign: true, keepId: 'c3' })).toEqual(['Alice', 'Search (agent of Alice)']);
+            expect(labels({ toAssign: true, keepId: 'c3' })).toEqual(['Alice', 'Search (session of Alice)']);
         });
     });
 

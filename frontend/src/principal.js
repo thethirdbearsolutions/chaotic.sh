@@ -32,10 +32,12 @@ function nameOf(principal, name, fallback) {
 /** Whose agent it is, for a tooltip. '' for a person. */
 export function principalTitle(principal) {
     if (!principal?.is_agent) return '';
+    // A summary says owner_name; an assignee row says parent_user_name.
+    const owner = principal.owner_name || principal.parent_user_name;
     if (principal.kind === 'session') {
-        return principal.owner_name ? `AI session identity of ${principal.owner_name}` : 'AI session identity';
+        return owner ? `AI session identity of ${owner}` : 'AI session identity';
     }
-    return principal.owner_name ? `AI agent of ${principal.owner_name}` : 'AI agent';
+    return owner ? `AI agent of ${owner}` : 'AI agent';
 }
 
 /**
@@ -48,7 +50,8 @@ export function principalAvatar(principal, { name, size = 'avatar-small', fallba
     const shown = nameOf(principal, name, fallback);
     const agent = !!principal?.is_agent;
     const cls = agent ? `${size} principal-agent` : size;
-    const html = renderAvatar({ ...(principal || {}), name: shown }, cls);
+    // An agent's image is read out as one: its alt text says so.
+    const html = renderAvatar({ ...(principal || {}), name: agent ? principalLabel(principal, { name: shown }) : shown }, cls);
     if (!agent) return html;
     // A tooltip on the avatar itself: no wrapper, so the size class keeps its layout.
     const title = principalTitle(principal);
