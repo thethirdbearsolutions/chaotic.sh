@@ -27,7 +27,11 @@ function hints(): Hint[] {
     const m = mode();
     if (!hands.met && m) return [];
     if (m) return MODES[m].filter((x) => does(m, x.id)).map((x) => ({ id: x.id, keys: x.keys, word: x.id === 'answer' ? screen.prompt!.action.toLowerCase() : x.line }));
+    // A key does one thing: the first that can be done here, as the keyboard itself picks.
+    const taken = new Set<string>();
     return COMMANDS.flatMap((c) => {
+        const k = c.keys?.[0];
+        if (k && usable(c)) { if (taken.has(k)) return []; for (const x of c.keys!) taken.add(x); }
         if (!hands.met && c.id !== 'say' && c.id !== 'help') return [];
         if (!c.line || !c.keys || !usable(c)) return [];
         const word = typeof c.line === 'string' ? c.line : c.line();

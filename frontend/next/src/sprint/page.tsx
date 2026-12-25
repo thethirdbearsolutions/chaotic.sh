@@ -1,5 +1,5 @@
 /** The sprint, drawn one of three ways, and a room. */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { changed, data, useData } from '../data.ts';
 import { current } from '../commands.tsx';
 import { go, project, where } from '../screen.ts';
@@ -30,7 +30,9 @@ export function SprintPage() {
         const to = d > 0 ? heads.find((h) => h > n) : heads.filter((h) => h < (n < 0 ? all.length : n)).at(-1);
         if (to !== undefined) { at().focus = all[to].y.id; changed(); }
     };
-    useEffect(() => { at().focus = null; }, [l?.s.id, l?.stopped]);
+    // Another sprint, or its pause, starts you nowhere. Coming back to the same one doesn't.
+    const now = l && `${l.s.id} ${l.stopped}`, seen = useRef(now);
+    useEffect(() => { if (seen.current && now && seen.current !== now) { at().focus = null; changed(); } seen.current = now ?? seen.current; }, [now]);
     return <main className="panel sprinting">{l && (l.pieces.length || !l.spent) ? <Idea l={l} /> : <div className="empty"><p>{l === null && live.sprints.size ? 'No sprint is running here.' : ''}</p></div>}</main>;
 }
 
