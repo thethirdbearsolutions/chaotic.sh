@@ -582,7 +582,7 @@ def register(issue):
         loose = [i for i in issues if i.get("match", "phrase") != "phrase"]
         exact = [i for i in issues if i.get("match", "phrase") == "phrase"]
 
-        def table_of(found, title):
+        def show_table(found, title):
             table = Table(title=title)
             for column in ("ID", "Title", "Project", "Status", "Priority"):
                 table.add_column(column)
@@ -594,20 +594,20 @@ def register(issue):
                     i["status"].replace("_", " ").title(),
                     i["priority"].replace("_", " ").title()
                 )
-            return table
+            console.print(table)
 
         if exact:
-            console.print(table_of(exact, f"Search Results: '{query}'" + (" (all projects)" if search_all else "")))
+            show_table(exact, f"Search Results: '{query}'" + (" (all projects)" if search_all else ""))
         else:
             scope = " in current project" if project_id else ""
             console.print(f"[yellow]No issue has '{esc(query)}' as typed{esc(scope)}.[/yellow]")
         if loose:
             console.print()
-            console.print(table_of(loose, "These share some of the words, best first"))
+            show_table(loose, "These share some of the words, best first")
             # Under the table, so that it isn't cut.
             for i in loose:
                 if i.get("excerpt"):
-                    console.print(f"[dim]{i['identifier']}:[/dim] {esc(i['excerpt'])}")
+                    console.print(f"[dim]{esc(i['identifier'])}:[/dim] {esc(i['excerpt'])}")
 
         # Truncation warning for search results (CHT-948)
         if len(issues) >= limit:
