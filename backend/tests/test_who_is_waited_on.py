@@ -223,6 +223,7 @@ async def waiting(client, web, make_ritual, test_project, test_issue):  # noqa: 
         r = await client.request(method, f"/api{path}", json=body, params=params, headers=web)
         assert r.status_code == status, r.text
         return r.json() if r.content else None
+    call.project_id = test_project.id
     call.retro = await make_ritual(name="retro", trigger=RitualTrigger.EVERY_SPRINT, approval_mode=ApprovalMode.GATE)
     call.review = await make_ritual(name="look", trigger=RitualTrigger.TICKET_CLOSE, approval_mode=ApprovalMode.REVIEW)
     await call("POST", f"/rituals/{call.review.id}/attest-issue/{test_issue.id}", {"note": "Done."})
@@ -287,6 +288,43 @@ async def test_a_review_nobody_can_answer_asks_nobody_until_it_can(waiting, test
     assert waiting.asks[0] in await _asked(test_user)
 
 
+async def test_whoever_sent_it_back_is_not_asked_when_it_becomes_a_gate(
+    waiting, client, auth_headers, test_user, test_issue,
+):
+    """CHT-2748: nobody has tried again."""
+    review = f"/rituals/{waiting.review.id}"
+    await waiting("POST", "/rituals/force-clear-limbo", project_id=waiting.project_id)
+    await waiting("PATCH", review, {"approval_mode": "gate"})
+    r = await client.patch(f"/api/issues/{test_issue.id}", headers=auth_headers, json={"status": "done", "estimate": 1})
+    assert r.status_code == 409, r.text
+    await waiting("POST", f"{review}/reject-issue/{test_issue.id}", {"note": "Not yet."})
+    await waiting("PATCH", review, {"approval_mode": "review"})
+    await waiting("PATCH", review, {"approval_mode": "gate"})
+    assert await _asked(test_user) == []
+
+
+async def test_an_edit_reads_as_much_for_many_tickets_as_for_few(waiting, web, client, test_project, monkeypatch):  # noqa: F811
+    from oxyde.db import transaction
+
+    real, reads = transaction.AsyncTransaction.execute, []
+
+    async def counted(self, ir):
+        if ir.get("op") == "select":
+            reads.append(ir.get("table"))
+        return await real(self, ir)
+    monkeypatch.setattr(transaction.AsyncTransaction, "execute", counted)
+
+    async def edit(prompt):
+        reads.clear()
+        await waiting("PATCH", f"/rituals/{waiting.review.id}", {"prompt": prompt})
+        return len(reads)
+    few = await edit("One?")
+    for n in range(8):
+        issue = await waiting("POST", f"/projects/{test_project.id}/issues", {"title": f"T{n}"}, status=201)
+        await waiting("POST", f"/rituals/{waiting.review.id}/attest-issue/{issue['id']}", {"note": "Done."})
+    assert await edit("Many?") == few > 0
+
+
 async def test_attesting_what_a_group_did_not_draw_asks_nobody(client, web, make_ritual, test_project, test_user):  # noqa: F811
     """CHT-2715."""
     group = await OxydeRitualGroup.objects.create(
@@ -302,3 +340,19 @@ async def test_attesting_what_a_group_did_not_draw_asks_nobody(client, web, make
             f"/api/rituals/{ritual.id}/attest", params={"project_id": test_project.id}, headers=web, json={"note": "Done."})
         assert r.status_code == 200, r.text
         assert await _asked(test_user) == ([f"Review requested: {drawn.name} for Sprint 1"] if ritual.id == drawn.id else [])
+
+
+@pytest.mark.asks_by_hand("its entries are spoiled on purpose")
+async def test_the_check_sees_each_way_to_be_wrong(client, web, make_ritual, test_issue, test_user, test_user2):  # noqa: F811
+    ritual = await make_ritual(name="look", trigger=RitualTrigger.TICKET_CLOSE, approval_mode=ApprovalMode.REVIEW)
+    r = await client.post(f"/api/rituals/{ritual.id}/attest-issue/{test_issue.id}", headers=web, json={"note": "Done."})
+    assert r.status_code == 200 and await mismatches() == []
+    entries = OxydeInboxEntry.objects.filter(issue_id=test_issue.id)
+    asks = f"Review requested: look on {test_issue.identifier}"
+
+    await entries.update(body="Old.", source_user_id=None)
+    assert await mismatches() == [
+        "Test User was told the body 'Old.', now 'Done.'",
+        f"Test User was told the source_user_id None, now {test_user.id!r}"]
+    await entries.update(body="Done.", source_user_id=test_user.id, recipient_user_id=test_user2.id)
+    assert await mismatches() == [f"Test User was not told: {asks}", f"Test User 2 is still asked: {asks}"]

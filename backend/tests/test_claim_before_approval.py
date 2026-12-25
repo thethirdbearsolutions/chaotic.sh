@@ -594,7 +594,6 @@ class TestRitualChangesUnderAClaim:
 
     @pytest.mark.parametrize("change", ["auto", "ticket_close", "inactive", "deleted"])
     @pytest.mark.parametrize("canceled", [False, True])
-    @pytest.mark.asks_by_hand("the ritual is put back by hand")
     async def test_letting_claims_go_takes_a_person(
         self, client, claimed, design, test_team, agent, web, test_issue, change, canceled,
     ):
@@ -613,8 +612,9 @@ class TestRitualChangesUnderAClaim:
         assert r.status_code == 403 and r.json()["detail"]["error_code"] == "human_session_required"
         assert (await go(web)).status_code in (200, 204)
         # For good: putting the ritual back does not hold the ticket again.
-        await OxydeRitual.objects.filter(id=design.id).update(
-            is_active=True, trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.REVIEW)
+        r = await client.patch(f"/api/rituals/{design.id}", headers=web, json={
+            "is_active": True, "trigger": "ticket_claim", "approval_mode": "review"})
+        assert r.status_code == 200, r.text
         assert await claim_review.rituals_waiting_on(test_issue.id) == []
 
     async def test_an_agent_admin_changes_it_when_nothing_waits(

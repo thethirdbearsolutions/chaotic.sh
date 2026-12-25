@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, timezone
@@ -279,20 +280,25 @@ def _new_words(entry: OxydeInboxEntry, notice: Notice) -> dict:
     return {name: value for name, value in now.items() if getattr(entry, name) != value}
 
 
-async def correct(wait: Event, *, only: str | None = None) -> None:
-    """``wait`` asked somebody to decide, and still waits, perhaps for
-    others or under another name: whoever can't decide it now is not asked
+async def correct(waits: Sequence[Event], *, only: str | None = None) -> None:
+    """These ``waits`` asked somebody to decide, and still wait, perhaps for
+    others or under another name: whoever can't decide one now is not asked
     any more, and whoever wasn't asked is. Those who were are not told again:
     their entry takes the new words and stays read, or put away. Where nobody
     has been asked at all, as of a review older than the inbox, ``only``
-    limits who is. In the transaction that makes the change."""
+    limits who is. In the transaction that makes the change. The entries are
+    read at once, however many wait."""
     from app.services.inbox_service import InboxService
 
-    for asks in await wait.notices():
-        standing = await OxydeInboxEntry.objects.filter(
-            kind=asks.kind, project_id=asks.project_id, issue_id=asks.issue_id, ritual_id=asks.ritual_id,
-            resolved_at=None,
-        ).all()
+    asking = [notice for wait in waits for notice in await wait.notices()]
+    entries = defaultdict(list)
+    for chunk in in_chunks({notice.ritual_id for notice in asking}):
+        for e in await OxydeInboxEntry.objects.filter(
+            ritual_id__in=chunk, kind__in=list({notice.kind for notice in asking}), resolved_at=None,
+        ).all():
+            entries[e.kind, e.project_id, e.issue_id, e.ritual_id].append(e)
+    for asks in asking:
+        standing = entries[asks.kind, asks.project_id, asks.issue_id, asks.ritual_id]
         for entry in standing:
             if entry.recipient_user_id in asks.to and (words := _new_words(entry, asks)):
                 await OxydeInboxEntry.objects.filter(id=entry.id).update(
@@ -300,7 +306,8 @@ async def correct(wait: Event, *, only: str | None = None) -> None:
                 await InboxService().announce(await OxydeInboxEntry.objects.get(id=entry.id), "updated")
         if only and not standing:
             asks = replace(asks, to=[i for i in asks.to if i == only])
-        await tell(_AsksOthers(asks=asks, standing=standing))
+        if {e.recipient_user_id for e in standing} != set(asks.to):
+            await tell(_AsksOthers(asks=asks, standing=standing))
 
 
 async def _ask_anew(entry: OxydeInboxEntry, notice: Notice) -> OxydeInboxEntry | None:
@@ -650,13 +657,17 @@ DECISIONS = (
 ASKS = (InboxEntryKind.GATE_PENDING, InboxEntryKind.REVIEW_REQUESTED)
 
 
-async def _admins(team_id: str) -> list[str]:
+async def admins_of(team_id: str) -> list[str]:
     """Rituals ask no one in particular: any team admin may decide one
     (``TeamService.is_team_admin``), so all of them are asked."""
     from app.services.team_service import TeamService
 
     members = await TeamService().get_members(team_id)
     return [m.user_id for m in members if m.role in (TeamRole.OWNER, TeamRole.ADMIN)]
+
+
+async def _the_admins(event) -> list[str]:
+    return list(event.admins) if event.admins is not None else await admins_of(event.team_id)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -669,11 +680,12 @@ class GateRequested(Event):
     issue: object
     team_id: str
     by: object | None = None
+    admins: Sequence[str] | None = None  # the team's, looked up here when not given
 
     async def notices(self) -> Sequence[Notice]:
         ritual, issue = self.ritual, self.issue
         return [Notice(
-            kind=InboxEntryKind.GATE_PENDING, to=await _admins(self.team_id),
+            kind=InboxEntryKind.GATE_PENDING, to=await _the_admins(self),
             title=f"Gate pending: {ritual.name} on {issue.identifier}", body=ritual.prompt,
             team_id=self.team_id, project_id=issue.project_id, issue_id=issue.id, ritual_id=ritual.id,
             by_id=self.by.id if self.by else None, email=self._email(),
@@ -710,6 +722,7 @@ class ReviewRequested(Event):
     team_id: str
     attestation: object
     answers: Answers | None = None  # worked out here when not given
+    admins: Sequence[str] | None = None  # as above
 
     async def notices(self) -> Sequence[Notice]:
         ritual, issue = self.ritual, self.issue
@@ -718,13 +731,13 @@ class ReviewRequested(Event):
             answers = self.answers or await who_answers(issue, ritual, attested_by=self.attestation.attested_by)
             to, why = [o.user_id for o in answers.owners], answers.why_nobody
             if answers.all_asleep:
-                to = list(dict.fromkeys([*to, *await _admins(self.team_id)]))
+                to = list(dict.fromkeys([*to, *await _the_admins(self)]))
                 names = " and ".join(name_of(o.model_dump()) for o in answers.owners)
                 why = f"{names} can answer it, but may be asleep"
             if why:
                 body = f"{body}\n\n_Asked of the team admins because {why}._".strip()
         return [Notice(
-            kind=InboxEntryKind.REVIEW_REQUESTED, to=to or await _admins(self.team_id),
+            kind=InboxEntryKind.REVIEW_REQUESTED, to=to or await _the_admins(self),
             title=f"Review requested: {ritual.name} on {issue.identifier}",
             body=body or None,
             team_id=self.team_id, project_id=issue.project_id, issue_id=issue.id, ritual_id=ritual.id,
@@ -948,7 +961,7 @@ class SprintWaitsOn(Event):
         attester_id = attestation.attested_by if attestation is not None else None
         asks = "Sign-off needed" if attestation is None else "Review requested"
         return [Notice(
-            kind=InboxEntryKind.SPRINT_RITUAL, to=await _admins(self.team_id),
+            kind=InboxEntryKind.SPRINT_RITUAL, to=await admins_of(self.team_id),
             title=f"{asks}: {ritual.name} for {self.sprint.name}",
             body=ritual.prompt if attestation is None else (attestation.note or "").strip() or None,
             team_id=self.team_id, project_id=self.sprint.project_id, ritual_id=ritual.id,

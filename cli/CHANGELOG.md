@@ -27,6 +27,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - Somebody who becomes a team admin now gets an inbox entry for everything that already waits on the admins: sprint rituals, sign-offs and reviews. Somebody who stops being one is no longer asked. (CHT-2716)
 - Renaming a ritual or a sprint, or rewording what a ritual asks, updates the inbox entries about it. Nobody is told again. (CHT-2717)
 - Turning a ticket ritual back on, or changing when it applies or how it's approved, asks about each review that now waits, and no longer about those that don't. Before, some waited with nobody told. (CHT-2717)
+- An admin who sent a ticket back is no longer asked about it again because its ritual became a gate. They're asked once somebody tries again. (CHT-2748)
 
 ## [0.3.0] - 2026-12-25
 

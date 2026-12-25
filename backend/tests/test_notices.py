@@ -91,7 +91,7 @@ async def test_a_gate_request_is_emailed_with_who_asks(test_issue, test_project,
 
 @pytest.mark.asks_by_hand("it tells of a request nobody made")
 async def test_whoever_is_asked_late_is_not_emailed(test_issue, test_project, owner, gate, emails):  # noqa: F811
-    await correct(GateRequested(ritual=gate, issue=test_issue, team_id=test_project.team_id))
+    await correct([GateRequested(ritual=gate, issue=test_issue, team_id=test_project.team_id)])
     assert await _entry(InboxEntryKind.GATE_PENDING, owner)
     assert await emails.arrived() == []
 

@@ -21,7 +21,7 @@ from app.services import (
 )
 from app.services.notices import (
     GateCompleted, GateRequested, ReviewRequested, RitualApproved, RitualAttested, RitualGone, RitualRejected,
-    SprintRitualApproved, SprintRitualsDecided, correct, tell, try_to_tell,
+    SprintRitualApproved, SprintRitualsDecided, admins_of, correct, tell, try_to_tell,
 )
 from app.services.issue_history import activity_value
 from app.services.ritual_selection import Selection, is_pending, pointer_after_removal, select
@@ -1449,7 +1449,8 @@ class RitualService:
             by_id = {r.id: r for r in await OxydeRitual.objects.filter(
                 id__in=list(by_id), is_active=True, approval_mode__in=waits_on,
             ).all()}
-            everyone = await OwnerService().in_project(project)
+            everyone, admins = await OwnerService().in_project(project), await admins_of(project.team_id)
+            waits_now = []
             for attestation in await waiting.all():
                 ritual = by_id.get(attestation.ritual_id)
                 issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id, project_id=project_id)
@@ -1458,13 +1459,15 @@ class RitualService:
                 if issue.status == IssueStatus.CANCELED and not await waiting_move.is_asked(issue.id, ritual.id):
                     continue
                 if ritual.approval_mode == ApprovalMode.GATE:
-                    await correct(GateRequested(ritual=ritual, issue=issue, team_id=project.team_id))
+                    waits_now.append(GateRequested(ritual=ritual, issue=issue, team_id=project.team_id, admins=admins))
                     continue
                 answers = await owner_review.who_answers(
                     issue, ritual, attested_by=attestation.attested_by, everyone=everyone,
                 ) if ritual.owner_review else None
-                await correct(ReviewRequested(
-                    ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers))
+                waits_now.append(ReviewRequested(
+                    ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers,
+                    admins=admins))
+            await correct(waits_now)
 
     async def complete_gate_ritual_for_issue(
         self,

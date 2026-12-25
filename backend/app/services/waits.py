@@ -16,13 +16,16 @@ is said in one place: ``wait.notices()``. What waits on somebody is:
   to start or close it, after all. Canceling it once more ends it again,
   which its history doesn't show, so this can't say so;
 - a start or a close, on each gate that nobody has signed off.
+
+A review nobody answered goes on waiting when the ticket is done: whoever was
+asked still is. (The list of tickets with pending approvals leaves it out.)
 """
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from app.enums import ActivityType, ApprovalMode, IssueStatus, RitualTrigger
+from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueStatus, RitualTrigger
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo, OxydeTicketLimboBlocker
 from app.oxyde_models.project import OxydeProject
@@ -31,8 +34,9 @@ from app.oxyde_models.ritual import (
 )
 from app.oxyde_models.sprint import OxydeSprint
 from app.services import sprint_rotation
+from app.services.owner_review import who_answers
 from app.services.notices import (
-    ASKS, GateRequested, NoLongerAsked, Notice, ReviewRequested, SprintWaitsOn, correct, tell,
+    ASKS, GateRequested, NoLongerAsked, Notice, ReviewRequested, SprintWaitsOn, admins_of, correct, tell,
 )
 
 
@@ -58,30 +62,29 @@ async def admin_changed(team_id: str, user_id: str) -> None:
     whom everything that waits there asks (``notices.correct``). In the
     transaction that makes the change."""
     for project in await OxydeProject.objects.filter(team_id=team_id).order_by("id").all():
-        for wait in await in_project(project):
-            await correct(wait, only=user_id)
+        await correct(await in_project(project), only=user_id)
 
 
 async def sprint_renamed(sprint: OxydeSprint) -> None:
     """The same for what a sprint in limbo asks under its name."""
-    for wait in await _sprint(await OxydeProject.objects.get(id=sprint.project_id)):
-        await correct(wait)
+    await correct(await _sprint(await OxydeProject.objects.get(id=sprint.project_id)))
 
 
 async def ritual_changed(ritual: OxydeRitual) -> None:
     """The same for a ritual that was edited. The tickets that don't wait
     on it any more, or not in this way (a gate can't be approved as a
-    review, CHT-1626), ask nobody. What was sent back stays sent back."""
+    review, CHT-1626), ask nobody. What was sent back stays sent back, and
+    whoever did that isn't asked again (CHT-2748)."""
     project = await OxydeProject.objects.get(id=ritual.project_id)
-    waiting = [wait for wait in await in_project(project) if wait.ritual.id == ritual.id]
-    asks = {(n.kind, n.issue_id) for wait in waiting for n in await wait.notices()}
+    waiting = await _tickets(project, {ritual.id: ritual}) if ritual.is_active else []
+    now = InboxEntryKind.GATE_PENDING if ritual.approval_mode == ApprovalMode.GATE else InboxEntryKind.REVIEW_REQUESTED
+    still = {(now, wait.issue.id) for wait in waiting}
     await tell(NoLongerAsked(entry_ids=[
         e.id for e in await OxydeInboxEntry.objects.filter(
             ritual_id=ritual.id, kind__in=list(ASKS), resolved_at=None).all()
-        if (e.kind, e.issue_id) not in asks
+        if (e.kind, e.issue_id) not in still
     ]))
-    for wait in waiting:
-        await correct(wait)
+    await correct([*waiting, *(w for w in await _sprint(project) if w.ritual.id == ritual.id)])
 
 
 async def _sprint(project) -> list[SprintWaitsOn]:
@@ -98,6 +101,10 @@ async def _sprint(project) -> list[SprintWaitsOn]:
 
 
 async def _tickets(project, rituals: dict) -> list[ReviewRequested | GateRequested]:
+    """A fixed number of queries, however many tickets wait, but for those a
+    ticket's owner may answer (``who_answers``)."""
+    from app.services.owner_service import OwnerService  # it imports what asks
+
     on_tickets = [r for r in rituals.values() if r.trigger != RitualTrigger.EVERY_SPRINT]
     reviews = [r.id for r in on_tickets if r.approval_mode == ApprovalMode.REVIEW]
     gates = [r.id for r in on_tickets if r.approval_mode == ApprovalMode.GATE]
@@ -128,6 +135,10 @@ async def _tickets(project, rituals: dict) -> list[ReviewRequested | GateRequest
         activity_type=ActivityType.STATUS_CHANGED, new_value=IssueStatus.CANCELED.value,
     ).order_by("created_at").all()} if attested else {}
 
+    if not issues:
+        return []
+    asks = {"team_id": project.team_id, "admins": await admins_of(project.team_id)}
+    everyone = await OwnerService().in_project(project) if any(rituals[i].owner_review for i in reviews) else None
     waits, gated = [], {(issue_id, ritual_id) for issue_id, ritual_id in asked if ritual_id in gates}
     for a in attested:
         issue = issues.get(a.issue_id)
@@ -138,12 +149,13 @@ async def _tickets(project, rituals: dict) -> list[ReviewRequested | GateRequest
             if a.ritual_id in gates:
                 gated.add((issue.id, a.ritual_id))
                 continue
-            waits.append(ReviewRequested(
-                ritual=rituals[a.ritual_id], issue=issue, team_id=project.team_id, attestation=a))
+            ritual = rituals[a.ritual_id]
+            waits.append(ReviewRequested(ritual=ritual, issue=issue, attestation=a, **asks, answers=await who_answers(
+                issue, ritual, attested_by=a.attested_by, everyone=everyone) if ritual.owner_review else None))
     for issue_id, ritual_id in sorted(gated):
         if issue_id in issues:
             waits.append(GateWaits(
-                ritual=rituals[ritual_id], issue=issues[issue_id], team_id=project.team_id,
+                ritual=rituals[ritual_id], issue=issues[issue_id], **asks,
                 not_for=frozenset(
                     r.rejected_by_id for r in sent_back if (r.issue_id, r.ritual_id) == (issue_id, ritual_id)),
             ))
