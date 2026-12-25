@@ -15,6 +15,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - Where a ritual lets a review through when there is nobody to ask (a setting in the web app, off by default), it now does so only when there never was anybody. If an owner or a reviewer was there and is gone, or the ticket came from another project, a team admin is asked. Nothing was recorded about owners and reviewers who were deleted or removed before this upgrade, so older tickets of theirs can still pass by themselves: check those before you rely on it. Whoever filed a ticket as already under way can't approve it after its claim has run out. (CHT-2659, CHT-2660)
 - You may be asked to review a ticket that you weren't asked about before. Where a ritual lets a ticket's owner answer its review, whoever may answer is now asked again in two more cases: when a start that had waited on a ritual goes through, and when starting a ticket also puts its epic in progress. Whoever can no longer answer has the request taken out of their inbox. Moving a ticket to another project ends the requests to review it, admins' too; if it comes back, whoever can answer is asked again. (CHT-2607)
 - Invitations sent to one address at the same moment no longer all go through: the first does, and the others are refused, saying which is waiting. (CHT-2599)
+- Asking for a ritual's review again right after a ticket was canceled or moved no longer leaves the request with nobody told about it. If the inbox can't be updated, the cancel or move isn't saved either. (CHT-2604)
 
 ## [0.2.1] - 2026-12-25
 
