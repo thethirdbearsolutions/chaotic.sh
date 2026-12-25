@@ -5,10 +5,11 @@ import os
 import signal
 import sqlite3
 import subprocess
+import sys
 import time
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -655,6 +656,65 @@ class TestAStuckVersion:
         _, m = self._upgrade_by_hand()
         assert _checkouts(m) == ["fixed"]
 
+    # The upgrade to NEW was killed, and so was the one to "newest" on top of
+    # it. Then somebody checked NEW out again, and it answers (CHT-2722).
+    @staticmethod
+    def _killed_twice(phase, backup, then=CHANGING, **more):
+        first = Unfinished(OLD, NEW, backup, phase, 0, failed=[NEW])
+        upgrade_journal._write(Unfinished(NEW, "newest", None, then, 0, earlier=upgrade_journal._as_json(first),
+                                          failed=[NEW, "newest"], **more))
+
+    def _find(self, monkeypatch, current=NEW):
+        monkeypatch.setattr(upgrade_journal, "_checkout_is_whole", lambda ops: True)
+        monkeypatch.setattr(upgrade_journal, "_is_up", lambda ops: True)
+        monkeypatch.setattr(upgrade_journal, "_may_be", lambda ops, commit: True)
+        return upgrade_journal.find(None, current)
+
+    def test_going_back_to_it_by_hand_opens_its_own_upgrade_again(self, backup, monkeypatch):
+        self._killed_twice(CHANGING, backup)
+        found = self._find(monkeypatch)
+        assert found == upgrade_journal.read()
+        assert (found.from_commit, found.to_commit, found.phase) == (OLD, NEW, CHANGING)
+        assert found.failed == [NEW, "newest"]
+        assert upgrade_journal.backups_needed() == [backup]
+
+    @pytest.mark.parametrize("phase, then, current", [
+        (STARTING, CHANGING, NEW), (CHANGING, CHANGING, "elsewhere"),
+        (CHANGING, STARTING, "newest")])  # the last one works: never back to NEW
+    def test_unless_that_one_is_over_too(self, backup, monkeypatch, phase, then, current):
+        self._killed_twice(phase, backup, then)
+        assert self._find(monkeypatch, current) is None
+        assert not system.UPGRADE_JOURNAL.exists()
+
+    def test_nothing_is_lost_if_that_cannot_be_written(self, backup, monkeypatch):
+        self._killed_twice(CHANGING, backup)
+        before = system.UPGRADE_JOURNAL.read_text()
+        monkeypatch.setattr(upgrade_journal, "_write", MagicMock(side_effect=OSError("disk full")))
+        assert self._find(monkeypatch) is None
+        assert system.UPGRADE_JOURNAL.read_text() == before
+
+    def test_that_upgrade_is_then_finished(self, database, backup):
+        database("0001", "0002")
+        self._killed_twice(CHANGING, backup)
+        result, m = _again(health_check=dict(return_value=True))
+        assert result.exit_code == 0, result.output
+        assert "An earlier upgrade to ab71cd5 was cut short. Finishing it." in _flat(result.output)
+        m["run_migrations"].assert_called_once()
+        assert not system.UPGRADE_JOURNAL.exists()  # it answers, checked
+
+    @pytest.mark.parametrize("by_hand", [False, True])
+    def test_the_nights_after_remember_that_the_last_one_failed(self, database, backup, by_hand):
+        nightly = TestTheNightlyRun()
+        database("0001", "0002")
+        self._killed_twice(CHANGING, backup)
+        nightly._died(failed_commit="newest", failed_at="2026-01-01T00:00:00Z", failed_step="starting the new version")
+        up = dict(health_check=dict(return_value=True), resolve_commit=dict(side_effect=lambda ref: "newest" if "/" in ref else ref),
+                  is_ancestor=dict(side_effect=lambda older, newer: older == NEW and newer != NEW))
+        first = _again(**up)[1] if by_hand else nightly._tonight(**up)[1]
+        assert (_checkouts(first), auto_upgrade.read_record()["outcome"]) == ([NEW], "upgraded")
+        _, second, _, record = nightly._tonight(service_state=dict(return_value="active"), **up)
+        assert (_checkouts(second), record["outcome"], record["failed_commit"]) == ([], "held", "newest"), record["reason"]
+
     def test_without_one_it_is_tried_again(self, database, backup):
         database("0001", "0002")
         _killed(STARTING, backup, served=True, failed=[NEW])
@@ -732,7 +792,7 @@ class TestTheNightlyRun:
         with patch.object(auto_upgrade, "pending_data_changes", return_value=["held"]) as holds, \
                 patch.object(auto_upgrade, "hand_over"), \
                 patch.object(CliRunner, "invoke", lambda self, cmd, _, **more: invoke(self, cmd, ["upgrade", "--unattended"], **more)):
-            result, m = _again(service_state=dict(return_value="inactive"), **overrides)
+            result, m = _again(**{"service_state": dict(return_value="inactive"), **overrides})
         return result, m, holds, auto_upgrade.read_record()
 
     def _died(self, **record):
@@ -932,9 +992,9 @@ class TestStatusSaysSo:
     @pytest.fixture
     def by_hand(self, monkeypatch, capsys):
         """What it says once the old version is checked out again."""
-        def says(health=None, running=True, whole=True, **more):
+        def says(health=None, running=True, whole=True, commit=OLD, **more):
             _killed(CHANGING, **more)
-            for name, answer in (("get_current_commit", OLD), ("is_service_running", running), ("get_health", health),
+            for name, answer in (("get_current_commit", commit), ("is_service_running", running), ("get_health", health),
                                  ("health_check", None), ("load_server_json", {}), ("_git_query", subprocess.CompletedProcess(
                                      [], 0, "" if whole else " M backend/app/main.py\n", ""))):
                 monkeypatch.setattr(system, name, lambda *a, answer=answer, **k: answer)
@@ -944,6 +1004,17 @@ class TestStatusSaysSo:
         return says
 
     WORKS = {"db": "ok", "git_sha": OLD[:8]}
+    EARLIER = upgrade_journal._as_json(Unfinished("older", OLD, None, CHANGING, 0))
+
+    @pytest.mark.parametrize("then", [CHANGING, STARTING, ROLLED_BACK])
+    @pytest.mark.parametrize("phase, said", [(CHANGING, True), (STARTING, False)])
+    def test_says_what_the_next_upgrade_would_find(self, by_hand, monkeypatch, phase, said, then):
+        """CHT-2722."""
+        monkeypatch.setattr(upgrade_journal, "answers", lambda *a: True)
+        TestAStuckVersion._killed_twice(phase, None, then)
+        entry = upgrade_journal.read()
+        monkeypatch.setattr(sys.modules[__name__], "_killed", lambda *a: upgrade_journal._write(entry))
+        assert ("upgrade --yes" in by_hand({"db": "ok", "git_sha": NEW}, commit=NEW)) is said
 
     def test_not_if_the_old_version_was_put_back_and_works(self, by_hand):
         """CHT-2664: it said to upgrade again, which they had just undone."""
@@ -952,7 +1023,7 @@ class TestStatusSaysSo:
     @pytest.mark.parametrize("health, more", [
         (None, {}), ({**WORKS, "db": "error"}, {}), ({**WORKS, "git_sha": NEW[:8]}, {}), ({"db": "ok"}, {}),
         ({**WORKS, "git_sha": "unknown"}, {}), (WORKS, {"whole": False}),
-        (WORKS, {"earlier": {"from_commit": "older"}})])  # OLD itself was never finished
+        (WORKS, {"earlier": EARLIER})])  # OLD itself was never finished
     def test_but_it_is_unless_that_is_sure(self, by_hand, health, more):
         assert "To put it right: chaotic system upgrade --yes" in by_hand(health, **more)
 

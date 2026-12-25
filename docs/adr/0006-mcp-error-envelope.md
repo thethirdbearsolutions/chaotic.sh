@@ -51,7 +51,9 @@ structure additive).
   `timeout`, `network_error`, `unexpected`. A tool-input error may carry
   a more specific code instead of `tool_input` when its cause has a
   stable name of its own: `scoped_project_gone`, a project-scoped key
-  whose project was deleted (CHT-1986). The server's 404 "Issue not
+  whose project was deleted (CHT-1986), or `project_not_found` and
+  `ambiguous_project`, a named project that none or several match
+  (CHT-2487). The server's 404 "Issue not
   found" (a missing issue, or one out of the caller's reach: it answers
   both alike) is reported as `issue_not_found` with a sentence saying
   so, on both transports (CHT-1958). A client switching on

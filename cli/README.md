@@ -976,6 +976,7 @@ registers them; the canonical descriptions and schemas are in
 | `owner_for` | `owner for` |
 | `owner_tell` | `owner tell` |
 | `owner_set` | `owner set`, `owner clear` |
+| `room` | `room list`, `room join`, `room say`, `room leave` (reading doesn't join) |
 | `label_list` | `label list` |
 | `activity_recent` | `activity` |
 | `project_list` | `project list` |

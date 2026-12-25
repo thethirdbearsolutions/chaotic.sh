@@ -12,7 +12,7 @@ from ..errors import BackendError, ToolInputError
 from ..names import is_ambiguous
 from ..owners import MAX_FILES, MAX_STEPS, FileName, TooMuch, file_names, find_owner, for_paths, overlaps, shortened
 
-PROJECT = "Project id, key, or name. Defaults to the configured current project."
+PROJECT = "Project id, key, or name. Defaults to the current project."
 FILES = "Files from the top of the repository, such as the output of `git diff --name-only --no-renames main...HEAD`."
 
 

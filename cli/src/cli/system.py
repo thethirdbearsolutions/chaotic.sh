@@ -4212,9 +4212,10 @@ def _print_unfinished_upgrade() -> None:
     commit = get_current_commit()
     if commit and commit not in (entry.from_commit, entry.to_commit):
         return  # moved on by hand since
-    if entry.phase != upgrade_journal.CHANGING and upgrade_journal.answers(server_ops.for_command(), commit):
+    reopens = upgrade_journal.reopens(entry, commit)
+    if entry.phase != upgrade_journal.CHANGING and not reopens and upgrade_journal.answers(server_ops.for_command(), commit):
         return
-    if entry.phase == upgrade_journal.CHANGING and commit == entry.from_commit and not entry.earlier:
+    if entry.phase == upgrade_journal.CHANGING and commit == entry.from_commit and not reopens:
         # The old version and its backup may have been put back by hand (CHT-2664).
         if not is_service_running():
             console.print("[red]An upgrade was cut short. To finish it: chaotic system upgrade --yes[/red]\n"

@@ -40,6 +40,7 @@ from app.api import labels as labels_api
 from app.api import owners as owners_api
 from app.api import projects as projects_api
 from app.api import rituals as rituals_api
+from app.api import rooms as rooms_api
 from app.api import sprints as sprints_api
 from app.api import teams as teams_api
 from app.api import users as users_api
@@ -51,7 +52,7 @@ from app.auth.reach import can_access_document, can_see_project, confined_projec
 from app.config import get_settings
 from app.mcp_server import scope
 from app.mcp_server.context import get_current_mcp_principal, get_current_mcp_user
-from app.schemas.document import DocumentCreate, DocumentUpdate
+from app.schemas.document import DocumentCommentCreate, DocumentCreate, DocumentUpdate
 from app.schemas.issue import (
     AddLabelRequest, IssueCommentCreate, IssueCreate, IssueMoveRequest, IssueRelationCreate, IssueUpdate,
 )
@@ -433,8 +434,28 @@ class InProcessBackend:
         return _dump(await documents_api.get_document(document_id, self._user))
 
     @_translated(documents_api.list_comments)
-    async def list_document_comments(self, document_id: str) -> list:
-        return _dump_list(await documents_api.list_comments(document_id, self._user))
+    async def list_document_comments(self, document_id: str, *, skip: int = 0, limit: int = 100) -> list:
+        return _dump_list(await documents_api.list_comments(document_id, self._user, skip=skip, limit=limit))
+
+    @_translated(documents_api.create_comment)
+    async def create_document_comment(self, document_id: str, content: str) -> dict:
+        return _dump(await documents_api.create_comment(document_id, DocumentCommentCreate(content=content), self._user))
+
+    @_translated(rooms_api.list_rooms)
+    async def list_rooms(self, project_id: str, *, limit: int) -> list:
+        return _dump_list(await rooms_api.list_rooms(project_id, self._user, limit=limit))
+
+    @_translated(rooms_api.get_room)
+    async def get_room(self, room_id: str) -> dict:
+        return _dump(await rooms_api.get_room(room_id, self._user))
+
+    @_translated(rooms_api.join_room)
+    async def join_room(self, room_id: str) -> dict:
+        return _dump(await rooms_api.join_room(room_id, self._user))
+
+    @_translated(rooms_api.leave_room)
+    async def leave_room(self, room_id: str) -> dict:
+        return _dump(await rooms_api.leave_room(room_id, self._user))
 
     @_translated(documents_api.get_document_issues)
     async def list_document_issues(self, document_id: str) -> list:
