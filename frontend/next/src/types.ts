@@ -22,6 +22,8 @@ export interface Paper {
     created_at: string; updated_at: string; labels: Label[];
 }
 export interface Activity { id: string; user_id: string | null; user_name: string | null; user?: Principal | null; activity_type: string; field_name: string | null; old_value: string | null; new_value: string | null; sprint_name: string | null; created_at: string }
+/** One ticket to another: `from` blocks, repeats or belongs with `to`. */
+export interface Tie { id: string; from: string; to: string; type: 'blocks' | 'duplicates' | 'relates_to' }
 export interface Relation { id: string; issue_id: string; related_issue_id: string; relation_type: string; related_issue_identifier: string; direction: string }
 export interface Entry {
     id: string; kind: string; issue_id: string | null; document_id?: string | null; document_title?: string | null; project_id?: string | null; ritual_id: string | null; ritual_name: string | null; source_user_id: string | null; source_user_name: string | null; source_user?: Principal | null;

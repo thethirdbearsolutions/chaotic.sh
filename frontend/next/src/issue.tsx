@@ -1,7 +1,7 @@
 /** One issue: on its own page, on the desk, beside triage, and in a peek. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { nameOf, openBlockers, answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply, decided } from './data.ts';
-import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus, type Decision } from './commands.tsx';
+import { nameOf, openBlockers, tiesOf, answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply, decided, type How } from './data.ts';
+import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickRepeat, pickStatus, type Decision } from './commands.tsx';
 import { byName, type Line } from './desk.ts';
 import { Prose, Shown, Writing, type Hand } from './editor.tsx';
 import { mark } from './files.ts';
@@ -37,6 +37,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                 <div className="page">
                     {!desk && i.parent_id && data.issues.get(i.parent_id) && <button className="quiet up" onClick={() => openIssue(i.parent_id!)}><StatusIcon is={data.issues.get(i.parent_id)!.status} />{data.issues.get(i.parent_id)!.title}</button>}
                     <Title key={`n${same}`} issue={i} />
+                    {tiesOf(i.id, 'duplicates').map((o) => data.issues.get(o)).map((o) => o && <button key={o.id} className="quiet up" onClick={() => openIssue(o.id)}><Icon is="twice" />A repeat of {o.identifier}  {o.title}</button>)}
                     {desk && <div className="props"><span className="key">{i.identifier}</span><Properties issue={i} />{openBlockers(i.id).map((b) => <button key={b} className="prop" onClick={() => openIssue(b)}><Icon is="blocked" /><span>Blocked by {nameOf(b)}</span></button>)}</div>}
                     {line?.words && !wants && <section className="decide" aria-label="Said to you">
                         <header><b>{who(line.words.by)} {line.kind === 'back' ? 'sent this back' : line.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(line.words.at)}</time></header>
@@ -80,11 +81,11 @@ function Title({ issue: i }: { issue: Issue }) {
 
 /** The one place that asks you for a decision, with the same two keys whatever it is. */
 /** `on`: what its buttons decide about, whatever else is selected. */
-export const Choice = ({ yes, no, on, children }: { yes: string; no?: string; on?: Decision; children?: React.ReactNode }) => {
+export const Choice = ({ yes, no, on, more, children }: { yes: string; no?: string; on?: Decision; more?: React.ReactNode; children?: React.ReactNode }) => {
     // With others selected, the keys are about those.
     const now = targets(), keys = !on || (now.length === 1 && now[0] === on.issue.id);
     return <section className="decide" aria-label="Your decision">{children}
-        <footer><button className="main" onClick={once(() => first(on))}>{yes} {keys && <Keys k="1" />}</button>{no && <button onClick={once(() => second(on))}>{no} {keys && <Keys k="2" />}</button>}</footer>
+        <footer><button className="main" onClick={once(() => first(on))}>{yes} {keys && <Keys k="1" />}</button>{no && <button onClick={once(() => second(on))}>{no} {keys && <Keys k="2" />}</button>}{more}</footer>
     </section>;
 };
 function WhatWasSaid({ issue: i }: { issue: Issue }) {
@@ -96,7 +97,7 @@ function WhatWasSaid({ issue: i }: { issue: Issue }) {
 }
 function Place({ issue: i }: { issue: Issue }) {
     const d = decisionOn(i);
-    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
+    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d} more={<button onClick={() => show(pickRepeat(i))}>A repeat of… <Keys k="m m" /></button>}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
 }
 
 function Description({ issue: i }: { issue: Issue }) {
@@ -264,13 +265,12 @@ export function Properties({ issue: i, on }: { issue: Issue; on?: Subject }) {
 }
 
 function Details({ issue: i }: { issue: Issue }) {
-    const rel = data.relations.get(i.id) ?? [];
-    const others = (type: string) => rel.filter((r) => r.relation_type === type).map((r) => data.issues.get(r.issue_id === i.id ? r.related_issue_id : r.issue_id)).filter((x): x is Issue => !!x);
+    const others = (how: How) => [...new Set(tiesOf(i.id, how))].map((o) => data.issues.get(o)).filter((x): x is Issue => !!x);
     return (
         <aside className="details">
             <Properties issue={i} />
-            {([['blocked_by', 'Blocked by'], ['blocks', 'Blocks'], ['relates_to', 'Related']] as const).map(([type, name]) => others(type).length > 0 && (
-                <div key={type} className="related"><h3>{name}</h3>{others(type).map((o) => <button key={o.id} className="prop" onClick={() => openIssue(o.id)}><StatusIcon is={o.status} /><span>{o.title}</span></button>)}</div>
+            {([['blocked_by', 'Blocked by'], ['blocks', 'Blocks'], ['duplicated_by', 'Repeated by'], ['relates_to', 'Related']] as const).map(([type, name]) => others(type).length > 0 && (
+                <div key={type} className="related"><h3>{name}</h3>{others(type).map((o) => <button key={o.id} className="prop tall" onClick={() => openIssue(o.id)}><StatusIcon is={o.status} /><span>{o.title}</span></button>)}</div>
             ))}
             <p className="note">{who(i.creator_id, i.creator_name)} created this {day(i.created_at)}</p>
         </aside>
