@@ -97,20 +97,21 @@ class _Tee:
         return getattr(self._stream, name)
 
 
-def _let_go_of(stderr):
-    """What stderr refused stays in its buffer, and Python tries it once
-    more as it exits: failing then turns our exit code into 120. So point
-    a descriptor that still refuses at nothing (CHT-2651)."""
+def _let_go(stream) -> None:
+    """What `stream` could not write stays in its buffer, and Python tries
+    it again as it shuts down: failing there turns the exit code into 120.
+    Point it at nowhere, so that the code stays the command's own."""
+    if not stream:
+        return
     try:
-        if stderr:
-            stderr.flush()
-    except (OSError, ValueError):  # ValueError: the command closed it
-        with contextlib.suppress(OSError, ValueError):
-            fd = stderr.fileno()
-            null = os.open(os.devnull, os.O_WRONLY)
-            if null != fd:
-                os.dup2(null, fd)
-                os.close(null)
+        stream.flush()
+    except (OSError, ValueError):
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            fd = stream.fileno()
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            if devnull != fd:
+                os.dup2(devnull, fd)
+                os.close(devnull)
 
 
 def _isatty(stream) -> bool:
@@ -194,7 +195,7 @@ def json_run(invoke, error_fields) -> int:
             return code
     finally:
         _run = before
-        _let_go_of(sys.stderr)
+        _let_go(sys.stderr)
 
 
 def own_contract_run(invoke, error_fields) -> int:
@@ -215,7 +216,7 @@ def own_contract_run(invoke, error_fields) -> int:
                 click.echo("Aborted!", err=True)
         return 1
     finally:
-        _let_go_of(sys.stderr)
+        _let_go(sys.stderr)
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 

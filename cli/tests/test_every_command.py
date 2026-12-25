@@ -389,8 +389,11 @@ def test_stderr_closed_or_reader_gone(tmp_path):
 NO_STDERR = ["2</dev/null", "2>&-", *(["2>/dev/full"] if Path("/dev/full").exists() else [])]
 
 
+@pytest.mark.parametrize("unbuffered", ["", "1"])
 @pytest.mark.parametrize("stderr", NO_STDERR)
-def test_stderr_that_refuses_writes(tmp_path, stderr):
+def test_stderr_that_refuses_writes(tmp_path, monkeypatch, stderr, unbuffered):
+    # Unbuffered hides what is left in the buffer as Python shuts down.
+    monkeypatch.setenv("PYTHONUNBUFFERED", unbuffered)
     import subprocess
     import sys
 
@@ -414,6 +417,23 @@ def test_so_does_one_that_writes_its_own_stdout(stderr):
                           shell=True, capture_output=True, text=True)
     assert json.loads(done.stdout)["error_code"] == "usage_error"
     assert done.returncode == 2
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_notice_await_cannot_say_does_not_end_the_wait(monkeypatch, capsys, closed):
+    """It says that it tries again, say, and goes on (CHT-2654)."""
+    import io
+    import sys
+
+    from cli.commands.await_cmd import _stderr
+
+    class Full(io.StringIO):
+        def write(self, text):
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(sys, "stderr", None if closed else Full())
+    _stderr("await: retrying")
+    assert capsys.readouterr().out == ""
 
 
 def test_system_never_prompts_under_json(cli_runner):
