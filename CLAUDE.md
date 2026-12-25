@@ -50,6 +50,9 @@
 - **Post the full review as a PR comment FIRST**, before responding with fixes
 - Address or ticket every issue found - fix, ticket, or pushback with explanation
 - Don't merge until review is complete and all issues addressed
+- Run `just before-merge` as the last thing before merging, on a branch with a
+  migration above all: two branches can each add the same number, git merges
+  both, and main is broken (CHT-2672). It takes a second.
 
 ### 6. This Repo Is Public
 Any Chaotic instance, including the one this project is tracked in, may

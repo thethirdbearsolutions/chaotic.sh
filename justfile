@@ -83,6 +83,10 @@ ci: sync lint
 ci-android:
     scripts/ci-android.sh
 
+# Run last before merging: would main's migrations still be in order? (CHT-2672)
+before-merge branch="HEAD":
+    python3 scripts/check-merge.py {{quote(branch)}}
+
 # Pyflakes-rule lint for backend, CLI and e2e (what CI runs; CHT-1362, CHT-1382)
 lint:
     cd backend && uv run ruff check .
