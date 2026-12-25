@@ -141,7 +141,7 @@ async def test_create_comment_broadcasts_event(client, auth_headers, test_issue)
 @pytest.mark.asyncio
 async def test_create_document_broadcasts_event(client, auth_headers, test_team):
     """POST /teams/{id}/documents should broadcast 'created' document event."""
-    with patch("app.api.documents.broadcast_document_event", new_callable=AsyncMock) as mock_broadcast:
+    with patch("app.websocket.broadcast_document_event", new_callable=AsyncMock) as mock_broadcast:
         response = await client.post(
             f"/api/teams/{test_team.id}/documents",
             headers=auth_headers,
@@ -159,7 +159,7 @@ async def test_create_document_broadcasts_event(client, auth_headers, test_team)
 @pytest.mark.asyncio
 async def test_update_document_broadcasts_event(client, auth_headers, test_document):
     """PATCH /documents/{id} should broadcast 'updated' document event."""
-    with patch("app.api.documents.broadcast_document_event", new_callable=AsyncMock) as mock_broadcast:
+    with patch("app.websocket.broadcast_document_event", new_callable=AsyncMock) as mock_broadcast:
         response = await client.patch(
             f"/api/documents/{test_document.id}",
             headers=auth_headers,
