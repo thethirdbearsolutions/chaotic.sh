@@ -229,10 +229,16 @@ MORE_TOOLS = [
     ("ritual_reject", {"ritual": "PROJ-pending", "note": "x", "identifier": "{own_identifier}", "project": "PROJ"}),
 ]
 # A change to nothing: the label was not on the issue, so the tool reads the
-# issue, writes nothing and gives it back.
+# issue, writes nothing and gives it back. `room` is a read until it is
+# given `say` or `leave`.
 WRITES_NOTHING = {
     'issue_label {"identifier": "{own_identifier}", "remove": ["{label}"]}',
     'issue_label {"identifier": "{own_identifier}", "remove": ["{label_name}"]}',
+    'room {"project": "NOPE", "team": "{team}"}',
+    'room {"project": "{own_project}", "room": "{document}"}',
+    'room {"project": "{project_key}"}',
+    'room {"project": "{project}"}',
+    'room {}',
 }
 
 
