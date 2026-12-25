@@ -65,6 +65,7 @@ Each file is built only on those above it (`src/circles.test.ts`):
 | `toasts.ts` | the line that says what just happened |
 | `kinds.ts` | what each kind of thing is: how it's sent, read and undone |
 | `data.ts` | what's held, and what a screen may ask of it |
+| `shelf.ts` | yesterday's copy, kept in the browser |
 | `load.ts` | asks the server, and asks again when things may have changed |
 | `writing.ts` | what is being written, until it's sent |
 | `live.ts` | the open line: what others do, as they do it |
