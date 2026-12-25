@@ -6,14 +6,21 @@ off or leaving limbo settles them. The API offers the sprint-level call
 as the entry's approve action, and archived entries still waiting come
 back with include_archived.
 """
-import pytest
+from datetime import datetime, timezone
 
-from app.enums import ApprovalMode, InboxActionKind, InboxEntryKind, RitualTrigger, SprintStatus, TeamRole
+import pytest
+import pytest_asyncio
+
+from app.db.transactions import on_commit
+from app.enums import (
+    ApprovalMode, InboxActionKind, InboxEntryKind, RitualTrigger, SelectionMode, SprintStatus, TeamRole,
+)
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.oxyde_models.ritual import OxydeRitual
+from app.oxyde_models.ritual import OxydeRitual, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.team import OxydeTeamMember
-from app.schemas.ritual import RitualUpdate
+from app.schemas.ritual import RitualCreate, RitualGroupUpdate, RitualUpdate
+from app.services import sprint_rotation
 from app.services.notices import SprintWaitsOn, tell
 from app.services.inbox_service import InboxService
 from app.services.project_service import ProjectService
@@ -314,3 +321,230 @@ class TestApi:
         )).json()
         [tombstone] = [e for e in later["entries"] if e["id"] == entry.id]
         assert tombstone["state"] == "archived" and tombstone["actions"] == []
+
+
+@pytest.fixture
+def right_after(monkeypatch):
+    """Run something the moment a change is saved, before whoever made it
+    does anything more: what another request may do then (CHT-2677)."""
+    def arrange(module, name, then):
+        real = getattr(module, name)
+
+        async def once(*args, **kwargs):
+            result = await real(*args, **kwargs)
+            monkeypatch.setattr(module, name, real)
+            await on_commit(then)
+            return result
+        monkeypatch.setattr(module, name, once)
+    return arrange
+
+
+async def _now_active(project) -> OxydeSprint:
+    return await OxydeSprint.objects.get(project_id=project.id, status=SprintStatus.ACTIVE)
+
+
+async def _open_titles() -> list[str]:
+    return sorted([e.title for e in await _entries(resolved_at=None)])
+
+
+@pytest.mark.asyncio
+class TestWhatIsAskedRightAfter:
+    """An answer settles what was asked before it, never what is asked
+    right after (CHT-2677)."""
+
+    async def test_the_next_sprint_enters_limbo_as_this_one_leaves_it(
+        self, db, test_project, test_user, active_sprint, right_after,
+    ):
+        await _ritual(test_project, "retro", ApprovalMode.GATE)
+        await SprintService().close_sprint(active_sprint)
+        await active_sprint.refresh()
+
+        async def close_the_next():
+            await SprintService().close_sprint(await _now_active(test_project))
+        right_after(sprint_rotation, "_rotate", close_the_next)
+        await SprintService().complete_limbo(active_sprint)
+
+        new = await _now_active(test_project)
+        assert new.id != active_sprint.id and new.limbo
+        assert await _open_titles() == [f"Sign-off needed: retro for {new.name}"]
+
+    @pytest.mark.parametrize("mode", [ApprovalMode.GATE, ApprovalMode.REVIEW])
+    async def test_the_same_ritual_is_asked_for_the_next_sprint(
+        self, db, test_project, test_user, active_sprint, right_after, mode,
+    ):
+        ritual = await _ritual(test_project, "retro", mode)
+        rituals = RitualService()
+        await SprintService().close_sprint(active_sprint)
+
+        async def on_to_the_next():
+            await sprint_rotation.finish_limbo_if_done(active_sprint.id)
+            new = await _now_active(test_project)
+            await SprintService().close_sprint(new)
+            if mode is ApprovalMode.REVIEW:
+                await rituals.attest(ritual, new.id, test_user.id, note="n")
+
+        if mode is ApprovalMode.GATE:
+            right_after(sprint_rotation, "authorize_moving_on", on_to_the_next)
+            await rituals.complete_gate_ritual(ritual, active_sprint.id, test_user.id, note="done")
+        else:
+            attestation = await rituals.attest(ritual, active_sprint.id, test_user.id, note="n")
+            right_after(sprint_rotation, "authorize_moving_on", on_to_the_next)
+            await rituals.approve(attestation, test_user.id)
+
+        new = await _now_active(test_project)
+        assert new.id != active_sprint.id and new.limbo
+        [title] = await _open_titles()
+        assert title.endswith(f"retro for {new.name}")
+
+    @pytest.mark.parametrize("how", ["deactivated", "deleted"])
+    async def test_a_ritual_comes_back_right_after_it_went(
+        self, db, test_project, test_user, active_sprint, right_after, how,
+    ):
+        gate = await _ritual(test_project, "retro", ApprovalMode.GATE)
+        await _ritual(test_project, "plan", ApprovalMode.GATE)  # keeps the sprint in limbo
+        await SprintService().close_sprint(active_sprint)
+
+        async def bring_back():
+            await RitualService().update(
+                await OxydeRitual.objects.get(id=gate.id), RitualUpdate(is_active=True))
+        right_after(sprint_rotation, "authorize_moving_on", bring_back)
+        if how == "deactivated":
+            await RitualService().update(gate, RitualUpdate(is_active=False))
+        else:
+            await RitualService().delete(gate)
+
+        assert (await OxydeRitual.objects.get(id=gate.id)).is_active
+        assert await _open_titles() == ["Sign-off needed: plan for Sprint 12", "Sign-off needed: retro for Sprint 12"]
+
+    @pytest.mark.parametrize("mode", [ApprovalMode.GATE, ApprovalMode.REVIEW])
+    async def test_an_answer_that_comes_after_its_sprint_moved_on(
+        self, db, test_project, test_user, active_sprint, mode,
+    ):
+        """An admin cleared the limbo, and the next one asks the same."""
+        ritual = await _ritual(test_project, "retro", mode)
+        rituals = RitualService()
+        await SprintService().close_sprint(active_sprint)
+        await active_sprint.refresh()
+        attestation = mode is ApprovalMode.REVIEW and await rituals.attest(
+            ritual, active_sprint.id, test_user.id, note="n")
+
+        await SprintService().complete_limbo(active_sprint)
+        new = await _now_active(test_project)
+        await SprintService().close_sprint(new)
+        if attestation:
+            await rituals.attest(ritual, new.id, test_user.id, note="n")
+            await rituals.approve(attestation, test_user.id)
+        else:
+            await rituals.complete_gate_ritual(ritual, active_sprint.id, test_user.id, note="late")
+
+        [title] = await _open_titles()
+        assert title.endswith(f"retro for {new.name}")
+
+
+@pytest.mark.asyncio
+class TestWhatLimboStartsToWaitOn:
+    """The rituals change while a sprint is in limbo: whatever it waits on
+    now is asked about, and nothing else (CHT-2690)."""
+
+    @pytest_asyncio.fixture
+    async def turns(self, db, test_project, active_sprint):
+        """One of two gates in a group that takes turns, and `plan`."""
+        group = await OxydeRitualGroup.objects.create(
+            project_id=test_project.id, name="turns", selection_mode=SelectionMode.ROUND_ROBIN)
+        members = [await _ritual(test_project, name, ApprovalMode.GATE) for name in ("one", "two")]
+        await OxydeRitual.objects.filter(id__in=[m.id for m in members]).update(group_id=group.id)
+        await _ritual(test_project, "plan", ApprovalMode.GATE)
+        await SprintService().close_sprint(active_sprint)
+        assert await self._asked() == ["one", "plan"]
+        return group, await OxydeRitual.objects.get(id=members[0].id)
+
+    async def _asked(self):
+        return [title.removeprefix("Sign-off needed: ").removesuffix(" for Sprint 12") for title in await _open_titles()]
+
+    async def _waits_on(self, project, sprint):
+        return sorted(r.name for r in await sprint_rotation.pending_rituals(project.id, sprint.id))
+
+    @pytest.mark.parametrize("how", ["turned off", "deleted", "taken out of the group", "for tickets now"])
+    async def test_whose_turn_it_was_goes(self, test_project, test_user, active_sprint, turns, how):
+        _, one = turns
+        rituals = RitualService()
+        await {
+            "turned off": lambda: rituals.update(one, RitualUpdate(is_active=False)),
+            "deleted": lambda: rituals.delete(one),
+            "taken out of the group": lambda: rituals.update(one, RitualUpdate(group_id=None)),
+            "for tickets now": lambda: rituals.update(one, RitualUpdate(trigger=RitualTrigger.TICKET_CLOSE, group_id=None)),
+        }[how]()
+        waits_on = await self._waits_on(test_project, active_sprint)
+        assert "two" in waits_on
+        assert await self._asked() == waits_on
+
+    @pytest.mark.parametrize("how", ["every one", "no group"])
+    async def test_the_group_changes(self, test_project, test_user, active_sprint, turns, how):
+        group, _ = turns
+        if how == "no group":
+            await RitualService().delete_group(group)
+        else:
+            await RitualService().update_group(group, RitualGroupUpdate(selection_mode=SelectionMode.PERCENTAGE))
+            await OxydeRitual.objects.filter(group_id=group.id).update(percentage=100)
+            await RitualService().update_group(group, RitualGroupUpdate(name="all"))
+        waits_on = await self._waits_on(test_project, active_sprint)
+        assert waits_on == ["one", "plan", "two"]
+        assert await self._asked() == waits_on
+
+    async def test_one_is_added(self, db, test_project, test_user, active_sprint):
+        await _ritual(test_project, "plan", ApprovalMode.GATE)
+        await SprintService().close_sprint(active_sprint)
+        before = {e.id for e in await _entries()}
+        for name, mode in (("gate", ApprovalMode.GATE), ("review", ApprovalMode.REVIEW), ("auto", ApprovalMode.AUTO)):
+            await RitualService().create(RitualCreate(name=name, prompt="p", approval_mode=mode), test_project.id)
+        # A review waits on whoever attests first, and an admin after that.
+        assert await self._asked() == ["gate", "plan"]
+        assert before <= {e.id for e in await _entries(resolved_at=None)}, "not asked twice"
+
+    async def test_one_that_is_drawn_no_more(self, db, test_project, test_user, active_sprint):
+        """Its entry goes, though nobody touched that ritual."""
+        await _ritual(test_project, "plan", ApprovalMode.GATE)
+        group = await OxydeRitualGroup.objects.create(
+            project_id=test_project.id, name="some", selection_mode=SelectionMode.PERCENTAGE)
+        one = await _ritual(test_project, "one", ApprovalMode.GATE)
+        await OxydeRitual.objects.filter(id=one.id).update(group_id=group.id, percentage=100)
+        await SprintService().close_sprint(active_sprint)
+        assert await self._asked() == ["one", "plan"]
+        await RitualService().update(await OxydeRitual.objects.get(id=one.id), RitualUpdate(percentage=1e-9))
+        assert await self._asked() == ["plan"]
+
+    async def test_no_limbo_asks_nobody(self, db, test_project, test_user, active_sprint):
+        await RitualService().create(
+            RitualCreate(name="gate", prompt="p", approval_mode=ApprovalMode.GATE), test_project.id)
+        assert await _entries() == []
+
+    async def test_what_an_admin_put_away_stays_away(self, test_project, test_user, active_sprint, turns):
+        """Asking about one does not bring the others back."""
+        plan = next(e for e in await _entries() if "plan" in e.title)
+        then = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        await OxydeInboxEntry.objects.filter(id=plan.id).update(read_at=then, archived_at=then)
+        await RitualService().delete(turns[1])
+        assert await self._asked() == ["plan", "two"]
+        [plan] = await _entries(id=plan.id)
+        assert plan.archived_at is not None and plan.read_at is not None
+
+    async def test_a_review_attested_before_it_is_drawn_again(self, db, test_project, test_user, active_sprint):
+        """It waits on an admin at once."""
+        await _ritual(test_project, "plan", ApprovalMode.GATE)
+        demo = await _ritual(test_project, "demo", ApprovalMode.REVIEW)
+        await SprintService().close_sprint(active_sprint)
+        await RitualService().attest(demo, active_sprint.id, test_user.id, note="shown")
+        rituals = RitualService()
+        for on in (False, True):
+            demo = await rituals.get_by_id(demo.id, include_inactive=True)
+            await rituals.update(demo, RitualUpdate(is_active=on))
+        assert await _open_titles() == ["Review requested: demo for Sprint 12", "Sign-off needed: plan for Sprint 12"]
+
+    async def test_an_admin_who_came_later_is_asked_about_all_of_it(
+        self, test_project, test_user, test_user2, active_sprint, turns,
+    ):
+        await OxydeTeamMember.objects.create(team_id=test_project.team_id, user_id=test_user2.id, role=TeamRole.ADMIN)
+        await RitualService().delete(turns[1])
+        for user in (test_user, test_user2):
+            titles = sorted(e.title for e in await _entries(recipient_user_id=user.id, resolved_at=None))
+            assert titles == ["Sign-off needed: plan for Sprint 12", "Sign-off needed: two for Sprint 12"]

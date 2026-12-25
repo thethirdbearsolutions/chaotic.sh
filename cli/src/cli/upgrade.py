@@ -8,6 +8,7 @@ auto_upgrade.py.
 from __future__ import annotations
 
 import contextlib
+import functools
 import signal
 import time
 from dataclasses import dataclass, field
@@ -16,7 +17,7 @@ from pathlib import Path
 import click
 from rich.markup import escape
 
-from . import auto_upgrade, downgrade, server_settings, upgrade_journal
+from . import auto_upgrade, disk_space, downgrade, server_settings, upgrade_journal
 from .markup import LineConsole, esc
 from .server_ops import ServerOps
 
@@ -554,6 +555,7 @@ def _finish_rollback(ops: ServerOps, unfinished: "upgrade_journal.Unfinished", y
     else:
         console.print(f"[yellow]An earlier upgrade to {esc(ops.git.describe_commit(unfinished.to_commit))} stopped without a "
                       f"word, and that version does not answer. Putting {esc(old)} back.[/yellow]")
+    disk_space.warn_before_going_back(ops)
     if not yes:
         try:
             confirmed = _system._confirm_action(f"\nFinish going back to {old}?")
@@ -615,6 +617,18 @@ def _finish_rollback(ops: ServerOps, unfinished: "upgrade_journal.Unfinished", y
     raise SystemExit(1)
 
 
+def _refuse_if_disk_is_short(ops: ServerOps, target_commit: str, **how) -> None:
+    if not disk_space.enough(ops, target_commit, **how):
+        auto_upgrade.not_enough_space()  # ends it here, if nobody is watching
+        console.print("Nothing was changed and the server was not stopped.")
+        raise SystemExit(1)
+
+
+def _is_down(ops: ServerOps) -> bool:
+    """The server does not answer, and nobody stopped it."""
+    return not auto_upgrade._stopped_by_hand(ops, died=False) and not upgrade_journal._is_up(ops)
+
+
 def _cli_state(progress: dict) -> str:
     """How far run_migrations got with the CLI, for _roll_back's `cli`."""
     if progress.get("cli_installed"):
@@ -635,8 +649,6 @@ def _opens_gate_on_handled_exit(func):
     mid-window is not a handled exit and keeps the hold; Ctrl-C, a hang-up
     or SIGTERM there is, since the upgrade restarts or rolls back first
     (CHT-2054). Only an interrupted repair keeps it shut."""
-    import functools
-
     @functools.wraps(func)
     def wrapper(ops, *args, **kwargs):
         try:
@@ -811,6 +823,12 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
 
     if unfinished is None:  # else it passed when it began
         auto_upgrade.check_holds(ops, target_commit)
+    builds = not already_current and unfinished is None
+    # Asked once: one that crashes over and over may answer the next time.
+    down = functools.cache(lambda: bool(unfinished or superseded or missing) or _is_down(ops))
+    room = dict(no_backup=no_backup, go_on=down)
+    if auto_upgrade.unattended():  # the hand-over builds the new CLI
+        _refuse_if_disk_is_short(ops, target_commit, build=builds, **room)
     auto_upgrade.phase("preparing the new version")
     auto_upgrade.hand_over(target_commit)
 
@@ -859,6 +877,9 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         console.print(f"Going back undoes {esc(len(undoing.undo))} database change(s). Work done since is kept, except "
                       "what only the newer version can store. A full backup is taken first.")
 
+    if not auto_upgrade.unattended():
+        _refuse_if_disk_is_short(ops, target_commit, build=builds, **room)
+
     # CHT-2025: every question is asked before anything is stopped or
     # gated. Asked after the stop, an unanswered prompt (no tty over ssh:
     # click reads EOF and raises Abort, which is not a handled exit) left
@@ -886,7 +907,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     # Nothing here touches the server checkout or the database, so a
     # failure stops the upgrade with the server never having gone down.
     prepared = None
-    if not already_current and unfinished is None:
+    if builds:
         console.print("Preparing the new version while the server keeps running...")
         prep_started = time.monotonic()
         try:
@@ -903,6 +924,8 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             console.print(f"  [dim]frontend: {escape(prepared.frontend_message)}[/dim]")
             if prepared.next_message:
                 console.print(f"  [dim]new web app (/next): {escape(prepared.next_message)}[/dim]")
+        # Again, now that the build has taken its share.
+        _refuse_if_disk_is_short(ops, target_commit, build=False, built=True, **room)
 
     # Stop server FIRST (before backup to ensure consistent db state).
     # Stop anything that is not settled-stopped (CHT-1474): a crash-looping
