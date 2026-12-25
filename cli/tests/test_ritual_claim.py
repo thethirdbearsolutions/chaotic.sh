@@ -68,12 +68,33 @@ def test_release(run, server):
 @pytest.mark.parametrize("rituals, following", [
     ([ritual("retro", "Tern"), ritual("budget")], "budget"),
     ([ritual("retro"), ritual("budget", "me")], "budget"),
-    ([ritual("retro", "Tern"), ritual("budget", "Quill")], "retro"),
 ])
 def test_pending_says_who_has_which(run, server, rituals, following):
     _pending(server, *rituals)
     assert f"Next pending ritual: {following}" in run("pending", code=1)
     assert json.loads(run("pending", "--json", code=1))["next"]["name"] == following
+
+
+def test_none_is_left_to_take(run, server):
+    _pending(server, ritual("retro", "Tern"), ritual("budget", "Quill"))
+    out = run("pending", code=1)
+    assert "none for you to take" in out and "ritual attest" not in out
+
+
+def test_a_gate_is_not_offered_to_attest(run, server):
+    _pending(server, ritual("sign-off", approval_mode="gate"))
+    out = run("pending", code=1)
+    assert "chaotic ritual complete sign-off" in out and "ritual attest" not in out and "ritual claim" not in out
+
+
+@pytest.mark.parametrize("who", ["@tern", "u-old"])
+def test_release_finds_whoever_has_it_first(run, server, who):
+    """Not a namesake who is awake; and they may have left the team."""
+    held = ritual("retro", "u-old")
+    held["claim"]["user"]["name"] = "Tern"
+    _pending(server, held)
+    run("release", "retro", "--holder", who)
+    server.release_ritual.assert_called_with("r-retro", "u-old")
 
 
 def test_who_has_it_is_shown(run, server):

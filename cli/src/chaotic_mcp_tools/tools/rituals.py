@@ -303,7 +303,8 @@ async def ritual_claim(
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
     """Say that you are answering a ritual of the sprint in limbo, so that
-    nobody else does. Then answer it with ritual_attest.
+    nobody else does. Then answer it with ritual_attest (a gate, which only
+    a person can answer, with ritual_complete).
 
     It holds for 30 minutes, and claiming again renews it. Until then only
     you can answer it. ritual_pending shows who has which, under `claim`.

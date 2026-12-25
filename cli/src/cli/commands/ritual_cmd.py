@@ -163,13 +163,14 @@ def who_has_it_markup(ritual: dict) -> str | None:
     return f"{principal_markup(claim['user'], 'Someone')} has it" if claim else "nobody yet"
 
 
-def _mine_first(rituals: list) -> list:
+def _mine_first(rituals: list) -> tuple[list, str | None]:
     """Sprint rituals in the order to take them: the ones the caller holds,
-    then those nobody does, then other people's."""
+    then those nobody does, then other people's. And the caller's id, which
+    is only asked for when somebody holds one."""
     if not any(r.get("claim") for r in rituals):
-        return rituals
+        return rituals, None
     me = _client().get_me()["id"]
-    return sorted(rituals, key=lambda r: 1 if not r.get("claim") else 0 if r["claim"]["user_id"] == me else 2)
+    return sorted(rituals, key=lambda r: 1 if not r.get("claim") else 0 if r["claim"]["user_id"] == me else 2), me
 
 
 def _answer_or_give_it_back(answer, note: str | None) -> dict:
@@ -472,7 +473,7 @@ def register(cli):
                 raise SystemExit(1)
         else:
             status = _client().get_limbo_status(project_id)
-            pending_rituals = _mine_first(status.get("pending_rituals", []))
+            pending_rituals, me = _mine_first(status.get("pending_rituals", []))
             if m.is_json_output():
                 _pending_json(None, pending_rituals)
             if not pending_rituals:
@@ -502,9 +503,15 @@ def register(cli):
                     console.print(f"[yellow]\u23f3[/yellow] {esc(next_r['name'])} {mode_markup} - attested, pending approval")
                     raise SystemExit(1)
             else:
+                if next_r.get("claim") and next_r["claim"]["user_id"] != me:
+                    console.print("\nSomebody has each one that is not answered yet, so there is none for you to take.")
+                    raise SystemExit(1)
                 console.print(f"\n[bold]Next pending ritual:[/bold] {esc(next_r['name'])} {mode_markup}")
                 console.print(f"  {esc(who_may_answer(next_r.get('approval_mode', 'auto')).capitalize())}. One answer serves the whole team.")
                 print_ritual_prompt(next_r['prompt'])
+                if next_r.get("approval_mode") == "gate":
+                    console.print(f"\n  [dim]Only a person can answer it, a team admin: chaotic ritual complete {esc(next_r['name'])}[/dim]")
+                    raise SystemExit(1)
                 if "claim" in next_r and not next_r["claim"]:
                     console.print(f"\n  [dim]Say that you are answering it, so nobody else does: chaotic ritual claim {esc(next_r['name'])}[/dim]")
                 console.print(f"\n  [dim]Usage: chaotic ritual attest {esc(next_r['name'])} --note @FILE (Markdown; or --note - for stdin)[/dim]")
@@ -973,12 +980,22 @@ def register(cli):
         """Let go of a sprint ritual you claimed, so that anyone can take it."""
         m = _main()
         rit = _named(_client().get_rituals(m.get_current_project()), ritual_name)
-        who = m.resolve_teammate(holder) if holder else None
-        result = _client().release_ritual(rit["id"], who.id if who else None)
+        user_id = name = None
+        if holder:
+            # Whoever has it first: they may have left the team, or share
+            # their name with somebody who is awake.
+            pending = _client().get_limbo_status(m.get_current_project()).get("pending_rituals") or []
+            has = next(((r.get("claim") or {}).get("user") for r in pending if r["id"] == rit["id"]), None) or {}
+            if holder.removeprefix("@").casefold() in (has.get("id"), (has.get("name") or "").casefold()):
+                user_id, name = has["id"], has["name"]
+            else:
+                who = m.resolve_teammate(holder)
+                user_id, name = who.id, who.name
+        result = _client().release_ritual(rit["id"], user_id)
         if result.get("released"):
             console.print(f"[green]Anyone can take '{esc(ritual_name)}' now.[/green]")
         else:
-            console.print(f"[yellow]{esc(who.name) if who else 'You'} did not hold '{esc(ritual_name)}'. Nothing changed.[/yellow]")
+            console.print(f"[yellow]{esc(name or 'You')} did not hold '{esc(ritual_name)}'. Nothing changed.[/yellow]")
         return result
 
     @ritual.command("approve")

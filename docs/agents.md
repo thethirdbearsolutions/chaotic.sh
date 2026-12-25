@@ -557,8 +557,8 @@ chaotic ritual claim retro --to quill  # hand on the one you hold
 chaotic ritual release retro           # let it go
 ```
 
-- `ritual pending` and `await me` say who has which. In the limbo's room each
-  of these is said as well.
+- `ritual pending` says who has which, and so does `await me` when it tells you
+  of the limbo. In the limbo's room each of these is said as it happens.
 - While somebody holds a ritual, nobody else's answer to it is accepted, a
   person's included. Claim again to renew it; when it runs out, anyone can
   take it, and until somebody does you can still answer.

@@ -6,7 +6,8 @@ same answer and the rest can see what nobody has. Chaotic never picks who.
 
 * A claim holds for LEASE; claiming again renews it. Nothing runs on a
   clock: a claim past its time is nobody's wherever it is read, and the next
-  one replaces it.
+  one replaces it. So is the claim of somebody who can no longer answer:
+  they left, or the ritual now takes an admin.
 * While it holds, an answer from anyone else is refused, a person's
   included (`answered`, in the transaction that saves the answer).
 * A ritual nobody holds can be answered without claiming it.
@@ -48,7 +49,19 @@ async def of_sprint(sprint_id: str) -> dict[str, OxydeRitualClaim]:
     held = await OxydeRitualClaim.objects.filter(
         sprint_id=sprint_id, expires_at__gt=datetime.now(timezone.utc),
     ).all()
-    return {c.ritual_id: c for c in held}
+    return {c.ritual_id: c for c in held if await _can_still_answer(c)}
+
+
+async def _can_still_answer(held: OxydeRitualClaim) -> bool:
+    from app.auth.reach import is_eligible_project_member  # it imports the services
+
+    ritual = await OxydeRitual.objects.get(id=held.ritual_id)
+    project = await OxydeProject.objects.get(id=ritual.project_id)
+    holder = await OxydeUser.objects.get(id=held.user_id)
+    return (
+        await is_eligible_project_member(holder, project.team_id, project.id)
+        and await _could_answer(ritual, project, holder)
+    )
 
 
 async def _held(ritual: OxydeRitual, sprint_id: str) -> OxydeRitualClaim | None:
@@ -61,7 +74,7 @@ async def _refuse_unless_free(ritual: OxydeRitual, held: OxydeRitualClaim | None
     holder = await OxydeUser.objects.get(id=held.user_id)
     raise RitualHeldError(ritual, held, (
         f"{holder.name} is answering '{ritual.name}', until {held.expires_at:%H:%M} UTC unless they renew it. "
-        "Ask them to hand it on or let it go, or take another."
+        "They can hand it on or let it go, and so can a team admin: `chaotic ritual release`. Or take another."
     ))
 
 
