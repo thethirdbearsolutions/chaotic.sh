@@ -1,6 +1,6 @@
 /** The few parts everything is made of. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { changed, data, dismiss, gate, toasts, undo, useData } from './data.ts';
+import { changed, data, dismiss, gate, taught, toasts, undo, useData } from './data.ts';
 import { called } from './known.ts';
 import { screen, show, type Item, type MenuSpec } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
@@ -52,9 +52,11 @@ const Drawn = memo(({ name, title, agent, size }: { name: string; title: string;
     return <span className="face" data-agent={agent || undefined} title={title} style={{ width: size, height: size, fontSize: size * 0.5, '--hue': hue } as React.CSSProperties}>{name[0]}</span>;
 });
 export const Dot = ({ c }: { c: string }) => <span className="dot" style={{ background: c }} />;
-export const Keys = ({ k }: { k?: string }) => k ? <span className="keys">{k.split(' ').map((part, i) => <kbd key={i}>{pretty(part)}</kbd>)}</span> : null;
+/** The table of keys, which commands.tsx fills in: a letter on a button is asked for by what it does. */
+export const table = { keyOf: (_id: string): string | undefined => undefined };
+export const Keys = ({ k: given, of }: { k?: string; of?: string }) => { const k = given ?? (of && table.keyOf(of)); return k ? <span className="keys">{k.split(' ').map((part, i) => <kbd key={i}>{pretty(part)}</kbd>)}</span> : null; };
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
-export const pretty = (k: string) => k.split('+').map((p) => ({ mod: MAC ? '⌘' : 'Ctrl ', shift: '⇧', alt: MAC ? '⌥' : 'Alt ', enter: '↵', backspace: '⌫', escape: 'Esc', space: 'Space', up: '↑', down: '↓' } as Record<string, string>)[p] ?? p.toUpperCase()).join('');
+export const pretty = (k: string) => k.split('+').map((p) => ({ mod: MAC ? '⌘' : 'Ctrl ', shift: '⇧', alt: MAC ? '⌥' : 'Alt ', enter: '↵', backspace: '⌫', escape: 'Esc', space: 'Space', up: '↑', down: '↓', left: '←', right: '→' } as Record<string, string>)[p] ?? p.toUpperCase()).join('');
 
 // ---- the row ----------------------------------------------------------------
 export const verdictName: Record<string, string> = { approved: 'Approved', sent_back: 'Sent back' };
@@ -151,7 +153,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
         if (spec.many) { const next = item.run(); if (next) show(next); else changed(); return; }
         screen.menu = null;
         const next = item.run();
-        if (next) show({ ...next, back: spec }); else changed();
+        if (next) show({ ...next, back: spec, low: spec.low }); else { if (item.keys) taught(item.keys, item.label); changed(); }
     };
     const key = (e: React.KeyboardEvent) => {
         const move = (d: number) => { setAt((n) => (n + d + items.length) % Math.max(1, items.length)); e.preventDefault(); };
@@ -169,9 +171,12 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
     const w = spec.wide ? 640 : 260, r = spec.at;
     const style: React.CSSProperties = r && !spec.wide ? { left: Math.max(8, Math.min(r.left, innerWidth - w - 8)), width: w, ...(r.bottom > innerHeight * 0.6 ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }) } : { left: `max(8px, 50% - ${(spec.wide ? 640 : 480) / 2}px)`, width: `min(${spec.wide ? 640 : 480}px, 100% - 16px)`, top: '16vh' };
     let section: string | undefined;
+    // Asked for by a key, it opens where the bottom line is and the page makes room. By mouse, it's where the mouse is.
+    const low = !!spec.low;
+    useEffect(() => { if (!low) return; const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) show(null); }; addEventListener('pointerdown', out, true); return () => removeEventListener('pointerdown', out, true); }, [low]);
     return (
-        <div className="veil" data-clear={!!r || undefined} onMouseDown={once(() => show(null))}>
-            <div className="menu float" ref={box} style={style} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={spec.hint}>
+        <div className={low ? 'mini' : 'veil'} data-clear={!!r || undefined} onMouseDown={low ? undefined : once(() => show(null))}>
+            <div className={low ? 'menu' : 'menu float'} ref={box} style={low ? undefined : style} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={spec.hint}>
                 {spec.about && <div className="about"><span>{spec.about}</span></div>}
                 <input ref={input} value={q} placeholder={spec.hint} spellCheck={false} role="combobox" aria-expanded="true" aria-controls="menu-items" aria-activedescendant={items[at] && `item-${at}`} onKeyDown={key}
                     onChange={(e) => { setQ(e.target.value); setAt(0); }} />
@@ -194,7 +199,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
                     {!items.length && <div className="none">{spec.none?.(q) ?? 'Nothing matches'}</div>}
                 </div>
                 {spec.list && q.trim() && <p className="unseen" role="status">{found ? `${found} found` : items.length ? '' : spec.none?.(q) ?? 'Nothing matches'}</p>}
-                {found > 0 && <button className="found" tabIndex={-1} onClick={() => { if (!slid()) spec.list!.open(q); }}>{found === 1 ? 'Open it as a list' : `Open all ${found} as a list, to change them together`}<span className="gap" /><Keys k="shift+enter" /></button>}
+                {found > 0 && <button className="found" tabIndex={-1} onClick={() => { if (!slid()) spec.list!.open(q); }}>{found === 1 ? 'Open it as a list' : `Open all ${found} as a list, to change them together`}<span className="gap" /><Keys of="aslist" /></button>}
             </div>
         </div>
     );
@@ -205,7 +210,7 @@ export function Toasts() {
         <div key={t.id} className="toast float" data-bad={t.bad || undefined}>
             <div><b>{t.text}</b>{t.detail && <p>{t.detail}</p>}</div>
             {t.these && gate.pick?.(t.these, true) && <button className="quiet" onClick={() => { dismiss(t.id); gate.pick!(t.these!); }}>Select them</button>}
-            {t.undo && <button className="quiet" onClick={() => { dismiss(t.id); undo(); }}>Undo <Keys k="mod+z" /></button>}
+            {t.undo && <button className="quiet" onClick={() => { dismiss(t.id); undo(); }}>Undo <Keys of="undo" /></button>}
             <button className="quiet" aria-label="Dismiss" onClick={() => dismiss(t.id)}><Icon is="x" /></button>
         </div>
     ))}</div>;

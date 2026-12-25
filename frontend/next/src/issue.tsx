@@ -40,7 +40,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                     {desk && <div className="props"><span className="key">{i.identifier}</span><Properties issue={i} />{openBlockers(i.id).map((b) => <button key={b} className="prop" onClick={() => openIssue(b)}><Icon is="blocked" /><span>Blocked by {nameOf(b)}</span></button>)}</div>}
                     {line?.words && !wants && <section className="decide" aria-label="Said to you">
                         <header><b>{who(line.words.by)} {line.kind === 'back' ? 'sent this back' : line.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(line.words.at)}</time></header>
-                        <Prose md={line.words.text} /><footer><button onClick={() => current.reply()}>Reply <Keys k="r" /></button></footer>
+                        <Prose md={line.words.text} /><footer><button onClick={() => current.reply()}>Reply <Keys of="reply" /></button></footer>
                     </section>}
                     {!wants && line?.kind !== 'back' && <WhatWasSaid issue={i} />}
                     {!wants && <Place issue={i} />}
@@ -84,7 +84,7 @@ export const Choice = ({ yes, no, on, children }: { yes: string; no?: string; on
     // With others selected, the keys are about those.
     const now = targets(), keys = !on || (now.length === 1 && now[0] === on.issue.id);
     return <section className="decide" aria-label="Your decision">{children}
-        <footer><button className="main" onClick={once(() => first(on))}>{yes} {keys && <Keys k="1" />}</button>{no && <button onClick={once(() => second(on))}>{no} {keys && <Keys k="2" />}</button>}</footer>
+        <footer><button className="main" onClick={once(() => first(on))}>{yes} {keys && <Keys of="first" />}</button>{no && <button onClick={once(() => second(on))}>{no} {keys && <Keys of="second" />}</button>}</footer>
     </section>;
 };
 function WhatWasSaid({ issue: i }: { issue: Issue }) {
@@ -225,9 +225,9 @@ function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words'
             <div className="reply" ref={end}>
                 <Writing value={text} label="Reply" hint="Leave a comment…" into={(e) => { editor.current = e; }} onChange={(md) => { setText(md); reply.set(i.id, md); }} onSend={send} />
                 <footer>
-                    {!text.trim() && <span className="note"><Keys k="r" /> to reply</span>}
-                    {giver && <button disabled={!text.trim()} onClick={() => send('send+')}>Reply and hand back to {who(giver).split(' ')[0]} <Keys k="mod+shift+enter" /></button>}
-                    <button className="main" disabled={!text.trim()} onClick={() => send('send')}>Comment <Keys k="mod+enter" /></button>
+                    {!text.trim() && <span className="note"><Keys of="reply" /> to reply</span>}
+                    {giver && <button data-back disabled={!text.trim()} onClick={() => send('send+')}>Reply and hand back to {who(giver).split(' ')[0]} <Keys of="send+" /></button>}
+                    <button className="main" disabled={!text.trim()} onClick={() => send('send')}>Comment <Keys of="send" /></button>
                 </footer>
             </div>
         </section>
