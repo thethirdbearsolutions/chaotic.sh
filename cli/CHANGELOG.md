@@ -7,6 +7,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+- When one sprint's limbo ended just as the next one's began, the admins' inbox could lose what the new one asked, and the sprint waited with nobody told. The same could happen to a ritual brought back right after it was turned off, and to the question whether to close an epic with nothing left open under it. If the inbox can't be updated, a sprint ritual's approval or sign-off, turning a ritual off, or leaving limbo isn't saved either: try it again. (CHT-2677)
+
 ## [0.3.0] - 2026-12-25
 
 A crew can share out what a sprint in limbo waits for: claim a ritual so that
