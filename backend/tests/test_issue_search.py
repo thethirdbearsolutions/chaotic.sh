@@ -210,6 +210,23 @@ async def test_a_ticket_changed_between_the_two_queries_is_there_once(file, test
     assert [f.issue.id for f in found] == [one.id] and len(asked) >= 2
 
 
+async def test_a_percent_sign_is_a_percent_sign(find, file, test_project):
+    await file(test_project, "Stuck at 100% (snake_case!)")
+    await file(test_project, "Stuck at 1000 snakes, case closed")
+    for q in ("100%", "e_c", "case!", "%"):
+        [one] = await find(q, loose=False)
+        assert one["title"].startswith("Stuck at 100%"), q
+    assert await find("%%%", loose=False) == await find("!%", loose=False) == []
+
+
+async def test_something_left_in_the_index_never_stops_a_new_ticket(find, file, test_project):
+    await file(test_project, "Old lamp")
+    await execute_raw("DELETE FROM issue_search_rows")
+    await file(test_project, "Red kettle")
+    assert titles(await find("kettles red")) == ["Red kettle"]
+    assert await find("lamps old") == []
+
+
 async def test_the_words_searched_for():
     assert issue_search.terms("the log file is full") == ['"log"', '"file"', '"full"*']
     assert issue_search.terms("signed out while paying") == [issue_search._GOING, '"paying"']
