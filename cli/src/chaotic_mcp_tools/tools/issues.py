@@ -280,7 +280,7 @@ async def _all_comments(backend: Backend, issue_id: str) -> list:
 async def issue_view(
     backend: Backend,
     identifier: Annotated[str, Field(description="Issue identifier, e.g. CHT-123.")],
-    before: Annotated[str | None, Field(description="Only the 20 comments before this `created_at`.")] = None,
+    before: Annotated[str | None, Field(description="The 20 comments before the first one's full `created_at`.")] = None,
 ) -> dict:
     """Show full issue detail: fields, description, the newest 20 comments
     (`earlier_comments` more: see `before`), and compact rows for its
@@ -297,8 +297,13 @@ async def issue_view(
     count = len(comments)
     if until is not None:
         comments = [c for c in comments if as_time(c["created_at"]) < until]
-    shown = comments[-ISSUE_VIEW_COMMENT_CAP:]
-    said = {"comment_count": count, "earlier_comments": len(comments) - len(shown), "comments": shown}
+    start = max(len(comments) - ISSUE_VIEW_COMMENT_CAP, 0)
+    # Never between comments of one time: `before` would skip the earlier ones.
+    while start and comments[start].get("created_at") and (
+            comments[start]["created_at"] == comments[start - 1].get("created_at")):
+        start -= 1
+    shown = comments[start:]
+    said = {"comment_count": count, "earlier_comments": start, "comments": shown}
     if until is not None:
         # Not the ticket again with every page: a description can be long.
         return {"identifier": iss["identifier"], **said}

@@ -865,6 +865,21 @@ class TestIssueViewBody:
         assert result["sub_issue_count"] == 1
         assert set(result["sub_issues"][0]) == set(RESPONSE_SHAPES["compact_issue_fields"])
 
+    async def test_comments_of_one_time_stay_on_one_page(self, fake, monkeypatch):
+        """Or `before` that time would skip those the page left out."""
+        stamps = [f"2026-01-01T00:00:{min(n, 8) if n < 12 else n:02}Z" for n in range(30)]  # 8 to 11 alike
+
+        async def comments(issue_id, limit, skip=0):
+            return [{"id": f"c{n}", "created_at": at} for n, at in enumerate(stamps)][skip:skip + limit]
+
+        monkeypatch.setattr(fake, "list_comments", comments)
+        view = _tools(fake)["issue_view"]
+        newest = await view("CHT-1")
+        assert [c["id"] for c in newest["comments"]] == [f"c{n}" for n in range(8, 30)]
+        assert newest["earlier_comments"] == 8
+        rest = await view("CHT-1", before="2026-01-01T02:00:08+02:00")  # the same time, in another zone
+        assert [c["id"] for c in rest["comments"]] == [f"c{n}" for n in range(8)]
+
     async def test_pages_past_the_fetch_limit(self, fake, monkeypatch):
         """Past one page the count and the newest comments stay right
         (CHT-2073): it used to stop at the first ISSUE_VIEW_FETCH_LIMIT."""

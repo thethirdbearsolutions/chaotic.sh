@@ -1513,7 +1513,7 @@
               }
             ],
             "default": null,
-            "description": "Only the 20 comments before this `created_at`.",
+            "description": "The 20 comments before the first one's full `created_at`.",
             "title": "Before"
           },
           "identifier": {

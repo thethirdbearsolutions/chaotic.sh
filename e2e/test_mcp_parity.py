@@ -276,6 +276,7 @@ SCENARIOS = {
         ("issue_move", {"identifier": INVOICE, "project": "NOPE"}, NO),
         ("issue_move", {"identifier": INVOICE, "project": "OPS"}),
         ("issue_view", {"identifier": CARD}),
+        ("issue_view", {"identifier": CARD, "before": "2100-01-01"}),
     ]),
     "rituals and sprints": ("person", [
         ("issue_start", {"identifier": CARD, "attest": {"no-such": "x"}}, NO),
