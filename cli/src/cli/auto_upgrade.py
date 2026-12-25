@@ -325,6 +325,11 @@ def by_hand(commit: str) -> str:
     return f"`chaotic system upgrade --version {commit[:12]}`"
 
 
+def not_enough_space() -> None:
+    if _run is not None:
+        _stop("held", "There is not enough free disk space on the server to upgrade it safely.")
+
+
 def check_holds(ops: ServerOps, target_commit: str) -> None:
     """Whether an unattended upgrade to `target_commit` may go ahead. Runs
     before anything is prepared or stopped."""

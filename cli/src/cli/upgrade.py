@@ -16,7 +16,7 @@ from pathlib import Path
 import click
 from rich.markup import escape
 
-from . import auto_upgrade, downgrade, server_settings, upgrade_journal
+from . import auto_upgrade, disk_space, downgrade, server_settings, upgrade_journal
 from .markup import LineConsole, esc
 from .server_ops import ServerOps
 
@@ -615,6 +615,13 @@ def _finish_rollback(ops: ServerOps, unfinished: "upgrade_journal.Unfinished", y
     raise SystemExit(1)
 
 
+def _refuse_if_disk_is_short(ops: ServerOps, target_commit: str, **how) -> None:
+    if not disk_space.enough(ops, target_commit, **how):
+        auto_upgrade.not_enough_space()  # ends it here, if nobody is watching
+        console.print("Nothing was changed and the server was not stopped.")
+        raise SystemExit(1)
+
+
 def _cli_state(progress: dict) -> str:
     """How far run_migrations got with the CLI, for _roll_back's `cli`."""
     if progress.get("cli_installed"):
@@ -859,6 +866,10 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         console.print(f"Going back undoes {esc(len(undoing.undo))} database change(s). Work done since is kept, except "
                       "what only the newer version can store. A full backup is taken first.")
 
+    builds = not already_current and unfinished is None
+    finishing = unfinished is not None or bool(missing)
+    _refuse_if_disk_is_short(ops, target_commit, no_backup=no_backup, build=builds, finishing=finishing)
+
     # CHT-2025: every question is asked before anything is stopped or
     # gated. Asked after the stop, an unanswered prompt (no tty over ssh:
     # click reads EOF and raises Abort, which is not a handled exit) left
@@ -886,7 +897,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
     # Nothing here touches the server checkout or the database, so a
     # failure stops the upgrade with the server never having gone down.
     prepared = None
-    if not already_current and unfinished is None:
+    if builds:
         console.print("Preparing the new version while the server keeps running...")
         prep_started = time.monotonic()
         try:
@@ -903,6 +914,8 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             console.print(f"  [dim]frontend: {escape(prepared.frontend_message)}[/dim]")
             if prepared.next_message:
                 console.print(f"  [dim]new web app (/next): {escape(prepared.next_message)}[/dim]")
+        # Again, now that the build has taken its share.
+        _refuse_if_disk_is_short(ops, target_commit, no_backup=no_backup, build=False, finishing=finishing)
 
     # Stop server FIRST (before backup to ensure consistent db state).
     # Stop anything that is not settled-stopped (CHT-1474): a crash-looping

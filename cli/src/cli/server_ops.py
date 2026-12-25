@@ -21,7 +21,7 @@ SERVICE = ("is_server_installed", "load_server_json", "is_service_running", "ser
            "reconcile_service_file", "restore_service_file", "listen_drops")
 DB = ("create_backup", "restore_backup", "keep_database", "cleanup_old_backups", "database_in_use",
       "run_migrations", "fake_initial_blocker")
-PROBE = ("health_check", "get_remote_version", "verify_deployed_commit")
+PROBE = ("health_check", "get_remote_version", "verify_deployed_commit", "free_space")
 # The packages and bundles of a version, and the CLI itself.
 RELEASE = ("prepare_release", "install_prepared_frontend", "refresh_next_app",
            "resync_checkout", "reinstall_cli_after_upgrade", "installed_cli_is_stale", "print_closing_path_cli_warning")

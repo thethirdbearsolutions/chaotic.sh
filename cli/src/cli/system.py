@@ -41,6 +41,7 @@ from .output import is_json_output, needs_yes
 
 from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, require_profile_choice, set_api_url
 from . import auto_upgrade, server_ops, server_settings, upgrade, upgrade_journal
+from .disk_space import free_space  # noqa: F401 -- in ServerOps
 from .system_audit import system_audit
 from .server_ops import ServerOps
 from .server_settings import SETTINGS_KEY, stored_settings
