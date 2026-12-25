@@ -95,8 +95,13 @@ function WhatWasSaid({ issue: i }: { issue: Issue }) {
         {d.note && <Prose md={d.note} />}
     </section>;
 }
-function Place({ issue: i }: { issue: Issue }) {
+export function Place({ issue: i }: { issue: Issue }) {
     const d = decisionOn(i);
+    // Still in front of you, so that no click lands on another: say why the list goes on without it.
+    if (where().view === 'triage' && !current.ids.includes(i.id) && d?.kind !== 'approval') {
+        const says = `${d ? unplaced(i) ? 'It doesn’t fit this list any more' : 'It has been placed' : `It’s ${statusName[i.status]} now`}, and stays here until you go on.`;
+        return d ? <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{says} Accept moves it to Todo.</p></Choice> : <section className="decide" aria-label="Nothing to decide"><p className="note">{says}</p></section>;
+    }
     return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{unplaced(i) ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
 }
 
