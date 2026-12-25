@@ -15,6 +15,7 @@ from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualRejection
 from app.oxyde_models.user import OxydeUser
 from app.services import owner_review
+from app.services.issue_service import IssueService
 from app.services.ritual_service import RitualService
 
 from .test_claim_before_approval import _headers, web  # noqa: F401
@@ -980,4 +981,68 @@ async def test_approved_as_its_reviewers_are_asked_again(
     await RitualService.ask_again(test_project.id, issue_id=ticket.id)
     await others[1]
 
+    assert await _asked(ticket) == {}
+
+
+@pytest.mark.parametrize("trigger, status", [
+    (RitualTrigger.TICKET_CLOSE, "done"), (RitualTrigger.TICKET_CLAIM, "done"), (RitualTrigger.TICKET_CLAIM, "in_progress"),
+])
+async def test_a_canceled_ticket_that_somebody_wants_to_move(
+    part, crew, ritual, ticket, attest, edit, client, test_user, trigger, status,
+):
+    """It stays canceled until the review is answered, so that is asked for."""
+    await OxydeRitual.objects.filter(id=ritual.id).update(trigger=trigger)
+    await attest(crew["Ada"])
+    await edit(test_user, status="canceled")
+    for _ in range(2):
+        r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(crew["Ada"]), json={"status": status})
+        assert r.status_code == 409, r.text
+        assert set(await _asked(ticket)) == {crew["Post"].id}
+
+
+async def test_asked_on_a_canceled_ticket_that_changes_hands(part, crew, ticket, attest, edit, test_user):
+    await part("Bea", builds=["src/web"])
+    await edit(test_user, status="canceled")
+    await attest(crew["Ada"])
+    assert set(await _asked(ticket)) == {crew["Post"].id}
+    await edit(test_user, owner_id=crew["Bea"].id)
+    assert set(await _asked(ticket)) == {crew["Bea"].id}
+
+
+async def test_what_was_sent_back_stays_through_a_cancel(part, crew, ticket, attest, decide, edit, test_user):
+    await attest(crew["Ada"])
+    await decide(crew["Post"], "reject", note="Not yet.")
+
+    async def sent_back():
+        rows = await OxydeInboxEntry.objects.filter(
+            issue_id=ticket.id, kind=InboxEntryKind.GATE_REJECTED, resolved_at=None).all()
+        return {r.recipient_user_id for r in rows}
+    told = await sent_back()
+    assert crew["Ada"].id in told
+    await edit(test_user, status="canceled")
+    assert await sent_back() == told
+
+
+async def test_canceled_while_its_status_is_sent_again(part, crew, ticket, attest, edit, test_user, monkeypatch):
+    await attest(crew["Ada"])
+    real = IssueService._refuse_if_overtaken
+
+    async def meanwhile(change):
+        monkeypatch.setattr(IssueService, "_refuse_if_overtaken", staticmethod(real))
+        await OxydeIssue.objects.filter(id=ticket.id).update(status=IssueStatus.CANCELED)
+        await OxydeInboxEntry.objects.filter(issue_id=ticket.id).delete()
+        return await real(change)
+    monkeypatch.setattr(IssueService, "_refuse_if_overtaken", staticmethod(meanwhile))
+    await edit(test_user, status=ticket.status.value)
+    assert set(await _asked(ticket)) == {crew["Post"].id}
+
+
+async def test_a_ticket_that_moved_away_is_not_the_old_projects_to_ask_about(
+    part, crew, ritual, ticket, attest, test_project,
+):
+    await attest(crew["Ada"])
+    await OxydeInboxEntry.objects.filter(issue_id=ticket.id).delete()
+    other = await OxydeProject.objects.create(team_id=test_project.team_id, name="Other", key="OTH")
+    await OxydeIssue.objects.filter(id=ticket.id).update(project_id=other.id)
+    await RitualService.ask_again(test_project.id)
     assert await _asked(ticket) == {}

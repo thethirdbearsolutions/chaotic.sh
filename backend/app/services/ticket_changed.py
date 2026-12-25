@@ -15,6 +15,15 @@ from app.services import issue_relations, issue_responses
 logger = logging.getLogger(__name__)
 
 
+async def ask_though_canceled(issue: OxydeIssue) -> None:
+    """Somebody wants to start or close a canceled ticket, and it waits:
+    whoever may answer what holds it is asked, which canceling had ended
+    (CHT-2678). In the transaction that saves the request."""
+    from app.services.ritual_service import RitualService  # it moves tickets, so it imports this
+
+    await RitualService.ask_again(issue.project_id, issue_id=issue.id, of_admins=True)
+
+
 async def follow(issue: OxydeIssue, *, reviewers: bool, reopened: bool = False, event: str = "updated") -> None:
     """Call it after the change, with the ticket as it is now.
     ``reviewers``: its owner, its holder or its status is another, so other

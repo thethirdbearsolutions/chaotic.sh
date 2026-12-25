@@ -7,7 +7,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
-- Canceling a ticket now takes a review that was asked for before anyone tried to close it out of the reviewers' inboxes too. If the ticket is reopened and the review still waits, whoever may answer it is asked again, admins included. (CHT-2678)
+- Canceling a ticket now also clears review requests made before anyone tried to close it. Reopening it, or trying to start or close it, asks again whoever may answer, admins included. (CHT-2678)
 
 ## [0.3.0] - 2026-12-25
 
