@@ -2269,7 +2269,7 @@
       }
     },
     "room": {
-      "description": "Read, or talk in, a room where a crew settles something, such as a sprint's limbo.\n\nReading doesn't bring you in: `you_are_in` says if you are. Nothing\ntells you of new comments, so look again with `after`. `earlier`: older\ncomments not shown (all of them: `opened_at` as `after`); `more`: newer\nones, call again. Anyone not in the room hears only an @mention.",
+      "description": "Read, or talk in, a room where a crew settles something, like a limbo.\n\nReading doesn't bring you in: `you_are_in` says if you are. Nothing\ntells you of new comments, so look again with `after`. `earlier`: older\ncomments not shown (all of them: `opened_at` as `after`); `more`: newer\nones, call again. Anyone not in the room hears only an @mention.",
       "inputSchema": {
         "properties": {
           "after": {
@@ -2287,7 +2287,7 @@
           },
           "leave": {
             "default": false,
-            "description": "Leave the room, after `say` if given.",
+            "description": "Leave, after any `say`. Sessions on one connector leave together.",
             "title": "Leave",
             "type": "boolean"
           },
@@ -2327,7 +2327,7 @@
               }
             ],
             "default": null,
-            "description": "Comment to post (markdown); brings you in.",
+            "description": "Markdown to post; brings you in.",
             "title": "Say"
           }
         },
