@@ -6,7 +6,7 @@
 import type { Line } from '../desk.ts';
 import type { Comment, Issue, Person } from '../types.ts';
 
-export type Standing = 'asks' | 'stopped' | 'works' | 'rests';
+export type Standing = 'asks' | 'stopped' | 'works' | /** Has an answer from a person, and hasn't started on it. */ 'told' | 'rests';
 export interface Seen { user_id: string; seen_at: string; kind: string; issue_id: string | null; issue_identifier: string | null }
 export interface Owner { user_id: string; project_id: string; project_key: string; rule: string | null; builds: string[]; reviews: string[]; asleep: boolean }
 export interface Crew { id: string; name: string; page: { id: string; title: string } | null; people: { user_id: string; asleep: boolean }[] }
@@ -22,7 +22,7 @@ export interface Stand {
     issue?: Issue; ask?: Line; /** How many things they want from you. */ wants?: number; /** Since when. */ at?: string; said?: Comment;
 }
 const FRESH = 3 * 60e3;
-export const RANK: Record<Standing, number> = { asks: 0, stopped: 1, works: 2, rests: 3 };
+export const RANK: Record<Standing, number> = { asks: 0, stopped: 1, works: 2, told: 3, rests: 4 };
 
 export function standings(w: World): Map<string, Stand> {
     const out = new Map<string, Stand>(), said = new Map<string, Comment>(), doing = new Map<string, Issue>(), halfway = new Map<string, { issue: Issue; at: string }>(), asks = new Map<string, Line>(), wants = new Map<string, number>();
@@ -37,7 +37,13 @@ export function standings(w: World): Map<string, Stand> {
         if (!i || !who || i.status !== 'todo' || (w.floor.seen.get(who)?.seen_at ?? '') > r.at) continue;
         if (r.at > (halfway.get(who)?.at ?? '')) halfway.set(who, { issue: i, at: r.at });
     }
-    for (const p of w.people) {
+    const people = [...w.people], agents = new Set(people.filter((p) => p.is_agent).map((p) => p.user_id)), told = new Map<string, { issue: Issue; at: string }>();
+    for (const [id, list] of w.comments) {
+        const i = w.issues.get(id), last = list.reduce<Comment | null>((a, c) => (!a || c.created_at >= a.created_at ? c : a), null), who = i?.assignee_id;
+        if (!i || !last?.author_id || !who || i.status !== 'todo' || !agents.has(who) || agents.has(last.author_id) || w.now - Date.parse(last.created_at) > 3 * 864e5 || !list.some((c) => c.author_id === who)) continue;
+        if (last.created_at > (told.get(who)?.at ?? '')) told.set(who, { issue: i, at: last.created_at });
+    }
+    for (const p of people) {
         if (!p.is_agent || p.kind === 'service') continue;
         const id = p.user_id, ask = asks.get(id), half = halfway.get(id), on = doing.get(id), seen = w.floor.seen.get(id);
         const hears = seen && w.now - Date.parse(seen.seen_at) < FRESH ? 'now' : p.asleep ? 'asleep' : 'later';
@@ -45,6 +51,7 @@ export function standings(w: World): Map<string, Stand> {
         out.set(id, ask ? { ...base, is: 'asks', ask, wants: wants.get(id), issue: ask.issue, at: ask.at }
             : half && !on ? { ...base, is: 'stopped', issue: half.issue, at: half.at }
             : on ? { ...base, is: 'works', issue: on, at: said.get(id)?.issue_id === on.id ? said.get(id)!.created_at : on.updated_at }
+            : told.has(id) ? { ...base, is: 'told', ...told.get(id)! }
             : { ...base, is: 'rests' });
     }
     return out;
