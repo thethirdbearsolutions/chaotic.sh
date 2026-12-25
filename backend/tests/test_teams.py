@@ -841,6 +841,23 @@ async def test_delete_invitation_not_found(client, auth_headers, test_team):
     assert response.status_code == 404
 
 
+async def test_invitations_sent_together_to_one_address(client, auth_headers, test_team):
+    """One goes through; the others are told which (CHT-2599)."""
+    import asyncio
+
+    addresses = ["ada@example.com", "Ada@example.com", "ada@EXAMPLE.com"]
+    answers = await asyncio.gather(*(
+        client.post(f"/api/teams/{test_team.id}/invitations", headers=auth_headers, json={"email": a, "role": "member"})
+        for a in addresses
+    ))
+    assert sorted(r.status_code for r in answers) == [201, 409, 409]
+    [sent] = [r.json()["id"] for r in answers if r.status_code == 201]
+    refused = [r.json()["detail"] for r in answers if r.status_code == 409]
+    assert [(d["error_code"], d["invitation_id"]) for d in refused] == [("invitation_pending", sent)] * 2
+    listed = await client.get(f"/api/teams/{test_team.id}/invitations", headers=auth_headers)
+    assert [i["id"] for i in listed.json()] == [sent]
+
+
 @pytest.mark.asyncio
 async def test_create_invitation_for_existing_non_member(client, auth_headers, test_team, test_user2):
     """Test inviting an existing user who is not yet a team member succeeds.
