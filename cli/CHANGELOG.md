@@ -7,6 +7,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+- When a project's rituals or ritual groups change while a sprint is in limbo, admins are asked in their inbox about whatever the sprint waits on now, and no longer about what it doesn't. Before, a ritual added then, or the next one in a group that takes turns, had the sprint waiting with nobody told. (CHT-2690)
 - Canceling a ticket now also clears review requests made before anyone tried to close it. Reopening it, or trying to start or close it, asks again whoever may answer, admins included. (CHT-2678)
 - When one sprint's limbo ended just as the next one's began, the admins' inbox could lose what the new one asked, and the sprint waited with nobody told. The same could happen to a ritual brought back right after it was turned off, and to the question whether to close an epic with nothing left open under it. If the inbox can't be updated, a sprint ritual's approval or sign-off, turning a ritual off, or leaving limbo isn't saved either: try it again. (CHT-2677)
 
