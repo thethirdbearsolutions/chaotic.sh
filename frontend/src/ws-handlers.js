@@ -490,6 +490,8 @@ async function runDetailRefresh(issueId) {
 
 /** Test hook: cancel pending detail refreshes (cf. ws.js resetWsState). */
 export function resetDetailRefreshes() {
+    if (feedRefresh.timer) clearTimeout(feedRefresh.timer);
+    Object.assign(feedRefresh, { timer: null, again: false });
     for (const entry of detailRefreshes.values()) {
         if (entry.timer) clearTimeout(entry.timer);
     }
@@ -583,10 +585,27 @@ function handleInbox(data, context) {
     }
 }
 
-function handleActivity(data) {
-    if (getCurrentView() === 'my-issues') {
-        loadDashboardActivity({ showLoading: false });
+// Many tickets can change at once, when claims run out or an epic moves:
+// the first event loads the feed, and those that follow within
+// DETAIL_REFRESH_DELAY_MS share one more load (CHT-2607).
+const feedRefresh = { timer: null, again: false };
+
+function refreshDashboardFeed() {
+    if (getCurrentView() !== 'my-issues') return;
+    if (feedRefresh.timer) {
+        feedRefresh.again = true;
+        return;
     }
+    loadDashboardActivity({ showLoading: false });
+    feedRefresh.timer = setTimeout(() => {
+        const again = feedRefresh.again;
+        Object.assign(feedRefresh, { timer: null, again: false });
+        if (again) refreshDashboardFeed();
+    }, DETAIL_REFRESH_DELAY_MS);
+}
+
+function handleActivity(data) {
+    refreshDashboardFeed();
     if (isViewingIssueDetail(data.issue_id)) {
         refreshOpenDetail(data.issue_id);
     }

@@ -320,6 +320,14 @@ class FakeBackend:
         self._rec("attest_ritual", ritual_id, project_id, note, **artifact)
         return {"id": "att-1", "approved_at": "now"}
 
+    async def claim_ritual(self, ritual_id, to=None):
+        self._rec("claim_ritual", ritual_id, to)
+        return {"user_id": to or "me", "room_id": None}
+
+    async def release_ritual(self, ritual_id):
+        self._rec("release_ritual", ritual_id)
+        return {"released": True}
+
     async def complete_gate_ritual(self, ritual_id, project_id, note, **artifact):
         # The ritual tools pass document_id/url explicitly; the issue tools
         # pass nothing, and the recorder shows exactly what each sent.
@@ -623,6 +631,7 @@ class TestBoundary:
         "doc_unlink": {"document_id": "d", "identifier": "CHT-1"},
         "doc_view": {"document_id": "d"},
         "ritual_attest": {"ritual": "retro", "note": "n"},
+        "ritual_claim": {"ritual": "retro"},
         "ritual_complete": {"ritual": "retro"},
         "ritual_reject": {"ritual": "close-gate", "identifier": "CHT-1", "note": "n"},
         "team_member": {"who": "@ada"},
@@ -1514,6 +1523,17 @@ class TestRitualBody:
         # Not approved yet: say what happens next (CHT-2133).
         assert "this approved nothing" in result["next"]
         assert fake.calls_to("attest_ritual_for_issue") == [(("r-ticket", "i1", "linked"), _NO_ARTIFACT)]
+
+    async def test_claim_hand_on_and_release(self, fake):
+        claim = _tools(fake)["ritual_claim"]
+        await claim(ritual="retro")
+        await claim(ritual="retro", to="ada")
+        assert (await claim(ritual="retro", release=True))["released"] is True
+        [mine, handed] = fake.calls_to("claim_ritual")
+        assert mine[0] == ("r-sprint", None) and handed[0][1]
+        assert len(fake.calls_to("release_ritual")) == 1
+        both = await claim(ritual="retro", to="ada", release=True)
+        assert both["error"]["error_code"] == "tool_input"
 
     async def test_ticket_ritual_without_identifier_is_refused(self, fake):
         result = await _tools(fake)["ritual_attest"](ritual="close-gate", note="x")

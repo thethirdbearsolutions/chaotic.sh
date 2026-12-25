@@ -225,6 +225,8 @@ async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '
     } catch (e) {
         if (submit) submit.disabled = false;
         showApiError('complete gate ritual', e);
+        // Somebody took it since the limbo dialog was drawn (CHT-2631).
+        if (e?.detail?.error_code === 'ritual_held') await loadLimboStatus();
         if (onFailed) onFailed();
         return false;
     }

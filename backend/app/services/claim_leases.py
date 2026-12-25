@@ -13,8 +13,7 @@ from app.db.transactions import atomic
 from app.db.write_guard import system_work
 from app.enums import ActivityType, IssueStatus
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
-from app.services import issue_lookup, issue_responses
-from app.services import epics
+from app.services import epics, issue_lookup, ticket_changed
 from app.services.issue_history import activity_value
 from app.services.issue_service import IssueService
 
@@ -177,5 +176,5 @@ async def _release_expired_lease(issue, now: datetime) -> OxydeIssue | None:
         issue.id, updated.identifier if updated else issue.id, old_assignee_id,
         "still assigned" if keep_owner else "unassigned: it can no longer hold the ticket",
     )
-    await issue_responses.broadcast_issue_updated(updated)
+    await ticket_changed.follow(updated, reviewers=True)
     return updated

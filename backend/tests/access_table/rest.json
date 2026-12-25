@@ -575,6 +575,47 @@
    "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
   }
  },
+ "DELETE /api/rituals/{ritual}/claim": {
+  "cross": {
+   "200": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent sibling_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team outsider project_agent other_team_agent"
+  },
+  "foreign": {
+   "200": "outsider two_teams other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team member author admin owner owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent"
+  },
+  "home": {
+   "200": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
+ "DELETE /api/rituals/{sprint_review}/claim?holder_id={user}": {
+  "foreign": {
+   "200": "admin owner owner_at_terminal owner_web owner_app",
+   "401 Not authenticated": "signed_out",
+   "403 Only admins can release somebody else's claim": "member author two_teams team_agent project_agent",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
+  },
+  "home": {
+   "200": "author admin owner owner_at_terminal owner_web owner_app",
+   "401 Not authenticated": "signed_out",
+   "403 Only admins can release somebody else's claim": "member two_teams team_agent project_agent",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
  "DELETE /api/teams/{own_team}/invitations/{invitation}": {
   "foreign": {
    "401 Not authenticated": "signed_out",
@@ -4958,6 +4999,29 @@
    "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
   }
  },
+ "POST /api/rituals/{ritual}/claim {}": {
+  "cross": {
+   "400 No sprint of this project is in limbo, so there is no ritual to claim.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent sibling_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team outsider project_agent other_team_agent"
+  },
+  "foreign": {
+   "400 No sprint of this project is in limbo, so there is no ritual to claim.": "outsider two_teams other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team member author admin owner owner_at_terminal owner_web owner_app team_agent project_agent sibling_agent"
+  },
+  "home": {
+   "400 PROJ closed is not waiting for 'PROJ-review'.": "member author admin owner two_teams owner_at_terminal owner_web owner_app team_agent project_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
  "POST /api/rituals/{ritual}/complete {\"note\": \"x\"}": {
   "cross": {
    "400 Project is not in limbo": "admin owner owner_at_terminal owner_web owner_app",
@@ -5036,6 +5100,17 @@
    "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
   }
  },
+ "POST /api/rituals/{sprint_gate}/claim {}": {
+  "home": {
+   "200 sees @admin": "admin",
+   "200 sees @owner": "owner owner_at_terminal owner_web owner_app",
+   "400 Only a person who is a team admin can answer 'PROJ-sprint_gate', so only they can claim it.": "member author two_teams team_agent project_agent",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
  "POST /api/rituals/{sprint_gate}/complete {\"note\": \"x\"}": {
   "home": {
    "200 sees @admin PROJ.sprint_gate": "admin",
@@ -5067,6 +5142,21 @@
    "200 sees @member PROJ.sprint_review": "member",
    "200 sees @owner PROJ.sprint_review": "owner owner_at_terminal owner_web owner_app",
    "200 sees @two_teams PROJ.sprint_review": "two_teams",
+   "401 Not authenticated": "signed_out",
+   "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
+   "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
+   "404 Ritual not found": "no_team outsider sibling_agent other_team_agent"
+  }
+ },
+ "POST /api/rituals/{sprint_review}/claim {}": {
+  "home": {
+   "200 sees @admin": "admin",
+   "200 sees @admin @project_agent": "project_agent",
+   "200 sees @admin @team_agent": "team_agent",
+   "200 sees @author": "author",
+   "200 sees @member": "member",
+   "200 sees @owner": "owner owner_at_terminal owner_web owner_app",
+   "200 sees @two_teams": "two_teams",
    "401 Not authenticated": "signed_out",
    "403 policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "403 registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
