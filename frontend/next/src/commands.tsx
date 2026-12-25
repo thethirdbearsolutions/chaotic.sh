@@ -183,7 +183,7 @@ const display = (): MenuSpec => ({ hint: 'Group or order by…', at: document.qu
 
 // ---- commands ----------------------------------------------------------------------
 export interface Command { id: string; title: string; keys?: string[]; section: string; icon?: React.ReactNode; when?: () => boolean; run: () => MenuSpec | void; typing?: boolean; hide?: boolean }
-const inList = () => !['issue', 'desk', 'document'].includes(where().view);
+const inList = () => !['issue', 'desk', 'document', 'sprint', 'room'].includes(where().view);
 const onIssue = () => where().view === 'issue', onPaper = () => where().view === 'document';
 /** By part of a screenful, or by that many pixels. */
 export const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };

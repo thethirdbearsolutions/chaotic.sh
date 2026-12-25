@@ -11,9 +11,13 @@ import { SignIn, Unsaved } from './kept.tsx';
 import { PaperPage } from './paper.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
 import { acted, inFront, arrive, go, home, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
+import { KEYS, OpenRooms, RoomPage, SprintPage } from './sprint/page.tsx';
+import { SketchBar } from './sprint/bar.tsx';
 import type { Issue } from './types.ts';
 import { Icon, Keys, Menu, Toasts, within, once } from './ui.tsx';
 
+// Before the others: on these screens a key means what's there.
+COMMANDS.unshift(...KEYS);
 function App() {
     const version = useData();
     useLayoutEffect(() => inFront(matter()));
@@ -24,17 +28,18 @@ function App() {
     const paper = w.view === 'document' ? data.papers.get(w.key!) : null;
     useEffect(() => { document.title = issue ? `${issue.identifier} ${issue.title}` : paper?.title ?? 'Chaotic'; }, [issue?.id, issue?.title, paper?.title]);
     if (!data.ready) return null;
-    return (
+    return (<>
+        <SketchBar />
         <div className="app" data-side={screen.side || undefined}>
             {screen.side && <Side version={version} />}
-            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : <List key={screen.path} version={version} />}
+            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : w.view === 'sprint' ? <SprintPage /> : w.view === 'room' ? <RoomPage key={w.key} /> : <List key={screen.path} version={version} />}
             {screen.draft && <Create />}
             {screen.prompt && <Ask key={screen.prompt.slot} prompt={screen.prompt} />}
             {screen.help && <Help />}
             {screen.menu && <Menu spec={screen.menu} version={version} />}
             <div className="corner"><Unsaved /><Toasts /></div>
         </div>
-    );
+    </>);
 }
 
 function Side({ version: _ }: { version: number }) {
@@ -59,6 +64,7 @@ function Side({ version: _ }: { version: number }) {
                     {item(`/next/${x.key}/active`, 'Issues', <Icon is="list" />, ['active', 'backlog', 'all', 'issue'].includes(w.view), undefined, 'G A')}
                     {item(`/next/${x.key}/sprint`, 'Sprint', <Icon is="sprint" />, w.view === 'sprint', undefined, 'G V')}
                 </>}
+                <OpenRooms project={x.id} />
             </section>)}
             <span className="gap" />
             {!data.live && <p className="note">Reconnecting…</p>}

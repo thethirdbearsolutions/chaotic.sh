@@ -43,12 +43,13 @@ export function place(key: string): Place {
     return p;
 }
 
-export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue' | 'document'; project?: string; key?: string }
+export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue' | 'document' | 'room'; project?: string; key?: string }
 export function where(path = screen.path): Where {
     // An address somebody typed may have a % in it that means nothing.
     const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
     if (a === 'issue' && b) return { view: 'issue', key: b };
     if (a === 'document' && b) return { view: 'document', key: b };
+    if (a === 'room' && b) return { view: 'room', key: b };
     if (a === 'search' && b) return { view: 'search', key: b };
     if (a === 'mine') return { view: 'mine' };
     if (!a || a === 'inbox' || a === 'search') return { view: 'desk' };
@@ -105,7 +106,7 @@ export function arrive(back = false) {
     if (w.view === 'issue') { const i = issueOf(w.key!); if (i) screen.project = data.projects.find((p) => p.id === i.project_id)?.key ?? screen.project; }
     changed();
 }
-export const listKey = (w: Where) => `${w.view}/${w.project ?? ''}${w.key && w.view !== 'issue' ? `/${w.key}` : ''}`;
+export const listKey = (w: Where) => w.view === 'sprint' ? 'sprint/' : `${w.view}/${w.project ?? ''}${w.key && w.view !== 'issue' ? `/${w.key}` : ''}`;
 export const project = () => data.projects.find((p) => p.key === screen.project) ?? data.projects[0];
 
 export function openIssue(id: string, from?: { ids: string[]; title: string }) {
