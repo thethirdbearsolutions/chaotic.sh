@@ -37,7 +37,8 @@ KEPT = re.compile(
     r"|\w+_(CACHE_DIR|CACHE_HOME|INDEX_URL|DOWNLOAD_HOST|REGISTRY|USERCONFIG)", re.IGNORECASE)
 # `just` reports a step that a signal ended as 128 and its number. A crash
 # (SIGSEGV, SIGABRT) is a result; being told to stop is not.
-STOPPED = {128 + n for n in (signal.SIGHUP, signal.SIGINT, signal.SIGKILL, signal.SIGTERM)}
+ASKED_TO_STOP = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+STOPPED = {128 + n for n in (*ASKED_TO_STOP, signal.SIGKILL)}
 
 
 def last() -> int:
@@ -59,8 +60,16 @@ def failures(log: str) -> list[str]:
     return [line[:200] for line in [*step[-1:], *dict.fromkeys(tests)][:20]]
 
 
+def _not_now() -> None:
+    """From here a stop is ignored: a second one must not cut the clean-up
+    short, and a first one after `just ci` has ended comes too late to matter."""
+    for signum in ASKED_TO_STOP:
+        signal.signal(signum, signal.SIG_IGN)
+
+
 def _everything(checkout: Path, log: Path) -> int:
-    """`just ci`; whatever it started is gone when this returns."""
+    """`just ci`; whatever it started is gone when this returns, and
+    signals are ignored from then until `run` has cleaned up."""
     with log.open("w") as out:
         ci = subprocess.Popen(
             ["just", "ci"], cwd=checkout, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -68,8 +77,7 @@ def _everything(checkout: Path, log: Path) -> int:
         try:
             return ci.wait()
         finally:
-            # A second Ctrl-C must not cut this short.
-            before = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+            _not_now()
             for signum, wait in ((signal.SIGTERM, 3), (signal.SIGKILL, 0)):
                 try:
                     os.killpg(ci.pid, signum)
@@ -77,8 +85,6 @@ def _everything(checkout: Path, log: Path) -> int:
                     break
                 time.sleep(wait)
             ci.wait()
-            for s, handler in before.items():
-                signal.signal(s, handler)
 
 
 def run() -> int:
@@ -86,6 +92,7 @@ def run() -> int:
         sys.exit("This needs `just` on the PATH.")
     place = Path(tempfile.mkdtemp(prefix="check-main-"))
     checkout, log = place / "checkout", place / "log.txt"
+    heeded = {signum: signal.getsignal(signum) for signum in ASKED_TO_STOP}
     try:
         main_state.git("clone", "--quiet", "--branch", "main", main_state.origin(), str(checkout))
         commit = main_state.git("rev-parse", "HEAD", cwd=checkout)
@@ -94,9 +101,12 @@ def run() -> int:
         code = _everything(checkout, log)
         took = (time.monotonic() - began) / 60
     finally:
+        _not_now()
         shutil.rmtree(checkout, ignore_errors=True)
         if checkout.exists():
             print(f"Could not remove all of {checkout}", file=sys.stderr)
+        for signum, handler in heeded.items():
+            signal.signal(signum, handler)
     if code < 0 or code in STOPPED:
         sys.exit("It was stopped, so nothing is recorded.")
     failed = [] if code == 0 else failures(re.sub(r"\x1b\[[\d;]*m", "", log.read_text(errors="replace")))
@@ -112,6 +122,7 @@ def run() -> int:
 
 
 def _stop(*_) -> None:
+    _not_now()
     raise KeyboardInterrupt
 
 
@@ -119,9 +130,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run everything on main and record the result.")
     parser.add_argument("--last", action="store_true", help="only say what the last run found")
     args = parser.parse_args()
-    signal.signal(signal.SIGTERM, _stop)
-    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:  # nohup: go on without the terminal
-        signal.signal(signal.SIGHUP, _stop)
+    for signum in ASKED_TO_STOP:
+        if signal.getsignal(signum) != signal.SIG_IGN:  # nohup: go on without the terminal
+            signal.signal(signum, _stop)
     return last() if args.last else run()
 
 

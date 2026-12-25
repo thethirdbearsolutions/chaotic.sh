@@ -2,6 +2,7 @@
 everybody to read (CHT-2703). `just before-merge` refuses while that is red,
 or while somebody holds main (CHT-2702). Here `just` is a stand-in."""
 import os
+import re
 import runpy
 import shutil
 import signal
@@ -217,6 +218,20 @@ def test_stopping_the_run_leaves_nothing_behind(repo, signum):
     assert repo.check("--last")[1] == "No run of a commit in this main has been recorded.\n"
 
 
+def test_asking_again_does_not_cut_the_clean_up_short(repo):
+    repo.ci("mkdir many; cd many; seq 20000 | xargs touch; echo $$ > ../../pid; mv ../../pid ../../started; sleep 300")
+    run = subprocess.Popen([sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stderr=subprocess.DEVNULL)
+    while not list(repo.at.glob("check-main-*/started")):
+        assert run.poll() is None
+        time.sleep(0.05)
+    while run.poll() is None:
+        run.send_signal(signal.SIGTERM)
+        time.sleep(0.01)
+    assert not list(repo.at.glob("check-main-*/checkout"))
+    ci = next(repo.at.glob("check-main-*/started")).read_text().strip()
+    assert not subprocess.run(["ps", "-o", "stat=", "-p", ci], capture_output=True, text=True).stdout
+
+
 def test_a_run_goes_on_without_its_terminal(repo):
     repo.ci("touch ../started; sleep 1")
     run = subprocess.Popen(["nohup", sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stdout=subprocess.PIPE)
@@ -278,10 +293,19 @@ def test_a_hold_ends_by_itself_and_can_be_made_longer(repo, ready, mine):
     assert timedelta(minutes=59) < main_state.held().until - before < timedelta(minutes=61)
     assert repo.script("hold-main", "the release")[0] == 0
     assert timedelta(minutes=119) < main_state.held().until - before < timedelta(minutes=121)
-    for odd in ("Merge branch 'x'", "held until tomorrow"):  # no hold, and no end to one
+    for odd in ("Merge branch 'x'", "held until tomorrow", "held until 2099-13-45T99:99:99Z"):  # no hold, and no end to one
         main_state.add(main_state.HOLDS, odd)
     main_state.hold("the release", hours=-1)
-    assert ready()[0] == 1
+    code, said = ready()
+    assert code == 1 and "main is held until" in said
+    assert repo.script("hold-main", "--lift")[0] == 0 and ready()[0] == 0
+
+
+def test_a_hold_is_not_made_shorter_by_holding_again(repo, mine):
+    repo.script("hold-main", "the release", "--hours", "4")
+    code, said = repo.script("hold-main", "the release", "--hours", "1")
+    assert code == 1 and "--lift it first" in said
+    assert len(repo.git("log", "--format=%h", "main-holds", at="origin").splitlines()) == 1
 
 
 def test_one_hold_does_not_take_the_place_of_another(repo, mine):
@@ -351,12 +375,17 @@ def test_a_hold_says_why_and_for_how_long(repo, args):
 
 @pytest.mark.skipif(shutil.which("just") is None, reason="needs just")
 def test_just_passes_on_a_reason_as_it_was_given():
+    """With git kept from every repository: this is the real command, and a
+    hold it made would be real."""
     ran = subprocess.run(["just", "hold-main", "the `release`, \"CHT-1\"", "--hours", "99"],
-                         cwd=SCRIPTS.parent, capture_output=True, text=True)
+                         cwd=SCRIPTS.parent, env={**os.environ, "GIT_DIR": os.devnull}, capture_output=True, text=True)
     assert "at most 12" in ran.stderr and "unrecognized" not in ran.stderr
 
 
 def test_an_old_just_can_read_the_justfile():
     """One from before 1.29 refuses the whole file for this attribute, and
     `chaotic system upgrade` runs `just sync` on people's servers."""
-    assert "[positional-arguments]" not in (SCRIPTS.parent / "justfile").read_text()
+    justfile = (SCRIPTS.parent / "justfile").read_text()
+    assert "[positional-arguments]" not in justfile and "\nset positional-arguments\n" in justfile
+    for name in ("before-merge", "check-main", "hold-main"):  # what they're given arrives whole
+        assert re.search(rf'^{name} \*args:\n    python3 scripts/\S+\.py "\$@"$', justfile, re.MULTILINE)
