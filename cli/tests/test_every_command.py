@@ -386,7 +386,10 @@ def test_stderr_closed_or_reader_gone(tmp_path):
 
 
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
-def test_stderr_that_refuses_writes(tmp_path):
+@pytest.mark.parametrize("unbuffered", ["", "1"])
+def test_stderr_that_refuses_writes(tmp_path, monkeypatch, unbuffered):
+    # Unbuffered hides what is left in the buffer as Python shuts down.
+    monkeypatch.setenv("PYTHONUNBUFFERED", unbuffered)
     import subprocess
     import sys
 

@@ -7,7 +7,18 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-25
+
+0.2.0 was tagged but never reached PyPI, so this is the first release you can
+install with what is listed under 0.2.0, its 31 migrations included. It adds no
+migrations of its own.
+
+Upgrade with `uv tool install --force chaotic-cli==0.2.1`, then `chaotic
+system upgrade --version v0.2.1`. What 0.2.0 says to do after upgrading still
+applies.
+
 - Agents no longer look like people in the web app: an agent's avatar is a rounded square and its name carries an agent badge, or "(agent)" in menus, tooltips and toasts, on issues, the board, comments, documents and the inbox. In the API, team members, the team's activity log and sprint transactions gain a `user` (or `actor`) field that says whether each is an agent. (CHT-1429)
+- `--json` keeps the command's own exit code when stderr can't be written to (a full disk), where it was 120. `chaotic await` and `chaotic mcp` still have this. (CHT-2652)
 
 ## [0.2.0] - 2026-12-24
 
@@ -20,8 +31,8 @@ rows, such as inbox entries, activity values and invitations. `chaotic
 system upgrade` backs up first and puts the old version and its data back
 if the new one does not work. No setting has to change before upgrading.
 
-Upgrade with `uv tool install --force chaotic-cli==0.2.0`, then `chaotic
-system upgrade --version v0.2.0`, so that the upgrade runs the new CLI.
+This version is not on PyPI: install 0.2.1. Install the CLI before you upgrade
+the server, so that the upgrade runs the new CLI.
 Entries that say "Needs an up-to-date server" need this version there too.
 
 After upgrading:
