@@ -488,6 +488,9 @@ class TeamService:
             )
             await self.void_privileged_invitations_sent_by(
                 member.user_id, team_id=member.team_id, actor_id=actor_id)
+        from app.services.owner_service import OwnerService  # it imports this module
+
+        await OwnerService().ask_anew(of=[member.user_id])
         return True
 
     async def record_account_deleted(self, user_id: str) -> None:

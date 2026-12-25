@@ -517,3 +517,158 @@ async def test_a_creator_who_changes_nothing_by_it(part, crew, kim, attest, deci
         await _created_by(kim, crew["Post"], parent_inherited_at=datetime.now(timezone.utc))
     assert (await attest(kim))["asked"] == ["Post"]
     await decide(crew["Post"])
+
+
+# Somebody was there to ask, and is gone (CHT-2659).
+
+async def _delete(client, headers, agent):
+    r = await client.delete(f"/api/agents/{agent.id}", headers=headers)
+    assert r.status_code == 204, r.text
+
+
+async def test_deleting_the_owner_does_not_let_it_pass(part, crew, ticket, passing, attest, client, auth_headers):
+    await _delete(client, auth_headers, crew["Post"])
+    assert (await OxydeIssue.objects.get(id=ticket.id)).owner_id is None
+    answer = await attest(crew["Ada"])
+    assert not answer["approved_at"]
+    assert answer["no_owner_because"] == "the ticket has no owner any more"
+
+
+async def test_a_ticket_that_never_had_an_owner_still_passes(
+    part, crew, ticket, passing, attest, client, auth_headers,
+):
+    await OxydeIssue.objects.filter(id=ticket.id).update(owner_id=None)
+    await _delete(client, auth_headers, crew["Post"])
+    assert (await attest(crew["Ada"]))["approved_at"]
+
+
+@pytest.fixture
+def mine(ticket, crew):
+    """Post did it, and nobody else has the part: it passes by itself."""
+    async def call():
+        await OxydeIssue.objects.filter(id=ticket.id).update(assignee_id=crew["Post"].id)
+    return call
+
+
+@pytest.mark.parametrize("how", ["deleted", "cleared", "cleared before an admin confirmed", "cut", "cut from always"])
+async def test_a_reviewer_who_left_was_there(
+    part, crew, ticket, passing, attest, mine, client, auth_headers, test_project, how,
+):
+    await mine()
+    bea, url = crew["Bea"], f"/api/projects/{test_project.id}/owners/{crew['Bea'].id}"
+    if how == "cleared before an admin confirmed":
+        await part("Bea", _headers(crew["Post"]), reviews=["src"])
+        assert (await client.delete(url, headers=_headers(crew["Post"]))).status_code == 204
+    elif how == "cut from always":
+        await part("Bea", builds=["docs"], always_review=["src"])
+        await part("Bea", _headers(bea), always_review=[])
+    else:
+        await part("Bea", reviews=["src", "docs"])
+        if how == "deleted":
+            await _delete(client, auth_headers, bea)
+        elif how == "cleared":
+            assert (await client.delete(url, headers=_headers(bea))).status_code == 204
+        else:
+            await part("Bea", _headers(bea), reviews=["docs"])
+    assert not (await attest(crew["Post"]))["approved_at"]
+
+
+@pytest.mark.parametrize("what", ["builds", "a rule", "more to review"])
+async def test_a_change_that_takes_no_reviewer_away(part, crew, ticket, passing, attest, mine, what):
+    await mine()
+    await part("Bea", reviews=["docs"])
+    await part("Bea", **{"builds": {"builds": ["web"]}, "a rule": {"rule": "Short."},
+                         "more to review": {"reviews": ["docs", "web"]}}[what])
+    assert (await attest(crew["Post"]))["approved_at"]
+
+
+async def test_a_ticket_filed_after_they_left(part, crew, ticket, passing, attest, mine, client, auth_headers):
+    """Nobody was ever there to ask about this one."""
+    from datetime import datetime, timedelta, timezone
+
+    await mine()
+    await part("Bea", reviews=["src"])
+    await _delete(client, auth_headers, crew["Bea"])
+    await OxydeIssue.objects.filter(id=ticket.id).update(created_at=datetime.now(timezone.utc) + timedelta(seconds=5))
+    assert (await attest(crew["Post"]))["approved_at"]
+
+
+@pytest.mark.parametrize("who", ["Post", "Bea"])
+@pytest.mark.parametrize("how", ["deactivated", "out of the team"])
+async def test_nor_does_it_pass_when_they_are_only_away(
+    part, crew, ticket, passing, attest, mine, client, auth_headers, who, how,
+):
+    if who == "Bea":
+        await part("Bea", reviews=["src"])
+        await mine()
+    if how == "deactivated":
+        assert (await client.post(f"/api/agents/{crew[who].id}/deactivate", headers=auth_headers)).status_code == 200
+    else:
+        await OxydeUser.objects.filter(id=crew[who].id).update(agent_team_id=None)
+    assert not (await attest(crew["Ada" if who == "Post" else "Post"]))["approved_at"]
+
+
+async def test_whoever_is_left_is_asked_when_the_owner_goes(
+    part, crew, ticket, attest, client, auth_headers, test_user,
+):
+    """And the owner again once they are back."""
+    await part("Bea", reviews=["src"])
+    await attest(crew["Ada"])
+    post = f"/api/agents/{crew['Post'].id}"
+    assert set(await _asked(ticket)) == {crew["Post"].id}
+    assert (await client.post(f"{post}/deactivate", headers=auth_headers)).status_code == 200
+    assert set(await _asked(ticket)) == {crew["Bea"].id}
+    assert (await client.post(f"{post}/reactivate", headers=auth_headers)).status_code == 200
+    assert set(await _asked(ticket)) == {crew["Post"].id}
+    await _delete(client, auth_headers, crew["Post"])
+    assert set(await _asked(ticket)) == {test_user.id}
+
+
+async def test_a_person_who_leaves_the_team_or_deletes_their_account(
+    part, crew, kim, ticket, passing, attest, client, auth_headers, test_project, test_team, test_user,
+):
+    from app.services.user_service import UserService
+
+    crew["Kim"] = kim
+    await part("Kim", builds=["src/inbox"])
+    await OxydeIssue.objects.filter(id=ticket.id).update(owner_id=kim.id)
+    await part("Post", builds=["docs"], reviews=["src"])
+    await attest(crew["Ada"])
+    assert set(await _asked(ticket)) == {kim.id}
+    r = await client.delete(f"/api/teams/{test_team.id}/members/{kim.id}", headers=auth_headers)
+    assert r.status_code == 204, r.text
+    assert set(await _asked(ticket)) == {crew["Post"].id}
+    await UserService().delete(await OxydeUser.objects.get(id=kim.id))
+    assert set(await _asked(ticket)) == {test_user.id}
+    row = await OxydeIssueActivity.objects.filter(issue_id=ticket.id, field_name="owner_id").first()
+    assert (row.old_value, row.new_value) == (kim.id, None)
+
+
+async def test_asking_may_fail_and_the_change_stands(part, crew, ticket, attest, client, auth_headers, monkeypatch):
+    from app.services.ritual_service import RitualService
+
+    async def broken(*a, **k):
+        raise RuntimeError("no")
+    await attest(crew["Ada"])
+    monkeypatch.setattr(RitualService, "ask_again", staticmethod(broken))
+    await _delete(client, auth_headers, crew["Post"])
+    assert await OxydeUser.objects.get_or_none(id=crew["Post"].id) is None
+
+
+async def test_filing_it_under_way_is_work_after_the_claim_ran_out(
+    part, crew, ticket, attest, decide, client, test_project,
+):
+    """CHT-2660."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.claim_leases import release_expired_leases
+
+    await OxydeIssue.objects.filter(id=ticket.id).update(
+        creator_id=crew["Post"].id, status="IN_PROGRESS",
+        lease_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+    await part("Bea", reviews=["src"])
+    assert (await attest(crew["Ada"]))["asked"] == ["Bea"]
+    await release_expired_leases(project_id=test_project.id)
+    assert (await OxydeIssue.objects.get(id=ticket.id)).status == "todo"
+    await decide(crew["Post"], status=403)
+    await decide(crew["Bea"])
