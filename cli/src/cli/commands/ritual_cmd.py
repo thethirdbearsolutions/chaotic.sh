@@ -153,7 +153,7 @@ def _next_pending(rituals_list):
     return rituals_list[0] if rituals_list else None
 
 
-def _who_has_it(ritual: dict) -> str | None:
+def who_has_it_markup(ritual: dict) -> str | None:
     """Markup for who is answering a sprint ritual (CHT-2631); None once it
     is answered, and from a server that knows of no claims."""
     if ritual.get("attestation") or "claim" not in ritual:
@@ -294,7 +294,7 @@ def register(cli):
                     else:
                         console.print(f"  [yellow]\u23f3[/yellow] {esc(r['name'])} {mode_markup} - attested, pending approval")
                 else:
-                    has_markup = f" - {_who_has_it(r)}" if _who_has_it(r) else ""
+                    has_markup = f" - {who_has_it_markup(r)}" if who_has_it_markup(r) else ""
                     console.print(f"  [red]\u25cb[/red] {esc(r['name'])} {mode_markup}{has_markup}")
                     print_ritual_prompt(r['prompt'])
 
@@ -481,8 +481,8 @@ def register(cli):
                 console.print(f"The crew is settling these in a room: `chaotic room join {esc(status['room_id'])}`", soft_wrap=True)
             if any(r.get("claim") for r in pending_rituals):
                 for r in pending_rituals:
-                    if _who_has_it(r):
-                        console.print(f"  {esc(r['name'])}: {_who_has_it(r)}")
+                    if who_has_it_markup(r):
+                        console.print(f"  {esc(r['name'])}: {who_has_it_markup(r)}")
             # Find first un-attested ritual
             next_r = None
             for r in pending_rituals:
@@ -929,7 +929,7 @@ def register(cli):
                     if r.get("attestation") and not r["attestation"].get("approved_at"):
                         console.print(f"  [yellow]\u23f3[/yellow] {esc(r['name'])} - pending approval")
                     else:
-                        has_markup = f" - {_who_has_it(r)}" if _who_has_it(r) else ""
+                        has_markup = f" - {who_has_it_markup(r)}" if who_has_it_markup(r) else ""
                         console.print(f"  [red]\u25cb[/red] {esc(r['name'])}{has_markup}")
             else:
                 console.print("[green]Not in limbo[/green]")
