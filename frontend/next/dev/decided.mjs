@@ -29,7 +29,7 @@ try {
     const page = (i) => `/next/issue/${i.identifier}`;
 
     await go(page(csv));
-    await want('the card says what was asked', async () => /Asked: /.test(await p.locator('.theirs').innerText()) || 'no');
+    await want('the card says what was asked', async () => /“[^”]+” asks: /.test(await p.locator('.theirs').innerText()) || 'no');
     await shot('5-asked');
     await press('1');
     await want('approved: the ticket says so at once', has(/Approved by you/), 3);
