@@ -72,14 +72,15 @@ async def sprint_renamed(sprint: OxydeSprint) -> None:
 
 async def ritual_changed(was: OxydeRitual) -> None:
     """The same for a ritual that was edited; ``was`` is its row before, read
-    in the same transaction. The tickets that don't wait
-    on it any more, or not in this way (a gate can't be approved as a
-    review, CHT-1626), ask nobody. What was sent back stays sent back, and
-    whoever did that isn't asked again (CHT-2748).
+    in the same transaction. The tickets that don't wait on it any more, or
+    not in this way (a gate can't be approved as a review, CHT-1626), ask
+    nobody. What was sent back stays sent back, and whoever did that isn't
+    asked again (CHT-2748).
 
-    When the edit changes what waits, not only its words, what nobody was asked about until now, such as the reviews of a ritual
-    turned back on, is put in the inbox too, without waking anyone: there
-    can be many, and nobody asked just now. New words wake nobody either."""
+    When the edit changes what waits, not only its words, what nobody was
+    asked about until now, such as the reviews of a ritual turned back on,
+    is put in the inbox too, without waking anyone: there can be many, and
+    nobody asked just now. New words wake nobody about a ticket either."""
     ritual = await OxydeRitual.objects.get(id=was.id)
     waits_changed = any(
         getattr(was, field) != getattr(ritual, field)

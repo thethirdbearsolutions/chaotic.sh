@@ -309,7 +309,7 @@ class TeamService:
         if (old in _PRIVILEGED) != (new in _PRIVILEGED):
             await waits.admin_changed(team_id, user_id)
         if old is None:
-            await OwnerService().ask_anew(of=[user_id])
+            await OwnerService().ask_anew(of=[user_id], in_team=team_id)
 
     async def update_member_role(
         self, member: OxydeTeamMember, role: TeamRole, *, actor_id: str | None,

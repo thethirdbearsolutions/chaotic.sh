@@ -350,6 +350,19 @@ async def test_turned_on_while_somebody_turned_it_off(waiting, test_user):
     assert waiting.asks[0] in await _asked(test_user)
 
 
+async def test_a_sprint_ritual_that_needs_nobody_after_two_edits_at_once(waiting, test_user):
+    from app.schemas.ritual import RitualUpdate
+    from app.services.ritual_service import RitualService
+
+    retro = f"/rituals/{waiting.retro.id}"
+    await waiting("PATCH", retro, {"approval_mode": "auto"})
+    read_before = await OxydeRitual.objects.get(id=waiting.retro.id)
+    await waiting("PATCH", retro, {"approval_mode": "gate"})
+    assert waiting.asks[1] in await _asked(test_user)
+    await RitualService().update(read_before, RitualUpdate(approval_mode=ApprovalMode.AUTO))
+    assert waiting.asks[1] not in await _asked(test_user)
+
+
 @pytest.mark.parametrize("away,back", [
     ({"is_active": False}, {"is_active": True}), ({"approval_mode": "auto"}, {"approval_mode": "review"}),
     ({"trigger": "every_sprint"}, {"trigger": "ticket_close"}),

@@ -606,10 +606,7 @@ class RitualService:
         # save: a repoint that outlived a failed save would leave the
         # pointer on the predecessor of a member still in rotation.
         leaving = bool(ritual.group_id) and new_group_id != ritual.group_id
-        deactivating = update_data.get("is_active") is False and ritual.is_active
 
-        # A mode change moves what each issue waits on (CHT-1626).
-        mode_changed = update_data.get("approval_mode", ritual.approval_mode) != ritual.approval_mode
         was_sprint = ritual.trigger == RitualTrigger.EVERY_SPRINT
         is_sprint = update_data.get("trigger", ritual.trigger) == RitualTrigger.EVERY_SPRINT
 
@@ -619,6 +616,7 @@ class RitualService:
 
         async with atomic():
             was = await OxydeRitual.objects.get(id=ritual.id)
+            deactivating = update_data.get("is_active") is False and was.is_active
             if leaving or deactivating:
                 await self._repoint_group_past(ritual)
             for field, value in update_data.items():
@@ -627,7 +625,9 @@ class RitualService:
             changed_fields = set(update_data.keys()) | {"updated_at"}
             await ritual.save(update_fields=changed_fields)
             let_go = await self._let_claims_go(ritual) if lets_go else []
-            if mode_changed and was_sprint:
+            if was.trigger == RitualTrigger.EVERY_SPRINT and was.approval_mode != update_data.get(
+                "approval_mode", was.approval_mode,
+            ):
                 # What its entries offer fits no more: a gate is signed off,
                 # a review approved. Asked again below, in the new mode.
                 await tell(SprintRitualsDecided(project_id=ritual.project_id, ritual_id=ritual.id))
