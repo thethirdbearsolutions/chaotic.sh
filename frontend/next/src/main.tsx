@@ -14,7 +14,7 @@ import { CrewPage, CrewSide } from './crew/crew.tsx';
 import { GoingPage } from './going/going.tsx';
 import { Line } from './line.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
-import { acted, inFront, arrive, go, home, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
+import { acted, inFront, arrive, go, home, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject, writing } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Icon, Keys, Menu, Toasts, within, once } from './ui.tsx';
 
@@ -170,7 +170,7 @@ for (const is of ['keydown', 'mousedown', 'click', 'popstate']) addEventListener
 addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) acted(); }, true);
 addEventListener('popstate', () => arrive(true));
 for (const is of ['mouseup', 'dragend']) addEventListener(is, onRelease, true);
-addEventListener('keydown', (e) => { if (!['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) hands.keys = true; pressed(); }, true);
+addEventListener('keydown', (e) => { if (!['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) { hands.keys = true; if (!hands.met && !writing()) { hands.met = true; changed(); } } pressed(); }, true);
 addEventListener('keydown', onKey);
 addEventListener('pointerdown', onPointer, true);
 // A question may be waiting for you to finish writing.

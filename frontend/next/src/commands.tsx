@@ -292,8 +292,8 @@ function openLine() {
 }
 const triaging = () => where().view === 'triage' && targets().length > 0;
 
-/** `n`: the place's number in the sidebar, which goes there in one key. */
-const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode, n?: string): Command => ({ id, title, keys: n ? [key, n] : [key], section: 'Go to', icon, run: () => (data.projects.length || !path().includes('undefined') ? go(path()) : void toast('There are no projects here yet', { detail: 'Make one in the current app first.' })) });
+/** `n`: the place's number in the sidebar, which goes there in one key. `also`: what other apps have taught people to press. The first is what the sidebar calls it, so that a guess lands. */
+const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode, n?: string, also: string[] = []): Command => ({ id, title, keys: n ? [key, n, ...also] : [key, ...also], section: 'Go to', icon, run: () => (data.projects.length || !path().includes('undefined') ? go(path()) : void toast('There are no projects here yet', { detail: 'Make one in the current app first.' })) });
 const here = (view: string) => () => `/next/${project()?.key}/${view}`;
 const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void, line?: Command['line']): Command => ({ id, title, keys, section: 'Issue', icon, when: some, run, line });
 
@@ -333,13 +333,13 @@ export const COMMANDS: Command[] = [
 
     { id: 'close', title: 'Close this sprint', section: 'Sprint', icon: <Icon is="sprint" />, when: () => !!project() && !!activeSprint(project()!.id), run: () => { closeSprint(activeSprint(project()!.id)!); } },
     { id: 'goto', title: 'Go to…', keys: ['g'], section: 'Go to', hide: true, line: 'go to…', run: () => { prefix.on = 'g'; changed(); } },
-    { ...nav('desk', 'Desk', 'g d', () => '/next', <Icon is="inbox" />), keys: ['g d', '1', 'g i'] },
+    { ...nav('desk', 'Desk', 'g d', () => '/next', <Icon is="inbox" />), keys: ['g d', '1'] },
     nav('mine', 'My issues', 'g m', () => '/next/mine', <Icon is="person" />, '2'),
     nav('triage', 'Triage', 'g t', here('triage'), <Icon is="triage" />, '4'),
-    nav('active', 'Active issues', 'g a', here('active'), <Icon is="list" />, '5'),
+    nav('active', 'Active issues', 'g i', here('active'), <Icon is="list" />, '5', ['g a']),
     nav('backlog', 'Backlog', 'g b', here('backlog'), <Icon is="list" />),
     nav('all', 'All issues', 'g e', here('all'), <Icon is="list" />),
-    nav('current', 'Current sprint', 'g v', here('sprint'), <Icon is="sprint" />, '6'),
+    nav('current', 'Current sprint', 'g s', here('sprint'), <Icon is="sprint" />, '6', ['g v']),
     { id: 'paper', title: 'Open a document…', keys: ['g o'], section: 'Go to', icon: <Icon is="page" />, run: papers },
     { id: 'project', title: 'Switch project…', keys: ['g p'], section: 'Go to', icon: <Icon is="list" />, run: () => ({ hint: 'Go to project…', items: () => data.projects.map((p) => ({ id: p.id, label: p.name, note: p.key, icon: <Dot c={p.color} />, checked: p.key === screen.project, run: () => go(`/next/${p.key}/active`) })) }) },
     { id: 'team', title: 'Switch team…', section: 'Go to', icon: <Icon is="person" />, when: () => data.teams.length > 1, run: () => ({ hint: 'Go to team…', items: () => data.teams.map((t) => ({ id: t.id, label: t.name, checked: t.id === data.team.id, run: () => { localStorage.setItem('chaotic_next_team', t.id); location.assign('/next'); } })) }) },

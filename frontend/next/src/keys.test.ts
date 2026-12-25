@@ -27,3 +27,6 @@ it('numbers the places in the order the sidebar has them', () => {
     const ids = [...COMMANDS].map((c) => ({ id: c.id, n: c.keys?.find((k) => /^\d$/.test(k)) })).filter((c) => c.n && COMMANDS.find((x) => x.id === c.id)!.section === 'Go to').sort((a, b) => Number(a.n) - Number(b.n));
     expect(ids.map((c) => c.id)).toEqual(['desk', 'mine', 'going', 'triage', 'active', 'current', 'crew']);
 });
+it('goes to a place by the letter it starts with in the sidebar', () => {
+    for (const [name, id] of [['Desk', 'desk'], ['My issues', 'mine'], ['How it’s going', 'going'], ['Triage', 'triage'], ['Issues', 'active'], ['Sprint', 'current'], ['Crew', 'crew']]) expect(keyOf(id), name).toBe(`g ${name[0].toLowerCase()}`);
+});
