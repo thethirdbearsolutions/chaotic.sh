@@ -452,6 +452,16 @@ async def test_a_part_an_admin_set_is_for_them_or_its_owner_to_change(part, crew
     assert (await client.patch(url, headers=_headers(crew["Bea"]), json={"rule": "x"})).status_code == 200
 
 
+async def test_a_member_who_is_no_admin_does_not_set_a_part_as_one(part, crew, kim, client, test_project):
+    def url(name):
+        return f"/api/projects/{test_project.id}/owners/{crew[name].id}"
+    assert (await client.patch(url("Post"), headers=_headers(kim), json={"rule": "x"})).status_code == 403
+    assert (await client.delete(url("Post"), headers=_headers(kim))).status_code == 403
+    assert (await client.patch(url("Bea"), headers=_headers(kim), json={"builds": ["a"]})).status_code == 200
+    rows = await OxydeProjectOwner.objects.filter(project_id=test_project.id).all()
+    assert {r.user_id: r.set_by_admin for r in rows} == {crew["Post"].id: True, crew["Bea"].id: False}
+
+
 @pytest.mark.parametrize("verb", ["approve", "reject"])
 async def test_an_owner_answers_a_claim_that_went_ahead(part, crew, ritual, ticket, attest, decide, edit, verb):
     ritual.trigger, ritual.claim_before_approval = RitualTrigger.TICKET_CLAIM, True

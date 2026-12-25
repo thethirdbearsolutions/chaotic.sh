@@ -93,10 +93,10 @@ def _may_meet(a: str, b: str) -> bool:
 
 
 async def _is_admin(user_id: str, project) -> bool:
-    from app.services.team_service import TeamService
+    from app.auth.reach import is_person_admin  # it imports the services
 
     user = await OxydeUser.objects.get_or_none(id=user_id)
-    return user is not None and not user.is_agent and await TeamService().is_team_admin(project.team_id, user_id)
+    return user is not None and await is_person_admin(user, project.team_id)
 
 
 async def _run_by(workers: set[str], user_ids: set[str], project) -> set[str]:

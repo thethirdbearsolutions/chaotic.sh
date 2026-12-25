@@ -32,7 +32,7 @@ from app.services.agent_service import AgentService, is_asleep, is_idle
 from app.services.notices import PartsChanged, TouchedFiles, tell
 from app.services.principals import fill_principals
 from app.services.ritual_service import RitualService
-from app.services.team_service import TeamService, eligible_on_project_work
+from app.services.team_service import eligible_on_project_work
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +149,9 @@ class OwnerService:
 
     @staticmethod
     async def _is_admin(actor, project) -> bool:
-        return not actor.is_agent and await TeamService().is_team_admin(project.team_id, actor.id)
+        from app.auth.reach import is_person_admin  # it imports the services
+
+        return await is_person_admin(actor, project.team_id)
 
     @staticmethod
     def _check_may_change(row, actor, admin: bool) -> None:

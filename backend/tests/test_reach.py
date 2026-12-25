@@ -3,9 +3,14 @@ import ast
 import inspect
 import pathlib
 
+import pytest
+
 import app
 from app.api import deps, visibility
 from app.auth import reach
+from app.enums import TeamRole
+from app.oxyde_models.team import OxydeTeamMember
+from app.oxyde_models.user import OxydeUser
 
 ROOT = pathlib.Path(app.__file__).parent
 RULES = {name for name, fn in vars(reach).items() if inspect.isfunction(fn) and fn.__module__ == reach.__name__}
@@ -42,3 +47,19 @@ def test_the_rules_know_nothing_of_http():
         for name in ([node.module or ""] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names])
     }
     assert not {n for n in imported if n.startswith(("fastapi", "starlette", "app.api"))}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role, is_agent, expected", [
+    (TeamRole.OWNER, False, True), (TeamRole.ADMIN, False, True), (TeamRole.MEMBER, False, False),
+    (None, False, False), (TeamRole.ADMIN, True, False),
+])
+async def test_an_admin_and_a_person(db, test_team, role, is_agent, expected):
+    """An agent is none, whatever its membership says."""
+    who = await OxydeUser.objects.create(
+        email="ada@example.com", hashed_password="x", name="Ada", is_agent=is_agent,
+        agent_team_id=test_team.id if is_agent else None)
+    if role:
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=who.id, role=role)
+    assert await reach.is_person_admin(who, test_team.id) is expected
+    assert await reach.is_person_admin(who, None) is False
