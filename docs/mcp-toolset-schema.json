@@ -113,6 +113,7 @@
       "ritual_list",
       "ritual_pending",
       "ritual_reject",
+      "room",
       "sprint_add",
       "sprint_close",
       "sprint_current",
@@ -800,7 +801,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name. Defaults to the parent's project when `parent` is given, else the configured current project.",
+            "description": "Project id, key, or name. Defaults to the parent's project when `parent` is given, else the current project.",
             "title": "Project"
           },
           "status": {
@@ -885,7 +886,7 @@
         "properties": {
           "all_projects": {
             "default": false,
-            "description": "List across every project in the team instead of just the current project. Ignored when `project` is passed explicitly; cannot be combined with `sprint`.",
+            "description": "Every project in the team, not just the current one. Ignored when `project` is passed explicitly; cannot be combined with `sprint`.",
             "title": "All Projects",
             "type": "boolean"
           },
@@ -899,7 +900,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by assignee: 'me', a user/agent id, or a name/email.",
+            "description": "'me', a user/agent id, or a name/email.",
             "title": "Assignee"
           },
           "detail": {
@@ -918,7 +919,7 @@
               }
             ],
             "default": null,
-            "description": "Filter to sub-issues of this epic/parent issue identifier (e.g. CHT-12).",
+            "description": "Only sub-issues of this epic/parent identifier (e.g. CHT-12).",
             "title": "Epic"
           },
           "label": {
@@ -931,7 +932,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by label name.",
+            "description": "Label name.",
             "title": "Label"
           },
           "limit": {
@@ -972,7 +973,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by one or more priorities (OR'd together).",
+            "description": "Any of these priorities.",
             "title": "Priority"
           },
           "project": {
@@ -985,7 +986,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name to list in. Defaults to the configured current project. Passing this always scopes to that one project, even if all_projects is also set.",
+            "description": "Project id, key, or name. Defaults to the current project. Wins over all_projects.",
             "title": "Project"
           },
           "search": {
@@ -1025,7 +1026,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by sprint: a sprint name, 'current', 'next', or a sprint id.",
+            "description": "Sprint name or id, 'current' or 'next'.",
             "title": "Sprint"
           },
           "status": {
@@ -1049,7 +1050,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by one or more statuses (OR'd together).",
+            "description": "Any of these statuses.",
             "title": "Status"
           },
           "where": {
@@ -1433,7 +1434,7 @@
               }
             ],
             "default": null,
-            "description": "Parent issue identifier (e.g. CHT-12): moves this issue under it as a sub-issue, replacing any current parent. Works on existing issues, not only at creation.",
+            "description": "Parent issue identifier (e.g. CHT-12): moves this issue under it as a sub-issue, replacing any current parent.",
             "title": "Parent"
           },
           "priority": {
@@ -1548,7 +1549,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name. Defaults to the configured current project.",
+            "description": "Project id, key, or name. Defaults to the current project.",
             "title": "Project"
           }
         },
@@ -1573,7 +1574,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name. Defaults to the configured current project.",
+            "description": "Project id, key, or name. Defaults to the current project.",
             "title": "Project"
           }
         },
@@ -1633,7 +1634,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name. Defaults to the configured current project.",
+            "description": "Project id, key, or name. Defaults to the current project.",
             "title": "Project"
           },
           "reviews": {
@@ -2032,7 +2033,7 @@
       }
     },
     "ritual_claim": {
-      "description": "Say that you are answering a ritual of the sprint in limbo, so that\nnobody else does. Then answer it with ritual_attest (a gate, which only\na person can answer, with ritual_complete).\n\nIt holds for 30 minutes, and claiming again renews it. Until then only\nyou can answer it. ritual_pending shows who has which, under `claim`.\n\n`claim.room_id`, when set, is the limbo's room, where the others were told.",
+      "description": "Say that you are answering a ritual of the sprint in limbo, so that\nnobody else does. Then answer it with ritual_attest (a gate, which only\na person can answer, with ritual_complete).\n\nIt holds for 30 minutes, and claiming again renews it. Until then only\nyou can answer it. ritual_pending shows who has which, under `claim`.\n\n`claim.room_id`, when set, is the limbo's room (see `room`), where the others were told.",
       "inputSchema": {
         "properties": {
           "project": {
@@ -2264,6 +2265,73 @@
           "note"
         ],
         "title": "ritual_rejectArguments",
+        "type": "object"
+      }
+    },
+    "room": {
+      "description": "Read, or talk in, a room where a crew settles something, such as a sprint's limbo.\n\nReading doesn't bring you in: `you_are_in` says if you are. Nothing\ntells you of new comments, so look again with `after`. `earlier`: older\ncomments not shown (all of them: `opened_at` as `after`); `more`: newer\nones, call again. Anyone not in the room hears only an @mention.",
+      "inputSchema": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "`after` from your last answer: only what was said since.",
+            "title": "After"
+          },
+          "leave": {
+            "default": false,
+            "description": "Leave the room, after `say` if given.",
+            "title": "Leave",
+            "type": "boolean"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whose rooms to list. Default: the current project.",
+            "title": "Project"
+          },
+          "room": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Room id. Omit to list the open rooms.",
+            "title": "Room"
+          },
+          "say": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Comment to post (markdown); brings you in.",
+            "title": "Say"
+          }
+        },
+        "title": "roomArguments",
         "type": "object"
       }
     },

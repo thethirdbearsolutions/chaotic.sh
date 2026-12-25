@@ -224,9 +224,23 @@ class Backend(Protocol):
 
     async def get_document_revision(self, document_id: str, version: int) -> dict: ...
 
-    async def list_document_comments(self, document_id: str) -> list: ...
+    async def list_document_comments(self, document_id: str, *, skip: int = 0, limit: int = 100) -> list:
+        """Oldest first."""
+
+    async def create_document_comment(self, document_id: str, content: str) -> dict: ...
 
     async def list_document_issues(self, document_id: str) -> list: ...
+
+    # -- rooms: each is a document, and its comments are what is said ------
+
+    async def list_rooms(self, project_id: str, *, limit: int) -> list:
+        """The project's open ones, newest first."""
+
+    async def get_room(self, room_id: str) -> dict: ...
+
+    async def join_room(self, room_id: str) -> dict: ...
+
+    async def leave_room(self, room_id: str) -> dict: ...
 
     async def create_document(
         self, team_id: str, *, title: str, content: str | None, icon: str | None,
