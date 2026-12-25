@@ -1491,33 +1491,46 @@ class RitualService:
         """Who may answer the reviews that wait may have changed (CHT-2456):
         a ticket's owner or holder, what somebody looks after, or
         ``ritual`` itself. Whoever can answer now is asked, and whoever no
-        longer can is not. The rituals that only admins answer are left alone,
-        unless ``of_admins``."""
+        longer can is not. A canceled ticket asks nobody anew, unless
+        somebody asked to start or close it (CHT-2678). The rituals that only
+        admins answer are left alone, unless ``of_admins``."""
         only = {} if of_admins else {"owner_review__isnull": False}
-        rituals = [ritual] if ritual else await OxydeRitual.objects.filter(
+        if ritual:
+            only = {"id": ritual.id}
+        by_id = {r.id: r for r in await OxydeRitual.objects.filter(
             project_id=project_id, is_active=True, approval_mode=ApprovalMode.REVIEW, **only,
-        ).all()
-        by_id = {r.id: r for r in rituals if r.trigger != RitualTrigger.EVERY_SPRINT}
+        ).all() if r.trigger != RitualTrigger.EVERY_SPRINT}
         if not by_id:
             return
         about = {"issue_id": issue_id} if issue_id else {"issue_id__isnull": False}
-        waiting = await OxydeRitualAttestation.objects.filter(
-            ritual_id__in=list(by_id), approved_at__isnull=True, **about).all()
-        project = await OxydeProject.objects.get_or_none(id=project_id) if waiting else None
-        if project is None:
-            return
+        waiting = OxydeRitualAttestation.objects.filter(ritual_id__in=list(by_id), approved_at__isnull=True, **about)
+        if not await waiting.exists():
+            return  # as a rule, and without waiting for the lock
         from app.services.owner_service import OwnerService  # it imports this module's callers
 
-        everyone = await OwnerService().in_project(project)
-        for attestation in waiting:
-            issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id)
-            if issue is None:
-                continue
-            ritual = by_id[attestation.ritual_id]
-            answers = await owner_review.who_answers(
-                issue, ritual, attested_by=attestation.attested_by, everyone=everyone) if ritual.owner_review else None
-            await tell(AnswerersChanged(
-                ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers))
+        async with atomic():
+            # Everything is read again: a review may have been approved
+            # since, a ticket canceled, a part given to somebody else.
+            await take_writer_lock()
+            project = await OxydeProject.objects.get_or_none(id=project_id)
+            if project is None:
+                return
+            by_id = {r.id: r for r in await OxydeRitual.objects.filter(
+                id__in=list(by_id), is_active=True, approval_mode=ApprovalMode.REVIEW,
+            ).all()}
+            everyone = await OwnerService().in_project(project)
+            for attestation in await waiting.all():
+                ritual = by_id.get(attestation.ritual_id)
+                issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id, project_id=project_id)
+                if ritual is None or issue is None:
+                    continue
+                if issue.status == IssueStatus.CANCELED and not await waiting_move.is_asked(issue.id, ritual.id):
+                    continue
+                answers = await owner_review.who_answers(
+                    issue, ritual, attested_by=attestation.attested_by, everyone=everyone,
+                ) if ritual.owner_review else None
+                await tell(AnswerersChanged(
+                    ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers))
 
     async def complete_gate_ritual_for_issue(
         self,

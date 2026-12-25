@@ -1,6 +1,7 @@
 """A ritual the owner of the ticket's part may answer (CHT-2456): never
 whoever did the work, then others who review that part, then a team admin
 or, where the project says so, nobody."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -13,6 +14,9 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualRejection
 from app.oxyde_models.user import OxydeUser
+from app.services import owner_review
+from app.services.issue_service import IssueService
+from app.services.ritual_service import RitualService
 
 from .test_claim_before_approval import _headers, web  # noqa: F401
 
@@ -917,3 +921,128 @@ async def test_looking_up_their_projects_may_fail(crew, client, auth_headers, mo
     monkeypatch.setattr(owner_service.OxydeProjectOwner.objects, "filter", broken)
     r = await client.post(f"/api/agents/{crew['Bea'].id}/deactivate", headers=auth_headers)
     assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("asks", ["an owner", "the admins"])
+async def test_a_ticket_canceled_and_reopened(part, crew, ritual, ticket, attest, edit, test_user, asks):
+    """Its review was asked for ahead of the close. Nobody is asked about a
+    canceled ticket, and they are again once it is back (CHT-2678)."""
+    await part("Bea", builds=["src/web"])
+    if asks == "the admins":
+        await OxydeRitual.objects.filter(id=ritual.id).update(owner_review=None)
+    asked = {crew["Post"].id if asks == "an owner" else test_user.id}
+    await attest(crew["Ada"])
+    assert set(await _asked(ticket)) == asked
+
+    await edit(test_user, status="canceled")
+    assert await _asked(ticket) == {}
+    await edit(test_user, owner_id=crew["Bea"].id)
+    assert await _asked(ticket) == {}
+
+    await edit(test_user, status="todo", owner_id=crew["Post"].id)
+    assert set(await _asked(ticket)) == asked
+
+
+async def test_canceled_as_its_reviewers_are_asked_again(
+    part, crew, ritual, ticket, attest, edit, test_project, test_user, monkeypatch,
+):
+    await attest(crew["Ada"])
+    real, others = owner_review.who_answers, []
+
+    async def then_cancel(*args, **kwargs):
+        found = await real(*args, **kwargs)
+        if not others:  # by somebody else, who may be made to wait
+            others.append(asyncio.create_task(edit(test_user, status="canceled")))
+            await asyncio.wait(others, timeout=0.5)
+        return found
+    monkeypatch.setattr(owner_review, "who_answers", then_cancel)
+    await OxydeIssue.objects.filter(id=ticket.id).update(owner_id=crew["Bea"].id)
+    await RitualService.ask_again(test_project.id, issue_id=ticket.id)
+    await others[0]
+
+    assert await _asked(ticket) == {}
+
+
+async def test_approved_as_its_reviewers_are_asked_again(
+    part, crew, ritual, ticket, attest, decide, test_project, monkeypatch,
+):
+    await attest(crew["Ada"])
+    real, others = owner_review.who_answers, []
+
+    async def then_approve(*args, **kwargs):
+        found = await real(*args, **kwargs)
+        if not others:
+            others.append(None)
+            others.append(asyncio.create_task(decide(crew["Post"])))
+            await asyncio.wait(others[1:], timeout=0.5)
+        return found
+    monkeypatch.setattr(owner_review, "who_answers", then_approve)
+    await OxydeInboxEntry.objects.filter(issue_id=ticket.id).delete()  # nobody has been asked
+    await RitualService.ask_again(test_project.id, issue_id=ticket.id)
+    await others[1]
+
+    assert await _asked(ticket) == {}
+
+
+@pytest.mark.parametrize("trigger, status", [
+    (RitualTrigger.TICKET_CLOSE, "done"), (RitualTrigger.TICKET_CLAIM, "done"), (RitualTrigger.TICKET_CLAIM, "in_progress"),
+])
+async def test_a_canceled_ticket_that_somebody_wants_to_move(
+    part, crew, ritual, ticket, attest, edit, client, test_user, trigger, status,
+):
+    """It stays canceled until the review is answered, so that is asked for."""
+    await OxydeRitual.objects.filter(id=ritual.id).update(trigger=trigger)
+    await attest(crew["Ada"])
+    await edit(test_user, status="canceled")
+    for _ in range(2):
+        r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(crew["Ada"]), json={"status": status})
+        assert r.status_code == 409, r.text
+        assert set(await _asked(ticket)) == {crew["Post"].id}
+
+
+async def test_asked_on_a_canceled_ticket_that_changes_hands(part, crew, ticket, attest, edit, test_user):
+    await part("Bea", builds=["src/web"])
+    await edit(test_user, status="canceled")
+    await attest(crew["Ada"])
+    assert set(await _asked(ticket)) == {crew["Post"].id}
+    await edit(test_user, owner_id=crew["Bea"].id)
+    assert set(await _asked(ticket)) == {crew["Bea"].id}
+
+
+async def test_what_was_sent_back_stays_through_a_cancel(part, crew, ticket, attest, decide, edit, test_user):
+    await attest(crew["Ada"])
+    await decide(crew["Post"], "reject", note="Not yet.")
+
+    async def sent_back():
+        rows = await OxydeInboxEntry.objects.filter(
+            issue_id=ticket.id, kind=InboxEntryKind.GATE_REJECTED, resolved_at=None).all()
+        return {r.recipient_user_id for r in rows}
+    told = await sent_back()
+    assert crew["Ada"].id in told
+    await edit(test_user, status="canceled")
+    assert await sent_back() == told
+
+
+async def test_canceled_while_its_status_is_sent_again(part, crew, ticket, attest, edit, test_user, monkeypatch):
+    await attest(crew["Ada"])
+    real = IssueService._refuse_if_overtaken
+
+    async def meanwhile(change):
+        monkeypatch.setattr(IssueService, "_refuse_if_overtaken", staticmethod(real))
+        await OxydeIssue.objects.filter(id=ticket.id).update(status=IssueStatus.CANCELED)
+        await OxydeInboxEntry.objects.filter(issue_id=ticket.id).delete()
+        return await real(change)
+    monkeypatch.setattr(IssueService, "_refuse_if_overtaken", staticmethod(meanwhile))
+    await edit(test_user, status=ticket.status.value)
+    assert set(await _asked(ticket)) == {crew["Post"].id}
+
+
+async def test_a_ticket_that_moved_away_is_not_the_old_projects_to_ask_about(
+    part, crew, ritual, ticket, attest, test_project,
+):
+    await attest(crew["Ada"])
+    await OxydeInboxEntry.objects.filter(issue_id=ticket.id).delete()
+    other = await OxydeProject.objects.create(team_id=test_project.team_id, name="Other", key="OTH")
+    await OxydeIssue.objects.filter(id=ticket.id).update(project_id=other.id)
+    await RitualService.ask_again(test_project.id)
+    assert await _asked(ticket) == {}

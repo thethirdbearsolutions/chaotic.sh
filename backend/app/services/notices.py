@@ -565,9 +565,12 @@ class NothingToDecide(Event):
     transaction already binds lists that long."""
 
     issue_ids: Sequence[str]
+    # What was sent back stays with whoever it was sent to.
+    requests_only: bool = False
 
     async def settles(self) -> Sequence[dict]:
-        return [{"issue_id__in": list(self.issue_ids), "kind__in": list(DECISIONS)}]
+        kinds = ASKS if self.requests_only else DECISIONS
+        return [{"issue_id__in": list(self.issue_ids), "kind__in": list(kinds)}]
 
 
 @dataclass(frozen=True, kw_only=True)
