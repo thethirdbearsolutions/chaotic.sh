@@ -880,6 +880,7 @@ class TestAFinishThatFails:
         at = [OLD]
         _, m = self._run(database, backup, journal=False, sync=True,
                          get_current_commit=dict(side_effect=lambda: at[-1]),
+                         is_ancestor=dict(side_effect=lambda older, newer: newer == "newest"),
                          checkout_version=dict(side_effect=lambda commit, **k: at.append(commit) or (True, None)),
                          verify_deployed_commit=dict(side_effect=lambda port, commit, **k: (commit == NEW, None)))
         assert _checkouts(m) == [NEW]
