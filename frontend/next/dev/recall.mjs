@@ -8,7 +8,7 @@ const call = async (method, path, body) => {
     if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
     return r.json();
 };
-const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
 await ctx.addInitScript((t) => localStorage.setItem('chaotic_token', t), seed.tok.ada);
 const p = await ctx.newPage(); p.setDefaultTimeout(4000); let bad = 0;
 p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
@@ -28,7 +28,7 @@ try {
 
     await press('/'); await box.fill('customers signed out');
     await want('a half-remembered ticket is found', async () => is((await items())[0], basket.title));
-    await want('and says why', async () => is(await heads(), [LOOSE]) === true && /log the customer out/.test(await p.locator('.menu .item small').first().innerText()) || heads()); await shot('1-half-remembered'); if (shots) { await p.emulateMedia({ colorScheme: 'dark' }); await shot('1-dark'); await p.emulateMedia({ colorScheme: 'light' }); }
+    await want('and says why', async () => is(await heads(), [LOOSE]) === true && /log the customer out/.test(await p.locator('.menu .item small').first().innerText()) || heads()); if (shots) { for (const t of ['dark', 'light']) { await p.evaluate((x) => { document.documentElement.dataset.theme = x; }, t); await shot(`1-${t}`); } }
     await press('Enter'); await want('Enter opens it', async () => p.url().endsWith(basket.identifier) || p.url());
 
     await press('Escape', '/'); await box.fill('zeppelin mooring'); await p.keyboard.press('ArrowDown');
