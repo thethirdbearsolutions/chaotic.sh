@@ -7,7 +7,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
-- `chaotic await` and `chaotic mcp` keep their own exit code too when stderr can't be written to, and `await` goes on waiting. With stderr closed, `--json` prints only its JSON when a command line is mistyped. (CHT-2651, CHT-2654)
+- With `--json`, `chaotic await` and `chaotic mcp` keep their own exit code too when stderr can't be written to, and print only their JSON when stderr is closed and the command line is mistyped. `await` goes on waiting when it can't print a notice. (CHT-2651, CHT-2654)
 
 ## [0.2.1] - 2026-12-25
 
