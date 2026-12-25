@@ -23,7 +23,7 @@ function strideThrough(d: number) {
     el.scrollBy({ top: next ?? d * el.scrollHeight });
 }
 /** What a list tells us about itself while it is on the screen. */
-export const current = { ids: [] as string[], /** Those that belong in it, not there only because they're selected. */ fit: [] as string[], title: '', move: (_d: number, _grow?: boolean) => {}, /** To the next part: a group, a crew, what the next person said. */ stride: strideThrough, draft: null as Subject | null, reply: () => {}, describe: () => {}, editTitle: () => {} };
+export const current = { ids: [] as string[], /** Those that belong in it, not there only because they're selected. */ fit: [] as string[], title: '', move: (_d: number, _grow?: boolean) => {}, /** To the next part: a group, a crew, what the next person said. */ stride: strideThrough, draft: null as Subject | null, /** Create the ticket you're filling in. */ file: () => {}, reply: () => {}, describe: () => {}, editTitle: () => {} };
 const at = () => place(listKey(where()));
 
 export function targets(): string[] {
@@ -384,7 +384,7 @@ export const COMMANDS: Command[] = [
 /** The keys while you're writing, choosing or being asked. Each part has its own hands for these; what they're called is said here. */
 export const MODES: Record<'writing' | 'choosing' | 'asked' | 'filing', { id: string; keys: string[]; title: string; line: string }[]> = {
     writing: [{ id: 'send', keys: ['mod+enter'], title: 'Send', line: 'send' }, { id: 'send+', keys: ['mod+shift+enter'], title: 'Send and hand back', line: 'send and hand back' }, { id: 'stop', keys: ['escape'], title: 'Stop writing: the words are kept', line: 'stop, and keep the words' }],
-    choosing: [{ id: 'take', keys: ['enter'], title: 'Take this one', line: 'take it' }, { id: 'choose', keys: ['up', 'down'], title: 'Another one', line: 'choose' }, { id: 'aslist', keys: ['shift+enter'], title: 'Open all it found as a list', line: 'open as a list' }, { id: 'never', keys: ['escape'], title: 'Never mind', line: 'never mind' }],
+    choosing: [{ id: 'take', keys: ['enter'], title: 'Take this one', line: 'take it' }, { id: 'choose', keys: ['up', 'down'], title: 'Another one', line: 'choose' }, { id: 'aslist', keys: ['shift+enter'], title: 'Open all it found as a list', line: 'open as a list' }, { id: 'takefile', keys: ['mod+enter'], title: 'Take this one and create the issue', line: 'take it and create' }, { id: 'never', keys: ['escape'], title: 'Never mind', line: 'never mind' }],
     asked: [{ id: 'answer', keys: ['mod+enter'], title: 'Answer', line: 'send' }, { id: 'later', keys: ['escape'], title: 'Not now: the words are kept', line: 'not now, and keep the words' }],
     filing: [{ id: 'file', keys: ['mod+enter'], title: 'Create the issue', line: 'create' }, { id: 'another', keys: ['mod+shift+enter'], title: 'Create, and write another', line: 'and write another' }, { id: 'box', keys: ['mod+k'], title: 'Say what it should be', line: 'say what it should be' }, { id: 'shelve', keys: ['escape'], title: 'Close: it is kept', line: 'close, and keep it' }],
 };
@@ -442,7 +442,7 @@ export function box(): MenuSpec {
     // Among the commands, the server is asked only when the page finds no ticket itself.
     recalled.forget();
     const words: Known[] = deep.map((item) => ({ item, part: item.part, names: calls(item) }));
-    return { hint: s ? 'Search, or say what it should be: “high todo”' : 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: listOf((q) => { const here = find(q, Infinity); return here.length ? here : both(q); }), none: (q) => {
+    return { then: current.draft ? current.file : undefined, hint: s ? 'Search, or say what it should be: “high todo”' : 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: listOf((q) => { const here = find(q, Infinity); return here.length ? here : both(q); }), none: (q) => {
         const why = s && /\S\s+\S/.test(q) ? say(q, words).why : undefined, l = looking(q);
         return !why || (l && !recalled.of(q)) ? l : l ? `${why}. The server can’t be asked for tickets just now` : why;
     }, items: (q) => {
@@ -503,11 +503,14 @@ async function leave() {
 }
 
 // ---- the keyboard ---------------------------------------------------------------
-const NAMES: Record<string, string> = { ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', Escape: 'escape', Enter: 'enter', Backspace: 'backspace', Delete: 'backspace' };
+const NAMES: Record<string, string> = { ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'escape', Enter: 'enter', Backspace: 'backspace', Delete: 'backspace' };
 /** A key that waits for another. What may follow is on the bottom line until it comes. */
 export const prefix = { on: '' };
 export const followers = () => COMMANDS.flatMap((c) => { const k = c.keys?.find((x) => x.startsWith(`${prefix.on} `)); return k ? [{ key: k.slice(prefix.on.length + 1), word: c.title.replace('…', ''), short: c.keys!.find((x) => /^\d$/.test(x)), c }] : []; });
 let field: HTMLElement | null = null, typedAt = 0;
+/** A key that lets you write did nothing here. What you type on is that sentence, not a string of commands. */
+let unheard = 0;
+const WRITES = ['reply', 'second', 'edit', 'describe'];
 /** The mouse was used: whatever closed, closed on purpose. */
 export const onPointer = () => { field = null; hands.keys = false; if (prefix.on) { prefix.on = ''; changed(); } };
 /**
@@ -533,6 +536,8 @@ export function onKey(e: KeyboardEvent) {
     if (typing) { field = plain && !e.defaultPrevented ? el : null; typedAt = Date.now(); }
     else if (field && !field.isConnected && plain && Date.now() - typedAt < 1200) { typedAt = Date.now(); e.preventDefault(); return; }
     else field = null;
+    if (unheard && Date.now() - unheard < 700 && plain && !typing) { unheard = Date.now(); e.preventDefault(); return; }
+    unheard = 0;
     if (screen.menu || screen.prompt) return;
     if (typing && !(mod && !['mod+z', 'mod+shift+z', 'mod+a', 'mod+i', 'mod+backspace'].includes(key))) return;
     // A button or link you have tabbed to keeps its own Enter and Space.
@@ -545,7 +550,7 @@ export function onKey(e: KeyboardEvent) {
     if (!c) {
         // It's a key somewhere, so say why it does nothing here.
         const other = !typing && !screen.draft && full !== 'mod+a' && COMMANDS.find((x) => x.keys?.includes(full));
-        if (other) { e.preventDefault(); toast(`${pretty(full)} does nothing here: ${plainer(other.title)}`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
+        if (other) { e.preventDefault(); if (WRITES.includes(other.id)) unheard = Date.now(); toast(`${pretty(full)} does nothing here: ${plainer(other.title)}`, { detail: where().view === 'desk' && !only() ? 'This line isn’t about one ticket. Enter opens what it’s about.' : undefined }); }
         return;
     }
     e.preventDefault();

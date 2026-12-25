@@ -162,6 +162,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
         if (found && e.shiftKey && (e.key === 'Enter' || e.key === 'ArrowDown')) { e.preventDefault(); spec.list!.open(q, e.key === 'Enter' ? undefined : items[at]?.id); }
         else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) move(1);
         else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) move(-1);
+        else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && spec.then) { e.preventDefault(); pick(items[at]); if (!screen.menu) spec.then(); }
         else if (e.key === 'Enter') { e.preventDefault(); pick(items[at]); if (spec.many) { if (e.shiftKey) setQ(''); else show(null); } }
         else if (e.key === 'Escape') { e.preventDefault(); show(null); }
         else if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); show(null); }

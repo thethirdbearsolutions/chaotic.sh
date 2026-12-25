@@ -1,6 +1,6 @@
 /** Every list of issues: active, backlog, everything, mine, a sprint, an epic, triage. */
-import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { activeSprint, changed, data, isOpen, openBlockers, decided } from './data.ts';
+import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { activeSprint, changed, data, hands, isOpen, openBlockers, decided } from './data.ts';
 import { unplaced as isNew } from './desk.ts';
 import { COMMANDS, current, find, first, listedFurther, listedLooking, pickAssignee, pickPriority, pickStatus, second } from './commands.tsx';
 import { IssueView } from './issue.tsx';
@@ -85,7 +85,10 @@ export function List({ version }: { version: number }) {
     // An issue that left the list hands its place to the one that took its spot.
     const held = (split || screen.peek) && !!p.focus && p.hold === p.focus && !ids.includes(p.focus) && data.issues.has(p.focus);
     if (p.focus && !ids.includes(p.focus) && !held) p.focus = ids[Math.min(p.at, ids.length - 1)] ?? null;
-    if (split && !p.focus) p.focus = ids[0] ?? null;
+    // Come by key, you're on the first one already.
+    const came = useRef(hands.keys);
+    if ((split || came.current) && !p.focus) p.focus = ids[0] ?? null;
+    came.current = false;
     if (p.focus && !held) p.at = ids.indexOf(p.focus);
     if (p.picked.size) {
         // Deleted. If none are left, the next key must not be about whichever ticket is nearest.

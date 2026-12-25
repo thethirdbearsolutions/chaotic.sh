@@ -19,7 +19,7 @@ function mode(): keyof typeof MODES | null {
     return writing() ? 'writing' : null;
 }
 /** Those that would do nothing where you are aren't said. */
-const does = (m: keyof typeof MODES, id: string) => id === 'aslist' ? !!screen.menu?.list
+const does = (m: keyof typeof MODES, id: string) => id === 'takefile' ? !!screen.draft && !!screen.menu?.wide : id === 'aslist' ? !!screen.menu?.list && !screen.draft
     : id === 'send+' ? !!document.activeElement?.closest('.reply')?.querySelector('[data-back]')
     : id === 'send' ? !!document.activeElement?.closest('.reply') : m !== 'choosing' || id !== 'take' || !screen.menu?.many;
 

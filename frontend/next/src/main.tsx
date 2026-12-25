@@ -106,6 +106,7 @@ function Create() {
         if (more) { screen.draft = { ...x, slot: `new:${Date.now()}`, title: '', description: '' }; changed(); setAgain((n) => n + 1); } else { screen.draft = null; changed(); nextAsk(); }
         create(x.project_id, fields);
     };
+    current.file = () => send(false);
     const p = data.projects.find((x) => x.id === d.project_id);
     return (
         <div className="veil" onMouseDown={shut}>

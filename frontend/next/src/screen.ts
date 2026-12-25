@@ -16,7 +16,7 @@ export interface Item {
     run: () => MenuSpec | void;
 }
 export interface MenuSpec {
-    hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean; /** On the bottom line, because a key asked for it. */ low?: boolean; /** What to say when nothing matches. */ none?: (q: string) => string | undefined;
+    hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean; /** On the bottom line, because a key asked for it. */ low?: boolean; /** With Ctrl+Enter, what comes after taking one. */ then?: () => void; /** What to say when nothing matches. */ none?: (q: string) => string | undefined;
     /** What it found is a list too: Shift+Enter opens it, and Shift+Down with the item you're on and the next one selected. `count`: how many there are. */
     list?: { count: (q: string) => number; open: (q: string, from?: string) => void };
 }
