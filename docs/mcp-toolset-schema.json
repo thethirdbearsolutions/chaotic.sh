@@ -2287,7 +2287,7 @@
           },
           "leave": {
             "default": false,
-            "description": "Leave, after `say`. Sessions on one connector leave together.",
+            "description": "Leave, after any `say`. Sessions on one connector leave together.",
             "title": "Leave",
             "type": "boolean"
           },

@@ -25,7 +25,7 @@ async def room(
     room: Annotated[str | None, Field(description="Room id. Omit to list the open rooms.")] = None,
     say: Annotated[str | None, Field(description="Markdown to post; brings you in.")] = None,
     after: Annotated[str | None, Field(description="`after` from your last answer: only what was said since.")] = None,
-    leave: Annotated[bool, Field(description="Leave, after `say`. Sessions on one connector leave together.")] = False,
+    leave: Annotated[bool, Field(description="Leave, after any `say`. Sessions on one connector leave together.")] = False,
     project: Annotated[str | None, Field(description="Whose rooms to list. Default: the current project.")] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
@@ -75,7 +75,7 @@ async def room(
                 raise
             why = backend_error_payload(e)["message"] if isinstance(e, BackendError) else str(e)
             said["warnings"].append(
-                f"Your comment is posted, but you may still be in the room: {why} To leave, call with `leave` alone.")
+                f"Your comment is posted, but you may still be in the room. To leave, call with `leave` alone. Why it failed: {why}")
         else:
             found = left
     if said and not said["warnings"]:

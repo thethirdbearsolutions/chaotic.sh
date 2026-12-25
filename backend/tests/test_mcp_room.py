@@ -89,10 +89,11 @@ async def test_two_sessions_on_one_connector_hear_each_other(open_room, bob):
     assert heard["comments"][0]["id"] == one["said_id"]
 
 
-async def test_a_mistyped_time_ahead_costs_one_answer(open_room, bob):
+async def test_a_mistyped_time_ahead_does_not_hide_what_comes_later(open_room, bob):
     with _as(bob):
         silent = await tools.room(room=open_room, after="2099-01-01")
         assert said(silent) == []
+        assert silent["after"] == silent["opened_at"]
         await tools.room(room=open_room, say="Anybody?")
         assert said(await tools.room(room=open_room, after=silent["after"])) == ["Anybody?"]
 
