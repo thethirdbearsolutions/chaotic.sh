@@ -7,7 +7,7 @@
  */
 
 import { api } from './api.js';
-import { escapeHtml, escapeAttr } from './utils.js';
+import { escapeHtml } from './utils.js';
 import { showModal, closeModal, showToast, showApiError, showMentionWarnings } from './ui.js';
 import { registerActions } from './event-delegation.js';
 import { viewProjectSettings } from './projects.js';
@@ -258,48 +258,6 @@ async function handleCompleteGateRitual(event, ritualId, projectId, artifact = '
 // ========================================
 // Ticket-level ritual actions
 // ========================================
-
-/**
- * Render the action buttons for a ticket ritual based on its state.
- */
-export function renderTicketRitualActions(ritual, issueId) {
-    // Already attested and approved
-    if (ritual.attestation && ritual.attestation.approved_at) {
-        return '<span class="text-success">Completed</span>';
-    }
-
-    // Attested but awaiting approval. One that has become a gate since takes
-    // Complete instead, below (CHT-2670).
-    if (ritual.attestation && ritual.approval_mode !== 'gate') {
-        return `
-            <span class="text-warning">Awaiting approval</span>
-            <button class="btn btn-small btn-primary" data-action="approve-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}">Approve</button>
-            <button class="btn btn-small btn-secondary" data-action="approve-ticket-ritual-note" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(ritual.name)}">Approve with a note…</button>
-            <button class="btn btn-small btn-secondary" data-action="reject-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(ritual.name)}">Reject</button>
-        `;
-    }
-
-    const artifact = escapeAttr(ritual.artifact || '');
-
-    // Not attested - GATE mode requires human completion
-    if (ritual.approval_mode === 'gate') {
-        const complete = `<button class="btn btn-small btn-primary" data-action="complete-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(ritual.name)}" data-ritual-artifact="${artifact}" data-ritual-note-required="${ritual.note_required ? '1' : ''}">Complete</button>`;
-        // CHT-1606: a gate request can be sent back too, unless it already
-        // was and the requester has not asked again (the server refuses a
-        // reject when nobody is waiting on the gate, and says so).
-        const outstanding = ritual.last_rejection && !ritual.last_rejection.superseded_at;
-        if (outstanding) return complete;
-        return `${complete}
-            <button class="btn btn-small btn-secondary" data-action="reject-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(ritual.name)}" title="Send the gate request back with a reason">Reject</button>`;
-    }
-
-    // AUTO or REVIEW mode - agent can attest. A note or an artifact needs
-    // the modal; without either, one click attests.
-    if (ritual.note_required || ritual.artifact) {
-        return `<button class="btn btn-small btn-secondary" data-action="attest-ticket-ritual-modal" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}" data-ritual-name="${escapeAttr(ritual.name)}" data-ritual-prompt="${escapeAttr(ritual.prompt || '')}" data-ritual-artifact="${artifact}" data-ritual-note-required="${ritual.note_required ? '1' : ''}">Attest</button>`;
-    }
-    return `<button class="btn btn-small btn-secondary" data-action="attest-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}">Attest</button>`;
-}
 
 export function showAttestTicketRitualModal(ritualId, issueId, ritualName, ritualPrompt, artifact = '', noteRequired = true) {
     document.getElementById('modal-title').textContent = `Attest: ${ritualName}`;

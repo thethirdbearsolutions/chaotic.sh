@@ -57,7 +57,6 @@ import {
     completeGateRitual,
     renderArtifactField,
     readArtifactField,
-    renderTicketRitualActions,
     showAttestTicketRitualModal,
     attestTicketRitual,
     approveTicketRitual,
@@ -294,88 +293,6 @@ describe('rituals-view', () => {
             await vi.waitFor(() => {
                 expect(showApiError).toHaveBeenCalledWith('complete gate ritual', expect.objectContaining({ message: 'Server error' }));
             });
-        });
-    });
-
-    // ========================================
-    // renderTicketRitualActions
-    // ========================================
-    describe('renderTicketRitualActions', () => {
-        it('shows Completed for approved attestation', () => {
-            const ritual = { id: 'r1', attestation: { approved_at: '2025-01-01' } };
-            const html = renderTicketRitualActions(ritual, 'issue-1');
-            expect(html).toContain('Completed');
-        });
-
-        it('shows Awaiting approval with Approve button for unapproved attestation', () => {
-            const ritual = { id: 'r1', attestation: { approved_at: null } };
-            const html = renderTicketRitualActions(ritual, 'issue-1');
-            expect(html).toContain('Awaiting approval');
-            expect(html).toContain('Approve');
-        });
-
-        it('offers Reject beside Approve for an attestation awaiting review (CHT-1606)', () => {
-            const ritual = { id: 'r1', name: 'Code review', attestation: { approved_at: null } };
-            const html = renderTicketRitualActions(ritual, 'issue-1');
-            expect(html).toContain('data-action="reject-ticket-ritual"');
-            expect(html).toContain('data-ritual-name="Code review"');
-        });
-
-        it('offers Complete, not Approve, on an answer to what is a gate now (CHT-2670)', () => {
-            const html = renderTicketRitualActions({ id: 'r1', approval_mode: 'gate', attestation: { approved_at: null } }, 'i1');
-            expect(html).toContain('complete-ticket-ritual');
-            expect(html).toContain('reject-ticket-ritual');
-            expect(html).not.toContain('approve-ticket-ritual');
-        });
-
-        it('shows Complete button for gate mode without attestation', () => {
-            const ritual = { id: 'r1', approval_mode: 'gate' };
-            const html = renderTicketRitualActions(ritual, 'issue-1');
-            expect(html).toContain('Complete');
-            expect(html).toContain('btn-primary');
-        });
-
-        it('shows Attest button with modal for note_required', () => {
-            const ritual = { id: 'r1', approval_mode: 'review', note_required: true, name: 'QA', prompt: 'Check it' };
-            const html = renderTicketRitualActions(ritual, 'issue-1');
-            expect(html).toContain('data-action="attest-ticket-ritual-modal"');
-            expect(html).toContain('Attest');
-        });
-
-        it('shows simple Attest button for auto mode without note_required', () => {
-            const ritual = { id: 'r1', approval_mode: 'auto' };
-            const html = renderTicketRitualActions(ritual, 'issue-1');
-            expect(html).toContain('data-action="attest-ticket-ritual"');
-            expect(html).toContain('Attest');
-            expect(html).not.toContain('attest-ticket-ritual-modal');
-        });
-
-        it('routes a ritual with an artifact to the modal even without a note (CHT-1359)', () => {
-            const ritual = { id: 'r1', approval_mode: 'auto', name: 'Retro', artifact: 'document' };
-            const html = renderTicketRitualActions(ritual, 'issue-1');
-            expect(html).toContain('data-action="attest-ticket-ritual-modal"');
-            expect(html).toContain('data-ritual-artifact="document"');
-            expect(html).toContain('data-ritual-note-required=""');
-        });
-
-        it('offers Reject beside Complete on a gate (PR #353 review finding 6)', () => {
-            const ritual = { id: 'r1', approval_mode: 'gate', name: 'Deploy' };
-            const html = renderTicketRitualActions(ritual, 'issue-1');
-            expect(html).toContain('data-action="complete-ticket-ritual"');
-            expect(html).toContain('data-action="reject-ticket-ritual"');
-            expect(html).toContain('data-ritual-name="Deploy"');
-        });
-
-        it('offers no Reject on a gate already rejected and not asked again', () => {
-            const rejected = { id: 'r1', approval_mode: 'gate', last_rejection: { note: 'no', superseded_at: null } };
-            expect(renderTicketRitualActions(rejected, 'issue-1')).not.toContain('reject-ticket-ritual');
-            const askedAgain = { id: 'r1', approval_mode: 'gate', last_rejection: { note: 'no', superseded_at: '2026-10-13' } };
-            expect(renderTicketRitualActions(askedAgain, 'issue-1')).toContain('reject-ticket-ritual');
-        });
-
-        it('carries the artifact on the gate Complete button', () => {
-            const ritual = { id: 'r1', approval_mode: 'gate', name: 'Review', artifact: 'url' };
-            expect(renderTicketRitualActions(ritual, 'issue-1')).toContain('data-ritual-artifact="url"');
         });
     });
 

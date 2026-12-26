@@ -24,14 +24,15 @@ const ICON = {
     link: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
 };
 
-/** An attested REVIEW ritual nobody has approved yet. */
+/** An attested REVIEW ritual nobody has approved yet. One that has become a
+ * gate since is signed off instead: the server refuses an approval (CHT-2670). */
 export function isAwaitingApproval(r) {
-    return !!(r && r.attestation && !r.attestation.approved_at);
+    return !!(r && r.approval_mode !== 'gate' && r.attestation && !r.attestation.approved_at);
 }
 
 /** A GATE ritual nobody has completed: only a person can pass it. */
-function isOpenGate(r) {
-    return !!(r && r.approval_mode === 'gate' && !r.attestation);
+export function isOpenGate(r) {
+    return !!(r && r.approval_mode === 'gate' && !r.attestation?.approved_at);
 }
 
 /** A rejection nobody has answered yet (CHT-1606). */
@@ -96,7 +97,7 @@ function waitingOn(r, assigneeName) {
 /** Which move a ritual holds the ticket back from. */
 function whenNeeded(r) {
     // Claimed ahead of this review: the work has begun (CHT-1379).
-    if (isAwaitingApproval(r) && r.attestation.claimed_unapproved_at) {
+    if (r?.attestation?.claimed_unapproved_at && !r.attestation.approved_at) {
         return `work started ${formatTimeAgo(r.attestation.claimed_unapproved_at)}, needed to close`;
     }
     return r && r.trigger === 'ticket_claim' ? 'needed to start' : 'needed to close';

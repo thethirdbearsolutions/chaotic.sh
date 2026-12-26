@@ -4,14 +4,15 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.enums import ApprovalMode, RitualTrigger, SprintStatus, TeamRole
+from app.enums import ApprovalMode, InboxEntryKind, RitualArtifact, RitualTrigger, SelectionMode, SprintStatus, TeamRole
 from app.oxyde_models.document import OxydeDocumentComment
+from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.project import OxydeProject
-from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualClaim
+from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualClaim, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.user import OxydeUser
 from app.schemas.agent import AgentCreate
-from app.services import room_service
+from app.services import room_service, sprint_rotation
 from app.services.agent_service import AgentService
 from app.services.team_service import TeamService
 
@@ -325,3 +326,33 @@ async def test_what_is_said_on_signing_off_an_earlier_answer_is_kept(call, crew,
     row = await OxydeRitualAttestation.objects.get(ritual_id=review.id, sprint_id=limbo.id)
     assert (row.attested_by, row.note) == (tern.id, "Read")
     assert (row.approved_by, row.approval_note) == (test_user.id, "I agree")
+    assert (await _said(limbo))[-1] == (test_user.id, "I've signed off **review**.")
+    told = await OxydeInboxEntry.objects.filter(recipient_user_id=tern.id, kind=InboxEntryKind.REVIEW_APPROVED).all()
+    assert ["I agree" in (e.body or "") for e in told] == [True]
+
+
+async def test_the_first_answers_link_stays_when_somebody_signs_it_off(call, crew, limbo, rituals):
+    tern, headers = crew["Tern"]
+    review = rituals["review"]
+    await OxydeRitual.objects.filter(id=review.id).update(artifact=RitualArtifact.URL)
+    path = f"/rituals/{review.id}"
+    await call("POST", f"{path}/attest", {"note": "Read", "url": "https://example.com/theirs"}, headers)
+    await OxydeRitual.objects.filter(id=review.id).update(approval_mode=ApprovalMode.GATE)
+    await call("POST", f"{path}/complete", {"note": "Yes", "url": "https://example.com/mine"})
+    row = await OxydeRitualAttestation.objects.get(ritual_id=review.id, sprint_id=limbo.id)
+    assert (row.attested_by, row.artifact_ref) == (tern.id, "https://example.com/theirs")
+
+
+async def test_the_room_hears_only_of_rituals_the_sprint_waits_for(call, crew, limbo, rituals, test_project):
+    _, headers = crew["Tern"]
+    group = await OxydeRitualGroup.objects.create(
+        project_id=test_project.id, name="one", selection_mode=SelectionMode.RANDOM_ONE)
+    for name in ("a", "b"):
+        await OxydeRitual.objects.create(
+            project_id=test_project.id, name=name, prompt="Why?", trigger=RitualTrigger.EVERY_SPRINT,
+            approval_mode=ApprovalMode.AUTO, note_required=False, group_id=group.id)
+    drawn = {r.name for r in await sprint_rotation.pending_rituals(test_project.id, limbo.id)} & {"a", "b"}
+    assert len(drawn) == 1
+    for r in await OxydeRitual.objects.filter(group_id=group.id).all():
+        await call("POST", f"/rituals/{r.id}/attest", {"note": "x"}, headers)
+    assert [text for _, text in await _said(limbo)] == [f"I've answered **{drawn.pop()}**."]

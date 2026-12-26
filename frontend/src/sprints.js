@@ -886,23 +886,42 @@ export async function completeSprint(sprintId) {
 // Limbo Management
 // ============================================================================
 
-export async function loadLimboStatus() {
-    const projectId = getCurrentProject();
-    if (!projectId) return;
+let limboLoad = null;
 
+/** Done when the newest load is, so that what a caller then reads is the latest. */
+export function loadLimboStatus() {
+    const projectId = getCurrentProject();
+    if (!projectId) return Promise.resolve();
+    const load = readLimboStatus(projectId, () => limboLoad === load);
+    limboLoad = load;
+    return load;
+}
+
+async function readLimboStatus(projectId, isNewest) {
     try {
-        limboStatus = await api.getLimboStatus(projectId);
+        const status = await api.getLimboStatus(projectId);
+        if (!isNewest()) return await limboLoad;
+        if (getCurrentProject() !== projectId) return;
+        limboStatus = status;
         renderLimboBanner();
     } catch (e) {
         console.error('Failed to load limbo status:', e);
     }
 }
 
+const pendingCount = () => `${limboStatus.pending_rituals.length} ritual(s) pending`;
+
 function renderLimboBanner() {
     const existing = document.getElementById('limbo-banner');
-    if (existing) existing.remove();
-
-    if (!limboStatus || !limboStatus.in_limbo) return;
+    if (!limboStatus || !limboStatus.in_limbo) {
+        existing?.remove();
+        return;
+    }
+    if (existing) {
+        // Its button may have the focus, or be where the dialog gives it back.
+        existing.querySelector('.limbo-banner-count').textContent = pendingCount();
+        return;
+    }
 
     const banner = document.createElement('div');
     banner.id = 'limbo-banner';
@@ -914,7 +933,7 @@ function renderLimboBanner() {
                 <line x1="12" y1="8" x2="12" y2="12"></line>
                 <line x1="12" y1="16" x2="12.01" y2="16"></line>
             </svg>
-            <span><strong>Sprint in Limbo</strong> - ${limboStatus.pending_rituals.length} ritual(s) pending</span>
+            <span><strong>Sprint in Limbo</strong> - <span class="limbo-banner-count">${pendingCount()}</span></span>
             <button class="btn btn-small" data-action="show-limbo-details-modal">View Details</button>
         </div>
     `;
@@ -986,25 +1005,27 @@ async function loadLimboRituals(projectId) {
 }
 
 /**
- * Somebody claimed or answered a sprint ritual (CHT-2668): what this page
- * shows of the limbo is read again and drawn where it is. Nothing is read
- * when it shows none, as in a project that has no rituals.
+ * Somebody claimed or answered a sprint ritual, or the sprint changed
+ * (CHT-2668): what this page shows of the limbo is read again and drawn
+ * where it is. Nothing is read when it shows none, as in a project that has
+ * no rituals.
  */
 export async function refreshOpenLimbo() {
-    const shown = '.limbo-details, #limbo-rituals-list, #limbo-banner';
-    if (!document.querySelector(shown)) return;
+    // A closed dialog's content stays in the page.
+    const inDialog = (what) => (isModalOpen() ? document.querySelector(what) : null);
+    if (!inDialog('.limbo-details, #limbo-rituals-list') && !document.getElementById('limbo-banner')) return;
     const projectId = getCurrentProject();
     await loadLimboStatus();
     if (getCurrentProject() !== projectId) return;
-    if (document.getElementById('limbo-rituals-list')) await loadLimboRituals(projectId);
-    const details = document.querySelector('.limbo-details');
-    if (!details || !isModalOpen()) return;
+    if (inDialog('#limbo-rituals-list')) await loadLimboRituals(projectId);
+    const details = inDialog('.limbo-details');
+    if (!details) return;
     // A redraw replaces the button somebody was about to press.
     const { action, ritualId } = details.contains(document.activeElement) ? document.activeElement.dataset : {};
     drawLimboDetails();
     if (!action) return;
     [...document.querySelectorAll('.limbo-details [data-action]')]
-        .find(b => b.dataset.action === action && b.dataset.ritualId === ritualId)?.focus();
+        .find(b => b.dataset.action === action && b.dataset.ritualId === ritualId)?.focus({ preventScroll: true });
 }
 
 export function showLimboDetailsModal() {

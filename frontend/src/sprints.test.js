@@ -75,7 +75,7 @@ vi.mock('./utils.js', () => ({
 
 import { setCurrentTeam, setState, getDetailNavContext, getSelectedSprintIndex } from './state.js';
 import { api } from './api.js';
-import { showModal, closeModal, showToast, showApiError } from './ui.js';
+import { showModal, closeModal, isModalOpen, showToast, showApiError } from './ui.js';
 import { registerActions } from './event-delegation.js';
 import { getProjects } from './projects.js';
 import {
@@ -1519,6 +1519,43 @@ describe('refreshOpenLimbo (CHT-2668)', () => {
         expect(document.querySelector('.limbo-details').textContent).toContain('Wren (agent) has it');
         expect(showModal).not.toHaveBeenCalled();
         expect(document.activeElement.dataset.action).toBe('complete-gate-ritual');
+    });
+
+    it('keeps the newest answer, whichever comes last', async () => {
+        let first;
+        api.getLimboStatus.mockReturnValueOnce(new Promise(resolve => { first = resolve; }));
+        const older = refreshOpenLimbo();
+        api.getLimboStatus.mockResolvedValue(limbo(wren));
+        await refreshOpenLimbo();
+        first(limbo(null));
+        await older;
+        expect(document.querySelector('.limbo-details').textContent).toContain('Wren (agent) has it');
+    });
+
+    it('shows nothing of a project the page has left', async () => {
+        document.getElementById('limbo-banner').remove();
+        api.getLimboStatus.mockImplementationOnce(async () => {
+            setState('currentProject', 'p2');
+            return limbo(wren);
+        });
+        await refreshOpenLimbo();
+        expect(document.getElementById('limbo-banner')).toBeNull();
+        expect(document.querySelector('.limbo-details').textContent).not.toContain('Wren');
+    });
+
+    it('keeps the banner and its button, where a closed dialog gives the focus back', async () => {
+        const button = document.querySelector('#limbo-banner button');
+        api.getLimboStatus.mockResolvedValue(limbo(null, { pending_rituals: [] }));
+        await refreshOpenLimbo();
+        expect(document.querySelector('#limbo-banner button')).toBe(button);
+        expect(document.getElementById('limbo-banner').textContent).toContain('0 ritual(s) pending');
+    });
+
+    it('asks nothing for a dialog that is closed', async () => {
+        document.getElementById('limbo-banner').remove();
+        isModalOpen.mockReturnValueOnce(false);
+        await refreshOpenLimbo();
+        expect(api.getLimboStatus).not.toHaveBeenCalled();
     });
 
     it('says when the limbo is over', async () => {

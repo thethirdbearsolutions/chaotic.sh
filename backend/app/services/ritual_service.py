@@ -1254,7 +1254,7 @@ class RitualService:
         # Check if this clears limbo
         _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
         waits = "" if attestation.approved_at else " It waits for an admin to approve it."
-        await ritual_claims.say_it_is_answered(sprint_id, user_id, f"I've answered **{ritual.name}**.{waits}")
+        await ritual_claims.say_it_is_answered(ritual, sprint_id, user_id, f"I've answered **{ritual.name}**.{waits}")
 
         # Broadcast sprint attest. Sprint-level events were silent before;
         # without this, frontends and the agent await primitive can't see
@@ -1665,7 +1665,8 @@ class RitualService:
             await sprint_rotation.authorize_moving_on(ritual.project_id)
 
         _say(warnings, await sprint_rotation.finish_after_answer(attestation.sprint_id))
-        await ritual_claims.say_it_is_answered(attestation.sprint_id, approver_id, f"I've approved **{ritual.name}**.")
+        await ritual_claims.say_it_is_answered(
+            ritual, attestation.sprint_id, approver_id, f"I've approved **{ritual.name}**.")
 
         await ritual_claims.show_open_pages(
             ritual, attestation.sprint_id, "ritual_approved",
@@ -1992,7 +1993,8 @@ class RitualService:
                         id=existing.id, approved_at__isnull=True,
                     ).update(
                         approved_by=user_id, approved_at=now, approval_note=(note or "").strip() or None,
-                        artifact_ref=artifact_ref or existing.artifact_ref,
+                        # Theirs, whose answer it is: the first one's evidence stays.
+                        artifact_ref=existing.artifact_ref or artifact_ref,
                     )
                     attestation = await self.get_attestation(ritual_id, sprint_id)
                     if not updated:
@@ -2019,7 +2021,10 @@ class RitualService:
             raise
 
         _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
-        await ritual_claims.say_it_is_answered(sprint_id, user_id, f"I've answered **{ritual.name}**.")
+        did = "signed off" if existing else "answered"
+        await ritual_claims.say_it_is_answered(ritual, sprint_id, user_id, f"I've {did} **{ritual.name}**.")
+        if existing and attestation.approval_note:
+            await try_to_tell(SprintRitualApproved(ritual=ritual, attestation=attestation))
 
         await ritual_claims.show_open_pages(
             ritual, sprint_id, "ritual_completed",

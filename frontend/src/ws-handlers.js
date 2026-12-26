@@ -707,6 +707,7 @@ function handleSprint(data, { type } = {}) {
     // view) so an Issues view filtering by Current Sprint re-resolves
     // instead of silently querying the now-completed sprint (CHT-1212).
     clearCachedCurrentSprintIds();
+    refreshOpenLimbo(); // it may be over, cleared by an admin (CHT-2668)
     // A renamed sprint shows its new name on sprint documents (CHT-2171).
     noteSprintChanged(data);
     if (getCurrentView() === 'sprints') {
@@ -750,6 +751,7 @@ function handleReconnected() {
     // The unread badge is visible from every view, not just 'inbox', so
     // refresh it unconditionally on any reconnect (cheap: one count query).
     refreshInboxUnreadCount();
+    refreshOpenLimbo();
     if (view === 'issues') {
         loadIssues().catch(e => console.error('Failed to resync issues:', e));
     } else if (view === 'my-issues') {

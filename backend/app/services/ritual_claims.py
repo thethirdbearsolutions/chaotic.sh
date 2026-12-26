@@ -48,11 +48,17 @@ async def show_open_pages(ritual: OxydeRitual, sprint_id: str, event_type: str, 
         logger.exception("Failed to broadcast %s for ritual=%s sprint=%s", event_type, ritual.id, sprint_id)
 
 
-async def say_it_is_answered(sprint_id: str, user_id: str, text: str) -> None:
+async def say_it_is_answered(ritual: OxydeRitual, sprint_id: str, user_id: str, text: str) -> None:
     """Say so in the limbo's room, so the crew knows which ritual is the
     last. Call it once the sprint has had its chance to move on: the answer
-    that ends the limbo ends its room, which says so itself."""
-    await room_service.say_in_limbo(sprint_id, user_id, text)
+    that ends the limbo ends its room, which says so itself. One that the
+    sprint doesn't wait for, as its group drew another, isn't said. Never
+    raises: an answer is one with or without it."""
+    try:
+        if await room_service.of_limbo(sprint_id) and await sprint_rotation.waits_for(ritual, sprint_id):
+            await room_service.say_in_limbo(sprint_id, user_id, text)
+    except Exception:
+        logger.exception("could not say that ritual=%s of sprint=%s was answered", ritual.id, sprint_id)
 
 
 class CannotClaim(ValueError):
