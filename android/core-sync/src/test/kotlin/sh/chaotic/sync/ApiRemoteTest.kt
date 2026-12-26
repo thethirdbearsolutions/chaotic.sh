@@ -262,7 +262,8 @@ class ApiRemoteTest {
         val claim = """"claim": {"user_id": "u2", "expires_at": "2026-10-01T00:30:00Z",
                "user": {"id": "u2", "name": "Wren"}}"""
         fun ritual(name: String, mode: String, more: String) =
-            """{"id": "$name", "name": "$name", "prompt": "p", "approval_mode": "$mode", "note_required": true, $more}"""
+            """{"id": "$name", "name": "$name", "prompt": "p", "approval_mode": "$mode",
+                "note_required": true, $more}"""
         val api = remote {
             json(
                 """{"in_limbo": true, "sprint_id": "s1", "completed_rituals": [], "pending_rituals": [

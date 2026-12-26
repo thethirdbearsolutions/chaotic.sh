@@ -88,7 +88,7 @@ private fun SprintPreview() {
         SprintList(
             listOf(
                 SprintCard("p1", "t", "Chaotic", "CHT", "s1", "Sprint 118", 20, 23, limbo = false),
-                SprintCard("p2", "t", "Website", "WEB", "s2", "Sprint 4", 10, 10, true, listOf("retro: anyone can answer")),
+                SprintCard("p2", "t", "Website", "WEB", "s2", "Sprint 4", 10, 10, true, listOf("retro: anyone")),
                 SprintCard("p3", "t", "Docs", "DOC", "s3", "Sprint 2", null, 4, false),
             ),
         )
