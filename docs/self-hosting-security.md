@@ -722,7 +722,11 @@ chaotic system attachments clear-disk --bucket-has-the-only-copy
   Without the flag, the command only says this.
 - **It reads every file back once more**, and deletes nothing unless all of
   them are there and whole. Stopped halfway, it can be run again.
-- **It refuses** if the server was last started without the bucket.
+- **It keeps everything** if a file takes longer to arrive than the server
+  waits for a download (30 seconds).
+- **It refuses** if the server was last started without the bucket, or if the
+  bucket and the attachments directory are the same place, such as a mount of
+  the bucket.
 
 This has been tested against a stand-in for S3, not yet against a real
 service. Try it with a test server first, with a bucket of its own.

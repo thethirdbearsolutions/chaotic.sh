@@ -1,4 +1,5 @@
 """Moving attachments from the disk into the bucket (CHT-2714)."""
+import asyncio
 import contextlib
 import hashlib
 import os
@@ -9,11 +10,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 import pytest_asyncio
 from oxyde import execute_raw
 
 import app.main as main_module
+from app.api import attachments as attachments_api
 from app.db import transactions
 from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.stored_file import OxydeStoredFile
@@ -23,7 +26,7 @@ from app.services.attachment_service import AttachmentService, BlobStore
 from app.services.s3 import S3, StorageUnavailable
 
 from .test_attachment_bucket import (  # noqa: F401 -- the fixtures
-    DAY, GRACE, _begun_long_ago, _content, _down, _storage_is, bucket, settings_env,
+    DAY, GRACE, _answer, _begun_long_ago, _content, _down, _storage_is, bucket, settings_env,
 )
 from .test_attachments import JPEG, PNG, _temp_files, _upload
 
@@ -257,7 +260,6 @@ class TestClear:
 
     @pytest.mark.parametrize("how, why", [
         ("not copied", "not in the bucket"), ("gone", "not in the bucket"), ("damaged", "damaged in the bucket"),
-        ("outage", "ConnectError"),
     ])
     async def test_one_file_that_is_not_there_and_nothing_is_deleted(
         self, old, bucket, how, why, capsys,  # noqa: F811
@@ -268,11 +270,66 @@ class TestClear:
             bucket.delete(_key(PNG))
         if how == "damaged":
             bucket.write(_key(PNG), b"x" * len(PNG))
-        with _storage_is(_down) if how == "outage" else contextlib.nullcontext():
-            assert await run("clear") == 1
+        assert await run("clear") == 1
         assert _on_disk(PNG, JPEG) == [True, True]
         out = capsys.readouterr().out
         assert "so none was deleted" in out and "Deleted from the disk: 0 files" in out and why in out
+
+    @pytest.mark.parametrize("from_call", [1, 2, 4])
+    async def test_an_outage(self, old, monkeypatch, capsys, from_call):
+        """At the first question, as the files are read, as they are deleted."""
+        await run()
+        real, calls = S3._send, []
+
+        def send(self, *args, **kwargs):
+            calls.append(args)
+            if len(calls) >= from_call:
+                raise StorageUnavailable("ConnectError")
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(S3, "_send", send)
+
+        assert await run("clear") == 1
+        assert _on_disk(PNG, JPEG) == [True, True]
+        out = capsys.readouterr().out
+        assert "Deleted from the disk: 0 files" in out and "ConnectError" in out
+
+    async def test_a_bucket_that_is_this_very_directory(self, old, capsys):
+        """A mount of it, say. Every check would find each file there."""
+        root = BlobStore().root
+
+        def serves_the_directory(request):
+            path = root / request.url.path.removeprefix("/files/")
+            if request.method == "PUT":
+                return httpx.Response(200)
+            if not path.is_file():
+                return _answer(404, b"<Error><Code>NoSuchKey</Code></Error>")
+            answer = _answer(200, path.read_bytes())
+            answer.headers["last-modified"] = "Sat, 26 Dec 2026 00:00:00 GMT"
+            return answer
+
+        with _storage_is(serves_the_directory):
+            assert await run() == 0
+            assert await run("clear") == 1
+
+        assert _on_disk(PNG, JPEG) == [True, True]
+        assert "look like the same place" in capsys.readouterr().out
+
+    async def test_a_file_that_the_server_could_not_fetch_in_time_is_kept(self, old, monkeypatch, capsys):
+        await run()
+        real = S3.get
+
+        async def slow(self, key, path, **kwargs):
+            await asyncio.sleep(0)
+            if (self.seconds or s3.TOTAL_SECONDS) < 60:
+                raise StorageUnavailable("it took longer than 30 seconds")
+            return await real(self, key, path, **kwargs)
+
+        monkeypatch.setattr(S3, "get", slow)
+
+        assert await run() == 0
+        assert await run("clear") == 1
+        assert _on_disk(PNG, JPEG) == [True, True] and "longer than 30 seconds" in capsys.readouterr().out
 
     async def test_not_while_the_server_reads_the_disk_alone(self, old, settings_env, capsys):  # noqa: F811
         await run()
@@ -307,7 +364,51 @@ class TestClear:
             async with main_module.lifespan(main_module.app):
                 assert note.exists() is starts_with_it
 
-    @pytest.mark.parametrize("change", ["restarted without it", "gone", "damaged row", "let go"])
+    async def test_it_does_not_read_everything_first_only_to_refuse(self, old, monkeypatch):
+        await run()
+        (BlobStore().root / attachment_move._IN_USE).unlink()
+        monkeypatch.setattr(S3, "_send", None)  # any question to the storage would fail
+
+        assert await run("clear") == 1
+
+    async def test_the_note_is_right_or_none(self, old, settings_env, monkeypatch):  # noqa: F811
+        note = BlobStore().root / attachment_move._IN_USE
+        right = note.read_text()
+
+        def full(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "write_text", full)
+            say_which_bucket()  # nothing to write
+        assert note.read_text() == right
+
+        settings_env(CHAOTIC_S3_BUCKET="")
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "unlink", full)
+            say_which_bucket()
+        assert note.read_text() == ""
+
+        note.write_text(right)
+        say_which_bucket()  # some settings are missing
+        assert not note.exists()
+
+    async def test_stopped_it_still_says_how_many(self, old, monkeypatch, capsys):
+        await run()
+        real, asked = attachment_bucket.AttachmentBucket.written, []
+
+        async def written(self, sha256):
+            asked.append(sha256)
+            if len(asked) == 2:
+                raise asyncio.CancelledError
+            return await real(self, sha256)
+
+        monkeypatch.setattr(attachment_bucket.AttachmentBucket, "written", written)
+        with pytest.raises(asyncio.CancelledError):
+            await run("clear")
+        assert "Deleted from the disk: 1 file (" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("change", ["restarted without it", "gone", "written again", "damaged row", "let go"])
     async def test_what_changed_since_it_was_checked_is_kept(
         self, old, bucket, monkeypatch, change, capsys,  # noqa: F811
     ):
@@ -321,6 +422,9 @@ class TestClear:
                     (BlobStore().root / attachment_move._IN_USE).unlink()
                 if change == "gone":
                     bucket.delete(_key(PNG))
+                if change == "written again":
+                    bucket.write(_key(PNG), b"x" * len(PNG))
+                    bucket.written(_key(PNG), -1)
                 if change == "damaged row":
                     await OxydeStoredFile.objects.filter(sha256=_sha(PNG)).update(deleting_at=datetime.now(timezone.utc))
                 if change == "let go":
@@ -379,6 +483,44 @@ class TestClear:
 
         monkeypatch.setattr(owner, name, then_deleted)
         await old()
+
+    async def test_a_file_deleted_each_time_is_not_called_gone(self, old, client, auth_headers, monkeypatch):
+        row = await OxydeAttachment.objects.filter(sha256=_sha(PNG)).first()
+
+        async def file_of(self, attachment):
+            return BlobStore().root / "no-such-file"
+
+        monkeypatch.setattr(AttachmentService, "file_of", file_of)
+        assert (await client.get(f"/api/attachments/{row.id}/content", headers=auth_headers)).status_code == 503
+
+    async def test_a_download_keeps_no_file_open(self, old, client, auth_headers, monkeypatch):
+        row = await OxydeAttachment.objects.filter(sha256=_sha(PNG)).first()
+        opened = []
+        real = AttachmentService.open_file
+
+        async def open_file(self, attachment):
+            opened.append(await real(self, attachment))
+            return opened[-1]
+
+        monkeypatch.setattr(AttachmentService, "open_file", open_file)
+        for more in ({}, {"Range": "bytes=2-5"}, {"Range": "bytes=999999-"}, {"Range": "nonsense"}):
+            await client.get(f"/api/attachments/{row.id}/content", headers={**auth_headers, **more})
+        assert len(opened) == 4 and all(file.closed for file in opened)
+
+    async def test_one_open_file_is_enough_while_it_is_sent(self, tmp_path):
+        (tmp_path / "x").write_bytes(PNG)
+        file, open_then, sent = open(tmp_path / "x", "rb"), [], b""
+        (tmp_path / "x").unlink()
+
+        async def send(message):
+            nonlocal sent
+            if message["type"] == "http.response.body":
+                open_then.append(not file.closed)
+                sent += message["body"]
+
+        await attachments_api._OpenFileResponse(file, media_type="image/png")(
+            {"type": "http", "method": "GET", "headers": []}, None, send)
+        assert sent == PNG and not any(open_then)
 
     async def test_part_of_a_file_can_still_be_asked_for(self, old, client, auth_headers):
         row = await OxydeAttachment.objects.filter(sha256=_sha(PNG)).first()

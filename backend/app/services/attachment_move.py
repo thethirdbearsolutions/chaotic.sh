@@ -7,9 +7,10 @@ own beside the server, with the server's environment:
   back and checks its sha256. It deletes nothing. Stopped at any point and
   run again, it goes on: a file whose copy is good is not sent again.
 * ``clear`` deletes from the disk what the bucket has. It reads every copy
-  back first, and deletes nothing unless all are whole. Then it asks once
-  more for each just before deleting its file, which it does under the
-  writer lock, if ``stored_files`` still says that the bucket has it.
+  back first, in the time that the server has for a download, and deletes
+  nothing unless all are whole. Then it asks once more for each just before
+  deleting its file, which it does under the writer lock, if
+  ``stored_files`` still says that the bucket has it.
 
 A file is looked for on the disk first, then in the bucket
 (``AttachmentService.file_of``), and its name is its sha256, so it opens
@@ -22,7 +23,9 @@ writer lock. ``AttachmentBucket``'s locks are only for one process.
 ``clear`` must not run while the server reads the disk alone: one that was
 not restarted since the settings were made, or was restarted without them.
 So each start of the server writes down the bucket it uses
-(``say_which_bucket``).
+(``say_which_bucket``). That note also tells whether the attachments
+directory and the bucket are the same place, as when one is a mount of the
+other: then the bucket has it too.
 """
 from __future__ import annotations
 
@@ -36,6 +39,7 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from oxyde import execute_raw
@@ -70,13 +74,26 @@ def say_which_bucket() -> None:
     try:
         store = BlobStore()
         bucket = configured_bucket(store.root)
+        uses = bucket.name if bucket is not None and not get_settings().s3_missing else None
+        if _written_down(store) == uses:
+            return  # a full disk might not take it again
         path = store.root / _IN_USE
-        path.unlink(missing_ok=True)
-        if bucket is not None and not get_settings().s3_missing:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            path.write_text("")
+        if uses is not None:
             store.root.mkdir(parents=True, exist_ok=True)
-            path.write_text(bucket.name)
+            path.write_text(uses)
     except OSError:
         logger.exception("could not write down which bucket this server uses")
+
+
+def _written_down(store: BlobStore) -> str | None:
+    try:
+        return (store.root / _IN_USE).read_text()
+    except FileNotFoundError:
+        return None
 
 
 @dataclass
@@ -92,8 +109,9 @@ class Report:
 
 
 class Mover:
-    def __init__(self, store: BlobStore | None = None):
-        self.store = store or BlobStore()
+    def __init__(self, *, seconds: float | None):
+        """``seconds``: for one file; None is what the server has."""
+        self.store = BlobStore()
         bucket = configured_bucket(self.store.root)
         if bucket is None:
             raise CannotMove("This server has no bucket. Set the CHAOTIC_S3_* settings first, then restart it. "
@@ -101,7 +119,7 @@ class Mover:
                              "such as an EnvironmentFile= of the service.)")
         if missing := get_settings().s3_missing:
             raise CannotMove(f"Not set: {', '.join(missing)}.")
-        self.bucket = AttachmentBucket(dataclasses.replace(bucket.s3, seconds=_SECONDS), self.store.root)
+        self.bucket = AttachmentBucket(dataclasses.replace(bucket.s3, seconds=seconds), self.store.root)
         self.report = Report()
 
     @staticmethod
@@ -156,13 +174,15 @@ class Mover:
 
     async def clear(self) -> None:
         self._server_uses_it()
+        await self._is_another_place()
         on_disk = {sha: size for sha, size in (await self.wanted()).items() if self.store.path_for(sha).is_file()}
         print(f"Reading {_files(len(on_disk))} back from the bucket. Nothing is deleted before all are checked.",
               flush=True)
+        stored = {}
         for done, (sha256, size) in enumerate(on_disk.items(), start=1):
             async with self._noting(sha256):
                 try:
-                    await self.check(sha256, size)
+                    stored[sha256] = await self.check(sha256, size)
                 except ObjectMissing:
                     raise StorageRefused("not in the bucket") from None
                 except OtherBytes:
@@ -174,18 +194,30 @@ class Mover:
                              "If a file fails there too, put it back from a backup, or delete that attachment.")
         for sha256, size in on_disk.items():
             async with self._noting(sha256):
-                if await self.bucket.written(sha256) is None:
-                    raise StorageRefused("no longer in the bucket, so it was kept")
+                now = await self.bucket.written(sha256)
+                if now is None:
+                    raise StorageRefused("no longer in the bucket; move-to-bucket copies it again")
+                if now != stored[sha256]:
+                    raise StorageRefused("written again in the bucket since it was checked")
                 await self._delete_from_disk(sha256, size)
 
     def _server_uses_it(self) -> None:
-        try:
-            uses = (self.store.root / _IN_USE).read_text()
-        except FileNotFoundError:
-            uses = None
-        if uses != self.bucket.name:
+        if _written_down(self.store) != self.bucket.name:
             raise CannotMove("The server was last started without this bucket, and would not find the files there. "
-                             "Restart it, then run this again.")
+                             "Restart it, then run this again. (If you did, it could not write down which bucket it "
+                             "uses: the disk may be full. Its log says why.)")
+
+    async def _is_another_place(self) -> None:
+        """Not the same files under another name: a mount of the bucket, or
+        a storage that serves this very directory."""
+        try:
+            same = await self.bucket.s3.modified_at(_IN_USE) is not None
+        except StorageUnavailable as exc:
+            raise CannotMove(f"The storage did not say whether it is another place than this disk ({exc}).") from exc
+        if same:
+            raise CannotMove("The attachments directory of this server and the bucket look like the same place: a file "
+                             f"that is only in that directory ({_IN_USE}) is in the bucket too. Deleting the "
+                             "attachments here would delete them there.")
 
     async def _delete_from_disk(self, sha256: str, size: int) -> None:
         """Under the writer lock, so that no sweep can begin to delete the
@@ -197,18 +229,19 @@ class Mover:
             if not await attachment_bucket.named([sha256]):
                 return
             if not await self._known(sha256):
-                raise StorageRefused("the database no longer says that it is in the bucket, so it was kept")
+                raise StorageRefused("the database no longer says that it is in the bucket")
             self.store.path_for(sha256).unlink(missing_ok=True)
         self.report.deleted += 1
         self.report.deleted_bytes += size
 
-    async def check(self, sha256: str, size: int) -> None:
+    async def check(self, sha256: str, size: int) -> datetime | None:
         """Read all of the file from the bucket; raises as
         ``AttachmentBucket.check`` does. If the database does not know of it,
         as after a restore of a backup from before the move, it does then."""
-        await self.bucket.check(sha256, size)
+        written = await self.bucket.check(sha256, size)
         if not await self._known(sha256):
             await self.bucket.adopt(sha256, size)
+        return written
 
     def _known(self, sha256: str):
         return OxydeStoredFile.objects.filter(
@@ -222,7 +255,8 @@ class Mover:
         try:
             yield
         except (StorageUnavailable, OxydeError, OSError) as exc:
-            self.report.failed[sha256] = str(exc)
+            busy = isinstance(exc, OxydeError) and "locked" in str(exc)
+            self.report.failed[sha256] = "the database was busy" if busy else str(exc)
             if isinstance(exc, StorageRefused) or not isinstance(exc, StorageUnavailable):
                 self.report.unanswered = 0
                 return
@@ -279,21 +313,25 @@ async def run(command: str = "move") -> int:
     """The exit status: 0 if all went well for every file, else 1."""
     stopped = None
     try:
-        mover = Mover()
+        mover = Mover(seconds=None if command == "clear" else _SECONDS)
     except CannotMove as exc:
         print(exc)
         return 1
+    report = mover.report
     try:
         await (mover.clear() if command == "clear" else mover.move())
     except CannotMove as exc:
         stopped = exc
-    report = mover.report
+    finally:  # also when somebody stops it
+        if command == "clear":
+            print(f"Deleted from the disk: {_files(report.deleted)} ({_size(report.deleted_bytes)}).")
+        else:
+            print(f"Copied to the bucket and checked: {_files(report.moved)} ({_size(report.moved_bytes)}). "
+                  f"Already there: {report.already}.")
     if command == "clear":
-        print(f"Deleted from the disk: {_files(report.deleted)} ({_size(report.deleted_bytes)}).")
+        await _list(f"Kept on the disk, because of a problem: {_files(len(report.failed))}.", report.failed)
     else:
-        print(f"Copied to the bucket and checked: {_files(report.moved)} ({_size(report.moved_bytes)}). "
-              f"Already there: {report.already}.")
-    await _list(f"Failed: {_files(len(report.failed))}. Run this again to try them again.", report.failed)
+        await _list(f"Failed: {_files(len(report.failed))}. Run this again to try them again.", report.failed)
     await _list("Neither on the disk nor in the bucket:", {sha: f"sha256 {sha}" for sha in report.nowhere})
     if stopped:
         print(stopped)

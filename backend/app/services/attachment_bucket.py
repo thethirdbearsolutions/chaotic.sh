@@ -189,10 +189,10 @@ class AttachmentBucket:
         await asyncio.shield(fetching)
         return final
 
-    async def check(self, sha256: str, size: int) -> None:
+    async def check(self, sha256: str, size: int) -> datetime | None:
         """Read all of the file, and keep nothing. Raises ObjectMissing or
-        OtherBytes if it is not there."""
-        await self.s3.get(self._key(sha256), None, sha256=sha256, size=size)
+        OtherBytes if it is not there. Returns when it was stored."""
+        return await self.s3.get(self._key(sha256), None, sha256=sha256, size=size)
 
     async def _fetch(self, sha256: str, size: int) -> None:
         part = self.tmp / f"{uuid.uuid4().hex}.part"
