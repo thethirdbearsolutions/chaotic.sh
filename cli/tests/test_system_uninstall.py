@@ -74,8 +74,11 @@ def test_keep_data_removes_the_server_and_keeps_the_data(home):
     assert not home["server"].exists() and not (home["root"] / "logs").exists()
     assert not home["service"].exists()
     assert (home["data"] / "chaotic.db").exists()
-    # A new install writes its own: keeping it would only mislead.
+    # Moved in with the data: it may hold a bucket's only keys.
     assert not (home["root"] / "server.json").exists()
+    kept = home["data"] / "server.json.uninstalled"
+    assert json.loads(kept.read_text())["port"] == 24300
+    assert "settings (any bucket keys among them)" in result.output
     assert "Kept " in result.output
     result.stop_service.assert_called_once()
 
@@ -143,6 +146,7 @@ def test_kept_data_keeps_the_cli_pointing_there(home):
     result = _run(home, ["--yes", "--keep-data"], config=config)
     assert result.saved_config is None
     assert "still points at http://localhost:24300/api" in result.output
+    assert "sign in again" in result.output
 
 
 def test_a_cli_pointed_elsewhere_is_left_alone(home):

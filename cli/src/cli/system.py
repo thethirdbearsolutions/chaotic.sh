@@ -4486,7 +4486,7 @@ def system_uninstall(ctx, keep_data, yes):
     if timer:
         console.print("  its auto-upgrade timer")
     console.print(f"  its code ({esc(SERVER_DIR)}), logs ({esc(LOGS_DIR)}) and old service files")
-    console.print(f"  its settings ({esc(SERVER_JSON)}), which a new install writes afresh")
+    console.print(f"  its settings ({esc(SERVER_JSON)}), kept with the data if you keep that")
     if not _confirm_action("Remove the server?", default=False):
         console.print("Nothing was changed.")
         return
@@ -4522,11 +4522,20 @@ def system_uninstall(ctx, keep_data, yes):
         path.unlink(missing_ok=True)
     console.print("Server code and logs removed.")
 
-    # Not reused by a new install, which writes its own (key and settings).
-    SERVER_JSON.unlink(missing_ok=True)
     if keep_data:
+        # A new install writes its own server.json, but the old one may
+        # hold the only copy of settings the kept data needs (a bucket's
+        # keys, where attachments live): it is kept with the data.
+        kept_settings = None
+        if SERVER_JSON.exists():
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            kept_settings = DATA_DIR / KEPT_SERVER_JSON
+            os.replace(SERVER_JSON, kept_settings)
         if DATA_DIR.exists():
             console.print(f"Kept {esc(DATA_DIR)}.")
+        if kept_settings is not None:
+            console.print(f"The old server's settings (any bucket keys among them) are in {esc(kept_settings)}: "
+                          "a new install doesn't read them, so give it what you need with --config.")
         _say_cli_still_points(port)
     else:
         _delete_data()
@@ -4545,6 +4554,10 @@ def _auto_upgrade_timer_present() -> bool:
         return auto_upgrade._systemctl("is-active", auto_upgrade.TIMER).stdout.strip() == "active"
     except (subprocess.TimeoutExpired, OSError):
         return False
+
+
+# Where --keep-data puts the old server.json, inside the kept data.
+KEPT_SERVER_JSON = "server.json.uninstalled"
 
 
 def _delete_data() -> None:
@@ -4603,8 +4616,8 @@ def _remove_service_file(path: Path) -> None:
 def _say_cli_still_points(port) -> None:
     """Data kept: the CLI keeps its address and sign-in, for a reinstall."""
     if load_global_config().get("api_url") == f"http://localhost:{port}/api":
-        console.print(f"The chaotic command still points at http://localhost:{esc(port)}/api, "
-                      "ready for a new install.")
+        console.print(f"The chaotic command still points at http://localhost:{esc(port)}/api. "
+                      "After a new install, sign in again: its sign-ins start afresh.")
 
 
 def _forget_local_server(port: int | None) -> None:
