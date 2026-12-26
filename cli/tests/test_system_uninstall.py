@@ -29,7 +29,7 @@ def home(tmp_path):
     return {"root": root, "server": server, "data": data, "units": units, "service": service}
 
 
-def _run(home, args, *, stops=True, running=True, config=None, input=None):
+def _run(home, args, *, stops=True, running=True, config=None, input=None, timer=False, timer_stops=True, extra=None):
     saved = {}
     config = dict(config or {})
     calls = MagicMock()
@@ -50,12 +50,19 @@ def _run(home, args, *, stops=True, running=True, config=None, input=None):
         stop_service=MagicMock(return_value=stops),
         run_command=calls,
         _daemon_reload=MagicMock(return_value=True),
-        _refuse_if_upgrade_locked=MagicMock(),
+        require_profile_choice=MagicMock(),
         load_global_config=MagicMock(side_effect=lambda: dict(config)),
         save_global_config=MagicMock(side_effect=lambda c: saved.update(config=c)),
     )
-    with patch.multiple("cli.system", **patches):
+    patches.update(extra or {})
+    if timer:
+        (home["units"] / "chaotic-upgrade.timer").write_text("[Timer]\n")
+    systemctl = MagicMock(return_value=MagicMock(stdout="inactive\n"))
+    remove_units = MagicMock(return_value=timer_stops)
+    with patch.multiple("cli.system", **patches), \
+            patch("cli.auto_upgrade._systemctl", systemctl), patch("cli.auto_upgrade._remove_units", remove_units):
         result = CliRunner().invoke(cli, ["system", "uninstall", *args], input=input)
+    result.remove_units = remove_units
     result.saved_config = saved.get("config")
     result.stop_service = patches["stop_service"]
     return result
@@ -68,7 +75,7 @@ def test_keep_data_removes_the_server_and_keeps_the_data(home):
     assert not home["service"].exists()
     assert (home["data"] / "chaotic.db").exists()
     assert (home["root"] / "server.json").exists()
-    assert "Kept the data" in result.output
+    assert "Kept " in result.output
     result.stop_service.assert_called_once()
 
 
@@ -127,6 +134,7 @@ def test_the_cli_forgets_the_local_server(home):
     result = _run(home, ["--yes", "--delete-data"], config=config)
     assert result.exit_code == 0, result.output
     assert result.saved_config == {"other": 1}
+    assert "Cleared the chaotic command's server address" in result.output
 
 
 def test_a_kept_account_keeps_its_token(home):
@@ -156,3 +164,80 @@ def test_json_without_yes_asks_for_it(home):
     result = _run(home, ["--json", "--keep-data"])
     assert result.exit_code == 2
     assert home["server"].exists()
+
+
+def test_cli_forgets_team_and_project_with_the_data(home):
+    config = {"api_url": "http://localhost:24300/api", "token": "t", "current_team": "T", "current_project": "P"}
+    result = _run(home, ["--yes", "--delete-data"], config=config)
+    assert result.saved_config == {}
+
+
+def test_the_timer_goes_too(home):
+    result = _run(home, ["--yes", "--keep-data"], timer=True)
+    assert result.exit_code == 0, result.output
+    result.remove_units.assert_called_once()
+    assert "Auto-upgrade timer removed" in result.output
+
+
+def test_a_server_that_does_not_stop_keeps_its_timer(home):
+    result = _run(home, ["--yes", "--keep-data"], timer=True, stops=False)
+    assert result.exit_code == 1
+    result.remove_units.assert_not_called()
+    assert "Auto-upgrade timer removed" not in result.output
+
+
+def test_a_timer_that_will_not_stop_leaves_the_rest(home):
+    result = _run(home, ["--yes", "--delete-data"], timer=True, timer_stops=False)
+    assert result.exit_code == 1
+    assert "still running" in result.output
+    assert home["server"].exists() and home["data"].exists() and home["service"].exists()
+
+
+def test_it_takes_the_real_upgrade_lock_and_lets_it_go(home):
+    """Not mocked: a label the lock doesn't know crashed every run (loop)."""
+    from cli import system
+    result = _run(home, ["--yes", "--keep-data"])
+    assert result.exit_code == 0, result.output
+    assert system._upgrade_lock_fd is None
+
+
+def test_refused_while_another_system_command_holds_the_lock(home):
+    from cli import system
+    with patch.object(system, "hold_upgrade_lock", return_value=False), \
+            patch.object(system, "_upgrade_lock_holder", return_value=("123", "upgrade")), \
+            patch.object(system, "_process_exists", return_value=True), \
+            patch.object(system, "_UPGRADE_LOCK_REREADS", 0):
+        result = _run(home, ["--keep-data"], input="y\n")
+    assert result.exit_code == 1
+    assert "Another `chaotic system upgrade` is running" in result.output
+    assert "Remove the server?" not in result.output
+    assert home["server"].exists()
+
+
+def test_profile_ambiguity_is_refused_before_anything_goes(home):
+    from cli.config import ProfileAmbiguityError
+    refuse = MagicMock(side_effect=ProfileAmbiguityError("Multiple profiles found but CHAOTIC_PROFILE not set"))
+    result = _run(home, ["--yes", "--delete-data"], extra={"require_profile_choice": refuse})
+    assert result.exit_code != 0
+    assert home["server"].exists() and home["data"].exists()
+    result.stop_service.assert_not_called()
+
+
+def test_kept_data_can_be_deleted_later(home):
+    import shutil
+    shutil.rmtree(home["server"])
+    home["service"].unlink()
+    config = {"api_url": "http://localhost:24300/api", "token": "t"}
+    result = _run(home, ["--yes", "--delete-data"], config=config)
+    assert result.exit_code == 0, result.output
+    assert not home["data"].exists() and not (home["root"] / "server.json").exists()
+    assert result.saved_config == {}
+
+
+def test_kept_data_says_how_to_delete_it(home):
+    import shutil
+    shutil.rmtree(home["server"])
+    home["service"].unlink()
+    result = _run(home, ["--yes", "--keep-data"])
+    assert result.exit_code == 0
+    assert "--delete-data" in result.output and home["data"].exists()
