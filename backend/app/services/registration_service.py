@@ -33,6 +33,8 @@ The rules, each enforced here and tested in tests/test_agent_register.py:
    rolling hour per registrar (rotations count).
 6. One session at a time for a lasting owner (CHT-2358): see
    ``_check_awake``.
+7. With ``if_similar: refuse``, a ref that is likely a slip for one of the
+   caller's lasting owners makes nobody (CHT-2765): see ``likely_meant``.
 8. A name equal to a human team member's name, or to one of their
    @handles (CHT-1731), is refused.
 
@@ -43,6 +45,7 @@ retires its identities is in ``AgentService.deactivate``.
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -225,6 +228,8 @@ class RegistrationService:
                     f"Nothing here is registered as {req.external_ref!r}, so its key cannot be renewed. Wake as it first.",
                 )
             else:
+                if req.if_similar == "refuse":
+                    await self._check_similar(team_id, caller, req.external_ref)
                 await self._check_identity_cap(caller, settings.registrar_max_active_identities)
             await self._check_rate(caller, settings.registrar_max_registrations_per_hour)
 
@@ -492,6 +497,29 @@ class RegistrationService:
             awake_since=since.isoformat(), last_heard_at=last.isoformat(),
         )
 
+    # -- rule 7: a slip makes nobody -------------------------------------------
+
+    async def _check_similar(self, team_id: str, caller: OxydeUser, ref: str) -> None:
+        """Refuse to make `ref` when a lasting owner is likely meant
+        (CHT-2765), naming it. Only the caller's own: it could wake no
+        other, and a ref is not shown to everyone (``sees_external_ref``)."""
+        from app.services.agent_service import AgentService, is_asleep
+
+        agents = await OxydeUser.objects.filter(
+            agent_team_id=team_id, registered_by_id=caller.id, is_active=True,
+        ).order_by("created_at").all()
+        alike = [a for a in agents if a.external_ref and likely_meant(ref, a.external_ref, a.name)]
+        uses = await AgentService.session_use(alike)
+        owners = [
+            {"external_ref": a.external_ref, "name": a.name, "asleep": is_asleep(uses.get(a.id))}
+            for a in alike if (use := uses.get(a.id)) and use.owner
+        ]
+        if owners:
+            listed = ", ".join(
+                f"{o['external_ref']} ({o['name']}, {'asleep' if o['asleep'] else 'awake'})" for o in owners[:5])
+            raise RegistrationRefused(
+                409, "similar_owner", f"There is no owner {ref} yet, but there is {listed}.", similar=owners[:5])
+
     # -- rule 5: caps ---------------------------------------------------------
 
     async def _check_identity_cap(self, caller: OxydeUser, limit: int) -> None:
@@ -566,6 +594,24 @@ CLI_REF_PREFIX = "claude-code:session:"
 # CLIs before CHT-1869 ended their default name with this many leading
 # characters of the session id.
 CLI_REF_TAIL_LEN = 6
+
+
+def likely_meant(ref: str, other_ref: str, other_name: str | None) -> bool:
+    """Is `ref`, which names nobody, probably a slip for `other_ref`: the
+    same but for its case, hyphens or a missing prefix, or that owner's
+    name? Two different prefixes (`web:search`, `app:search`) are two
+    owners on purpose."""
+    def parts(r: str) -> tuple[str, str]:
+        prefix, _, last = r.rpartition(":")
+        return prefix.casefold(), plain(last)
+
+    def plain(text: str) -> str:
+        return normalize_name(re.sub(r"[-_]", "", text))
+
+    (prefix, last), (other_prefix, other_last) = parts(ref), parts(other_ref)
+    if prefix and other_prefix and prefix != other_prefix:
+        return False
+    return bool(last) and last in (other_last, plain(other_name or ""))
 
 
 def without_ref_tail(name: str, external_ref: str) -> str:

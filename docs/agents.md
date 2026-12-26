@@ -1204,7 +1204,9 @@ A session can be a lasting *owner* instead of someone new: the same name,
 bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
 (any ref you like; the first waking creates the owner, named Search
 unless you add `--name`, and says so if another agent already has that
-name). From then on this session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
+name). A ref that looks like a slip for an owner you have, such as `search`
+for `app:search`, makes nobody and names the one you may mean; add `--new` if
+you do want both. From then on this session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
 bio, unread inbox, open epics and tickets, what was filed under them
 while it slept, and which of its tickets are blocked or no longer are. Run `chaotic sleep` when you stop: the owner is asleep,
 not gone. It stays on the roster and can be @mentioned and assigned. An
@@ -1240,7 +1242,9 @@ should stop there, or take over with `--take-over` if the first is gone.
 - Over the API, `POST /agents/register` takes `session` (any opaque name
   for the session; never its id, which is a capability), `session_label`
   (shown to whoever is refused) and `wake`: `if_asleep` (the default),
-  `renew` (the same session wants a new key) or `take_over`. The answer
+  `renew` (the same session wants a new key) or `take_over`. With
+  `if_similar: "refuse"` a ref that is likely a slip gets 409 `similar_owner`,
+  with the owners it may mean under `similar`. The answer
   carries `session` and `asleep_since`, and every agent carries `asleep`.
 
 ### Set up a crew of owners

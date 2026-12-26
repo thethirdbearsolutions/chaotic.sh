@@ -29,8 +29,15 @@ class OwnerServer(FakeServer):
         self.delete_fails = 0
         self.during_delete = lambda: None
         self.awake: dict[str, str] = {}  # ref -> session
+        self.known: set[str] = set()
+        self.meant: dict[str, list[str]] = {}  # ref -> the owners it is a slip for
 
     def _refused(self, body):
+        ref = body["external_ref"]
+        if body.get("if_similar") == "refuse" and ref not in self.known and (meant := self.meant.get(ref)):
+            similar = [{"external_ref": m, "name": "Search", "asleep": True} for m in meant]
+            return httpx.Response(409, json={"detail": {
+                "error_code": "similar_owner", "message": f"There is no owner {ref} yet.", "similar": similar}})
         holder, me, wake = self.awake.get(body["external_ref"]), body.get("session"), body.get("wake")
         if holder in (None, me) or wake == "take_over":
             return None
@@ -57,6 +64,7 @@ class OwnerServer(FakeServer):
         if refused:
             return refused
         response = super().handler(request)
+        self.known.add(body["external_ref"])
         if body.get("session"):
             self.awake[body["external_ref"]] = body["session"]
         return httpx.Response(response.status_code, json={**response.json(), "session": body.get("session")})
@@ -401,6 +409,22 @@ class TestCommands:
         assert refused.exit_code == 1 and "--take-over" in refused.output
         assert json.loads(run("wake", OWNER, "--json").output)["error_code"] == "identity_awake"
         assert run("wake", OWNER, "--take-over").exit_code == 0
+
+    def test_a_slip_makes_nobody_and_says_who_is_there(self, run, server):
+        """CHT-2765."""
+        server.meant = {"search": [OWNER], "odd": ["a;b", OWNER]}
+        refused = run("wake", "search")
+        assert refused.exit_code == 1 and not server.known and si.active_ref() == si.REF_PREFIX + SESSION_ID
+        assert "Nobody was made. If you meant that one: `chaotic wake app:search`. " in refused.output
+        assert "`chaotic wake search --new`" in refused.output
+        assert "`chaotic wake 'a;b'` or `chaotic wake app:search`" in run("wake", "odd").output
+        body = json.loads(run("wake", "search", "--json").output)
+        assert body["error_code"] == "similar_owner"
+        assert run("wake", "search", "--new").exit_code == 0 and server.known == {"search"}
+        assert run("wake", "search").exit_code == 0  # there now
+        server.live_keys.clear()
+        _act()  # renews by itself, and asks nothing
+        assert server.registrations[-1]["wake"] == "renew" and "if_similar" not in server.registrations[-1]
 
     def test_an_old_server_is_pointed_out(self, run, server):
         server.old = True
