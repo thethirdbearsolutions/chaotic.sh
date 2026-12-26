@@ -27,6 +27,21 @@ from pydantic import BaseModel
 
 from app.enums import AgentKind
 
+# The longest avatar a summary carries (CHT-2147). An uploaded photo's path
+# is 76 characters; a stored avatar may be up to 100 KB (AVATAR_URL_MAX).
+SUMMARY_AVATAR_MAX = 2048
+
+
+def summary_avatar(avatar_url: str | None) -> str | None:
+    """The avatar a principal summary carries for `avatar_url`: the value
+    itself, unless it is an inline data: image or longer than
+    SUMMARY_AVATAR_MAX (see PrincipalSummary.avatar_url)."""
+    if not avatar_url or len(avatar_url) > SUMMARY_AVATAR_MAX:
+        return None
+    if avatar_url[:5].lower() == "data:":
+        return None
+    return avatar_url
+
 
 class PrincipalSummary(BaseModel):
     """A person or an agent, as a response names it."""
@@ -43,6 +58,11 @@ class PrincipalSummary(BaseModel):
     # The registrar of a registered identity; both None otherwise.
     registered_by_id: str | None = None
     registered_by_name: str | None = None
+    # Their avatar (CHT-2147): an emoji, an https URL or an uploaded
+    # photo's /api/avatars/... path. None when they have none, and for an
+    # inline data: image or any value over SUMMARY_AVATAR_MAX, which would
+    # be copied into every row that names them: those show an initial.
+    avatar_url: str | None = None
 
 
 class HasPrincipals:

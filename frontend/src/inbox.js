@@ -2075,7 +2075,7 @@ const ARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none
 // Who it is from, as an initial; square for an agent (CHT-1429).
 function inboxAvatar(entry) {
     const face = principalInitial(entry.source_user, { name: entry.source_user_name, fallback: '•' });
-    return `<span class="inbox-row-avatar${face.cls}" aria-hidden="true"${face.title}>${face.initial}</span>`;
+    return `<span class="inbox-row-avatar${face.cls}" aria-hidden="true"${face.title}>${face.face}</span>`;
 }
 
 function renderInboxRow(entry) {
