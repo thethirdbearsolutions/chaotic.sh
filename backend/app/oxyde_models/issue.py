@@ -149,6 +149,8 @@ class OxydeIssueActivity(Model):
             Index(("created_at", "issue_id"), name="ix_issue_activities_created_issue"),
             # One principal's rows, newest first: an agent's logbook (CHT-2252).
             Index(("user_id", "created_at"), name="ix_issue_activities_user_created"),
+            # Which tickets used to be under one (CHT-2653).
+            Index(("old_value",), name="ix_issue_activities_old_parent", where="field_name = 'parent_id'"),
         ]
 
 

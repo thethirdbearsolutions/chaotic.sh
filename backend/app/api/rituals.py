@@ -443,7 +443,7 @@ async def _check_owner_answers(ritual, attestation, issue, current_user, verb: s
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=(
-            f"{names} can {verb} this, or a team admin. It is never answered by whoever did the work."
+            f"{names} can {verb} this, or a team admin. It is never answered by whoever did the work, on it or on a ticket under it."
             if names else f"Only a team admin can {verb} this: {answers.why_nobody}."
         ),
     )

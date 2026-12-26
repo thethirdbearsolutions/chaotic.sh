@@ -1113,3 +1113,196 @@ async def test_a_ticket_that_moved_away_is_not_the_old_projects_to_ask_about(
     await OxydeIssue.objects.filter(id=ticket.id).update(project_id=other.id)
     await RitualService.ask_again(test_project.id)
     assert await _asked(ticket) == {}
+
+
+# -- whoever worked on what is under it (CHT-2653) ---------------------------------
+
+
+@pytest_asyncio.fixture
+async def epic(part, crew, ritual, client, test_project, auth_headers, attest_on):
+    """An epic in Post's part, which Bea reviews too, attested by Ada."""
+    await part("Bea", reviews=["src"])
+    r = await client.post(f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={
+        "title": "Goal", "issue_type": "epic", "owner_id": crew["Post"].id})
+    assert r.status_code == 201, r.text
+    epic = await OxydeIssue.objects.get(id=r.json()["id"])
+    await attest_on(epic, crew["Ada"])
+    assert set(await _asked(epic)) == {crew["Post"].id}
+    return epic
+
+
+@pytest_asyncio.fixture
+async def attest_on(client, ritual):
+    async def call(issue, who):
+        r = await client.post(f"/api/rituals/{ritual.id}/attest-issue/{issue.id}", headers=_headers(who), json={"note": "Done."})
+        assert r.status_code == 200, r.text
+        return r.json()
+    return call
+
+
+@pytest_asyncio.fixture
+async def under(client, auth_headers, test_project):
+    async def call(parent, who=None, **fields):
+        r = await client.post(
+            f"/api/projects/{test_project.id}/issues", headers=_headers(who) if who else auth_headers,
+            json={"title": "Part of it", "parent_id": parent.id, **fields})
+        assert r.status_code == 201, r.text
+        return await OxydeIssue.objects.get(id=r.json()["id"])
+    return call
+
+
+@pytest_asyncio.fixture
+async def change(client, auth_headers):
+    async def call(issue, who=None, **fields):
+        r = await client.patch(f"/api/issues/{issue.id}", headers=_headers(who) if who else auth_headers, json=fields)
+        assert r.status_code == 200, r.text
+    return call
+
+
+async def _approve(client, ritual, issue, who):
+    return await client.post(f"/api/rituals/{ritual.id}/approve-issue/{issue.id}", headers=_headers(who), json={})
+
+
+@pytest.mark.parametrize("how", ["holds", "moves", "held", "attests", "nested", "canceled", "left", "filed there", "put there",
+                                 "under one that left"])
+async def test_whoever_worked_on_a_ticket_under_it_does_not_answer(
+    epic, crew, ritual, client, under, change, attest_on, how,
+):
+    post, bea = crew["Post"], crew["Bea"]
+    parent = await under(epic) if how in ("nested", "under one that left") else epic
+    ticket = await under(parent, **({"assignee_id": post.id} if how == "filed there" else {}))
+    if how == "put there":
+        await change(ticket, parent_id=None)
+        await OxydeIssueActivity.objects.filter(issue_id=ticket.id).delete()  # never there before
+        await change(ticket, assignee_id=post.id)
+        assert set(await _asked(epic)) == {post.id}
+        await change(ticket, parent_id=epic.id)
+    elif how == "moves":
+        await change(ticket, post, status="in_review")
+    elif how == "attests":
+        await attest_on(ticket, post)
+    elif how != "filed there":
+        await change(ticket, assignee_id=post.id)
+    if how == "held":
+        await change(ticket, assignee_id=crew["Ada"].id)
+    elif how == "canceled":
+        await change(ticket, status="canceled")
+    elif how == "left":
+        await change(ticket, parent_id=None)
+    elif how == "under one that left":
+        await change(parent, parent_id=None)
+    assert set(await _asked(epic)) == {bea.id}
+    refused = await _approve(client, ritual, epic, post)
+    assert refused.status_code == 403 and "or on a ticket under it" in refused.json()["detail"]
+    assert (await _approve(client, ritual, epic, bea)).status_code == 200
+
+
+async def test_an_epic_that_follows_its_tickets_was_worked_on_by_nobody(epic, crew, under, change, client, ritual, test_user):
+    """Bea starts the first ticket: it's hers, and only that keeps her from the epic."""
+    ticket = await under(epic)
+    await change(ticket, crew["Bea"], status="in_progress")
+    [row] = await OxydeIssueActivity.objects.filter(issue_id=epic.id, activity_type=ActivityType.STATUS_CHANGED).all()
+    assert (row.user_id, row.new_value) == (crew["Bea"].id, "in_progress")
+    assert owner_review._workers(await OxydeIssue.objects.get(id=epic.id), ritual, [row], None) == set()
+    assert set(await _asked(epic)) == {crew["Post"].id}
+
+
+async def test_who_moved_an_epic_to_its_review_worked_on_it(epic, crew, change):
+    await change(epic, crew["Post"], status="in_review")
+    assert set(await _asked(epic)) == {crew["Bea"].id}
+
+
+async def test_starting_it_counts_from_before_it_was_an_epic(part, crew, under, change, attest_on, test_issue):
+    await part("Bea", reviews=["src"])
+    await change(test_issue, owner_id=crew["Post"].id)
+    await change(test_issue, crew["Post"], status="in_progress")
+    await change(test_issue, issue_type="epic")
+    await attest_on(test_issue, crew["Ada"])
+    assert set(await _asked(test_issue)) == {crew["Bea"].id}
+
+
+async def test_starting_it_counts_after_it_was_an_epic(epic, crew, change):
+    await change(epic, issue_type="task")
+    await change(epic, crew["Post"], status="in_progress")
+    assert set(await _asked(epic)) == {crew["Bea"].id}
+
+
+async def test_what_filing_it_as_under_way_says(part, crew, client, test_project, attest_on, change):
+    """Filed as under way: work for a task, and nothing for an epic."""
+    await part("Bea", reviews=["src"])
+    for kind, asked in (("epic", "Post"), ("task", "Bea")):
+        r = await client.post(f"/api/projects/{test_project.id}/issues", headers=_headers(crew["Post"]), json={
+            "title": "T", "issue_type": kind, "status": "in_progress", "owner_id": crew["Post"].id})
+        issue = await OxydeIssue.objects.get(id=r.json()["id"])
+        await attest_on(issue, crew["Ada"])
+        assert set(await _asked(issue)) == {crew[asked].id}, kind
+
+
+async def test_a_team_admin_is_asked_and_told_why(part, crew, ritual, epic, under, change, test_user, client):
+    await part("Bea", reviews=["docs"])
+    ticket = await under(epic)
+    await change(ticket, assignee_id=crew["Post"].id)
+    asked = await _asked(epic)
+    assert set(asked) == {test_user.id}
+    assert "Post worked on a ticket under it" in asked[test_user.id].body
+
+
+async def test_whoever_named_the_owner_and_then_did_a_ticket_under_it(part, crew, epic, under, change, test_user, kim, client, test_project):
+    r = await client.post(f"/api/projects/{test_project.id}/issues", headers=_headers(kim), json={
+        "title": "Kim's", "issue_type": "epic", "owner_id": crew["Post"].id})
+    theirs = await OxydeIssue.objects.get(id=r.json()["id"])
+    ritual = await OxydeRitual.objects.get(name="looked-at")
+    r = await client.post(f"/api/rituals/{ritual.id}/attest-issue/{theirs.id}", headers=_headers(crew["Ada"]), json={"note": "Done."})
+    assert r.json()["asked"] == ["Post"]
+    await change(await under(theirs), assignee_id=kim.id)
+    asked = await _asked(theirs)
+    assert set(asked) == {test_user.id}
+    assert "whoever worked on a ticket under it also said that it is in Post's part" in asked[test_user.id].body
+
+
+@pytest.mark.parametrize("did_one", [False, True])
+async def test_it_does_not_pass_when_its_owner_did_a_ticket_under_it(
+    part, crew, passing, client, test_project, auth_headers, under, change, attest_on, did_one,
+):
+    r = await client.post(f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={
+        "title": "Goal", "issue_type": "epic", "owner_id": crew["Post"].id})
+    epic = await OxydeIssue.objects.get(id=r.json()["id"])
+    ticket = await under(epic)
+    if did_one:
+        await change(ticket, assignee_id=crew["Post"].id)
+    assert bool((await attest_on(epic, crew["Post"]))["approved_at"]) is not did_one
+
+
+async def test_too_many_to_look_through_waits_for_an_admin(epic, crew, under, monkeypatch, ritual, client, test_user):
+    await under(epic)
+    monkeypatch.setattr(owner_review, "_MOST_UNDER", 1)
+    await under(epic)
+    asked = await _asked(epic)
+    assert set(asked) == {test_user.id} and "too many tickets are under it" in asked[test_user.id].body
+    assert (await _approve(client, ritual, epic, crew["Post"])).status_code == 403
+
+
+async def test_a_ticket_that_is_deleted_takes_its_history(epic, crew, under, client, auth_headers):
+    ticket = await under(epic, assignee_id=crew["Post"].id)
+    assert set(await _asked(epic)) == {crew["Bea"].id}
+    assert (await client.delete(f"/api/issues/{ticket.id}", headers=auth_headers)).status_code in (200, 204)
+    assert set(await _asked(epic)) == {crew["Post"].id}
+
+
+async def test_a_ticket_that_moves_to_another_project_was_under_it(epic, crew, under, client, auth_headers, test_team):
+    ticket = await under(epic)
+    other = (await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"}))
+    assert other.status_code == 201, other.text
+    r = await client.post(f"/api/issues/{ticket.id}/move", headers=auth_headers, json={"project_id": other.json()["id"]})
+    assert r.status_code == 200, r.text
+    r = await client.patch(f"/api/issues/{ticket.id}", headers=auth_headers, json={"assignee_id": crew["Post"].id})
+    assert r.status_code == 200, r.text
+    assert set(await _asked(epic)) == {crew["Bea"].id}
+
+
+async def test_tickets_under_each_other_in_a_loop(epic, crew, under):
+    """Two concurrent edits can leave one; neither walk goes round for ever."""
+    ticket = await under(epic, assignee_id=crew["Bea"].id)
+    await OxydeIssue.objects.filter(id=epic.id).update(parent_id=ticket.id)
+    assert await owner_review._under(epic.id) == [ticket.id]
+    assert [i for i, _ in await owner_review.above(epic.id)] == [ticket.id]

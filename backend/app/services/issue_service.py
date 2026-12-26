@@ -35,7 +35,7 @@ from app.oxyde_models.user import OxydeUser
 from app.enums import CLOSED_STATUSES, IssueStatus, IssueType, ActivityType
 from app.enums import LimboType
 from app.enums import RitualTrigger
-from app.services import claim_review, epics, issue_history, issue_lookup, issue_pointers, ready_rules, sprint_gate, start_and_close, ticket_changed, waiting_move
+from app.services import claim_review, epics, issue_history, issue_lookup, issue_pointers, owner_review, ready_rules, sprint_gate, start_and_close, ticket_changed, waiting_move
 from app.services.issue_errors import (
     CannotPointAtError, LabelNotReadyError,
     NotChosenError, ParentProjectChangedError, RequirementMissingError,
@@ -241,7 +241,7 @@ class _Change:
     # The ticket as it was read. `issue` has the new values once `update`
     # has set them, before its transaction.
     old_status: IssueStatus = field(init=False)
-    old_work: tuple = field(init=False)  # its owner, its holder and its status
+    old_work: tuple = field(init=False)  # its owner, its holder, its status and its parent
     old_parent_id: str | None = field(init=False)
     old_assignee_id: str | None = field(init=False)
     was_claimed: bool = field(init=False)
@@ -278,7 +278,7 @@ class _Change:
         self.final_type = self.final("issue_type")
         self.follow_children = bool(self.asked.status_follows_children) and self.final_type == IssueType.EPIC
         self.old_status, self.old_parent_id = issue.status, issue.parent_id
-        self.old_work = (issue.owner_id, issue.assignee_id, issue.status)
+        self.old_work = (issue.owner_id, issue.assignee_id, issue.status, issue.parent_id)
         self.old_assignee_id, self.was_claimed = issue.assignee_id, issue.claimed_at is not None
 
     def final(self, name: str):
@@ -660,7 +660,7 @@ class IssueService:
                 await ticket_changed.link_named(issue.id, issue_in.description, creator_id)
                 # Reload with relations
                 created = await issue_lookup.get_by_id(issue.id)
-                await ticket_changed.follow(created, reviewers=False, event="created", shown=shown)
+                await ticket_changed.follow(created, reviewers=bool(created.parent_id), event="created", shown=shown)
                 return created
 
             except IntegrityError as e:
@@ -744,7 +744,7 @@ class IssueService:
             return None  # deleted meanwhile
         await ticket_changed.follow(
             saved, reopened=change.reopens, shown=shown,
-            reviewers=change.reopens or (saved.owner_id, saved.assignee_id, saved.status) != change.old_work)
+            reviewers=change.reopens or (saved.owner_id, saved.assignee_id, saved.status, saved.parent_id) != change.old_work)
         return saved
 
     @staticmethod
@@ -1249,7 +1249,9 @@ class IssueService:
         """
         parent_id = issue.parent_id
         was_open = issue.status not in CLOSED_STATUSES
+        above = await owner_review.above(issue.id)
         await self._delete_rows(issue)
+        await ticket_changed.ask_above(issue.id, above=above)
         await epics.rederive_parents([parent_id])
         if was_open:
             await epics.notify_children_closed(parent_id, actor_id, "was deleted")

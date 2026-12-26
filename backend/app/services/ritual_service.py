@@ -17,7 +17,8 @@ from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
 from app.services import (
-    claim_review, decided, issue_responses, owner_review, ritual_claims, sprint_rotation, waiting_move, waits,
+    claim_review, decided, issue_responses, owner_review, ritual_claims, sprint_rotation, ticket_changed,
+    waiting_move, waits,
 )
 from app.services.notices import (
     GateCompleted, GateRequested, ReviewRequested, RitualApproved, RitualAttested, RitualGone, RitualRejected,
@@ -1412,6 +1413,7 @@ class RitualService:
         # is a savepoint when a keyed request holds the transaction): what
         # refuses the move (arrears, say) does not undo the attestation.
         await waiting_move.go_on(issue_id, cleared, user_id, warnings)
+        await ticket_changed.ask_above(issue_id)
 
         if answered_no:
             await self._show_again([issue_id])

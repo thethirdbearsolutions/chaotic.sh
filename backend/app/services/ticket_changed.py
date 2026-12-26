@@ -25,13 +25,27 @@ async def ask_though_canceled(issue: OxydeIssue) -> None:
     await RitualService.ask_again(issue.project_id, issue_id=issue.id, of_admins=True)
 
 
+async def ask_above(issue_id: str, *, above: list[tuple[str, str]] | None = None) -> None:
+    """Whoever works on a ticket may no longer answer the reviews of what it
+    is or was under (CHT-2653): ask whoever can. ``above`` when the ticket is
+    gone and they were read before."""
+    from app.services import owner_review
+    from app.services.ritual_service import RitualService  # it moves tickets, so it imports this
+
+    try:
+        for parent_id, project_id in await owner_review.above(issue_id) if above is None else above:
+            await RitualService.ask_again(project_id, issue_id=parent_id)
+    except Exception:
+        logger.exception("Failed to ask who answers the reviews above issue=%s", issue_id)
+
+
 async def follow(
     issue: OxydeIssue, *, reviewers: bool, reopened: bool = False, event: str = "updated",
     shown: list[IssueResponse] | None = None,
 ) -> None:
     """Call it after the change, with the ticket as it is now.
-    ``reviewers``: its owner, its holder or its status is another, so other
-    people may answer its reviews. ``reopened``: it was canceled, which asks
+    ``reviewers``: its owner, its holder, its status or its parent is
+    another, so other people may answer its reviews, or those above it. ``reopened``: it was canceled, which asks
     nobody, so whoever answers is asked again, admins too. ``shown``, when
     given, gets the ticket as open pages are told it."""
     if reviewers:
@@ -41,6 +55,7 @@ async def follow(
             await RitualService.ask_again(issue.project_id, issue_id=issue.id, of_admins=reopened)
         except Exception:
             logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
+        await ask_above(issue.id)
     team_id = await issue_responses.broadcast_issue(issue, event, shown=shown)
     if team_id is None:
         return
