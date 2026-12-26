@@ -4,14 +4,16 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.enums import ApprovalMode, RitualTrigger, SprintStatus, TeamRole
+from app.db import transactions
+from app.enums import ApprovalMode, InboxEntryKind, RitualArtifact, RitualTrigger, SelectionMode, SprintStatus, TeamRole
 from app.oxyde_models.document import OxydeDocumentComment
+from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.project import OxydeProject
-from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualClaim
+from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualClaim, OxydeRitualGroup
 from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.user import OxydeUser
 from app.schemas.agent import AgentCreate
-from app.services import room_service
+from app.services import room_service, sprint_rotation
 from app.services.agent_service import AgentService
 from app.services.team_service import TeamService
 
@@ -273,3 +275,102 @@ async def test_another_admin_cannot_complete_a_held_gate(
     await call("POST", f"/rituals/{rituals['review'].id}/claim", {}, crew["Tern"][1])
     await call("POST", f"/rituals/{rituals['auto'].id}/attest", {}, crew["Wren"][1])
     assert await claims() == {"review": "Tern", "gate": "Test User"}
+
+
+async def test_the_room_hears_each_answer_but_the_last(call, crew, limbo, rituals, test_user):
+    """The crew holds one back until the room is done (CHT-2665)."""
+    tern, headers = crew["Tern"]
+    room = await room_service.of_limbo(limbo.id)
+    await call("POST", f"/rituals/{rituals['review'].id}/attest", {"note": "Read"}, headers)
+    await call("POST", f"/rituals/{rituals['gate'].id}/complete", {"note": "Fine"})
+    await call("POST", f"/rituals/{rituals['review'].id}/approve", {})
+    said = [
+        (tern.id, "I've answered **review**. It waits for an admin to approve it."),
+        (test_user.id, "I've answered **gate**."), (test_user.id, "I've approved **review**."),
+    ]
+    assert await _said(limbo) == said
+    await call("POST", f"/rituals/{rituals['auto'].id}/attest", {"note": "Last"}, headers)
+    assert await room_service.of_limbo(limbo.id) is None
+    after = await OxydeDocumentComment.objects.filter(document_id=room).all()
+    assert not [c for c in after if "**auto**" in c.content]
+
+
+async def test_answering_twice_is_said_once(call, crew, limbo, rituals):
+    _, headers = crew["Tern"]
+    for _ in range(2):
+        await call("POST", f"/rituals/{rituals['auto'].id}/attest", {"note": "Read"}, headers)
+    assert len(await _said(limbo)) == 1
+
+
+async def test_open_pages_hear_of_it_once_it_is_saved(call, crew, limbo, rituals, monkeypatch):
+    """They ask the server again at once, and have to find it there."""
+    heard = []
+
+    async def hears(team_id, event_type, payload, *, project_id):
+        heard.append((event_type, transactions.active()))
+
+    monkeypatch.setattr("app.websocket.broadcast_attestation_event", hears)
+    _, headers = crew["Tern"]
+    path = f"/rituals/{rituals['auto'].id}"
+    await call("POST", f"{path}/claim", {}, headers)
+    await call("DELETE", f"{path}/claim", None, headers)
+    await call("POST", f"{path}/attest", {"note": "Read"}, headers)
+    assert heard == [(event, False) for event in ("ritual_claimed", "ritual_released", "ritual_attested")]
+
+
+async def test_open_pages_hear_of_a_claim(call, crew, limbo, rituals, test_project, monkeypatch):
+    heard = []
+
+    async def hears(team_id, event_type, payload, *, project_id):
+        heard.append((event_type, payload["ritual_name"], payload["sprint_id"], project_id))
+
+    monkeypatch.setattr("app.websocket.broadcast_attestation_event", hears)
+    _, headers = crew["Tern"]
+    path = f"/rituals/{rituals['auto'].id}/claim"
+    await call("POST", path, {}, headers)
+    await call("DELETE", path, None, headers)
+    await call("DELETE", path, None, headers)  # nothing to let go of
+    assert heard == [(e, "auto", limbo.id, test_project.id) for e in ("ritual_claimed", "ritual_released")]
+
+
+async def test_what_is_said_on_signing_off_an_earlier_answer_is_kept(call, crew, limbo, rituals, test_user):
+    """Answered while it was a review, a gate since (CHT-2670)."""
+    tern, headers = crew["Tern"]
+    review = rituals["review"]
+    await call("POST", f"/rituals/{review.id}/attest", {"note": "Read"}, headers)
+    await OxydeRitual.objects.filter(id=review.id).update(approval_mode=ApprovalMode.GATE)
+    await call("POST", f"/rituals/{review.id}/complete", {"note": "I agree"})
+    row = await OxydeRitualAttestation.objects.get(ritual_id=review.id, sprint_id=limbo.id)
+    assert (row.attested_by, row.note) == (tern.id, "Read")
+    assert (row.approved_by, row.approval_note) == (test_user.id, "I agree")
+    assert (await _said(limbo))[-1] == (test_user.id, "I've signed off **review**.")
+    told = await OxydeInboxEntry.objects.filter(recipient_user_id=tern.id, kind=InboxEntryKind.REVIEW_APPROVED).all()
+    assert ["I agree" in (e.body or "") for e in told] == [True]
+
+
+async def test_the_first_answers_link_stays_when_somebody_signs_it_off(call, crew, limbo, rituals):
+    tern, headers = crew["Tern"]
+    review = rituals["review"]
+    await OxydeRitual.objects.filter(id=review.id).update(artifact=RitualArtifact.URL)
+    path = f"/rituals/{review.id}"
+    await call("POST", f"{path}/attest", {"note": "Read", "url": "https://example.com/theirs"}, headers)
+    await OxydeRitual.objects.filter(id=review.id).update(approval_mode=ApprovalMode.GATE)
+    signed = await call("POST", f"{path}/complete", {"note": "Yes", "url": "https://example.com/mine"})
+    assert "yours was not saved" in str(signed["warnings"])
+    row = await OxydeRitualAttestation.objects.get(ritual_id=review.id, sprint_id=limbo.id)
+    assert (row.attested_by, row.artifact_ref) == (tern.id, "https://example.com/theirs")
+
+
+async def test_the_room_hears_only_of_rituals_the_sprint_waits_for(call, crew, limbo, rituals, test_project):
+    _, headers = crew["Tern"]
+    group = await OxydeRitualGroup.objects.create(
+        project_id=test_project.id, name="one", selection_mode=SelectionMode.RANDOM_ONE)
+    for name in ("a", "b"):
+        await OxydeRitual.objects.create(
+            project_id=test_project.id, name=name, prompt="Why?", trigger=RitualTrigger.EVERY_SPRINT,
+            approval_mode=ApprovalMode.AUTO, note_required=False, group_id=group.id)
+    drawn = {r.name for r in await sprint_rotation.pending_rituals(test_project.id, limbo.id)} & {"a", "b"}
+    assert len(drawn) == 1
+    for r in await OxydeRitual.objects.filter(group_id=group.id).all():
+        await call("POST", f"/rituals/{r.id}/attest", {"note": "x"}, headers)
+    assert [text for _, text in await _said(limbo)] == [f"I've answered **{drawn.pop()}**."]

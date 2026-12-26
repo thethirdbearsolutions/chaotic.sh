@@ -14,8 +14,11 @@ same answer and the rest can see what nobody has. Chaotic never picks who.
 * Only whoever holds one hands it on, to somebody who could answer it. They
   or a team admin can let it go.
 
-In the limbo's room, if it has one, each change is said by whoever made it.
+In the limbo's room, if it has one, each change is said by whoever made it,
+and so is an answer (CHT-2665). Pages that show the limbo hear of both
+(CHT-2668).
 """
+import logging
 from datetime import datetime, timedelta, timezone
 
 from app.db.transactions import atomic, take_writer_lock
@@ -26,8 +29,36 @@ from app.oxyde_models.user import OxydeUser
 from app.services import room_service, sprint_rotation
 from app.services.mention_handles import MentionDirectory
 
+logger = logging.getLogger(__name__)
+
 # Shorter than a ticket's: the whole project is stopped meanwhile.
 LEASE = timedelta(minutes=30)
+
+
+async def show_open_pages(ritual: OxydeRitual, sprint_id: str, event_type: str, payload: dict) -> None:
+    """Tell open pages that a sprint ritual was claimed or answered. After
+    the change is saved, and never raises."""
+    try:
+        from app.websocket import broadcast_attestation_event  # it imports the services
+
+        project = await OxydeProject.objects.get_or_none(id=ritual.project_id)
+        if project is not None:
+            await broadcast_attestation_event(project.team_id, event_type, payload, project_id=project.id)
+    except Exception:
+        logger.exception("Failed to broadcast %s for ritual=%s sprint=%s", event_type, ritual.id, sprint_id)
+
+
+async def say_it_is_answered(ritual: OxydeRitual, sprint_id: str, user_id: str, text: str) -> None:
+    """Say so in the limbo's room, so the crew knows which ritual is the
+    last. Call it once the sprint has had its chance to move on: the answer
+    that ends the limbo ends its room, which says so itself. One that the
+    sprint doesn't wait for, as its group drew another, isn't said. Never
+    raises: an answer is one with or without it."""
+    try:
+        if await room_service.of_limbo(sprint_id) and await sprint_rotation.waits_for(ritual, sprint_id):
+            await room_service.say_in_limbo(sprint_id, user_id, text)
+    except Exception:
+        logger.exception("could not say that ritual=%s of sprint=%s was answered", ritual.id, sprint_id)
 
 
 class CannotClaim(ValueError):
@@ -138,7 +169,14 @@ async def claim(
         if taker.id != user.id:
             handle = (await MentionDirectory.for_team(project.team_id)).handle_for(taker.id)
             said = f"**{ritual.name}** is yours now, @{handle}."
-        return made, await room_service.say_in_limbo(sprint_id, user.id, said)
+        room_id = await room_service.say_in_limbo(sprint_id, user.id, said)
+    await _show_claim(ritual, sprint_id, "ritual_claimed")
+    return made, room_id
+
+
+async def _show_claim(ritual: OxydeRitual, sprint_id: str, event_type: str) -> None:
+    await show_open_pages(
+        ritual, sprint_id, event_type, {"ritual_id": ritual.id, "ritual_name": ritual.name, "sprint_id": sprint_id})
 
 
 async def release(ritual: OxydeRitual, user, holder_id: str | None = None) -> bool:
@@ -155,4 +193,5 @@ async def release(ritual: OxydeRitual, user, holder_id: str | None = None) -> bo
         whose = "" if holder_id == user.id else f", which {(await OxydeUser.objects.get(id=holder_id)).name} had"
         await room_service.say_in_limbo(
             sprint.id, user.id, f"I've let go of **{ritual.name}**{whose}: anyone can take it.")
-        return True
+    await _show_claim(ritual, sprint.id, "ritual_released")
+    return True

@@ -14,7 +14,7 @@ import { getMyIssues, setMyIssues, renderMyIssues, loadMyIssues, loadDashboardAc
 import { renderIssues } from './issue-list.js';
 import { loadIssues } from './issues-view.js';
 import { loadBoard, scheduleBoardRefresh } from './board.js';
-import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds } from './sprints.js';
+import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds, refreshOpenLimbo } from './sprints.js';
 import { loadProjects, renderProjects } from './projects.js';
 import { loadEpics } from './epics.js';
 import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
@@ -557,6 +557,10 @@ function handleRelation(data) {
 }
 
 function handleAttestation(data) {
+    if (data.sprint_id) {
+        refreshOpenLimbo();
+        return;
+    }
     if (isViewingIssueDetail(data.issue_id)) {
         refreshOpenDetail(data.issue_id);
     }
@@ -703,6 +707,7 @@ function handleSprint(data, { type } = {}) {
     // view) so an Issues view filtering by Current Sprint re-resolves
     // instead of silently querying the now-completed sprint (CHT-1212).
     clearCachedCurrentSprintIds();
+    refreshOpenLimbo(); // it may be over, cleared by an admin (CHT-2668)
     // A renamed sprint shows its new name on sprint documents (CHT-2171).
     noteSprintChanged(data);
     if (getCurrentView() === 'sprints') {
@@ -746,6 +751,7 @@ function handleReconnected() {
     // The unread badge is visible from every view, not just 'inbox', so
     // refresh it unconditionally on any reconnect (cheap: one count query).
     refreshInboxUnreadCount();
+    refreshOpenLimbo();
     if (view === 'issues') {
         loadIssues().catch(e => console.error('Failed to resync issues:', e));
     } else if (view === 'my-issues') {
