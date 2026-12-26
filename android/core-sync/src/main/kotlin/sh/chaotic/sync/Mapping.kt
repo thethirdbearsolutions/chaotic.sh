@@ -127,9 +127,8 @@ private fun PendingRitualResponse.waitsFor(): String {
 }
 
 /** With its day: a card may be read long after it was fetched, and a claim holds for half an hour. */
-internal fun localTime(millis: Long): String =
-    DateTimeFormatter.ofPattern("HH:mm 'on' d MMM", Locale.ENGLISH)
-        .format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+internal fun localTime(millis: Long): String = DateTimeFormatter.ofPattern("HH:mm 'on' d MMM", Locale.ENGLISH)
+    .format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
 
 internal fun IssueResponse.toIssue(teamId: String) = Issue(
     id = id,
