@@ -81,8 +81,13 @@ class Table(_RichTable):
 
 
 
+# What a terminal obeys: C0 but for tab and newline, DEL, and C1.
+_CONTROLS = dict.fromkeys(c for c in (*range(0x20), *range(0x7F, 0xA0)) if chr(c) not in "\t\n")
+
+
 class LineConsole(Console):
-    """A Rich console that prints a plain line of text whole (CHT-2211).
+    """A Rich console that prints a plain line of text whole (CHT-2211), and
+    text without the control codes a terminal would obey (CHT-2671).
 
     `print` of nothing but strings (an error, the hint under it naming a
     command, a warning) is soft-wrapped: no newline is inserted at the
@@ -96,3 +101,14 @@ class LineConsole(Console):
         if "soft_wrap" not in kwargs:
             kwargs["soft_wrap"] = bool(objects) and all(isinstance(o, str) for o in objects)
         return super().print(*objects, **kwargs)
+
+    def render(self, renderable, options=None):
+        """Titles, comments and prompts are somebody else's words, and could
+        move the cursor, hide a line or rename the window. Rich drops only a
+        few such codes. Its own (a colour, a link, a spinner's) are not in a
+        segment's text, or say that they are controls."""
+        for segment in super().render(renderable, options):
+            if segment.control or segment.text.isprintable():
+                yield segment
+            else:
+                yield segment._replace(text=segment.text.translate(_CONTROLS))
