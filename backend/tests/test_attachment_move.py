@@ -17,7 +17,7 @@ from app.services.attachment_service import AttachmentService, BlobStore
 from app.services.s3 import S3, StorageUnavailable
 
 from .test_attachment_bucket import (  # noqa: F401 -- the fixtures
-    DAY, GRACE, _begun_long_ago, _content, _down, _storage_is, bucket, settings_env, storage,
+    DAY, GRACE, _begun_long_ago, _content, _down, _storage_is, bucket, settings_env,
 )
 from .test_attachments import JPEG, PNG, _temp_files, _upload
 

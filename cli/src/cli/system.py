@@ -1,7 +1,7 @@
 """System commands for self-hosted server management.
 
 The system commands manage the lifecycle of a local Chaotic server installation:
-install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, audit.
+install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, attachments, audit.
 
 There is no standalone `migrate` command -- migrations run automatically
 inside install/upgrade -- and no `uninstall` command.
