@@ -1,13 +1,14 @@
 /** One issue: on its own page, on the desk, beside triage, and in a peek. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { nameOf, openBlockers, answerOn, change, changes, childrenOf, data, flush, isNew, isOpen, loadThread, renamed, reply, decided } from './data.ts';
-import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus, type Decision } from './commands.tsx';
-import { byName, type Line } from './desk.ts';
+import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickStatus, real, type Decision } from './commands.tsx';
+import { byName, unplaced, type Line } from './desk.ts';
 import { Prose, Shown, Writing, type Hand } from './editor.tsx';
 import { mark } from './files.ts';
 import { land, listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
 import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon, once, useLetGo, verdictName } from './ui.tsx';
+import { thereAndBack } from './past.ts';
 import { ago, day, kindName, points, priorityName, priorityRank, statusName, statusRank } from './words.ts';
 
 export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boolean; line?: Line }) {
@@ -47,8 +48,8 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                     {/* What was asked for stays the same field when an approval comes or goes. */}
                     <div className={wants ? 'beside' : undefined}>
                         <section>{wants && <h3>What was asked for</h3>}<Description key={`d${same}`} issue={i} /></section>
-                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{asker && <Face id={asker} />}{wants.requested_by_name}{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}<span className="gap" />{wants.ritual_name}</h3>
-                            {wants.ritual_prompt && <p className="note">Asked: {wants.ritual_prompt}</p>}
+                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{asker && <Face id={asker} />}{wants.requested_by_name}{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}</h3>
+                            {wants.ritual_prompt && <p className="note">“{wants.ritual_name}” asks: {wants.ritual_prompt}</p>}
                             {wants.attestation_note ? <Prose md={wants.attestation_note} /> : <p className="note">Nothing yet. It waits for your word.</p>}</section>}
                     </div>
                     {wants && <Choice yes="Approve" no="Send back" on={{ kind: 'approval', issue: i, approval: wants }} />}
@@ -90,13 +91,18 @@ export const Choice = ({ yes, no, on, children }: { yes: string; no?: string; on
 function WhatWasSaid({ issue: i }: { issue: Issue }) {
     const d = decided(i);
     return d && <section className="verdict" data-verdict={d.verdict} aria-label="What was decided">
-        <header><Icon is={d.verdict === 'approved' ? 'check' : 'reply'} /><b>{verdictName[d.verdict]} by {d.by_id === data.me ? 'you' : who(d.by_id, d.by_name)}</b>{d.at && <time className="note" title={new Date(d.at).toLocaleString()}>{ago(d.at)}</time>}<span className="gap" /><span className="note">{d.ritual_name}</span></header>
+        <header><Icon is={d.verdict === 'approved' ? 'check' : 'reply'} /><b>{verdictName[d.verdict]} by {d.by_id === data.me ? 'you' : who(d.by_id, d.by_name)}</b>{d.at && <time className="note" title={new Date(d.at).toLocaleString()}>{ago(d.at)}</time>}<span className="gap" /><span className="note">for “{d.ritual_name}”</span></header>
         {d.note && <Prose md={d.note} />}
     </section>;
 }
-function Place({ issue: i }: { issue: Issue }) {
+export function Place({ issue: i }: { issue: Issue }) {
     const d = decisionOn(i);
-    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{i.priority === 'no_priority' && !i.assignee_id ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed in the backlog. Accept moves it to Todo.'}</p></Choice>;
+    // Still in front of you, so that no click lands on another: say why the list goes on without it.
+    if (where().view === 'triage' && !current.ids.includes(i.id) && d?.kind !== 'approval') {
+        const says = `${d ? unplaced(i) ? 'It doesn’t fit this list any more' : 'It has been placed' : `It’s ${statusName[i.status]} now`}, and stays here until you go on.`;
+        return d ? <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{says} Accept moves it to Todo.</p></Choice> : <section className="decide" aria-label="Nothing to decide"><p className="note">{says}</p></section>;
+    }
+    return d?.kind === 'triage' && <Choice yes="Accept" no="Cancel ticket" on={d}><p className="note">{unplaced(i) ? 'New, and not placed yet. Accept moves it to Todo.' : 'Placed: it’s in the backlog, and leaves this list when you do. Accept moves it to Todo instead.'}</p></Choice>;
 }
 
 function Description({ issue: i }: { issue: Issue }) {
@@ -190,7 +196,7 @@ function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words'
     useEffect(() => { current.reply = () => { editor.current?.focus(); end.current?.scrollIntoView({ block: 'nearest' }); }; }, []);
     const bits = useMemo(() => {
         const all: Bit[] = [...(comments ?? []).map((c) => ({ at: c.created_at, c })), ...(activity ?? []).map((a) => ({ at: a.created_at, a, text: say(a) ?? undefined })).filter((b) => b.text)];
-        return all.sort((a, b) => a.at.localeCompare(b.at));
+        return thereAndBack(all.sort((a, b) => a.at.localeCompare(b.at)));
     }, [comments, activity]);
     // Long runs of small changes fold; what people said never does.
     const folded = every ? bits : bits.filter((b, n) => b.c || (b.a?.activity_type === 'ritual_attested' && b.a.new_value) || n === 0 || !bits[n + 1]?.a || !bits[n - 1]?.a);
@@ -214,7 +220,7 @@ function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words'
             {data.unread.has(i.id) && <p className="event" role="alert"><span>What was said here could not be loaded. Trying again…</span></p>}
             {!activity && !isNew(i.id) && !data.unread.has(i.id) && <p className="event loading"><span>Loading what was said…</span></p>}
             {folded.map((b) => b.c && above && b.c.author_id === above.by && b.c.content.trim() === above.text.trim() ? (
-                <p key={b.c.id} className="event"><Face id={b.c.author_id ?? 'gone'} size={14} /><span><b>{who(b.c.author_id, b.c.author_name)}</b> said what’s at the top</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
+                <p key={b.c.id} className="event"><Face id={b.c.author_id ?? 'gone'} size={14} /><span><b>{who(b.c.author_id, b.c.author_name)}</b> wrote the words at the top of this page</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
             ) : b.c ? (
                 <Remark key={b.c.id} said={b.c} />
             ) : b.a!.activity_type === 'ritual_attested' && b.a!.new_value && b.a!.new_value !== shown ? (
@@ -235,7 +241,8 @@ function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words'
 }
 
 export function Properties({ issue: i, on }: { issue: Issue; on?: Subject }) {
-    const s: Subject = on ?? { get issues() { return [data.issues.get(changes.real(i.id)) ?? i]; }, apply: (p, label) => { change([i.id], p, label); } };
+    // As by key: in triage a ticket you've placed stays under your hand.
+    const s: Subject = on ?? real([i.id]);
     const sprint = data.sprints.find((x) => x.id === i.sprint_id), epic = i.parent_id ? data.issues.get(i.parent_id) : null;
     const row = (part: string, name: string, make: (s: Subject) => MenuSpec, icon: React.ReactNode, value: React.ReactNode, empty = false) => (
         <button className="prop" data-prop={part} data-empty={empty || undefined} title={name} onClick={(e) => show({ ...make(s), at: e.currentTarget.getBoundingClientRect(), about: undefined })}>{icon}<span>{value}</span></button>

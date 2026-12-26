@@ -14,7 +14,7 @@ one() { # name port
     node "$here/seed.mjs" "$base" 200 > "$work/$1.json" && python3 "$here/age.py" "$work/$1.db" \
         && BASE="$base" timeout --foreground 600 node "$here/$1.mjs" "$work/$1.json" > "$work/$1.out" 2>&1
 }
-runs=(); names=(writing undo ten desk gone unseen several words recall decided epics pictures documents); bad=0
+runs=(); names=(writing undo ten desk gone unseen several words recall decided epics pictures documents triage); bad=0
 # Free ones, all held until the last is picked: on a taken port a script would
 # test whatever server is there.
 ports=($(python3 -c 'import socket, sys

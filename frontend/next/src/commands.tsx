@@ -29,9 +29,9 @@ export function targets(): string[] {
     return p.focus && data.issues.has(p.focus) ? [p.focus] : [];
 }
 /** As they are now, not as they were when a menu opened: several labels can be picked from one. */
-const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
+export const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
     const p = at();
-    if (where().view === 'triage') { if (ids.length === 1) p.stay.add(ids[0]); }
+    if (where().view === 'triage') for (const id of ids) p.stay.add(id);
     p.whole = undefined;
     change(ids, patch, label);
     if (where().view === 'triage') for (const id of ids) { const i = data.issues.get(changes.real(id)); if (i) p.mine.set(id, (p.mine.get(id) ?? new Set()).add(how(i))); }
