@@ -350,3 +350,10 @@ def test_other_storage_settings_the_cli_accepts_start_the_server(name, field, ra
 @pytest.mark.parametrize("raw", ["1MiB", "1TiB"])
 def test_the_cache_size_the_cli_accepts_starts_the_server(raw):
     assert _server_takes(attachment_cache_bytes=cli_settings.normalize("CHAOTIC_ATTACHMENT_CACHE_BYTES", raw)[0])
+
+
+def test_the_cli_knows_how_long_an_unused_file_is_kept():
+    from app.services.attachment_service import ORPHAN_GRACE_SECONDS
+
+    system = (_PATH.parent / "system.py").read_text()
+    assert f"\n_BUCKET_KEEPS_DAYS = {ORPHAN_GRACE_SECONDS // 86400}\n" in system

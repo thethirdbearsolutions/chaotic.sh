@@ -597,6 +597,10 @@ def check_combination(settings: dict[str, str], skip: frozenset[str] = frozenset
     if len(missing) < len(S3_NEEDED) and (missing := [name for name in missing if name not in skip]):
         warnings.append(f"Attachments go in a bucket, and {' and '.join(missing)} "
                         f"{'is' if len(missing) == 1 else 'are'} not set: none can be stored, or fetched from there")
+    storage = urlsplit(settings.get("CHAOTIC_S3_ENDPOINT") or "")
+    if storage.scheme == "http" and storage.hostname not in _LOOPBACK_HOSTS:
+        warnings.append("CHAOTIC_S3_ENDPOINT is plain http: attachments cross the network readable. Use https if "
+                        "the service has it")
     retire = settings.get("MCP_LEGACY_RETIRE_DATE")
     if retire and not settings.get("MCP_LEGACY_SHARED_KEY_IDS"):
         warnings.append("MCP_LEGACY_RETIRE_DATE is set but MCP_LEGACY_SHARED_KEY_IDS is not: "

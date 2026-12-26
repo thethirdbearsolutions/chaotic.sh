@@ -1411,6 +1411,13 @@ class TestAttachmentsInABucket:
         errors, (warning,) = ss.check({"settings": {k: v for k, v in self.ALL.items() if k != missing}})
         assert errors == [] and f"{missing} is not set" in warning and PASSWORD not in warning
 
+    @pytest.mark.parametrize("endpoint, said", [
+        ("http://storage.example.com", True), ("http://localhost:9000", False), ("http://127.0.0.1:9000", False),
+    ])
+    def test_plain_http_to_another_machine_is_a_warning(self, endpoint, said):
+        _, warnings = ss.check({"settings": {**self.ALL, "CHAOTIC_S3_ENDPOINT": endpoint}})
+        assert any("plain http" in w for w in warnings) == said
+
     def test_an_unusable_one_is_said_once(self):
         errors, warnings = ss.check({"settings": {**self.ALL, "CHAOTIC_S3_BUCKET": "my/files"}})
         assert len(errors) == 1 and warnings == []

@@ -10,6 +10,7 @@ import hashlib
 import io
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -121,9 +122,20 @@ class TestCreateBackup:
 
 # Backs up the database of the directory it is given, and kills itself at
 # the named moment, as a power cut or the out-of-memory killer would.
+# Copies a backup, begins to date its files as a restore does, and is killed
+# before it ends.
+_KILLED_DATING = """
+import os, shutil, signal, sqlite3, sys
+shutil.copy(sys.argv[1], sys.argv[2])
+conn = sqlite3.connect(sys.argv[2])
+conn.execute("PRAGMA journal_mode=DELETE")
+conn.execute("PRAGMA cache_size=1")  # so that it writes into the file before it ends
+conn.execute("UPDATE stored_files SET last_used_at = '2026-01-01 00:00:00'")
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+
 _KILLED = """
 import os, signal, sys
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from cli import system
 
@@ -1175,7 +1187,7 @@ class TestWhatARestoreReplacesIsKept:
         for used, deleting in bucket_files():
             assert abs(datetime.fromisoformat(used) - now) < timedelta(minutes=1) and deleting is None
             assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", used)  # compared as text
-        assert "more than 30 days old" not in output and "no attachments archive" not in output
+        assert "more than 30 days old" not in output
         assert not list(restore.db.parent.glob("*.restoring*"))
         assert not any(path.exists() for path in system._sidecars(restore.db))
 
@@ -1193,8 +1205,31 @@ class TestWhatARestoreReplacesIsKept:
         assert seen and seen[0] > "2020"
 
     def test_an_old_backup_says_what_may_be_gone(self, restore, bucket_files):
-        os.utime(restore.backup, (1_000_000_000, 1_000_000_000))
+        """By its name: it was copied here from another machine today."""
+        old = restore.backup.with_name("chaotic.db.backup-20200102-030405")
+        restore.backup.rename(old)
         assert "more than 30 days old" in restore()
+
+    def test_a_restore_killed_while_dating_them_does_not_reach_the_next(self, restore, bucket_files, tmp_path):
+        """Its journal lies where the next one's copy goes, and SQLite would
+        write the first backup's pages into that."""
+        with contextlib.closing(sqlite3.connect(restore.backup)) as conn, conn:
+            conn.executemany("INSERT INTO stored_files VALUES (?, '2001-01-01 00:00:00.5', NULL)",
+                             ((f"first {n:06}",) for n in range(20_000)))
+        second = restore.backup.with_name("chaotic.db.backup-20990102-030405")
+        shutil.copy(restore.backup, second)
+        with contextlib.closing(sqlite3.connect(second)) as conn, conn:
+            conn.execute("UPDATE stored_files SET sha256 = replace(sha256, 'first', 'other')")
+        staging = restore.db.with_name("chaotic.db.restoring")
+        killed = subprocess.run([sys.executable, "-c", _KILLED_DATING, str(restore.backup), str(staging)])
+        assert killed.returncode == -signal.SIGKILL
+        assert system._sidecars(staging) and staging.with_name(staging.name + "-journal").stat().st_size > 512
+
+        restore(second.name)
+
+        with contextlib.closing(sqlite3.connect(restore.db)) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM stored_files WHERE sha256 LIKE 'other%'").fetchone() == (20_000,)
+        assert not list(restore.db.parent.glob("*.restoring*"))
 
     def test_it_is_restored_even_if_they_cannot_be_dated(self, restore, bucket_files):
         with contextlib.closing(sqlite3.connect(restore.backup)) as conn, conn:
@@ -1300,7 +1335,6 @@ class TestWhatARestoreReplacesIsKept:
 
 _KILLED_RESTORING = """
 import os, shutil, signal, sys
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from cli import system
 

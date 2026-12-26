@@ -31,7 +31,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -2076,6 +2076,16 @@ _SQLITE_COMPANIONS = ("-journal", "-wal", "-shm")
 _REPLACED = "chaotic.db.replaced-"
 
 
+def _made_at(backup: Path) -> float:
+    """When a backup was made, by its name: one copied from another machine
+    has the date of the copying. By its date if the name does not say."""
+    stamp = backup.name.removeprefix(_REPLACED).removeprefix("chaotic.db.backup-")
+    try:
+        return datetime.strptime(stamp[:15], "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return backup.stat().st_mtime
+
+
 def list_replaced() -> list[Path]:
     """The databases that restores and failed upgrades replaced, newest first."""
     return sorted((path for path in DATA_DIR.glob(f"{_REPLACED}*") if not path.name.endswith(_SQLITE_COMPANIONS)),
@@ -2424,6 +2434,9 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
     wal = _sidecars(DATABASE_PATH)[0]
     kept = None
     try:
+        # A journal that a restore killed halfway left beside its copy would
+        # be applied to this one.
+        _remove_database(staging)
         _copy_database(backup_path, staging)
         with open(staging, "rb") as f:
             os.fsync(f.fileno())
@@ -5071,7 +5084,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
         archive = attachments_backup_for(backup_path)
         store = attachments_dir()
         in_bucket = _files_in_bucket(backup_path)
-        if in_bucket and time.time() - backup_path.stat().st_mtime > _BUCKET_KEEPS_DAYS * 86400:
+        if in_bucket and time.time() - _made_at(backup_path) > _BUCKET_KEEPS_DAYS * 86400:
             console.print(f"[yellow]This backup is more than {_BUCKET_KEEPS_DAYS} days old. Attachments deleted since "
                           "may be gone from the bucket for good; those answer 410.[/yellow]")
         if archive.exists() and _configured_attachments_dir() and not store.is_dir():
@@ -5097,7 +5110,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
                 note = f" ({skipped} archive entries skipped: not attachment files, or damaged)" if skipped else ""
                 console.print(f"[green]Attachments restored: {esc(files)} file(s) put back into "
                               f"{esc(store)}{esc(note)}.[/green]")
-        elif not in_bucket:
+        else:
             console.print("[dim]This backup has no attachments archive; the attachments on disk were left as they are.[/dim]")
         done = f"The database was restored{'; its attachments were not, see above' if attachments_failed else ''}."
 

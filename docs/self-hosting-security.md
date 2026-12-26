@@ -677,9 +677,9 @@ chaotic system config check                                             # then r
 - **On the disk** stays a cache of the files read lately, 256 MiB unless
   `CHAOTIC_ATTACHMENT_CACHE_BYTES` says otherwise.
 - **If the service doesn't answer**, or one of the first four settings is
-  missing, attaching and opening files answers 503
-  `attachment_storage_unavailable`, and the log says why. Everything else
-  works. Each call gets 30 seconds, so a 10 MiB file needs a line of about
+  missing, attaching a file answers 503 `attachment_storage_unavailable`, as
+  does opening one that isn't on the disk or in the cache. The log says why.
+  Everything else works. Each call gets 30 seconds, so a 10 MiB file needs a line of about
   3 Mbit/s.
 - **A deleted file** stays in the bucket for 30 days, as on the disk.
 - **Backups:** `chaotic system backup` doesn't copy the bucket, which then
