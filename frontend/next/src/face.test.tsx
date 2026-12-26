@@ -6,7 +6,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 vi.stubGlobal('indexedDB', { open: () => ({}) });
 vi.stubGlobal('fetch', () => new Promise(() => {}));
-const { changes, data, useData } = await import('./data.ts');
+const { changes, data } = await import('./data.ts');
+const { useData } = await import('./redraw.ts');
 const { Face } = await import('./ui.tsx');
 
 const finch = { id: 'finch', name: 'Finch', is_agent: true, owner_name: 'Ada', kind: 'assistant' };
