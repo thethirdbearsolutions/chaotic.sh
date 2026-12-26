@@ -514,7 +514,7 @@ def register(cli):
     @click.option("--attest", "attest_specs", multiple=True, metavar="RITUAL:NOTE",
                   help="Attest a specific pending ticket ritual with its own note "
                        "before applying the update (repeatable), e.g. "
-                       "--attest 'close-gate:ADR written'. Unlike "
+                       "--attest 'close-gate:ADR written' (the note may be @FILE, or - for stdin). Unlike "
                        "--unceremoniously-attest-all-rituals this is per-ritual "
                        "and deliberate (CHT-1326).")
     @_main().require_auth
