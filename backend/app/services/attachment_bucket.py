@@ -138,6 +138,10 @@ class AttachmentBucket:
         except TimeoutError as exc:
             raise StorageUnavailable(f"{sha256} was not stored in time") from exc
 
+    async def written(self, sha256: str) -> datetime | None:
+        """When the file was last stored; None if it is not there."""
+        return await self.s3.modified_at(self._key(sha256))
+
     async def adopt(self, sha256: str, size: int) -> None:
         """Write down a file that was found here, though the row does not
         say so."""

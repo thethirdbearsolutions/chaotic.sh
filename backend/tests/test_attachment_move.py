@@ -1,19 +1,24 @@
 """Moving attachments from the disk into the bucket (CHT-2714)."""
+import contextlib
 import hashlib
 import os
 import signal
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
 from oxyde import execute_raw
 
+import app.main as main_module
+from app.db import transactions
 from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.stored_file import OxydeStoredFile
-from app.services import attachment_move, s3
-from app.services.attachment_move import run
+from app.services import attachment_bucket, attachment_move, s3
+from app.services.attachment_move import run, say_which_bucket
 from app.services.attachment_service import AttachmentService, BlobStore
 from app.services.s3 import S3, StorageUnavailable
 
@@ -48,12 +53,14 @@ def _clear_disk():
 @pytest_asyncio.fixture
 async def old(client, auth_headers, test_issue, bucket, settings_env):  # noqa: F811
     """Two files attached before there was a bucket, one of them twice.
-    The settings are on again."""
+    The settings are on again, and the server was restarted since."""
     was = {f"CHAOTIC_S3_{name}": os.environ[f"CHAOTIC_S3_{name}"] for name in NAMES}
     settings_env(**dict.fromkeys(was, ""))
     files = [(await _upload(client, auth_headers, test_issue.id, data)).json() for data in (PNG, JPEG, PNG)]
     settings_env(**was)
     assert bucket.keys() == [] and _on_disk(PNG, JPEG) == [True, True]
+
+    say_which_bucket()
 
     async def opens():
         """Every attachment, not from the cache."""
@@ -236,6 +243,150 @@ class TestMove:
         assert bucket.keys() == []
 
 
+class TestClear:
+    async def test_the_disk_is_cleared_and_everything_opens(self, old, capsys):
+        await run()
+
+        assert await run("clear") == 0
+
+        assert _on_disk(PNG, JPEG) == [False, False]
+        assert "Deleted from the disk: 2 files" in capsys.readouterr().out
+        await old()
+        assert await run("clear") == 0  # nothing left to do
+        assert await run() == 0
+
+    @pytest.mark.parametrize("how, why", [
+        ("not copied", "not in the bucket"), ("gone", "not in the bucket"), ("damaged", "damaged in the bucket"),
+        ("outage", "ConnectError"),
+    ])
+    async def test_one_file_that_is_not_there_and_nothing_is_deleted(
+        self, old, bucket, how, why, capsys,  # noqa: F811
+    ):
+        if how != "not copied":
+            await run()
+        if how == "gone":
+            bucket.delete(_key(PNG))
+        if how == "damaged":
+            bucket.write(_key(PNG), b"x" * len(PNG))
+        with _storage_is(_down) if how == "outage" else contextlib.nullcontext():
+            assert await run("clear") == 1
+        assert _on_disk(PNG, JPEG) == [True, True]
+        out = capsys.readouterr().out
+        assert "so none was deleted" in out and "Deleted from the disk: 0 files" in out and why in out
+
+    async def test_not_while_the_server_reads_the_disk_alone(self, old, settings_env, capsys):  # noqa: F811
+        await run()
+        was = {f"CHAOTIC_S3_{name}": os.environ[f"CHAOTIC_S3_{name}"] for name in NAMES}
+        settings_env(**dict.fromkeys(was, ""))
+        say_which_bucket()  # it was started like this
+        settings_env(**was)
+
+        assert await run("clear") == 1
+        assert "Restart it" in capsys.readouterr().out and _on_disk(PNG, JPEG) == [True, True]
+
+    async def test_nor_while_it_uses_another_bucket(self, old, settings_env):  # noqa: F811
+        await run()
+        settings_env(CHAOTIC_S3_BUCKET="other")
+        say_which_bucket()
+        settings_env(CHAOTIC_S3_BUCKET="files")
+
+        assert await run("clear") == 1 and _on_disk(PNG, JPEG) == [True, True]
+
+    @pytest.mark.parametrize("starts_with_it", [True, False])
+    async def test_a_server_says_so_as_it_starts(self, old, settings_env, starts_with_it):  # noqa: F811
+        note = BlobStore().root / attachment_move._IN_USE
+        if starts_with_it:
+            note.unlink()
+        else:
+            settings_env(**{f"CHAOTIC_S3_{name}": "" for name in NAMES})
+
+        with patch.object(main_module.settings, "secret_key", "a-real-secret-for-this-test"), \
+             patch.object(main_module, "mcp_lifespan", contextlib.nullcontext), \
+             patch.object(main_module, "init_oxyde", new=AsyncMock()), \
+             patch.object(main_module, "close_oxyde", new=AsyncMock()):
+            async with main_module.lifespan(main_module.app):
+                assert note.exists() is starts_with_it
+
+    @pytest.mark.parametrize("change", ["restarted without it", "gone", "damaged row", "let go"])
+    async def test_what_changed_since_it_was_checked_is_kept(
+        self, old, bucket, monkeypatch, change, capsys,  # noqa: F811
+    ):
+        await run()
+        real, asked = attachment_bucket.AttachmentBucket.written, []
+
+        async def written(self, sha256):
+            """Between the check of all and the first deletion."""
+            if not asked:
+                if change == "restarted without it":
+                    (BlobStore().root / attachment_move._IN_USE).unlink()
+                if change == "gone":
+                    bucket.delete(_key(PNG))
+                if change == "damaged row":
+                    await OxydeStoredFile.objects.filter(sha256=_sha(PNG)).update(deleting_at=datetime.now(timezone.utc))
+                if change == "let go":
+                    await OxydeAttachment.objects.filter(sha256=_sha(PNG)).delete()
+            asked.append(sha256)
+            return await real(self, sha256)
+
+        monkeypatch.setattr(attachment_bucket.AttachmentBucket, "written", written)
+
+        assert await run("clear") == (0 if change == "let go" else 1)
+        assert _on_disk(PNG, JPEG) == [True, change == "restarted without it"]
+        out = capsys.readouterr().out
+        assert f"Deleted from the disk: {'0 files' if change == 'restarted without it' else '1 file'} (" in out
+
+    async def test_the_look_and_the_deletion_are_under_the_writer_lock(self, old, monkeypatch):
+        await run()
+        real, locked = Path.unlink, []
+
+        def unlink(self, missing_ok=False):
+            if self.name in (_sha(PNG), _sha(JPEG)):
+                locked.append(transactions.active())
+            real(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+        await run("clear")
+        assert locked == [True, True]
+
+    async def test_a_file_that_cannot_be_deleted_does_not_stop_the_rest(self, old, monkeypatch, capsys):
+        await run()
+        real = Path.unlink
+
+        def unlink(self, missing_ok=False):
+            if self.name == min(_sha(PNG), _sha(JPEG)):
+                raise PermissionError(13, "Permission denied")
+            real(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+
+        assert await run("clear") == 1
+        out = capsys.readouterr().out
+        assert "Deleted from the disk: 1 file (" in out and "Permission denied" in out
+
+    @pytest.mark.parametrize("when", ["before it is opened", "before it is sent"])
+    async def test_a_file_deleted_as_it_is_read_opens_all_the_same(
+        self, old, client, auth_headers, monkeypatch, when,
+    ):
+        await run()
+        owner, name = ((AttachmentService, "file_of") if when == "before it is opened"
+                       else (AttachmentService, "open_file"))
+        real = getattr(owner, name)
+
+        async def then_deleted(self, attachment):
+            found = await real(self, attachment)
+            BlobStore().path_for(attachment.sha256).unlink(missing_ok=True)
+            return found
+
+        monkeypatch.setattr(owner, name, then_deleted)
+        await old()
+
+    async def test_part_of_a_file_can_still_be_asked_for(self, old, client, auth_headers):
+        row = await OxydeAttachment.objects.filter(sha256=_sha(PNG)).first()
+        part = await client.get(f"/api/attachments/{row.id}/content", headers={**auth_headers, "Range": "bytes=2-5"})
+
+        assert part.status_code == 206 and part.content == PNG[2:6]
+
+
 _STEPS = """
 import os, signal, sys
 from app.services import attachment_move, attachment_bucket
@@ -260,6 +411,7 @@ def killed_around(owner, name):
 killed_around(S3, "put")
 killed_around(S3, "get")
 killed_around(attachment_bucket.AttachmentBucket, "_expect")
+killed_around(attachment_move.Mover, "_delete_from_disk")
 attachment_move.command_line(sys.argv[2:])
 """
 
@@ -276,3 +428,17 @@ async def test_killed_at_any_step_every_file_opens_and_it_can_go_on(old, bucket)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert step > 5 and len(bucket.keys()) == 2
     assert "Already there: 2" in ran.stdout
+
+
+async def test_killed_while_it_clears_the_disk(old, bucket):  # noqa: F811
+    await run()
+    seen = set()
+    for step in range(1, 100):
+        ran = subprocess.run([sys.executable, "-c", _STEPS, str(step), "clear"], cwd=BACKEND, env=os.environ,
+                             capture_output=True, text=True)
+        await old()
+        seen.add(tuple(_on_disk(PNG, JPEG)))
+        if ran.returncode != -signal.SIGKILL:
+            break
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert len(seen) == 3 and _on_disk(PNG, JPEG) == [False, False]  # all, one, none

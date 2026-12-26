@@ -697,7 +697,7 @@ chaotic system attachments move-to-bucket   # copies, reads each file back and c
 ```
 
 - **Nothing is deleted from the disk.** The copies there are still the ones
-  that are read.
+  that are read, until you clear the disk (see below).
 - **Stop it and run it again** as you like: it only sends what's missing. It
   reads back what's there each time, which some services charge for.
 - **At the end** it names the attachments whose file couldn't be copied, or
@@ -709,6 +709,20 @@ chaotic system attachments move-to-bucket   # copies, reads each file back and c
   if you need one of those.
 - **It uses the settings** in `chaotic system config`, the service file and
   its drop-ins, but doesn't see those in an `EnvironmentFile=`.
+
+**Clearing the disk** afterwards is a command of its own, if you need the
+space:
+
+```bash
+chaotic system attachments clear-disk --bucket-has-the-only-copy
+```
+
+- **Afterwards the bucket has the only copy**, and `chaotic system backup`
+  doesn't include it. Better wait until you have another copy of the bucket.
+  Without the flag, the command only says this.
+- **It reads every file back once more**, and deletes nothing unless all of
+  them are there and whole. Stopped halfway, it can be run again.
+- **It refuses** if the server was last started without the bucket.
 
 This has been tested against a stand-in for S3, not yet against a real
 service. Try it with a test server first, with a bucket of its own.

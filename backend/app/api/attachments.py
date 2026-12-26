@@ -9,7 +9,7 @@ only with a credential: there is no public or signed address.
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, BinaryIO
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
@@ -355,6 +355,19 @@ def _matches(if_none_match: str | None, etag: str) -> bool:
     return "*" in tags or etag in tags
 
 
+class _OpenFileResponse(FileResponse):
+    """A file that may lose its name before it is sent. FileResponse opens
+    by name, so it gets the one that the open file has in this process."""
+
+    def __init__(self, file: BinaryIO, **kwargs):
+        super().__init__(f"/dev/fd/{file.fileno()}", **kwargs)
+        self._file = file
+
+    async def __call__(self, scope, receive, send) -> None:
+        with self._file:
+            await super().__call__(scope, receive, send)
+
+
 @router.get("/{attachment_id}/content", response_class=FileResponse)
 @reads
 async def download_attachment(
@@ -382,10 +395,10 @@ async def download_attachment(
     if unchanged and service.bucket is not None:  # not fetched for nobody
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     try:
-        path = await service.file_of(attachment)
+        file = await service.open_file(attachment)
     except StorageUnavailable as exc:
         raise _storage_unavailable(exc) from exc
-    if path is None:
+    if file is None:
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
             detail={
@@ -394,8 +407,9 @@ async def download_attachment(
             },
         )
     if unchanged:
+        file.close()
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
-    return FileResponse(path, media_type=media_type, headers=headers)
+    return _OpenFileResponse(file, media_type=media_type, headers=headers)
 
 
 @router.delete("/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT)

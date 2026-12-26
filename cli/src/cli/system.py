@@ -1205,7 +1205,7 @@ _upgrade_lock_previous_handlers: dict[int, object] = {}
 # or foreign file never ends up in the refusal message.
 UPGRADE_LOCK_LABELS = ("upgrade", "reconfigure", "install", "start", "stop", "backup",
                        "backup --restore", "config set", "config unset", "config adopt",
-                       "attachments move-to-bucket")
+                       "attachments move-to-bucket", "attachments clear-disk")
 # Holders that can sit at a confirmation prompt, holding the lock.
 _UPGRADE_LOCK_PROMPTING = ("upgrade", "reconfigure", "install")
 # How many times a lock file deleted or replaced between our open and our
@@ -5327,6 +5327,26 @@ def system_attachments_move():
     place.
     """
     _move_attachments("attachments move-to-bucket", "move")
+
+
+@system_attachments.command("clear-disk")
+@click.option("--bucket-has-the-only-copy", "agreed", is_flag=True,
+              help="Say that you know: afterwards the bucket has the only copy")
+@_releases_upgrade_lock
+def system_attachments_clear(agreed):
+    """Delete from this disk the attachments that are in the bucket.
+
+    Reads every one of them back from the bucket first, and deletes nothing
+    unless all are there and whole. After that the bucket has the only copy:
+    `chaotic system backup` does not include it.
+    """
+    if not agreed:
+        console.print("Nothing was deleted. This would delete the attachments from this disk once each was checked in "
+                      "the bucket. The bucket would then have the only copy, and 'chaotic system backup' does not "
+                      "include it. Better wait until you have another copy of the bucket.")
+        console.print("To do it all the same: chaotic system attachments clear-disk --bucket-has-the-only-copy")
+        raise SystemExit(1)
+    _move_attachments("attachments clear-disk", "clear")
 
 
 # --- Server settings (CHT-1592) -------------------------------------------

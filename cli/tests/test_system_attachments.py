@@ -144,3 +144,18 @@ stop()
         result = installed.invoke("move-to-bucket")
 
     assert result.exit_code == 7 and (installed.tmp / "ended").exists()
+
+
+def test_clearing_the_disk_needs_a_flag_that_says_what_it_means(installed):
+    result = installed.invoke("clear-disk")
+
+    assert result.exit_code == 1 and result.ran is None
+    assert "Nothing was deleted" in result.output and "only copy" in result.output
+    assert "clear-disk --bucket-has-the-only-copy" in result.output
+
+
+def test_clearing_the_disk(installed):
+    result = installed.invoke("clear-disk", "--bucket-has-the-only-copy")
+
+    assert result.exit_code == 0 and result.ran["locked"]
+    assert result.ran["args"][-3:] == ["-m", "app.services.attachment_move", "clear"]
