@@ -12,7 +12,7 @@ let p = await ctx.newPage(), bad = 0;
 p.on('pageerror', (e) => { bad++; console.log('page error', e.message); });
 const press = async (...ks) => { for (const k of ks) { await p.keyboard.press(k); await p.waitForTimeout(60); } };
 const type = async (t) => { await p.keyboard.type(t); await p.waitForTimeout(60); };
-const want = async (what, f) => { let got; for (let n = 0; n < 20; n++) { got = await f(); if (got === true) break; await p.waitForTimeout(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
+const want = async (what, f, tries = 20) => { let got; for (let n = 0; n < tries; n++) { got = await f(); if (got === true) break; await p.waitForTimeout(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
 const shot = (name) => shots && p.screenshot({ path: `${shots}/${name}.png` });
 const chip = () => p.locator('.picked b').innerText({ timeout: 300 }).catch(() => 'none');
 const toast = () => p.locator('.toast').innerText({ timeout: 300 }).catch(() => 'none');
@@ -83,10 +83,10 @@ await press('f'); await type('lantern oil'); await press('Enter'); await want('u
 await press('Escape', 'Shift+F'); await press('f'); await type('candle'); await press('Enter', 'Control+a');
 await want('everything the filter shows, far more than fits the screen', async () => (await chip()) === '70 selected'); await shot('5-seventy');
 sent.length = 0;
-await press('s', '2'); await want('seventy at once', () => every(crowd, (i) => i.status === 'todo'));
+await press('s', '2'); await want('seventy at once', () => every(crowd, (i) => i.status === 'todo'), 100); // All of them, before undo: else it asks for more.
 await want('in two requests', async () => (sent.length === 2 && sent.every((x) => x.endsWith('/batch'))) || sent);
 sent.length = asked.length = 0;
-await press('Control+z'); await want('and back with one key', () => every(crowd, (i) => i.status === 'backlog'));
+await press('Control+z'); await want('and back with one key', () => every(crowd, (i) => i.status === 'backlog'), 100);
 await want('in as few', async () => (sent.length <= 2 && asked.filter((x) => !x.includes('activities')).length <= 2) || [sent, asked]);
 // The line goes, and the server does it all the same.
 let gone = 1; await p.route('**/issues/batch', async (r) => { if (gone-- > 0) { void fetch(r.request().url(), { method: 'POST', headers: r.request().headers(), body: r.request().postData() }); await p.waitForTimeout(20); await r.abort(); } else await r.continue(); });
@@ -120,7 +120,7 @@ await want('three canceled', () => every(oil, (i) => i.status === 'canceled')); 
 await press('s'); await type('done'); await press('Enter'); await want('two are done, and it asks about the third', async () => (/spill-check/.test(await p.locator('.draft.ask').innerText({ timeout: 300 }).catch(() => '')) && (await now(oil)).filter((i) => i.status === 'done').length === 2) || [await toast(), (await now(oil)).map((i) => i.status)]);
 await type('None did.'); await press('Control+Enter'); await want('then the third', () => every(oil, (i) => i.status === 'done')); await shot('7-answered');
 await want('and says it of that one', async () => { const t = await p.locator('.toast').allInnerTexts(); return (t.some((x) => x.includes(`${oil[2].identifier} moved to Done`)) && !t.some((x) => /[13] issues/.test(x))) || t; });
-await press('Control+z', 'Control+z'); await want('undo counts those it was about', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(' | '); return /2 issues moved to Done: undone/.test(t) || t; });
+await press('Control+z', 'Control+z'); await want('undo counts those it was about', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(' | '); return /Undone\s+2 issues moved to Done/.test(t) || t; });
 
 await press('Escape'); const spill = await call('POST', `/projects/${seed.project}/issues`, { title: 'Oil can 3', estimate: 2, status: 'todo' }), clean = await call('POST', `/projects/${seed.project}/issues`, { title: 'Oil can 4', estimate: 1, status: 'todo' });
 await p.waitForTimeout(800); await press('Control+a', 's'); await type('done'); await p.keyboard.press('Enter'); await p.keyboard.press('Control+z'); await p.waitForTimeout(2500);
@@ -135,7 +135,7 @@ await want('also on the server', async () => (await now(here)).every((i) => i.st
 await press('Control+a', 'p', '4'); await want('those you have set a priority on yourself still fit', async () => (await now(here)).every((i) => i.priority === 'low') && !/no longer/.test(await p.locator('.picked').innerText()));
 await press('p', '3', 'Control+z'); await want('and so do they after an undo', async () => (await now(here)).every((i) => i.priority === 'low') && !/no longer/.test(await p.locator('.picked').innerText()));
 await call('PATCH', `/issues/${placed}`, { status: 'canceled' }); await call('PATCH', `/issues/${given}`, { priority: 'high' }); await p.waitForTimeout(1500);
-await press('1'); await want('one that somebody has placed doesn’t hold up the rest', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(); return ((await rows()) === 0 && /had been placed already/.test(t) && (await get(`/issues/${placed}`)).status === 'canceled' && (await get(`/issues/${given}`)).status === 'backlog') || [await rows(), t, await get(`/issues/${placed}`).then((i) => i.status)]; });
+await press('1'); await want('one that somebody has placed doesn’t hold up the rest', async () => { const t = (await p.locator('.toast').allInnerTexts()).join(); return ((await rows()) === 1 && /had been placed already/.test(t) && (await get(`/issues/${placed}`)).status === 'canceled' && (await get(`/issues/${given}`)).status === 'backlog') || [await rows(), t, await get(`/issues/${placed}`).then((i) => i.status)]; });
 await press('Control+z');
 
 // ---- the page closes at once

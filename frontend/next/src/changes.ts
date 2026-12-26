@@ -30,7 +30,8 @@ export interface Moved { add: unknown[]; drop: unknown[] }
  */
 export interface Kind<T = any> {
     /** Do it on the server. Answers with the thing as it is now, or null if there's nothing to say. A list that's set comes as `Moved`. */
-    send(change: Change, body: Fields): Promise<T | null>;
+    /** `again`: it may have been done already, the last time. */
+    send(change: Change, body: Fields, again: boolean): Promise<T | null>;
     /**
      * The server's copy now; answers null when it isn't there. If there's no
      * way to ask, say `null` here: nothing can then be checked before it's sent.
@@ -54,7 +55,7 @@ export interface Kind<T = any> {
     /** Take back what `send` was given and is still holding. Answers whether it was. */
     recall?(change: Change): boolean;
     /** Who has worked on it since it was made, if anyone: then undo won't delete it. `null`: nobody else could have. */
-    touched: ((ref: string) => Promise<string | null>) | null;
+    touched: ((ref: string, body: Fields) => Promise<string | null>) | null;
     /** Who last changed this field, to say so by name. */
     by?(ref: string, field: string): Promise<string | null>;
 }
@@ -77,6 +78,10 @@ export interface Change {
     /** Changes in one line go out one at a time, in the order they were made. */
     line: string;
     step: string;
+    /** All of its line happens, or none of it. */
+    whole?: boolean;
+    /** What of its line has happened already, to be put back if this can't. */
+    past?: Change[];
     made: number;
     /** Not sent before this. */
     due: number;
@@ -108,13 +113,15 @@ export interface Left {
     fields?: string[]; by?: string | null;
     /** What was written is kept, and waits in `kept()`. */
     kept?: boolean;
+    /** The rest of its line: what didn't go because of it, and what was put back. */
+    after?: Change[]; back?: Change[];
 }
 
 /** What one key did. One undo takes back all of it. */
 /** `left`: what didn't happen. A step whose every part is there did nothing. */
 export interface Step { id: string; label: string; turn: 'did' | 'undid' | 'redid' | 'left over'; changes: Change[]; left: Left[]; settled: Promise<Step> }
 
-export type Part = { kind: string; line?: string } & (
+export type Part = { kind: string; line?: string; /** All of its line happens, or none of it. */ whole?: boolean } & (
     | { ref: string; set: Fields; /** What the person was looking at, where that isn't what's shown now. */ was?: Fields }
     | { make: Fields }
     | { ref: string; drop: Fields }
@@ -359,9 +366,10 @@ export function createChanges(o: Options) {
         const step = begin(label, 'did'), lost: Change[] = [];
         all(() => {
             for (const p of parts) {
-                if ('make' in p) { step.changes.push(blank(step, p.kind, `new:${uid()}`, 'make', p.make, {}, p.line)); continue; }
+                const put = (c: Change) => { if (p.whole) c.whole = true; step.changes.push(c); };
+                if ('make' in p) { put(blank(step, p.kind, `new:${uid()}`, 'make', p.make, {}, p.line)); continue; }
                 const ref = real(p.ref);
-                if ('drop' in p) { step.changes.push(blank(step, p.kind, ref, 'drop', p.drop, {}, p.line)); continue; }
+                if ('drop' in p) { put(blank(step, p.kind, ref, 'drop', p.drop, {}, p.line)); continue; }
                 const now = view[p.kind].get(ref);
                 if (!now) { lost.push(blank(step, p.kind, ref, 'set', { ...p.set }, { ...p.was }, p.line)); continue; }
                 const to: Fields = {}, was: Fields = {};
@@ -369,7 +377,7 @@ export function createChanges(o: Options) {
                     const before = p.was && f in p.was ? p.was[f] : get(p.kind, now, f);
                     if (!exact(p.set[f], before)) { to[f] = p.set[f]; was[f] = before; }
                 }
-                if (Object.keys(to).length) step.changes.push(blank(step, p.kind, ref, 'set', to, was, p.line));
+                if (Object.keys(to).length) put(blank(step, p.kind, ref, 'set', to, was, p.line));
             }
             step.changes.forEach(add);
             if (step.changes.length && !more.forget) { did.push(step); forget(undid.splice(0)); if (did.length > 200) forget([did.shift()!]); }
@@ -477,7 +485,7 @@ export function createChanges(o: Options) {
         const first = !c.tried;
         c.tried = true; c.asked = c.key;
         inFlight.add(c); if (first) once.add(c);
-        try { return await o.kinds[c.kind].send(c, body); } finally { inFlight.delete(c); once.delete(c); }
+        try { return await o.kinds[c.kind].send(c, body, !first); } finally { inFlight.delete(c); once.delete(c); }
     }
     /** May this be sent again when its answer was lost? Not where the server would do it twice and we couldn't see that it had. */
     const repeats = (c: Change) => o.kinds[c.kind].once || c.does === 'drop' || (c.does === 'set' && !!o.kinds[c.kind].read);
@@ -498,7 +506,7 @@ export function createChanges(o: Options) {
             return false;
         }
         if (c.does === 'drop') {
-            const who = await kind.touched!(c.ref);
+            const who = await kind.touched!(c.ref, c.to);
             if (closed || !log.includes(c)) return false;
             if (!who) return true;
             all(() => { remove(c); unstack(c); miss(c, { reason: 'overtaken', by: who }); });
@@ -517,7 +525,10 @@ export function createChanges(o: Options) {
             if (theirs.length) {
                 const lost = { ...c, to: pick(c.to, theirs), was: pick(c.was, theirs) };
                 for (const f of theirs) { delete c.to[f]; delete c.was[f]; }
-                miss(lost, { reason: 'overtaken', fields: theirs });
+                // Undoing is different: what's left of it is still worth doing.
+                const off = c.whole && !Object.keys(c.to).length && (!c.undoes || steps.get(c.step)?.step.turn === 'redid'), after = off ? restOf(c) : [];
+                for (const d of [...after].reverse()) { rebase(d); remove(d); unstack(d); }
+                miss(lost, { reason: 'overtaken', fields: theirs, after, back: off ? putBack(c) : [] });
                 lay(c.kind, c.ref);
             }
             // It isn't so. If the server never answered, it may still be on its way there: with the same key, it's done once,
@@ -529,7 +540,7 @@ export function createChanges(o: Options) {
                 return true;
             }
             remove(c);
-            if (!Object.keys(c.to).length) unstack(c);
+            if (!Object.keys(c.to).length) unstack(c); else if (c.tried) carry(c);
             return false;
         });
     }
@@ -573,7 +584,8 @@ export function createChanges(o: Options) {
 
     // ---- what the server answered -----------------------------------------------------
     /** `again`: it had been sent before, so the answer may be the first one repeated, and old by now. */
-    function settle(c: Change, answer: any, asked: number, again = false) {
+    function settle(c: Change, answer: any, asked: number, again = false) { heed(c, answer, asked, again); carry(c); }
+    function heed(c: Change, answer: any, asked: number, again: boolean) {
         // We may have been told of it, and of what was done to it since, before we knew it was this.
         const since = c.does === 'make' && again && answer ? aside.get(c)?.get(answer.id) : undefined;
         if (c.does === 'make' && answer) aside.get(c)?.delete(answer.id);
@@ -682,8 +694,7 @@ export function createChanges(o: Options) {
     const needs = (d: Change, ref: string) => d.ref === ref || Object.values(d.to).some((v) => ids(v).includes(ref));
     /** Off the screen it comes. Words are kept, with whatever was to go after them. */
     function refuse(c: Change, e: Refusal, theirs?: string[]) {
-        const after = log.slice(log.indexOf(c) + 1).filter((d) => d.state === 'waiting'
-            && ((d.step === c.step && d.line === c.line) || (c.does === 'make' && needs(d, c.ref))));
+        const after = log.slice(log.indexOf(c) + 1).filter((d) => d.state === 'waiting' && (goesWith(d, c) || (c.does === 'make' && needs(d, c.ref))));
         const group = [c, ...after], kept = group.some(wrote);
         for (const d of [...group].reverse()) rebase(d);
         for (const d of group) {
@@ -692,7 +703,29 @@ export function createChanges(o: Options) {
         }
         c.why = e.message; c.code = e.code;
         unsaved = true;
-        miss(c, theirs ? { reason: 'overtaken', fields: theirs, kept } : { reason: 'refused', why: e.message, code: e.code, detail: e.detail, kept });
+        const back = kept ? [] : putBack(c);
+        miss(c, { ...(theirs ? { reason: 'overtaken', fields: theirs } : { reason: 'refused', why: e.message, code: e.code, detail: e.detail }), kept, after, back });
+    }
+    const goesWith = (d: Change, c: Change) => d.step === c.step && d.line === c.line;
+    const restOf = (c: Change) => log.slice(log.indexOf(c) + 1).filter((d) => d.state === 'waiting' && goesWith(d, c));
+    /** Done, but the rest of its line isn't yet. It's written down with what comes next, so the page after this one knows too. */
+    function carry(c: Change) {
+        const next = c.whole && log.find((d) => d.state !== 'refused' && goesWith(d, c));
+        if (next) next.past = [...(c.past ?? []), c];
+        c.past = undefined;
+    }
+    /** This couldn't be, so what was done for its sake is undone, wherever nobody else has been since. Answers with what that was. */
+    function putBack(c: Change): Change[] {
+        const past = (c.past ?? []).filter((p) => holdOf(o.kinds[p.kind], p.to) === undefined);
+        c.past = undefined;
+        for (const p of [...past].reverse()) {
+            unstack(p);
+            p.ref = real(p.ref);
+            const back = opposite(steps.get(c.step)?.step ?? begin('', 'left over', c.step), p);
+            if (back.does === 'make') anew(back, p); else back.undoes = true;
+            add(back);
+        }
+        return past;
     }
     /** This never happened, so what came after it replaced what was there before. */
     function rebase(c: Change) {
@@ -724,15 +757,24 @@ export function createChanges(o: Options) {
         inFlight.delete(c); once.delete(c);
         return true;
     }
+    const opposite = (step: Step, c: Change) => blank(step, c.kind, c.ref, c.does === 'set' ? 'set' : c.does === 'make' ? 'drop' : 'make', c.does === 'set' ? { ...c.was } : c.to, c.does === 'set' ? { ...c.to } : {}, c.line);
+    /** What was taken away comes back as something new, and answers to its old name. */
+    function anew(back: Change, c: Change, never = false) {
+        back.ref = `new:${uid()}`;
+        if (!isNew(c.ref) || never) renamed.set(c.ref, back.ref);
+        if (c.line === name(c.kind, c.ref)) back.line = name(c.kind, back.ref);
+    }
     /** The opposite of a step, wherever nobody else has been since. */
     function turn(from: Step, way: 'undid' | 'redid'): Step {
-        const step = begin(from.label, way), send: Change[] = [], quiet: Left[] = [];
+        const step = begin(from.label, way), send: Change[] = [], quiet: Left[] = [], /** Lines that can't be done again whole. */ off = new Set<string>();
         all(() => {
             for (const c of [...from.changes].reverse()) {
+                if (off.has(c.line)) continue;
                 const live = log.includes(c), hold = holdOf(o.kinds[c.kind], c.to), never = neverSent.has(c);
                 c.ref = real(c.ref);
-                const back = blank(step, c.kind, c.ref, c.does === 'set' ? 'set' : c.does === 'make' ? 'drop' : 'make', c.does === 'set' ? { ...c.was } : c.to, c.does === 'set' ? { ...c.to } : {}, c.line);
+                const back = opposite(step, c);
                 back.undoes = true;
+                if (c.whole) back.whole = true;
                 if (live && !c.mine && ((c.state === 'waiting' && !c.tried) || recalled(c))) {
                     // It hasn't gone anywhere yet, so there's nothing to take back.
                     rebase(c); remove(c); neverSent.add(back); step.changes.push(back);
@@ -744,16 +786,14 @@ export function createChanges(o: Options) {
                 }
                 if (hold !== undefined && !never) { quiet.push({ change: c, reason: 'final' }); continue; }
                 if (back.does === 'make') {
-                    back.ref = `new:${uid()}`; back.undoes = false;
-                    if (!isNew(c.ref) || never) renamed.set(c.ref, back.ref);
-                    if (c.line === name(c.kind, c.ref)) back.line = name(c.kind, back.ref);
+                    anew(back, c, never); back.undoes = false;
                 } else if (back.does === 'set' && !live) {
                     const now = truth[c.kind].get(c.ref);
-                    if (!now) { quiet.push({ change: c, reason: 'gone' }); continue; }
+                    if (!now) { quiet.push({ change: c, reason: 'gone' }); if (c.whole) off.add(c.line); continue; }
                     const theirs = Object.keys(back.to).filter((f) => !Array.isArray(back.to[f]) && !same(get(c.kind, view[c.kind].get(c.ref) ?? now, f), back.was[f]));
                     if (theirs.length) quiet.push({ change: { ...c, step: step.id }, reason: 'overtaken', fields: theirs });
                     for (const f of theirs) { delete back.to[f]; delete back.was[f]; }
-                    if (!Object.keys(back.to).length) continue;
+                    if (!Object.keys(back.to).length) { if (c.whole && way === 'redid') off.add(c.line); continue; }
                 }
                 step.changes.push(back); send.push(back);
             }
@@ -809,6 +849,7 @@ export function createChanges(o: Options) {
             for (const c of was) {
                 const now = view[c.kind].get(real(c.ref)), again = blank(step, c.kind, c.does === 'make' ? c.ref : real(c.ref), c.does, c.to, { ...c.was }, c.line);
                 if (now && c.does === 'set') for (const f of Object.keys(c.to)) if (!Array.isArray(c.to[f])) again.was[f] = get(c.kind, now, f);
+                if (c.whole) again.whole = true;
                 // The server may still know the old key, and say it was done.
                 if (c.code === 'old') { again.key = c.key; again.tried = true; }
                 step.changes.push(again);
