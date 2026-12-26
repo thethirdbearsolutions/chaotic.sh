@@ -26,6 +26,12 @@ holds that. The module does need tickets to move, and moving one is
 `IssueService.update`, so it says what it asks of them (`Tickets`) and
 `IssueService` registers itself when it is imported.
 
+The other way round, a ticket's change may ask people about its rituals: a new
+owner is somebody else to answer a review. `ticket_changed` says that a ticket
+changed, `who_is_asked` asks, and neither leads back to anything that moves a
+ticket, however many modules are between (CHT-2699). So a ticket's change may
+ask about rituals, and a ritual never calls the ticket's service.
+
 An answer and the move it lets through are two transactions, on purpose: the
 answer stands when the move is refused, as it is while the sprint is in
 arrears. A server that stops between them makes the move when it starts again:

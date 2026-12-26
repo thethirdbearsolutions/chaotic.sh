@@ -46,6 +46,25 @@ def test_the_services_call_it_and_it_calls_neither():
         assert "waiting_move" in _imports(service)
 
 
+def _reached_from(name: str) -> set[str]:
+    """Every service `name` leads to, through as many others as it takes."""
+    here = {path.stem for path in SERVICES.glob("*.py")} - {"__init__"}
+    seen, todo = set(), [name]
+    while todo:
+        for found in (_imports(todo.pop()) & here) - seen:
+            seen.add(found)
+            todo.append(found)
+    return seen
+
+
+def test_what_a_tickets_change_calls_never_leads_back_to_it():
+    """CHT-2699: whoever changes a ticket says so in `ticket_changed`, which
+    asks people about its rituals. Those who move tickets are above it."""
+    movers = {"ticket_changed", "waiting_move", "ritual_service", "issue_service", "issue_move_service"}
+    assert not _reached_from("ticket_changed") & movers
+    assert "who_is_asked" in _imports("ticket_changed")
+
+
 CLEAR = "/api/rituals/force-clear-ticket-limbo"
 
 

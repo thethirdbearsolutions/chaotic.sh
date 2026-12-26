@@ -12,7 +12,7 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual
 from app.schemas.issue import IssueCreate, IssueUpdate
 from app.services import issue_responses
-from app.services import ticket_changed
+from app.services import ticket_changed, who_is_asked
 from app.services.claim_leases import release_lease_if_expired
 from app.services.issue_service import IssueService
 from app.services.ritual_service import RitualService
@@ -36,7 +36,7 @@ async def told(monkeypatch):
         heard.append(("reviewers", project_id, issue_id))
 
     monkeypatch.setattr(websocket.manager, "_send_to_team", sent)
-    monkeypatch.setattr(RitualService, "ask_again", staticmethod(asked))
+    monkeypatch.setattr(who_is_asked, "ask_again", asked)
     return heard
 
 
@@ -133,7 +133,7 @@ async def test_the_change_stands_when_nothing_after_it_works(test_issue, test_us
     async def fails(*args, **kwargs):
         raise RuntimeError("no")
 
-    monkeypatch.setattr(RitualService, "ask_again", staticmethod(fails))
+    monkeypatch.setattr(who_is_asked, "ask_again", fails)
     monkeypatch.setattr("app.services.issue_relations.create_cross_references", fails)
     monkeypatch.setattr("app.websocket.broadcast_issue_event", fails)
     saved = await IssueService().update(
