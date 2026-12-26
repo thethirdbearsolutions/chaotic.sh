@@ -1,6 +1,7 @@
 """`chaotic owner`: who looks after which part of a project (CHT-2454)."""
 from __future__ import annotations
 
+import shlex
 import subprocess
 import sys
 import unicodedata
@@ -358,7 +359,8 @@ def register(cli):
             _say(f"  {_overlap(overlap)}")
         for what, paths in gone.items():
             _say(f"Dropped from {_LIST[what]}: {', '.join(paths)}")
-        _confirmation(before or {}, row, change if given is None else given)
+        if change.keys() & set(rule.LISTS):  # the rule alone leaves an admin's word as it was
+            _confirmation(before or {}, row, change if given is None else given)
 
     def _confirmation(before, row, given) -> None:
         """What this did to a team admin's word on the paths, which covers
@@ -370,7 +372,7 @@ def register(cli):
             if also:
                 _say("You are a team admin, so this also confirms paths you didn't give, and they may answer "
                      f"review rituals about them: {', '.join(dict.fromkeys(also))}")
-        elif confirmed and any(row.get(what) for what in rule.LISTS):
+        elif any(p in (row.get(what) or ()) for what in rule.LISTS for p in confirmed.get(what) or ()):
             _say("A team admin had confirmed these paths, and this undoes it for all of them: "
                  "they can't answer a review ritual until an admin sets them again with `chaotic owner set`.")
 
@@ -462,7 +464,8 @@ def register(cli):
         Each PATH must be one that `chaotic owner show` lists: part of a
         listed folder can't be taken out of it. If one isn't there, nothing
         changes. `chaotic owner clear` takes out everything. A team admin's
-        word on the paths is given or undone as with `chaotic owner add`.
+        word on the paths is given or undone as with `chaotic owner add`,
+        and a change made in the same moment can be lost as it can there.
 
         \b
         Example: chaotic owner remove me --builds docs/inbox.md
@@ -479,8 +482,10 @@ def register(cli):
                     f"What is there: {', '.join(before.get(what) or ()) or 'nothing'}.")
         change = {what: [p for p in before[what] if p not in some] for what, some in paths.items()}
         if not before.get("rule") and not any({**before, **change}.get(what) for what in rule.LISTS):
+            there = f" --project {shlex.quote(project)}" if project else ""
             raise click.ClickException(
-                f"That is all {rule.name_of(before)} looks after. To take it all out: chaotic owner clear {who}")
+                f"That is all {rule.name_of(before)} looks after. To take it all out: "
+                f"chaotic owner clear {shlex.quote(who)}{there}")
         change_part(project_id, before["user_id"], before, change, given={})
 
     @owner.command("clear")

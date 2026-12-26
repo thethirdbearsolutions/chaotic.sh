@@ -432,6 +432,29 @@ class TestCommands:
         kept["id-Ada"] = dict(ada)
         assert "confirm" not in _run(cli_runner, "remove", "me", "--builds", "cli/system.py", "--reviews", "**/*.sql")
 
+    def test_an_admin_who_removes_one_path_confirms_the_others(self, cli_runner, client, kept):
+        kept["id-Ada"] = {**kept["id-Ada"], "builds": ["cli/system.py", "docs"], "set_by_admin": False}
+        assert "about them: cli/system.py, **/*.sql\n" in _run(cli_runner, "remove", "me", "--builds", "docs")
+
+    @pytest.mark.parametrize("confirmed", [True, False])
+    def test_the_rule_alone_leaves_an_admins_word_as_it_was(self, cli_runner, client, kept, confirmed):
+        """The server does not touch it, whoever asks."""
+        def save(_project, user_id, **change):
+            return {**kept[user_id], **change}
+
+        kept["id-Ada"] = {**kept["id-Ada"], "set_by_admin": confirmed}
+        client.set_owner.side_effect = save
+        said = _run(cli_runner, "set", "me", "--rule", "r")
+        assert "confirm" not in said and "undoes" not in said
+
+    def test_an_older_server_knows_no_admins_word(self, cli_runner, client, kept):
+        for row in kept.values():
+            del row["set_by_admin"], row["always_review"]
+        client.set_owner.side_effect = lambda _project, user_id, **change: {**kept[user_id], **change}
+        for args in (["add", "me", "--builds", "cli/system.py"], ["add", "me", "--builds", "docs"],
+                     ["remove", "me", "--reviews", "**/*.sql"]):
+            assert "admin" not in _run(cli_runner, *args)
+
     def test_a_path_put_there_meanwhile_is_named(self, cli_runner, client, kept):
         """An admin's word would cover it unseen."""
         save = client.set_owner.side_effect
@@ -460,13 +483,18 @@ class TestCommands:
         client.saver_is_admin = False
         assert "undoes" not in _run(cli_runner, "remove", "me", "--builds", "cli/system.py", "--reviews", "**/*.sql")
 
+    def test_a_word_on_no_paths_is_not_undone(self, cli_runner, client, kept):
+        kept["id-Ada"] = {**kept["id-Ada"], "builds": [], "reviews": []}
+        client.saver_is_admin = False
+        assert "undoes" not in _run(cli_runner, "add", "me", "--builds", "x")
+
     def test_an_owner_with_only_a_rule_has_no_paths_to_confirm(self, cli_runner, client, kept):
         kept["id-Ada"] |= {"builds": [], "reviews": [], "set_by_admin": False}
         assert "confirm" not in _run(cli_runner, "add", "me", "--builds", "a", "--builds", "./a/")
         client.set_owner.assert_called_once_with("test-project-123", "id-Ada", builds=["a"])
 
     def test_removing_everything_is_clearing(self, cli_runner, client, kept):
-        assert "To take it all out: chaotic owner clear Gone" in _run(
+        assert "To take it all out: chaotic owner clear Gone --project ENG\n" in _run(
             cli_runner, "remove", "Gone", "--builds", "web", "--project", "ENG", code=1)
         client.set_owner.assert_not_called()
 
