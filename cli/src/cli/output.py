@@ -26,6 +26,8 @@ import traceback
 
 import click
 
+from .markup import plain
+
 OWN_CONTRACT = ("await", "mcp")
 
 # How much of what a command printed goes in the JSON when it said nothing
@@ -47,7 +49,7 @@ class Fail(click.ClickException):
     def show(self, file=None):
         super().show(file)
         if self.hint:
-            click.echo(self.hint, file=file or sys.stderr)
+            click.echo(plain(self.hint), file=file or sys.stderr)
 
 
 def needs_yes(prompt: str) -> Fail:
