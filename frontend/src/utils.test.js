@@ -824,3 +824,18 @@ describe('handleAvatarError', () => {
         expect(renderAvatar({ name: 'zed', avatar_url: 'https://example.com/z.png' })).toContain('data-initial="Z"');
     });
 });
+
+describe('initAvatarFallback', () => {
+    it('catches a real error event in the capture phase, once installed', async () => {
+        const { initAvatarFallback } = await import('./utils.js');
+        initAvatarFallback();
+        initAvatarFallback(); // twice installs one listener
+        const box = document.createElement('div');
+        box.className = 'inbox-row-avatar';
+        box.innerHTML = '<img class="avatar-img" src="https://x.invalid/a.png" alt="" data-initial="Q">';
+        document.body.appendChild(box);
+        box.querySelector('img').dispatchEvent(new Event('error')); // error does not bubble
+        expect(box.innerHTML).toBe('Q');
+        box.remove();
+    });
+});

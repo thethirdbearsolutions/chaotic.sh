@@ -24,23 +24,36 @@ render "session · via <registrar>".
 from typing import ClassVar
 
 from pydantic import BaseModel
+from pydantic_core import PydanticCustomError
 
 from app.enums import AgentKind
+from app.schemas.user import check_avatar_source
 
 # The longest avatar a summary carries (CHT-2147). An uploaded photo's path
 # is 76 characters; a stored avatar may be up to 100 KB (AVATAR_URL_MAX).
 SUMMARY_AVATAR_MAX = 2048
+# An emoji or short text drawn in a box the size of a letter: a few
+# graphemes (a flag or a family emoji is several code points).
+SUMMARY_TEXT_AVATAR_MAX = 16
 
 
 def summary_avatar(avatar_url: str | None) -> str | None:
-    """The avatar a principal summary carries for `avatar_url`: the value
-    itself, unless it is an inline data: image or longer than
-    SUMMARY_AVATAR_MAX (see PrincipalSummary.avatar_url)."""
+    """The avatar a principal summary carries for `avatar_url`: an https
+    URL or uploaded photo up to SUMMARY_AVATAR_MAX characters, or a text
+    avatar up to SUMMARY_TEXT_AVATAR_MAX; None for anything else: an
+    inline data: image, a value the server's avatar rule refuses now (an
+    http: link saved before CHT-2003), or one too long."""
     if not avatar_url or len(avatar_url) > SUMMARY_AVATAR_MAX:
         return None
-    if avatar_url[:5].lower() == "data:":
+    try:
+        checked = check_avatar_source(avatar_url)
+    except PydanticCustomError:
         return None
-    return avatar_url
+    if checked is None or checked[:5].lower() == "data:":
+        return None
+    if checked.startswith(("https://", "/api/avatars/")):
+        return checked
+    return checked if len(checked) <= SUMMARY_TEXT_AVATAR_MAX else None
 
 
 class PrincipalSummary(BaseModel):
@@ -59,9 +72,10 @@ class PrincipalSummary(BaseModel):
     registered_by_id: str | None = None
     registered_by_name: str | None = None
     # Their avatar (CHT-2147): an emoji, an https URL or an uploaded
-    # photo's /api/avatars/... path. None when they have none, and for an
-    # inline data: image or any value over SUMMARY_AVATAR_MAX, which would
-    # be copied into every row that names them: those show an initial.
+    # photo's /api/avatars/... path (summary_avatar). None when they have
+    # none, and for an inline data: image or a value too long to copy into
+    # every row that names them, or one the avatar rule now refuses:
+    # those show an initial.
     avatar_url: str | None = None
 
 

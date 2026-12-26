@@ -97,6 +97,17 @@ class TestAvatars:
         ("data:image/png;base64,iVBORw0KGgo=", None),
         ("DATA:image/png;base64,iVBORw0KGgo=", None),
         ("https://example.com/" + "a" * 3000, None),
+        ("https://example.com/" + "a" * (2048 - 20), "https://example.com/" + "a" * (2048 - 20)),
+        ("https://example.com/" + "a" * (2049 - 20), None),
+        # Saved before the server refused them (CHT-2003): never passed on.
+        ("http://example.com/a.png", None),
+        ("javascript://x", None),
+        ("//example.com/a.png", None),
+        ("/etc/passwd", None),
+        # Text is drawn in a letter-sized box.
+        ("\U0001f468\u200d\U0001f469\u200d\U0001f467", "\U0001f468\u200d\U0001f469\u200d\U0001f467"),
+        ("x" * 16, "x" * 16),
+        ("x" * 17, None),
         ("", None),
         (None, None),
     ])
@@ -119,6 +130,14 @@ class TestAvatars:
         await test_user.save(update_fields={"avatar_url"})
         got = await load_principals([test_user.id])
         assert got[test_user.id].avatar_url is None
+
+    async def test_team_members_carry_theirs(self, client, auth_headers, test_user, test_team):
+        """The web app's assignee list (board, issue list, pickers) reads it here."""
+        test_user.avatar_url = "\U0001f43b"
+        await test_user.save(update_fields={"avatar_url"})
+        members = _ok(await client.get(f"/api/teams/{test_team.id}/members", headers=auth_headers))
+        me = next(m for m in members if m["user_id"] == test_user.id)
+        assert me["user"]["avatar_url"] == "\U0001f43b"
 
     async def test_an_issue_says_who_made_it_with_their_face(
         self, client, auth_headers, test_user, test_issue,

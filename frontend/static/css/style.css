@@ -1128,8 +1128,14 @@ img.principal-agent { border-radius: 28% !important; }
 .inbox-row-avatar.principal-agent { background: #7c3aed; color: #fff; }
 /* A picture or emoji inside a comment or inbox box (CHT-2147): the box's own
    colour stays behind an emoji, and a picture fills the box. */
-.comment-avatar .avatar-emoji, .inbox-row-avatar .avatar-emoji { background: none; color: inherit; }
-.comment-avatar:has(> .avatar-img), .inbox-row-avatar:has(> .avatar-img) { background: none; overflow: hidden; }
+.comment-avatar, .inbox-row-avatar { overflow: hidden; }
+.comment-avatar .avatar-emoji, .inbox-row-avatar .avatar-emoji { background: none; color: inherit; white-space: nowrap; }
+.inbox-row-avatar .avatar-emoji { font-size: 13px; }
+.comment-avatar:has(> .avatar-img), .inbox-row-avatar:has(> .avatar-img),
+.timeline-comment .comment-avatar:has(> .avatar-img),
+.timeline-comment .comment-avatar.principal-agent:has(> .avatar-img),
+.comment-avatar.principal-agent:has(> .avatar-img),
+.inbox-row-avatar.principal-agent:has(> .avatar-img) { background: none; }
 
 /* ============================================================================
    8. MODALS & OVERLAYS

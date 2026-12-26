@@ -100,6 +100,11 @@ describe('principalInitial', () => {
         expect(principalInitial({ ...person, avatar_url: 'javascript://x' }).face).toBe('A');
         expect(principalInitial({ ...person, avatar_url: null }).face).toBe('A');
     });
+
+    it('names the initial the fallback shows if the picture fails', () => {
+        const img = dom(principalInitial({ ...person, avatar_url: 'https://example.com/a.png' }).face).firstElementChild;
+        expect(img.dataset.initial).toBe('A');
+    });
 });
 
 describe('principalLabel, principalTitle and principalBadge', () => {
