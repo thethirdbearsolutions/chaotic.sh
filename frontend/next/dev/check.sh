@@ -8,11 +8,16 @@ work="$(mktemp -d)"; servers=()
 trap 'kill "${servers[@]}" 2>/dev/null; wait 2>/dev/null; rm -rf "$work"' EXIT
 (cd "$repo/frontend/next" && npm ci --no-audit --no-fund --silent && npm run --silent build) || exit 1
 cd "$repo/backend"
+# Not `timeout`: a Mac has none (CHT-2764).
+within() { # seconds command...
+    python3 -c 'import subprocess, sys
+sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)' "$@"
+}
 one() { # name port
     local base="http://127.0.0.1:$2"
     for _ in $(seq 1 120); do curl -sf "$base/health" > /dev/null && break; sleep 0.5; done
     node "$here/seed.mjs" "$base" 200 > "$work/$1.json" && python3 "$here/age.py" "$work/$1.db" \
-        && BASE="$base" timeout --foreground 600 node "$here/$1.mjs" "$work/$1.json" > "$work/$1.out" 2>&1
+        && BASE="$base" within 600 node "$here/$1.mjs" "$work/$1.json" > "$work/$1.out" 2>&1
 }
 runs=(); names=(writing undo ten desk gone unseen several words recall decided epics pictures documents triage repeats); bad=0
 # Free ones, all held until the last is picked: on a taken port a script would
