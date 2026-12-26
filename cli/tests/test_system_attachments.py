@@ -54,21 +54,19 @@ sys.exit(int(open({str(status)!r}).read()))
         yield SimpleNamespace(invoke=invoke, server=server, module=module, status=status, tmp=tmp_path)
 
 
-@pytest.mark.parametrize("args, passed", [
-    (["move-to-bucket"], ["move"]), (["clear-disk"], ["clear"]), (["clear-disk", "--yes"], ["clear", "--yes"]),
-])
-def test_it_runs_the_servers_own_code_with_the_servers_settings(installed, monkeypatch, args, passed):
+def test_it_runs_the_servers_own_code_with_the_servers_settings(installed, monkeypatch):
     monkeypatch.setenv("CHAOTIC_S3_BUCKET", "this-shell")
-    monkeypatch.setenv("CHAOTIC_ATTACHMENTS_DIR", "/this/shell")
+    for name in ("CHAOTIC_ATTACHMENTS_DIR", "ATTACHMENTS_DIR", "s3_region"):
+        monkeypatch.setenv(name, "/this/shell")
 
-    result = installed.invoke(*args)
+    result = installed.invoke("move-to-bucket")
 
     assert result.exit_code == 0, result.output
-    assert result.ran["args"][-len(passed) - 2:] == ["-m", "app.services.attachment_move", *passed]
+    assert result.ran["args"][-3:] == ["-m", "app.services.attachment_move", "move"]
     assert result.ran["cwd"] == str(installed.server.project / "backend")
     env = result.ran["env"]
     assert {name: env.get(name) for name in BUCKET} == BUCKET
-    assert "CHAOTIC_ATTACHMENTS_DIR" not in env
+    assert "/this/shell" not in env.values()
     assert env["DATABASE_URL"] == f"sqlite+aiosqlite:///{system.DATABASE_PATH}"
     assert "hush" not in result.output
 
@@ -97,15 +95,14 @@ def test_it_holds_the_lock_and_lets_go(installed):
     system.release_upgrade_lock()
 
 
-@pytest.mark.parametrize("command", ["move-to-bucket", "clear-disk"])
-def test_not_during_an_upgrade(installed, command):
+def test_not_during_an_upgrade(installed):
     holder = subprocess.Popen(
         ["python3", "-c", "import fcntl,os,sys,time\nf=open(sys.argv[1],'w')\nfcntl.flock(f,fcntl.LOCK_EX)\n"
          "f.write(f'{os.getpid()}\\nupgrade\\n')\nf.flush()\nprint('ready',flush=True)\ntime.sleep(60)",
          str(installed.tmp / "upgrade.lock")], stdout=subprocess.PIPE)
     try:
         holder.stdout.readline()
-        result = installed.invoke(command)
+        result = installed.invoke("move-to-bucket")
     finally:
         holder.kill()
         holder.communicate()
@@ -127,3 +124,23 @@ def test_without_a_server(installed):
         result = installed.invoke("move-to-bucket")
 
     assert result.exit_code == 1 and result.ran is None and "not installed" in result.output
+
+
+@pytest.mark.parametrize("ends_itself", [True, False])
+def test_stopping_it_waits_until_it_has_ended(installed, ends_itself):
+    """A signal, here to the command alone: at a terminal both get it."""
+    uv = installed.tmp / "bin" / "uv"
+    uv.write_text(f"""#!/usr/bin/env python3
+import os, signal, sys, time
+os.kill(os.getppid(), signal.SIGINT)
+def stop(*args):
+    open({str(installed.tmp / "ended")!r}, "w").close()
+    sys.exit(7)
+signal.signal(signal.SIGTERM, stop)
+time.sleep(0.5 if {ends_itself} else 60)
+stop()
+""")
+    with patch("cli.system._STOPPING_SEC", 5 if ends_itself else 1):
+        result = installed.invoke("move-to-bucket")
+
+    assert result.exit_code == 7 and (installed.tmp / "ended").exists()

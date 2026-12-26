@@ -694,20 +694,21 @@ restart. The server keeps running, and every attachment opens all the while:
 
 ```bash
 chaotic system attachments move-to-bucket   # copies, reads each file back and checks it
-chaotic system attachments clear-disk       # later, if you want the space: deletes the disk's copies
 ```
 
-- **`move-to-bucket`** deletes nothing. Stop it and run it again as you
-  like: it only sends what's missing. It reads back what's there each time,
-  which some services charge for. At the end it names the files that failed,
-  and the attachments whose file is in neither place.
-- **`clear-disk`** reads every file back once more, and deletes nothing
-  unless all of them are in the bucket. Then it asks. Afterwards the bucket
-  has the only copy, so wait with this until you have another one, or can do
-  without.
-- Files on the disk that no attachment uses any more aren't moved. The
-  server deletes them after their 30 days, as before.
-- No upgrade, backup or restore can start while one of these runs.
+- **Nothing is deleted from the disk.** The copies there are still the ones
+  that are read.
+- **Stop it and run it again** as you like: it only sends what's missing. It
+  reads back what's there each time, which some services charge for.
+- **At the end** it names the attachments whose file couldn't be copied, or
+  is in neither place.
+- **Files that no attachment uses** any more aren't moved. The server deletes
+  them after their 30 days, as before.
+- **While it runs**, no other `chaotic system` command can change the server:
+  no upgrade, backup, restore, `start`, `stop` or `config set`. Stop it first
+  if you need one of those.
+- **It uses the settings** in `chaotic system config`, the service file and
+  its drop-ins, but doesn't see those in an `EnvironmentFile=`.
 
 This has been tested against a stand-in for S3, not yet against a real
 service. Try it with a test server first, with a bucket of its own.

@@ -130,7 +130,7 @@ class AttachmentBucket:
         told in time."""
         self.s3.check()
         try:
-            async with asyncio.timeout(s3.TOTAL_SECONDS), _lock(sha256):
+            async with asyncio.timeout(self.s3.seconds or s3.TOTAL_SECONDS), _lock(sha256):
                 elsewhere = await self._expect(sha256, size)
                 await self.s3.put(self._key(sha256), path, sha256=sha256)
                 if elsewhere:  # until now
@@ -185,15 +185,16 @@ class AttachmentBucket:
         await asyncio.shield(fetching)
         return final
 
-    async def fetch(self, path: Path, *, sha256: str, size: int) -> None:
-        """Write the file to ``path``, checked. Raises ObjectMissing."""
-        await self.s3.get(self._key(sha256), path, sha256=sha256, size=size)
+    async def check(self, sha256: str, size: int) -> None:
+        """Read all of the file, and keep nothing. Raises ObjectMissing or
+        OtherBytes if it is not there."""
+        await self.s3.get(self._key(sha256), None, sha256=sha256, size=size)
 
     async def _fetch(self, sha256: str, size: int) -> None:
         part = self.tmp / f"{uuid.uuid4().hex}.part"
         try:
             self.tmp.mkdir(parents=True, exist_ok=True)
-            await self.fetch(part, sha256=sha256, size=size)
+            await self.s3.get(self._key(sha256), part, sha256=sha256, size=size)
             await self.keep(part, sha256)
         except ObjectMissing:
             row = await OxydeStoredFile.objects.filter(sha256=sha256).first()

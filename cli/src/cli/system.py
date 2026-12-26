@@ -1205,9 +1205,9 @@ _upgrade_lock_previous_handlers: dict[int, object] = {}
 # or foreign file never ends up in the refusal message.
 UPGRADE_LOCK_LABELS = ("upgrade", "reconfigure", "install", "start", "stop", "backup",
                        "backup --restore", "config set", "config unset", "config adopt",
-                       "attachments move-to-bucket", "attachments clear-disk")
+                       "attachments move-to-bucket")
 # Holders that can sit at a confirmation prompt, holding the lock.
-_UPGRADE_LOCK_PROMPTING = ("upgrade", "reconfigure", "install", "attachments clear-disk")
+_UPGRADE_LOCK_PROMPTING = ("upgrade", "reconfigure", "install")
 # How many times a lock file deleted or replaced between our open and our
 # flock is reopened before giving up.
 _UPGRADE_LOCK_ATTEMPTS = 5
@@ -5269,6 +5269,9 @@ def system_attachments():
     """
 
 
+_STOPPING_SEC = 10
+
+
 def _move_attachments(label: str, *args: str) -> None:
     """Run the backend's side of it, with the environment the server gets."""
     if not is_server_installed():
@@ -5283,24 +5286,34 @@ def _move_attachments(label: str, *args: str) -> None:
     server_info = _require_installed()
     unit = _service_file_env()
     settings = _setting_env(unit) if unit is not None else server_settings.valid_settings(server_info)
-    # What this shell happens to have set is not the server's.
-    env = {k: v for k, v in os.environ.items() if k.upper() not in server_settings.KNOWN}
+    # What this shell happens to have set is not the server's, which knows
+    # CHAOTIC_X as X too.
+    env = {k: v for k, v in os.environ.items()
+           if not {k.upper(), f"CHAOTIC_{k.upper()}"} & server_settings.KNOWN.keys()}
     env.update(settings)
     env.update(_setting_env({name: value for name, (value, _) in _dropin_env().items()}))
     env["DATABASE_URL"] = f"sqlite+aiosqlite:///{DATABASE_PATH}"
     try:
-        done = subprocess.run(
+        proc = subprocess.Popen(
             ["uv", "run", "--frozen", "--no-sync", "python", "-m", "app.services.attachment_move", *args],
             cwd=backend, env=env,
             # It keeps the lock until it ends, even if this is killed.
             pass_fds=upgrade_lock_pass_fds(),
         )
-    except KeyboardInterrupt:  # it says so itself
-        raise SystemExit(130)
     except OSError as e:
         console.print(f"[red]Could not run it: {esc(e)}[/red]")
         raise SystemExit(1)
-    raise SystemExit(done.returncode)
+    try:
+        code = proc.wait()
+    except KeyboardInterrupt:
+        # Ctrl-C reached it too, and it says so itself; a signal to this
+        # process alone did not. Not back to the prompt before it has ended.
+        try:
+            code = proc.wait(timeout=_STOPPING_SEC)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            proc.terminate()
+            code = proc.wait()
+    raise SystemExit(code if code >= 0 else 128 - code)
 
 
 @system_attachments.command("move-to-bucket")
@@ -5314,19 +5327,6 @@ def system_attachments_move():
     place.
     """
     _move_attachments("attachments move-to-bucket", "move")
-
-
-@system_attachments.command("clear-disk")
-@click.option("--yes", "-y", is_flag=True, help="Do not ask first")
-@_releases_upgrade_lock
-def system_attachments_clear(yes):
-    """Delete from this disk the attachments that are in the bucket.
-
-    Reads every one of them back from the bucket first, and deletes nothing
-    unless all are there and whole. After that the bucket has the only copy:
-    `chaotic system backup` does not include it.
-    """
-    _move_attachments("attachments clear-disk", "clear", *(["--yes"] if yes else []))
 
 
 # --- Server settings (CHT-1592) -------------------------------------------

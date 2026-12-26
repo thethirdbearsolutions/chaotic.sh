@@ -65,7 +65,6 @@ class TestSecretFormat:
         ("app/api/idempotency.py", "uuid4"): "idempotency claim token: names a request, grants nothing",
         ("app/services/attachment_service.py", "uuid4"): "an upload's temporary file name on disk: grants nothing",
         ("app/services/attachment_bucket.py", "uuid4"): "a download's temporary file name on disk: grants nothing",
-        ("app/services/attachment_move.py", "uuid4"): "a download's temporary file name on disk: grants nothing",
         ("app/services/issue_search.py", "uuid4"): "marks the words found in an excerpt, and is taken out again: grants nothing",
         ("app/services/issue_lists.py", "random"): "shuffles issue order for display",
         ("app/services/ritual_selection.py", "random"): "seeded ritual sampling, deterministic by design",
