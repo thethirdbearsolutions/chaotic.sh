@@ -28,10 +28,10 @@ from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.schemas.owner import ChangedFiles, OwnersTold, ProjectOwnerResponse, ProjectOwnerUpdate
+from app.services import who_is_asked
 from app.services.agent_service import AgentService, is_asleep, is_idle
 from app.services.notices import PartsChanged, TouchedFiles, tell
 from app.services.principals import fill_principals
-from app.services.ritual_service import RitualService
 from app.services.team_service import eligible_on_project_work
 
 logger = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ class OwnerService:
             if _cut(reviewed, _reviewed(row)) or _cut(built, _built(row)):
                 await self._a_reviewer_left([project.id])
             if not kept or sent.keys() & {"builds", "reviews", "always_review"}:
-                await RitualService.ask_again(project.id)
+                await who_is_asked.ask_again(project.id)
         return (await self._responses([project], [row]))[0]
 
     async def clear(self, actor, project, user_id: str) -> bool:
@@ -104,7 +104,7 @@ class OwnerService:
             if _reviewed(row) or _built(row):
                 await self._a_reviewer_left([project.id])
             had = bool(await OxydeProjectOwner.objects.filter(project_id=project.id, user_id=user_id).delete())
-            await RitualService.ask_again(project.id)
+            await who_is_asked.ask_again(project.id)
         return had
 
     @staticmethod
@@ -144,7 +144,7 @@ class OwnerService:
             for project_id in {*project_ids, *(row.project_id for row in rows)}:
                 try:
                     async with atomic():
-                        await RitualService.ask_again(project_id)
+                        await who_is_asked.ask_again(project_id)
                 except Exception:
                     logger.exception("Failed to ask who answers the reviews in project %s", project_id)
         await on_commit(ask)
