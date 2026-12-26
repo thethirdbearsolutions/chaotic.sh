@@ -463,7 +463,7 @@ class ClearResult:
 def configured_bucket(root: Path) -> AttachmentBucket | None:
     """The bucket this server keeps attachments in, if it has one."""
     settings = get_settings()
-    if not settings.s3_bucket:
+    if not settings.s3_wanted:
         return None
     return AttachmentBucket(S3(
         endpoint=settings.s3_endpoint, bucket=settings.s3_bucket, key_id=settings.s3_access_key_id,
@@ -489,7 +489,7 @@ class AttachmentService:
             except ObjectMissing:
                 return None
         if await attachment_bucket.is_in_a_bucket(attachment.sha256):
-            raise StorageUnavailable(f"{attachment.sha256} is in a bucket, and CHAOTIC_S3_BUCKET is not set")
+            raise StorageUnavailable(f"{attachment.sha256} is in a bucket, and the CHAOTIC_S3_* settings are not set")
         return None
 
     async def _let_go(self, shas: list[str]) -> None:
@@ -773,7 +773,7 @@ class AttachmentService:
                     result.blobs_deleted += 1
                     result.bytes_freed += st.st_size
                     result.deleted.append(sha)
-        if self.bucket is not None:
+        if self.bucket is not None and not get_settings().s3_missing:
             for sha, size in await self.bucket.sweep(datetime.fromtimestamp(cutoff, timezone.utc)):
                 result.blobs_deleted += 1
                 result.bytes_freed += size

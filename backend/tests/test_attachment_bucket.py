@@ -21,7 +21,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api import attachments as attachments_api
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.db.transactions import atomic
 from app.db.write_guard import system_work
 from app.oxyde_models.attachment import OxydeAttachment
@@ -809,9 +809,24 @@ class TestSettings:
         assert _blobs() == [BlobStore().path_for(SHA)] and await OxydeStoredFile.objects.count() == 0
 
     @pytest.mark.parametrize("missing", list(ALL))
-    async def test_some_of_them_are_not_enough(self, missing):
-        with pytest.raises(ValidationError, match=f"CHAOTIC_{missing.upper()}"):
-            Settings(**{**self.ALL, missing: ""})
+    async def test_some_of_them_are_not_enough(
+        self, client, auth_headers, test_issue, missing, settings_env,  # noqa: F811
+    ):
+        """The server runs, and files on the disk open. No new one goes there."""
+        old = (await _upload(client, auth_headers, test_issue.id, JPEG)).json()
+        settings_env(**{f"CHAOTIC_{name.upper()}": "" if name == missing else value for name, value in self.ALL.items()})
+        assert get_settings().s3_missing == [f"CHAOTIC_{missing.upper()}"]
+
+        refused = await _upload(client, auth_headers, test_issue.id, PNG)
+
+        assert refused.status_code == 503
+        assert await OxydeStoredFile.objects.count() == 0 and _blobs() == [BlobStore().path_for(old["sha256"])]
+        assert (await _content(client, auth_headers, old)).content == JPEG
+        assert (await client.get("/health")).status_code == 200
+        await AttachmentService().sweep_orphans()
+
+    async def test_a_region_alone_is_no_bucket(self):
+        assert not Settings(s3_region="eu-west-1").s3_wanted and Settings().s3_missing == []
 
     @pytest.mark.parametrize("wrong", [
         {"s3_endpoint": "s3.example.com"}, {"s3_endpoint": "https://s3.example.com/files"},

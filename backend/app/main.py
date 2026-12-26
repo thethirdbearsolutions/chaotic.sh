@@ -82,6 +82,9 @@ async def lifespan(app: FastAPI):
     warn_if_capability_url_enabled()
     # CHT-1790: whether invitations require a verified address here.
     log_invitation_gate()
+    # CHT-2712: the server's other work does not wait for this.
+    if settings.s3_missing:
+        logger.error("Attachments cannot be stored or fetched until %s is set", " and ".join(settings.s3_missing))
     # CHT-1822: links built on a local-only APP_BASE_URL (the default).
     warn_if_app_base_url_is_local()
     await init_oxyde()

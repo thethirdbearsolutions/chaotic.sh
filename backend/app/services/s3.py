@@ -106,6 +106,11 @@ class S3:
     secret: str = field(repr=False)
     region: str = "auto"
 
+    def check(self) -> None:
+        """Raise if it cannot be used, for want of a setting."""
+        if not (self.endpoint and self.bucket and self.key_id and self.secret):
+            raise StorageUnavailable("some of the CHAOTIC_S3_* settings are missing")
+
     async def put(self, key: str, path: Path, *, sha256: str) -> None:
         """Store the file at ``path``. The storage checks what arrived
         against ``sha256``, which the request is signed with."""
@@ -156,6 +161,7 @@ class S3:
         self, method: str, key: str, *, sha256: str = _EMPTY_SHA256, body: Path | None = None, size: int = 0,
         attempts: int = _ATTEMPTS, extra: dict[str, str] | None = None,
     ) -> AsyncIterator[httpx.Response]:
+        self.check()
         if transactions.active():
             raise RuntimeError("storage was called inside a transaction, where every other writer waits for it")
         try:

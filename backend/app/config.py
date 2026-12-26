@@ -368,21 +368,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_s3(self) -> "Settings":
-        """All of the bucket's settings or none: with some of them missing,
-        files would go to the disk, and nobody would know (CHT-2712)."""
-        needed = {
-            "CHAOTIC_S3_ENDPOINT": self.s3_endpoint, "CHAOTIC_S3_BUCKET": self.s3_bucket,
-            "CHAOTIC_S3_ACCESS_KEY_ID": self.s3_access_key_id,
-            "CHAOTIC_S3_SECRET_ACCESS_KEY": self.s3_secret_access_key,
-        }
-        missing = [name for name, value in needed.items() if not value]
-        if len(missing) == len(needed):
-            return self
-        if missing:
-            raise ValueError(f"attachments in a bucket also need {', '.join(missing)}")
-        for name, value in {**needed, "CHAOTIC_S3_REGION": self.s3_region}.items():
-            if not re.fullmatch(r"[!-~]+", value):
+        """Each of the bucket's settings that is there must be usable. One
+        that is not there stops nothing here: see ``s3_missing``."""
+        for name, value in {**self._s3_needed, "CHAOTIC_S3_REGION": self.s3_region}.items():
+            if not re.fullmatch(r"[!-~]*", value):
                 raise ValueError(f"{name} may hold only plain ASCII characters, and no spaces")
+        if self.s3_bucket and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,62}", self.s3_bucket):
+            raise ValueError("CHAOTIC_S3_BUCKET must be a bucket's name")
+        if not self.s3_endpoint:
+            return self
         url = urlsplit(self.s3_endpoint)
         try:
             url.port
@@ -391,9 +385,28 @@ class Settings(BaseSettings):
         if url.scheme not in ("https", "http") or not url.hostname or url.username is not None \
                 or url.path.strip("/") or url.query or url.fragment:
             raise ValueError("CHAOTIC_S3_ENDPOINT must be like https://s3.example.com, without the bucket")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,62}", self.s3_bucket):
-            raise ValueError("CHAOTIC_S3_BUCKET must be a bucket's name")
         return self
+
+    @property
+    def _s3_needed(self) -> dict[str, str]:
+        return {
+            "CHAOTIC_S3_ENDPOINT": self.s3_endpoint, "CHAOTIC_S3_BUCKET": self.s3_bucket,
+            "CHAOTIC_S3_ACCESS_KEY_ID": self.s3_access_key_id,
+            "CHAOTIC_S3_SECRET_ACCESS_KEY": self.s3_secret_access_key,
+        }
+
+    @property
+    def s3_wanted(self) -> bool:
+        """Whether attachments belong in a bucket: any of its settings is
+        there. With only some of them no file can be stored or fetched, and
+        the callers hear so; one kept on the disk instead would go
+        unnoticed (CHT-2712)."""
+        return any(self._s3_needed.values())
+
+    @property
+    def s3_missing(self) -> list[str]:
+        """The settings the bucket still needs."""
+        return [name for name, value in self._s3_needed.items() if not value] if self.s3_wanted else []
 
     @model_validator(mode="after")
     def _check_oauth_issuer(self) -> "Settings":

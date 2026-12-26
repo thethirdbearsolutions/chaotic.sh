@@ -127,6 +127,7 @@ class AttachmentBucket:
         """Store the file at ``path``. The time limit counts the wait for
         somebody else storing the same file, so that in an outage each is
         told in time."""
+        self.s3.check()
         try:
             async with asyncio.timeout(s3.TOTAL_SECONDS), _lock(sha256):
                 elsewhere = await self._expect(sha256, size)
@@ -215,7 +216,8 @@ class AttachmentBucket:
                 os.fsync(f.fileno())
             os.utime(path)
             os.replace(path, self.cache / sha256)
-            self._make_room(get_settings().attachment_cache_bytes)
+            with contextlib.suppress(OSError):  # the file is there all the same
+                self._make_room(get_settings().attachment_cache_bytes)
 
         await asyncio.to_thread(move)
 
