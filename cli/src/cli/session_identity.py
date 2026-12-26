@@ -389,7 +389,7 @@ def _replaced_advice(ref: str) -> str:
 
 
 @contextmanager
-def _explaining_a_held_owner(ref: str):
+def _explaining_a_held_owner(ref: str, name: str | None = None):
     """Add what to do to the server's refusal of an owner someone else has."""
     try:
         yield
@@ -407,8 +407,9 @@ def _explaining_a_held_owner(ref: str):
         elif code == "similar_owner":
             meant = [f"`chaotic wake {shlex.quote(o['external_ref'])}`" for o in exc.detail.get("similar") or ()]
             advice = (
-                f"Nobody was made. If you meant that one: {' or '.join(meant)}. "
-                f"To make a new owner all the same: `chaotic wake {shlex.quote(ref)} --new`."
+                f"Nobody was made. If you meant {'one of those' if len(meant) > 1 else 'that one'}: {' or '.join(meant)}. "
+                f"To make a new owner all the same: `chaotic wake {shlex.quote(ref)} --new"
+                f"{f' --name {shlex.quote(name)}' if name else ''}`."
             )
         elif (code or "").startswith("name_"):
             advice = "Give a new owner another name with `chaotic wake <ref> --name ...`."
@@ -991,7 +992,7 @@ def _register(
     body["default_name"] = chosen or (
         name or owner_name(ref) if is_owner(ref) else default_name(me.get("name") or "Claude Code"))
     body.update(_owner_fields(ref, wake, new))
-    with _blaming_chosen_name(chosen), _explaining_a_held_owner(ref):
+    with _blaming_chosen_name(chosen), _explaining_a_held_owner(ref, name):
         reg = _registrar_call("POST", f"{api_url}/agents/register", credential, body)
     agent = reg.get("agent") or {}
     if not reg.get("api_key"):
@@ -1027,7 +1028,7 @@ def _register_via_header(
         body["default_name"] = new_name or owner_name(ref)
     body.update(_owner_fields(ref, wake, new))
     try:
-        with _blaming_chosen_name(name), _explaining_a_held_owner(ref):
+        with _blaming_chosen_name(name), _explaining_a_held_owner(ref, new_name):
             reg = _registrar_call("POST", f"{api_url}/agents/register", None, body)
     except SessionIdentityError as exc:
         if exc.status_code == 422 and "team_id" in str(exc):

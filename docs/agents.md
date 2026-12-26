@@ -1526,7 +1526,8 @@ endpoint it takes precedence.
 - `external_ref` is the session's address in the harness (printable
   ASCII, no spaces, up to 200 characters), for example
   `claude-code:session:<uuid>`. It is not a secret. Only the identity
-  itself, its owner and team admins can read it back.
+  itself, its owner and team admins can read it back, except that a
+  registrar is told which of its own lasting owners a slip may have meant.
 - **Idempotent per team and ref.** The first call creates the identity
   (201); later calls by the same registrar return the same identity
   (200) with a **new key, revoking its previous ones**: one live key per

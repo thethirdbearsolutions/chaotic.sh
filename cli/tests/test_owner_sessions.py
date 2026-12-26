@@ -412,14 +412,16 @@ class TestCommands:
 
     def test_a_slip_makes_nobody_and_says_who_is_there(self, run, server):
         """CHT-2765."""
-        server.meant = {"search": [OWNER], "odd": ["a;b", OWNER]}
+        server.meant = {"search": [OWNER], "odd;": ["a;b", OWNER]}
         refused = run("wake", "search")
         assert refused.exit_code == 1 and not server.known and si.active_ref() == si.REF_PREFIX + SESSION_ID
         assert "Nobody was made. If you meant that one: `chaotic wake app:search`. " in refused.output
         assert "`chaotic wake search --new`" in refused.output
-        assert "`chaotic wake 'a;b'` or `chaotic wake app:search`" in run("wake", "odd").output
+        odd = run("wake", "odd;", "--name", "A b").output
+        assert "one of those: `chaotic wake 'a;b'` or `chaotic wake app:search`" in odd
+        assert "`chaotic wake 'odd;' --new --name 'A b'`" in odd
         body = json.loads(run("wake", "search", "--json").output)
-        assert body["error_code"] == "similar_owner"
+        assert body["error_code"] == "similar_owner" and body["similar"][0]["external_ref"] == OWNER
         assert run("wake", "search", "--new").exit_code == 0 and server.known == {"search"}
         assert run("wake", "search").exit_code == 0  # there now
         server.live_keys.clear()

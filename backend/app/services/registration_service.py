@@ -229,7 +229,7 @@ class RegistrationService:
                 )
             else:
                 if req.if_similar == "refuse":
-                    await self._check_similar(team_id, caller, req.external_ref)
+                    await self._check_similar(team_id, caller, req)
                 await self._check_identity_cap(caller, settings.registrar_max_active_identities)
             await self._check_rate(caller, settings.registrar_max_registrations_per_hour)
 
@@ -499,16 +499,24 @@ class RegistrationService:
 
     # -- rule 7: a slip makes nobody -------------------------------------------
 
-    async def _check_similar(self, team_id: str, caller: OxydeUser, ref: str) -> None:
+    async def _check_similar(self, team_id: str, caller: OxydeUser, req: AgentRegister) -> None:
         """Refuse to make `ref` when a lasting owner is likely meant
-        (CHT-2765), naming it. Only the caller's own: it could wake no
-        other, and a ref is not shown to everyone (``sees_external_ref``)."""
+        (CHT-2765), naming it. Only one the caller could wake: its own, in
+        this scope. A ref is not shown to everyone (``sees_external_ref``),
+        and one session's own, which holds its id, is never named."""
         from app.services.agent_service import AgentService, is_asleep
 
         agents = await OxydeUser.objects.filter(
             agent_team_id=team_id, registered_by_id=caller.id, is_active=True,
         ).order_by("created_at").all()
-        alike = [a for a in agents if a.external_ref and likely_meant(ref, a.external_ref, a.name)]
+        ref = req.external_ref
+        alike = [
+            a for a in agents
+            if a.external_ref and not a.external_ref.startswith(CLI_REF_PREFIX)
+            and req.project_id in (None, a.agent_project_id) and likely_meant(ref, a.external_ref, a.name)
+        ]
+        # First what differs only in case and separators, then by age.
+        alike.sort(key=lambda a: _plain(ref) != _plain(a.external_ref))
         uses = await AgentService.session_use(alike)
         owners = [
             {"external_ref": a.external_ref, "name": a.name, "asleep": is_asleep(uses.get(a.id))}
@@ -517,6 +525,8 @@ class RegistrationService:
         if owners:
             listed = ", ".join(
                 f"{o['external_ref']} ({o['name']}, {'asleep' if o['asleep'] else 'awake'})" for o in owners[:5])
+            if len(owners) > 5:
+                listed += f", and {len(owners) - 5} more"
             raise RegistrationRefused(
                 409, "similar_owner", f"There is no owner {ref} yet, but there is {listed}.", similar=owners[:5])
 
@@ -598,20 +608,21 @@ CLI_REF_TAIL_LEN = 6
 
 def likely_meant(ref: str, other_ref: str, other_name: str | None) -> bool:
     """Is `ref`, which names nobody, probably a slip for `other_ref`: the
-    same but for its case, hyphens or a missing prefix, or that owner's
-    name? Two different prefixes (`web:search`, `app:search`) are two
-    owners on purpose."""
-    def parts(r: str) -> tuple[str, str]:
-        prefix, _, last = r.rpartition(":")
-        return prefix.casefold(), plain(last)
+    same but for its case, its hyphens, underscores and colons or a missing
+    or extra prefix, or that owner's name? Two different prefixes
+    (`web:search`, `app:search`) are two owners on purpose, and so are two
+    numbers (`w:1-11`, `w:11-1`)."""
+    (*prefix, last), (*other_prefix, other_last) = (list(map(_plain, r.split(":"))) for r in (ref, other_ref))
+    short, long = sorted((prefix, other_prefix), key=len)
+    if _plain(ref) == _plain(other_ref) != "":
+        return True
+    # A prefix agrees with none at all, or when it is the end of the other.
+    return last != "" and long[len(long) - len(short):] == short and last in (other_last, _plain(other_name or ""))
 
-    def plain(text: str) -> str:
-        return normalize_name(re.sub(r"[-_]", "", text))
 
-    (prefix, last), (other_prefix, other_last) = parts(ref), parts(other_ref)
-    if prefix and other_prefix and prefix != other_prefix:
-        return False
-    return bool(last) and last in (other_last, plain(other_name or ""))
+def _plain(text: str) -> str:
+    """Without case or separators, but for one that keeps two numbers apart."""
+    return re.sub(r"[-_:]+", "-", re.sub(r"(?<!\d)[-_:]+|[-_:]+(?!\d)", "", normalize_name(text)))
 
 
 def without_ref_tail(name: str, external_ref: str) -> str:

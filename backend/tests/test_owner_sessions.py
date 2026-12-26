@@ -204,6 +204,35 @@ async def test_half_a_ref_names_the_owner_meant_and_makes_nobody(client, key, au
     assert (await _register(client, key, ref="search", session="b", if_similar="refuse")).status_code == 200
 
 
+async def test_a_persons_owner_in_another_team_is_not_named(client, auth_headers, test_team, test_user):
+    other = await client.post("/api/teams", json={"name": "Other", "key": "OTH"}, headers=auth_headers)
+    async def ask(ref, team_id, **body):
+        return (await client.post("/api/agents/register", headers=auth_headers, json={
+            "external_ref": ref, "team_id": team_id, "default_name": "Search", "session": "a", **body})).status_code
+
+    assert await ask(OWNER, other.json()["id"]) == 201
+    assert await ask("search", test_team.id, if_similar="refuse") == 201
+    assert await ask("Search", other.json()["id"], if_similar="refuse") == 409
+
+
+async def test_the_nearest_is_named_first_and_the_rest_are_counted(client, key):
+    for n in range(6):
+        await _register(client, key, ref=f"p{n}:multi", session="a")
+    await _register(client, key, ref="multi", session="a")
+    detail = (await _register(client, key, ref="MULTI", session="b", if_similar="refuse")).json()["detail"]
+    assert [o["external_ref"] for o in detail["similar"]] == ["multi", "p0:multi", "p1:multi", "p2:multi", "p3:multi"]
+    assert detail["message"].endswith(", and 2 more.")
+
+
+async def test_neither_a_sessions_own_nor_another_projects_is_named(client, key, test_project):
+    # Registered over the API with a `session`, so it counts as an owner.
+    await _register(client, key, ref="claude-code:session:abc", session="a", name="Reader")
+    assert (await _register(client, key, ref="reader", session="b", if_similar="refuse")).status_code == 201
+    await _wake(client, key, "a")
+    assert (await _register(
+        client, key, ref="search", session="b", project_id=test_project.id, if_similar="refuse")).status_code == 201
+
+
 async def test_only_an_owner_the_caller_could_wake_is_named(client, key, auth_headers, test_team):
     async def ask(with_key, ref="search"):
         return (await _register(client, with_key, ref=ref, session="b", if_similar="refuse")).status_code
@@ -232,6 +261,16 @@ async def test_only_an_owner_the_caller_could_wake_is_named(client, key, auth_he
     ("app", "app:search", "Search", False),
     ("app:", "x:", "", False),
     ("--", "app:search", None, False),
+    ("--", "::", "", False),
+    ("web_app:api", "web-app:api", None, True),
+    ("org:web-app:api", "web-app:api", None, True),
+    ("api", "org:web-app:api", None, True),
+    ("org:api", "org:web-app:api", None, False),
+    ("app-search", "app:search", None, True),
+    ("app:search:", "app:search", None, True),
+    ("w:1-11", "w:11-1", None, False),
+    ("w:1-11", "w:1_11", None, True),
+    ("v1-1", "v11", None, False),
 ])
 def test_what_is_likely_a_slip(ref, other, name, likely):
     assert likely_meant(ref, other, name) is likely
