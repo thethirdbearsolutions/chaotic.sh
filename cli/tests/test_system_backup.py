@@ -1121,6 +1121,73 @@ class TestWhatARestoreReplacesIsKept:
         assert restore.db.read_bytes() == damaged == restore.backup.read_bytes()
         assert len(self._kept()) == 1
 
+    @pytest.fixture
+    def in_two_parts(self, restore):
+        """The backup, now with 600 issues, 200 of them only in the -wal beside it."""
+        wal = system._sidecars(restore.backup)[0]
+        with contextlib.closing(sqlite3.connect(restore.backup)) as writer:
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            for count in (350, 200):
+                writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                writer.executemany("INSERT INTO issues (title) VALUES (?)", [("words " * 60,)] * count)
+                writer.commit()
+            parts = restore.backup.read_bytes(), wal.read_bytes()
+        restore.backup.write_bytes(parts[0])
+        wal.write_bytes(parts[1])
+        return parts
+
+    @pytest.mark.parametrize("flags", [(), ("--no-copy",), ("--no-copy", "--even-if-damaged")])
+    def test_on_a_full_disk_it_is_all_or_nothing(self, restore, in_two_parts, monkeypatch, flags):
+        """CHT-2760: rows were lost, or a whole backup was called damaged, or
+        put back unreadable. The disk is full once a file reaches a size."""
+        resource = pytest.importorskip("resource")
+        real, before = system._copy_database, restore.db.read_bytes()
+
+        def copy(source, target):
+            unlimited = resource.getrlimit(resource.RLIMIT_FSIZE)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (room, unlimited[1]))
+            try:
+                return real(source, target)
+            finally:
+                resource.setrlimit(resource.RLIMIT_FSIZE, unlimited)
+        monkeypatch.setattr(system, "_copy_database", copy)
+        main, wal = map(len, in_two_parts)
+        assert wal < main
+        for room in range(main, main + wal // 2, 4096 * 2):
+            output = restore("latest", *flags, exit_code=1)
+            assert "was not replaced" in output and "free some space" in output and "is damaged" not in output
+            assert restore.db.read_bytes() == before and not self._kept()
+            assert not list(restore.db.parent.glob("*.restoring*"))
+        room = main + wal
+        restore("latest", *flags)
+        assert _count(restore.db) == 600
+
+    @pytest.mark.parametrize("force", [False, True])
+    def test_a_wal_that_cannot_be_read_is_said(self, restore, in_two_parts, monkeypatch, force):
+        def copy(source, target):
+            Path(target).write_bytes(in_two_parts[0])
+            system._sidecars(target)[0].write_bytes(in_two_parts[1])
+            return "database disk image is malformed"
+        monkeypatch.setattr(system, "_copy_database", copy)
+        output = restore("latest", "--no-copy", *["--even-if-damaged"] * force, exit_code=0 if force else 1)
+        assert "damaged" in output and (f"{restore.backup.name}-wal could not be read" in output) is force
+        assert _count(restore.db) == (400 if force else 1)
+        assert not list(restore.db.parent.glob("*.restoring*"))
+
+    def test_an_empty_file_beside_the_copy_is_cleared_away(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "_keep_bucket_files_longer",
+                            lambda path: path.with_name(f"{path.name}-wal").touch())
+        restore("latest", "--no-copy")
+        assert _count(restore.db) == 50 and not list(restore.db.parent.glob("*.restoring*"))
+
+    def test_nothing_half_written_takes_its_place(self, restore, monkeypatch):
+        """Something is written to the copy after it was made."""
+        monkeypatch.setattr(system, "_keep_bucket_files_longer",
+                            lambda path: path.with_name(f"{path.name}-journal").write_bytes(b"pages"))
+        assert "could not finish writing it" in restore("latest", "--no-copy", exit_code=1)
+        assert _count(restore.db) == 1 and not list(restore.db.parent.glob("*.restoring*"))
+
     def test_a_wal_that_could_not_be_folded_in_goes_back_too(self, restore, monkeypatch):
         restore()
         [kept] = self._kept()

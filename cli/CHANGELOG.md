@@ -17,6 +17,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- `chaotic system backup --restore` on a nearly full disk puts back every row or changes nothing, and says that the disk is full. With a backup that has a `-wal` file beside it, it could lose the rows in that file and say "Database restored", or call the backup damaged and suggest `--even-if-damaged`, which put back a database that can't be read. (CHT-2760)
 - When `chaotic system upgrade` can't finish an upgrade that was cut short, a new version that was answering before is started again. It could be taken away for the old one, even if only the network was down. The next run then moves on to a newer version if there is one, instead of trying the same again each time, and `--version` is heeded. The nightly run no longer says that such a server isn't answering when it is. (CHT-2733)
 - `chaotic issue close --attest 'run-tests:...'` and `issue update --attest` work with a server older than 0.2.0 again. A close or a start was refused because of the very ritual the command was answering, and the note was lost. (CHT-2585)
 - In a cloud session that can wake as a lasting owner but hasn't yet, `chaotic`, `chaotic status` and any command that needs a login now say how to sign in: `chaotic wake <ref>` as that owner, or as just that session. They said only that nobody was logged in, or offered to set up a new account. (CHT-2519)

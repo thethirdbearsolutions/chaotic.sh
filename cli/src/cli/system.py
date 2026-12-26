@@ -2274,16 +2274,27 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     return backup_path
 
 
-def _copy_database(source: Path, target: Path) -> None:
+def _copy_database(source: Path, target: Path) -> str | None:
     """Copy a database that nothing has open, damaged or not, as one file if
-    SQLite can make it one. What is still in its WAL then, SQLite could not
-    write into the database."""
+    SQLite can make it one. If not, what is still in its WAL then is missing
+    from the file, which may be half written: returns why."""
     shutil.copy(source, target)  # not copy2: these are sorted by their time
     wal = _sidecars(source)[0]
     if wal.exists() and wal.stat().st_size > 0:
         shutil.copy(wal, _sidecars(target)[0])
-    with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(target)) as conn:
-        conn.execute("PRAGMA journal_mode=DELETE")
+    why = "SQLite could not write its -wal file into it"
+    try:
+        with contextlib.closing(sqlite3.connect(target)) as conn:
+            conn.execute("PRAGMA journal_mode=DELETE")
+    except sqlite3.Error as e:
+        why = str(e)
+    return why if _unwritten(target) else None
+
+
+def _unwritten(database: Path) -> bool:
+    """True if a -wal or -journal beside it has something the file needs."""
+    return any(path.exists() and path.stat().st_size > 0
+               for path in (database.with_name(database.name + end) for end in ("-wal", "-journal")))
 
 
 def _keep_database() -> Path | None:
@@ -2439,13 +2450,19 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         # A journal that a restore killed halfway left beside its copy would
         # be applied to this one.
         _remove_database(staging)
-        _copy_database(backup_path, staging)
+        incomplete = _copy_database(backup_path, staging)
+        if incomplete and not re.search("malformed|not a database", incomplete):
+            # Not the backup's fault: a full disk, most likely (CHT-2760).
+            raise OSError(f"{incomplete}. The backup itself was not changed; free some space and try again")
         with open(staging, "rb") as f:
             os.fsync(f.fileno())
-        damage = _damage(staging)
+        damage = incomplete or _damage(staging)
         cut_off = _cut_off(backup_path)
         if damage and even_if_damaged and not cut_off:
             console.print(f"[yellow]This backup is damaged ({esc(damage)}). Putting it back all the same.[/yellow]")
+            if incomplete:
+                console.print(f"[yellow]What is in {esc(_sidecars(backup_path)[0].name)} could not be read, and is left out.[/yellow]")
+                _sidecars(staging)[0].unlink(missing_ok=True)
         elif damage or cut_off:
             # Better the database that is there than one nothing can read.
             _remove_database(staging)
@@ -2466,6 +2483,8 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
                               "written since the backup is then gone for good.")
                 return False
         _keep_bucket_files_longer(staging)
+        if _unwritten(staging):
+            raise OSError("SQLite could not finish writing it. Free some space and try again")
         # The sidecars belong to the file being replaced, and a WAL replayed
         # onto the restored one would undo the restore. Remove them (durably)
         # BEFORE the rename, so there is no moment, crash included, in which
@@ -2477,6 +2496,7 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
             raise OSError(f"{wal.name} is still there after removing it")
         os.replace(staging, DATABASE_PATH)
         _fsync_dir(DATABASE_PATH.parent)
+        _remove_database(staging)  # an empty -wal or -shm may be left
         # What is there now was chosen: no later repair may replace it.
         upgrade_journal.not_served_file().unlink(missing_ok=True)
         if kept is not None:
