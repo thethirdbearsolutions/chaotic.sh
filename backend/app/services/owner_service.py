@@ -129,13 +129,15 @@ class OwnerService:
             ], batch_size=500)  # one INSERT has room for 3,640 of them
         return list({row.project_id for row in rows})
 
-    async def ask_anew(self, project_ids: Iterable[str] = (), *, of: Iterable[str] = ()) -> None:
+    async def ask_anew(self, project_ids: Iterable[str] = (), *, of: Iterable[str] = (), in_team: str | None = None) -> None:
         """Somebody left, or is back: ask who can answer the reviews that
-        wait in these projects, and where ``of`` look after something. Once
+        wait in these projects, and where ``of`` look after something (in
+        this team alone, when given). Once
         the change is committed: it stands, whether or not they hear."""
         async def ask():
             try:
-                rows = await OxydeProjectOwner.objects.filter(user_id__in=list(of)).all() if of else []
+                team = {"project__team_id": in_team} if in_team else {}
+                rows = await OxydeProjectOwner.objects.filter(user_id__in=list(of), **team).all() if of else []
             except Exception:
                 logger.exception("Failed to look up where %s look after something", of)
                 rows = []
