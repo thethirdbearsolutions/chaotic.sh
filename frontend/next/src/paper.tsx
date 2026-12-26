@@ -1,6 +1,10 @@
 /** A document, to read and to answer. */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { changed, data, issueOf, loadPaper, remark, remarkOn } from './data.ts';
+import { remarkOn } from './acts.ts';
+import { data, issueOf } from './data.ts';
+import { loadPaper } from './load.ts';
+import { changed } from './redraw.ts';
+import { remark } from './writing.ts';
 import { current, scroll } from './commands.tsx';
 import { Prose, Writing, headings, reach, toPart, type Hand } from './editor.tsx';
 import { Remark, Row, who } from './issue.tsx';

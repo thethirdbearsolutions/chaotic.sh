@@ -76,7 +76,8 @@ try {
     await press(p, 'Escape'); await want('Escape comes back to the line', async () => /has drifted/.test(await on(p)) || await on(p));
     await press(p, 'Backspace'); await want('put away', async () => is((await lines(p, 'look')).some((t) => /drifted/.test(t)), false));
     await wait(500); await p.reload(); await p.waitForSelector('.letter', OPENING); await wait(1500);
-    await want('it stays away after a reload', async () => is((await lines(p, 'look')).some((t) => /drifted/.test(t)), false));
+    await want('after a reload the others are there', async () => (await lines(p, 'look')).includes('Alert before the disk is full') || await lines(p, 'look'));
+    await want('and what was put away isn’t', async () => is((await lines(p, 'look')).some((t) => /drifted/.test(t)), false));
     await to(p, 'Alert before the disk'); await press(p, 'Backspace'); await wait(200); await press(p, 'Control+z');
     await want('and undo brings one back', async () => (await lines(p, 'look')).includes('Alert before the disk is full') || await lines(p, 'look'));
     const skippable = new Set(await p.evaluate(() => window.chaotic.data.desk.find((l) => l.kind === 'skip').entries.map((e) => e.id)));
