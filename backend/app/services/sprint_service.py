@@ -12,7 +12,7 @@ from app.oxyde_models.sprint import OxydeSprint
 from app.oxyde_models.project import OxydeProject
 from app.enums import SprintStatus
 from app.schemas.sprint import SprintUpdate
-from app.services import sprint_rotation
+from app.services import sprint_rotation, waits
 
 # Type alias for API compatibility
 Sprint = OxydeSprint
@@ -277,6 +277,8 @@ class SprintService:
                 for field, value in update_data.items():
                     setattr(sprint, field, value)
                 await sprint.save(update_fields=set(update_data.keys()))
+            if "name" in update_data:  # what waits on the sprint says it (CHT-2717)
+                await waits.sprint_renamed(sprint)
         await sprint.refresh()
         return sprint
 

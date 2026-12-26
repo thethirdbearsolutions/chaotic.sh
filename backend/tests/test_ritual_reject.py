@@ -487,6 +487,7 @@ class TestReviewFindings:
         assert resp.json()["detail"]["resolved_by"] == test_user.id
         assert await OxydeRitualRejection.objects.count() == 1
 
+    @pytest.mark.asks_by_hand("the gate is signed off by hand")
     async def test_a_completion_holding_the_writer_lock_is_waited_for_and_wins(
         self, db, test_issue, agent, owner, gate_close_ritual,
     ):
