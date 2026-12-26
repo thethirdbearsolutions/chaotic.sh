@@ -340,9 +340,73 @@ class TestCommands:
         assert {r["name"]: r["paths"] for r in found["builds"]} == {"Ada": ["cli/system.py"], "Cable": ["cli/new.py"]}
         assert found["nobody"] == ["docs/a b.md", "docs/c.md", "docs/main.py"]
 
+    def _said(self, cli_runner, *args):
+        """What it says on stderr, and nowhere else."""
+        from cli.main import cli
+        result = cli_runner.invoke(cli, ["owner", *args])
+        assert result.exit_code == 0, result.output
+        assert "in this checkout" not in result.stdout
+        return "".join(line + "\n" for line in result.stderr.splitlines() if "warn" not in line.lower())
+
+    def test_a_path_that_is_not_here_is_said(self, cli_runner, client, repo, monkeypatch):
+        """Typed from the top, in a subfolder: it sounded like a file nobody has (CHT-2768)."""
+        hint = "Paths are read from the folder you are in. For what is there from the top, type: "
+        monkeypatch.chdir(repo / "cli")
+        said = self._said(cli_runner, "for", "docs/a b.md")
+        assert said == f"There is no cli/docs/a b.md in this checkout.\n{hint}'../docs/a b.md'\n"
+        assert "Cable builds 1 file" in _run(cli_runner, "for", "docs/a b.md")
+        assert self._said(cli_runner, "for", "docs/").endswith("type: ../docs\n")
+        self._tell(client)
+        assert self._said(cli_runner, "tell", "ENG-4", "web/x.js").startswith("There is no cli/web/x.js")
+        # Not there from the top either, or only above it.
+        (repo.parent / "outside").touch()
+        for path in ("gone.py", "../outside", "docs/*.md"):
+            said = self._said(cli_runner, "for", path)
+            assert said.startswith("There is no ") and "type:" not in said, path
+        # At the top, though its name starts with dots, it is a link to nothing, or only git has it.
+        (repo / "..dots").touch()
+        (repo / "dangling").symlink_to("nowhere")
+        (repo / "web" / "x.js").unlink()
+        for path in ("..dots", "dangling", "web/x.js"):
+            assert self._said(cli_runner, "for", path).endswith(f"type: ../{path}\n")
+
+    def test_many_that_are_not_here_are_said_once(self, cli_runner, client, repo, monkeypatch):
+        monkeypatch.chdir(repo / "cli")
+        for n in range(22):
+            (repo / f"f{n}").touch()
+        said = self._said(cli_runner, "for", "gone", *(f"f{n}" for n in range(22)))
+        first, second = said.splitlines()
+        assert first.startswith("These 23 are not in this checkout: cli/gone, cli/f0, ") and first.endswith("cli/f18 and 3 more")
+        assert second.endswith(f"22 of them are there from the top: run this in {repo}") and "type:" not in second
+        said = self._said(cli_runner, "for", "gone", "f0", "./f0", "f1")
+        assert said.startswith("These 3 are not in this checkout: cli/gone, cli/f0, cli/f1\n")
+        assert said.endswith("For those that are there from the top, type: ../f0 ../f1\n")
+
+    def test_what_it_says_to_type_works(self, cli_runner, client, repo, monkeypatch):
+        monkeypatch.chdir(repo / "cli")
+        (repo / "cli" / "-dash.py").touch()
+        for typed, right in (("cli/-dash.py", "./-dash.py"), ("docs/**", "../docs"), ("docs/a b.md", "'../docs/a b.md'")):
+            assert self._said(cli_runner, "for", typed).endswith(f"type: {right}\n")
+            assert self._said(cli_runner, "for", right.strip("'")) == ""
+
+    def test_a_path_that_is_here_or_was_is_not_remarked_on(self, cli_runner, client, repo, monkeypatch):
+        (repo / "cli" / "untracked.py").touch()
+        (repo / "cli" / "system.py").unlink()
+        (repo / "cli" / "dangling").symlink_to("nowhere")
+        monkeypatch.chdir(repo / "cli")
+        for args in (["untracked.py", "system.py", "dangling", ".."], ["--range", "HEAD~1..HEAD"], ["--all"],
+                     ["*"], ["./**"], ["../docs/**"], ["../docs/c.md/"], ["nope/../untracked.py"]):
+            assert self._said(cli_runner, "for", *args) == "", args
+
+    def test_json_has_nothing_beside_it(self, cli_runner, client, repo):
+        from cli.main import cli
+        result = cli_runner.invoke(cli, ["owner", "for", "gone", "--json"])
+        assert json.loads(result.stdout)["nobody"] == ["gone"] and "gone" not in result.stderr
+
     def test_outside_a_checkout_paths_are_as_typed(self, cli_runner, client, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        assert "Cable builds 1 file" in _run(cli_runner, "for", "./cli/x.py")
+        out = _run(cli_runner, "for", "./cli/x.py")
+        assert "Cable builds 1 file" in out and "in this checkout" not in out
         assert "not one" in _run(cli_runner, "for", "--all", code=2)
 
     def test_one_way_to_say_which_files(self, cli_runner, client):

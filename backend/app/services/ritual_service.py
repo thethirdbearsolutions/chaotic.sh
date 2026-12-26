@@ -21,8 +21,8 @@ from app.services import (
     waiting_move, waits,
 )
 from app.services.notices import (
-    GateCompleted, GateRequested, ReviewRequested, RitualApproved, RitualAttested, RitualGone, RitualRejected,
-    SprintRitualApproved, SprintRitualsDecided, admins_of, correct, tell, try_to_tell,
+    GateCompleted, RitualApproved, RitualAttested, RitualGone, RitualRejected,
+    SprintRitualApproved, SprintRitualsDecided, tell, try_to_tell,
 )
 from app.services.issue_history import activity_value
 from app.services.ritual_selection import Selection, is_pending, pointer_after_removal, select
@@ -1254,38 +1254,19 @@ class RitualService:
 
         # Check if this clears limbo
         _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
+        waits = "" if attestation.approved_at else " It waits for an admin to approve it."
+        await ritual_claims.say_it_is_answered(ritual, sprint_id, user_id, f"I've answered **{ritual.name}**.{waits}")
 
         # Broadcast sprint attest. Sprint-level events were silent before;
         # without this, frontends and the agent await primitive can't see
         # them.
-        await self._broadcast_sprint_event(
+        await ritual_claims.show_open_pages(
             ritual, sprint_id, "ritual_attested",
             {"ritual_id": ritual.id, "ritual_name": ritual.name,
              "sprint_id": sprint_id, "attestation_id": attestation.id},
         )
 
         return attestation
-
-    async def _broadcast_sprint_event(
-        self, ritual: OxydeRitual, sprint_id: str,
-        event_type: str, payload: dict,
-    ) -> None:
-        """Broadcast a sprint-level attestation event. Best-effort."""
-        try:
-            from app.oxyde_models.project import OxydeProject as _OP
-            from app.websocket import broadcast_attestation_event
-            project = await _OP.objects.get_or_none(id=ritual.project_id)
-            if project is None:
-                return
-            await broadcast_attestation_event(
-                project.team_id, event_type, payload,
-                project_id=project.id,
-            )
-        except Exception:
-            logger.exception(
-                "Failed to broadcast sprint event %s for ritual=%s sprint=%s",
-                event_type, ritual.id, sprint_id,
-            )
 
     async def attest_for_issue(
         self,
@@ -1418,59 +1399,6 @@ class RitualService:
         if answered_no:
             await self._show_again([issue_id])
         return attestation
-
-    @staticmethod
-    async def ask_again(
-        project_id: str, *, issue_id: str | None = None, of_admins: bool = False,
-    ) -> None:
-        """Who may answer the reviews that wait may have changed (CHT-2456):
-        a ticket's owner or holder, or what somebody looks after. Whoever
-        can answer now is asked, and whoever no longer can is not. A
-        canceled ticket asks nobody anew, unless somebody asked to start or
-        close it (CHT-2678). The rituals that only admins answer are left
-        alone, unless ``of_admins``."""
-        waits_on = (ApprovalMode.REVIEW, ApprovalMode.GATE)  # a gate that was a review when it was attested
-        only = {} if of_admins else {"owner_review__isnull": False}
-        by_id = {r.id: r for r in await OxydeRitual.objects.filter(
-            project_id=project_id, is_active=True, approval_mode__in=waits_on, **only,
-        ).all() if r.trigger != RitualTrigger.EVERY_SPRINT}
-        if not by_id:
-            return
-        about = {"issue_id": issue_id} if issue_id else {"issue_id__isnull": False}
-        waiting = OxydeRitualAttestation.objects.filter(ritual_id__in=list(by_id), approved_at__isnull=True, **about)
-        if not await waiting.exists():
-            return  # as a rule, and without waiting for the lock
-        from app.services.owner_service import OwnerService  # it imports this module's callers
-
-        async with atomic():
-            # Everything is read again: a review may have been approved
-            # since, a ticket canceled, a part given to somebody else.
-            await take_writer_lock()
-            project = await OxydeProject.objects.get_or_none(id=project_id)
-            if project is None:
-                return
-            by_id = {r.id: r for r in await OxydeRitual.objects.filter(
-                id__in=list(by_id), is_active=True, approval_mode__in=waits_on,
-            ).all()}
-            everyone, admins = await OwnerService().in_project(project), await admins_of(project.team_id)
-            waits_now = []
-            for attestation in await waiting.all():
-                ritual = by_id.get(attestation.ritual_id)
-                issue = await OxydeIssue.objects.get_or_none(id=attestation.issue_id, project_id=project_id)
-                if ritual is None or issue is None:
-                    continue
-                if issue.status == IssueStatus.CANCELED and not await waiting_move.is_asked(issue.id, ritual.id):
-                    continue
-                if ritual.approval_mode == ApprovalMode.GATE:
-                    waits_now.append(GateRequested(ritual=ritual, issue=issue, team_id=project.team_id, admins=admins))
-                    continue
-                answers = await owner_review.who_answers(
-                    issue, ritual, attested_by=attestation.attested_by, everyone=everyone,
-                ) if ritual.owner_review else None
-                waits_now.append(ReviewRequested(
-                    ritual=ritual, issue=issue, team_id=project.team_id, attestation=attestation, answers=answers,
-                    admins=admins))
-            await correct(waits_now)
 
     async def complete_gate_ritual_for_issue(
         self,
@@ -1686,8 +1614,10 @@ class RitualService:
             await sprint_rotation.authorize_moving_on(ritual.project_id)
 
         _say(warnings, await sprint_rotation.finish_after_answer(attestation.sprint_id))
+        await ritual_claims.say_it_is_answered(
+            ritual, attestation.sprint_id, approver_id, f"I've approved **{ritual.name}**.")
 
-        await self._broadcast_sprint_event(
+        await ritual_claims.show_open_pages(
             ritual, attestation.sprint_id, "ritual_approved",
             {"ritual_id": ritual.id, "ritual_name": ritual.name,
              "sprint_id": attestation.sprint_id,
@@ -1812,7 +1742,7 @@ class RitualService:
         if not note:
             raise ValueError("A rejection needs a reason.")
 
-        undone = None
+        undone = intent = None
         try:
             async with atomic():
                 # Take SQLite's writer lock before reading (CHT-1617). A
@@ -1878,9 +1808,10 @@ class RitualService:
                             attested_by_id=intent.requested_by_id,
                             attested_at=intent.requested_at,
                         )
-                    elif attestation is not None and attestation.claimed_unapproved_at is not None:
-                        # Claimed ahead of its review, before the ritual
-                        # became a GATE: the claim is what waits on it.
+                    elif attestation is not None:
+                        # Attested before the ritual became a GATE: the
+                        # answer waits on it (CHT-2670), or the claim made
+                        # ahead of its review.
                         record = dict(
                             attested_by_id=attestation.attested_by, attested_at=attestation.attested_at,
                         )
@@ -1945,6 +1876,7 @@ class RitualService:
                 if project is not None:
                     await tell(RitualRejected(
                         ritual=ritual, issue=issue, team_id=project.team_id, rejection=rejection, undone=undone,
+                        nothing_waits=intent is None,
                     ))
         except IntegrityError:
             # uq_ritual_rejection_outstanding: a concurrent reject of the
@@ -1990,11 +1922,16 @@ class RitualService:
             )
         await self._validate_not_agent_for_gate(ritual, user_id)
         self._validate_note(ritual, note)
-        artifact_ref = await self._sprint_artifact(ritual, sprint_id, user_id, document_id, url)
-
         ritual_id = ritual.id
-
         existing = await self.get_attestation(ritual_id, sprint_id)
+        if existing and existing.artifact_ref:
+            # Theirs, whose answer it is: the first one's evidence stays.
+            artifact_ref = existing.artifact_ref
+            if existing.approved_at is None and (document_id or url):
+                _say(warnings, "The first answer's link was kept; yours was not saved. Say it in your note instead.")
+        else:
+            artifact_ref = await self._sprint_artifact(ritual, sprint_id, user_id, document_id, url)
+
         if existing and existing.approved_at is not None:
             _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))  # as in attest
             return existing
@@ -2006,10 +1943,14 @@ class RitualService:
                     # Attested while the ritual was a REVIEW, then switched to
                     # GATE: signing off approves that attestation, so limbo can
                     # move on (PR #549 review). Before, this returned it as it
-                    # was, and the sprint waited on it for good.
+                    # was, and the sprint waited on it for good. What they
+                    # say goes beside the answer, as an approver's note does.
                     updated = await OxydeRitualAttestation.objects.filter(
                         id=existing.id, approved_at__isnull=True,
-                    ).update(approved_by=user_id, approved_at=now)
+                    ).update(
+                        approved_by=user_id, approved_at=now, approval_note=(note or "").strip() or None,
+                        artifact_ref=artifact_ref,
+                    )
                     attestation = await self.get_attestation(ritual_id, sprint_id)
                     if not updated:
                         return attestation  # someone else signed off meanwhile
@@ -2035,8 +1976,12 @@ class RitualService:
             raise
 
         _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
+        did = "signed off" if existing else "answered"
+        await ritual_claims.say_it_is_answered(ritual, sprint_id, user_id, f"I've {did} **{ritual.name}**.")
+        if existing and attestation.approval_note:
+            await try_to_tell(SprintRitualApproved(ritual=ritual, attestation=attestation))
 
-        await self._broadcast_sprint_event(
+        await ritual_claims.show_open_pages(
             ritual, sprint_id, "ritual_completed",
             {"ritual_id": ritual_id, "ritual_name": ritual.name,
              "sprint_id": sprint_id, "attestation_id": attestation.id},

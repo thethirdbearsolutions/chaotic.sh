@@ -24,6 +24,7 @@ vi.mock('./ui.js', () => ({
     showApiError: vi.fn(),
     showModal: vi.fn(),
     closeModal: vi.fn(),
+    isModalOpen: vi.fn(() => true),
     showToast: vi.fn(),
 }));
 
@@ -74,7 +75,7 @@ vi.mock('./utils.js', () => ({
 
 import { setCurrentTeam, setState, getDetailNavContext, getSelectedSprintIndex } from './state.js';
 import { api } from './api.js';
-import { showModal, closeModal, showToast, showApiError } from './ui.js';
+import { showModal, closeModal, isModalOpen, showToast, showApiError } from './ui.js';
 import { registerActions } from './event-delegation.js';
 import { getProjects } from './projects.js';
 import {
@@ -95,6 +96,7 @@ import {
     completeSprint,
     loadLimboStatus,
     showLimboDetailsModal,
+    refreshOpenLimbo,
     ensureSprintCacheForIssues,
     invalidateSprintCache,
     updateSprintCacheForProject,
@@ -1474,6 +1476,140 @@ describe('showLimboDetailsModal', () => {
         showLimboDetailsModal();
         const buttons = [...document.querySelectorAll('[data-action="complete-gate-ritual"]')];
         expect(buttons.map(b => b.dataset.ritualNoteRequired)).toEqual(['1', '']);
+    });
+
+    it('offers Complete, not Approve, on an answer to what is a gate now (CHT-2670)', async () => {
+        setState('currentProject', 'p1');
+        const answered = { prompt: 'Well?', attestation: { note: 'Done.', approved_at: null } };
+        api.getLimboStatus.mockResolvedValue({
+            in_limbo: true,
+            pending_rituals: [
+                { ...answered, id: 'g1', name: 'gate', approval_mode: 'gate' },
+                { ...answered, id: 'r1', name: 'review', approval_mode: 'review' },
+            ],
+            completed_rituals: [],
+        });
+        await loadLimboStatus();
+        showLimboDetailsModal();
+        const offered = [...document.querySelectorAll('.limbo-ritual-detail-item')]
+            .map(row => [...row.querySelectorAll('[data-action]')].map(b => b.dataset.action));
+        expect(offered).toEqual([['complete-gate-ritual'], ['approve-ritual', 'approve-ritual-note']]);
+    });
+});
+
+describe('refreshOpenLimbo (CHT-2668)', () => {
+    const limbo = (claim, more = {}) => ({
+        in_limbo: true, completed_rituals: [],
+        pending_rituals: [{ id: 'r1', name: 'retro', prompt: 'Well?', approval_mode: 'gate', claim }], ...more,
+    });
+    const wren = { user_id: 'u1', user: { id: 'u1', name: 'Wren', is_agent: true } };
+
+    beforeEach(async () => {
+        setState('currentProject', 'p1');
+        api.getLimboStatus.mockResolvedValue(limbo(null));
+        await loadLimboStatus();
+        showLimboDetailsModal();
+        vi.clearAllMocks();
+    });
+
+    it('draws the open dialog again, without opening it again or moving the focus', async () => {
+        document.querySelector('[data-action="complete-gate-ritual"]').focus();
+        api.getLimboStatus.mockResolvedValue(limbo(wren));
+        await refreshOpenLimbo();
+        expect(document.querySelector('.limbo-details').textContent).toContain('Wren (agent) has it');
+        expect(showModal).not.toHaveBeenCalled();
+        expect(document.activeElement.dataset.action).toBe('complete-gate-ritual');
+    });
+
+    it('keeps the newest answer, whichever comes last', async () => {
+        let first;
+        api.getLimboStatus.mockReturnValueOnce(new Promise(resolve => { first = resolve; }));
+        const older = refreshOpenLimbo();
+        api.getLimboStatus.mockResolvedValue(limbo(wren));
+        await refreshOpenLimbo();
+        first(limbo(null));
+        await older;
+        expect(document.querySelector('.limbo-details').textContent).toContain('Wren (agent) has it');
+    });
+
+    it('keeps an answer it has when the next load fails', async () => {
+        let first;
+        api.getLimboStatus.mockReturnValueOnce(new Promise(resolve => { first = resolve; }));
+        const older = refreshOpenLimbo();
+        api.getLimboStatus.mockRejectedValueOnce(new Error('down'));
+        await refreshOpenLimbo();
+        first(limbo(wren));
+        await older;
+        expect(document.querySelector('.limbo-details').textContent).toContain('Wren (agent) has it');
+    });
+
+    it('waits for the newest load when an older one fails', async () => {
+        api.getLimboStatus.mockRejectedValueOnce(new Error('down'));
+        const older = loadLimboStatus();
+        api.getLimboStatus.mockResolvedValue(limbo(null, { in_limbo: false, pending_rituals: [] }));
+        loadLimboStatus();
+        expect(await older).toBe(true);
+        expect(getLimboStatus().in_limbo).toBe(false);
+    });
+
+    it('draws the "Sprint In Limbo" list from the newest answer, with one request each', async () => {
+        document.getElementById('modal-content').innerHTML = '<div id="limbo-rituals-list"></div>';
+        let first;
+        api.getLimboStatus.mockReturnValueOnce(new Promise(resolve => { first = resolve; }));
+        const older = refreshOpenLimbo();
+        api.getLimboStatus.mockResolvedValue(limbo(wren));
+        await refreshOpenLimbo();
+        first(limbo(null));
+        await older;
+        expect(document.getElementById('limbo-rituals-list').textContent).toContain('Wren (agent) has it');
+        expect(api.getLimboStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks for no second link when the answer has one', async () => {
+        api.getLimboStatus.mockResolvedValue(limbo(null, { pending_rituals: [{ id: 'r1', name: 'retro', prompt: '', approval_mode: 'gate', artifact: 'url',
+            attestation: { attested_by_name: 'Ada', artifact_ref: 'https://example.com/theirs', approved_at: null } }] }));
+        await refreshOpenLimbo();
+        expect(document.querySelector('[data-action="complete-gate-ritual"]').dataset.ritualArtifact).toBe('');
+    });
+
+    it('shows nothing of a project the page has left', async () => {
+        document.getElementById('limbo-banner').remove();
+        api.getLimboStatus.mockImplementationOnce(async () => {
+            setState('currentProject', 'p2');
+            return limbo(wren);
+        });
+        await refreshOpenLimbo();
+        expect(document.getElementById('limbo-banner')).toBeNull();
+        expect(document.querySelector('.limbo-details').textContent).not.toContain('Wren');
+    });
+
+    it('keeps the banner and its button, where a closed dialog gives the focus back', async () => {
+        const button = document.querySelector('#limbo-banner button');
+        api.getLimboStatus.mockResolvedValue(limbo(null, { pending_rituals: [] }));
+        await refreshOpenLimbo();
+        expect(document.querySelector('#limbo-banner button')).toBe(button);
+        expect(document.getElementById('limbo-banner').textContent).toContain('0 ritual(s) pending');
+    });
+
+    it('asks nothing for a dialog that is closed', async () => {
+        document.getElementById('limbo-banner').remove();
+        isModalOpen.mockReturnValueOnce(false);
+        await refreshOpenLimbo();
+        expect(api.getLimboStatus).not.toHaveBeenCalled();
+    });
+
+    it('says when the limbo is over', async () => {
+        api.getLimboStatus.mockResolvedValue(limbo(null, { in_limbo: false, pending_rituals: [] }));
+        await refreshOpenLimbo();
+        expect(document.querySelector('.limbo-details').textContent).toContain('the next sprint is open');
+    });
+
+    it('leaves another dialog alone, and reads nothing when no limbo is shown', async () => {
+        document.getElementById('limbo-banner')?.remove();
+        document.getElementById('modal-content').innerHTML = '<form>Half a note</form>';
+        await refreshOpenLimbo();
+        expect(api.getLimboStatus).not.toHaveBeenCalled();
+        expect(document.getElementById('modal-content').textContent).toBe('Half a note');
     });
 });
 
