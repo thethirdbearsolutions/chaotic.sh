@@ -76,7 +76,7 @@ def test_what_a_tickets_change_calls_never_leads_to_what_moves_tickets():
     asks people about its rituals. Those who move tickets are above it. (It
     does lead back to itself, through the access rules: they read projects,
     and deleting a project says that its tickets went.)"""
-    movers = {"waiting_move", "ritual_service", "issue_service", "issue_move_service"}
+    movers = {"waiting_move", "ritual_service", "issue_service", "issue_move_service", "epics", "claim_leases"}
     assert not _reached_from("ticket_changed") & movers
     assert "who_is_asked" in _imports("ticket_changed")
 
