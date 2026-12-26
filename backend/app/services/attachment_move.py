@@ -29,6 +29,7 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import os
 import sys
 import uuid
 from collections.abc import Iterator
@@ -300,9 +301,18 @@ async def main(argv: list[str]) -> int:
         await close_oxyde()
 
 
-if __name__ == "__main__":  # pragma: no cover -- tests run it as a process
+def command_line(argv: list[str]) -> None:  # pragma: no cover -- tests run it as a process
     try:
-        sys.exit(asyncio.run(main(sys.argv[1:])))
+        status = asyncio.run(main(argv))
     except KeyboardInterrupt:
         print("\nStopped. Nothing is lost: run it again to go on.")
-        sys.exit(130)
+        status = 130
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # The database is closed. Python's own way out can meet one of Oxyde's
+    # threads still ending, and abort though all is done (CHT-2381).
+    os._exit(status)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    command_line(sys.argv[1:])

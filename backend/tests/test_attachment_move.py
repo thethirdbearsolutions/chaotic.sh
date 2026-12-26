@@ -230,7 +230,7 @@ class TestClear:
 
 
 _STEPS = """
-import asyncio, os, signal, sys
+import os, signal, sys
 from pathlib import Path
 from app.db import transactions
 from app.services import attachment_move, attachment_bucket
@@ -263,7 +263,7 @@ killed_around(S3, "put")
 killed_around(S3, "get")
 killed_around(attachment_bucket.AttachmentBucket, "_expect")
 killed_around(Path, "unlink", is_async=False)
-sys.exit(asyncio.run(attachment_move.main(sys.argv[2:])))
+attachment_move.command_line(sys.argv[2:])
 """
 
 
