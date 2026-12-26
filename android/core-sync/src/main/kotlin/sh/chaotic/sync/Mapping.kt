@@ -107,12 +107,11 @@ internal fun LimboStatusResponse.toLimboInfo() =
  */
 private fun PendingRitualResponse.waitsFor(): String {
     val holder = claim
+    // Answered as a review, it may have been made a gate since.
+    val next = if (approvalMode == ApprovalMode.gate) "completes" else "approves"
     val need =
         when {
-            // Answered as a review, and made a gate since.
-            attestation != null && approvalMode == ApprovalMode.gate ->
-                "answered; a team admin completes it next"
-            attestation != null -> "answered; a team admin approves it next"
+            attestation != null -> "answered; a team admin $next it next"
             holder != null -> "${holder.user?.name ?: "somebody"} is answering it"
             else -> whoMayAnswer
         }
