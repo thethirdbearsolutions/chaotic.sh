@@ -530,7 +530,8 @@ then `chaotic system start`); `set` says so. The names it knows are
 `MCP_CAPABILITY_URL_ENABLED`, `OAUTH_DCR_ENABLED`, `CORS_ORIGINS`,
 `SMTP_HOST`/`PORT`/`USER`/`PASSWORD`/`FROM`,
 `CHAOTIC_ATTACHMENTS_DIR`, `CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES` (see
-"Attachment space" below), `PUSH_ALLOW_PRIVATE_ENDPOINTS`,
+"Attachment space" below), `CHAOTIC_S3_ENDPOINT`/`BUCKET`/`ACCESS_KEY_ID`/`SECRET_ACCESS_KEY`/`REGION`
+and `CHAOTIC_ATTACHMENT_CACHE_BYTES` (see "Attachments in a bucket" below), `PUSH_ALLOW_PRIVATE_ENDPOINTS`,
 `PUSH_DEVICE_SILENT_DAYS`, `VAPID_PRIVATE_KEY` (see "Push notifications"
 below), and
 `MCP_LEGACY_SHARED_KEY_IDS`/`MCP_LEGACY_RETIRE_DATE` (see "Retiring a
@@ -541,7 +542,7 @@ issuer check accepts; a backend test pins that), so a typo fails at
 `DATABASE_URL`, `DATABASE_PATH` and `PATH` are never settings (use
 `reconfigure` for host and port). A value may not contain whitespace,
 quotes, a backslash or `%`, which a service file cannot carry as is, nor
-invalid UTF-8. The values of `SMTP_PASSWORD` and `VAPID_PRIVATE_KEY`, and of any name
+invalid UTF-8. The values of `SMTP_PASSWORD`, `CHAOTIC_S3_SECRET_ACCESS_KEY` and `VAPID_PRIVATE_KEY`, and of any name
 set with `--force`, are never printed.
 
 **Secrets.** A command-line argument is visible to every user on the
@@ -646,6 +647,47 @@ deleted to make room.
 - **On disk**, a deleted file's bytes stay for 30 days, so a database
   restored from a backup still finds them. Clearing makes room under the
   project's limit at once, and on the disk a month later.
+
+## Attachments in a bucket: `CHAOTIC_S3_*`
+
+Attachments are kept on the server's disk, beside the database. If they
+outgrow it, they can go in a bucket at any service that speaks S3, such as
+Cloudflare R2, Backblaze B2, AWS or your own MinIO (CHT-2712). Without
+these settings nothing changes, and no account is needed anywhere.
+
+```bash
+chaotic system config set CHAOTIC_S3_ENDPOINT https://s3.example.com   # without the bucket
+chaotic system config set CHAOTIC_S3_BUCKET my-attachments
+chaotic system config set CHAOTIC_S3_ACCESS_KEY_ID <id>
+chaotic system config set CHAOTIC_S3_SECRET_ACCESS_KEY - < ~/s3-secret  # see "Secrets" above
+chaotic system config set CHAOTIC_S3_REGION us-east-1                   # unless the service takes "auto", as R2 does
+chaotic system config check                                             # then restart the server
+```
+
+- **The bucket** must be private, and this server's alone. Two servers
+  sharing one would each delete what only the other uses. That goes for a
+  test server started on a copy of the database, too: take these settings
+  off it.
+- **The key** needs to read, write, delete and list in that bucket, and
+  nothing else. Without the right to list, AWS doesn't say that a file is
+  missing, only that it may not be read, and deletions can stay unfinished.
+- **Turn off** any rule at the service that deletes objects by age.
+- **New files** go to the bucket. Those already on the disk stay there and
+  still open.
+- **On the disk** stays a cache of the files read lately, 256 MiB unless
+  `CHAOTIC_ATTACHMENT_CACHE_BYTES` says otherwise.
+- **If the service doesn't answer**, or one of the first four settings is
+  missing, attaching and opening files answers 503
+  `attachment_storage_unavailable`, and the log says why. Everything else
+  works. Each call gets 30 seconds, so a 10 MiB file needs a line of about
+  3 Mbit/s.
+- **A deleted file** stays in the bucket for 30 days, as on the disk.
+- **Backups:** `chaotic system backup` doesn't copy the bucket, which then
+  has the only copy of those files. A restored database finds them there,
+  except those deleted more than 30 days before the restore. If the service
+  can keep earlier versions of an object, that helps against a mistake.
+- **Going back to the disk:** without the settings, new files go to the disk
+  again. Those in the bucket answer 503 until the settings are back.
 
 ## CORS and browser-based MCP clients
 

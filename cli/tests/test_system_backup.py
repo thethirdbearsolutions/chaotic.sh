@@ -9,16 +9,19 @@ import contextlib
 import hashlib
 import io
 import os
+import re
 import signal
 import sqlite3
 import subprocess
 import sys
 import tarfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from unittest.mock import patch
 
 import pytest
+from click.testing import CliRunner
 
 from cli.server_ops import ServerOps
 from cli import upgrade
@@ -120,6 +123,7 @@ class TestCreateBackup:
 # the named moment, as a power cut or the out-of-memory killer would.
 _KILLED = """
 import os, signal, sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from cli import system
 
@@ -1149,6 +1153,61 @@ class TestWhatARestoreReplacesIsKept:
         restore()
         assert blob.stat().st_mtime > 1_600_000_000
 
+    @pytest.fixture
+    def bucket_files(self, restore):
+        """A backup that knows of two files in a bucket: one let go long
+        ago, one whose deletion had begun."""
+        with contextlib.closing(sqlite3.connect(restore.backup)) as conn, conn:
+            conn.execute("CREATE TABLE stored_files (sha256 TEXT, last_used_at TEXT, deleting_at TEXT)")
+            conn.execute("INSERT INTO stored_files VALUES ('a', '2001-01-01 00:00:00.5', NULL), "
+                         "('b', '2001-01-01 00:00:00.5', '2001-02-01 00:00:00.5')")
+        os.utime(restore.backup)
+
+        def rows():
+            with contextlib.closing(sqlite3.connect(restore.db)) as conn:
+                return conn.execute("SELECT last_used_at, deleting_at FROM stored_files").fetchall()
+        return rows
+
+    @pytest.mark.parametrize("flags", [(), ("--no-copy",)])
+    def test_nor_are_those_in_a_bucket(self, restore, bucket_files, flags):
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        output = restore("latest", *flags)
+        for used, deleting in bucket_files():
+            assert abs(datetime.fromisoformat(used) - now) < timedelta(minutes=1) and deleting is None
+            assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", used)  # compared as text
+        assert "more than 30 days old" not in output and "no attachments archive" not in output
+        assert not list(restore.db.parent.glob("*.restoring*"))
+        assert not any(path.exists() for path in system._sidecars(restore.db))
+
+    def test_they_are_dated_before_the_database_is_in_place(self, restore, bucket_files, monkeypatch):
+        """So that a crash in between leaves no database that sweeps them."""
+        real, seen = os.replace, []
+
+        def replace(src, dst):
+            if Path(dst) == restore.db:
+                with contextlib.closing(sqlite3.connect(src)) as conn:
+                    seen.append(conn.execute("SELECT MIN(last_used_at) FROM stored_files").fetchone()[0])
+            real(src, dst)
+        monkeypatch.setattr(system.os, "replace", replace)
+        restore()
+        assert seen and seen[0] > "2020"
+
+    def test_an_old_backup_says_what_may_be_gone(self, restore, bucket_files):
+        os.utime(restore.backup, (1_000_000_000, 1_000_000_000))
+        assert "more than 30 days old" in restore()
+
+    def test_it_is_restored_even_if_they_cannot_be_dated(self, restore, bucket_files):
+        with contextlib.closing(sqlite3.connect(restore.backup)) as conn, conn:
+            conn.execute("CREATE TRIGGER no BEFORE UPDATE ON stored_files BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        output = restore()
+        assert "Could not date the attachments in the bucket anew (refused)" in output
+        assert "Database restored." in output and _count(restore.db) == 50
+
+    def test_a_backup_says_what_it_does_not_have(self, restore, bucket_files):
+        restore()
+        result = CliRunner().invoke(system.system, ["backup"])
+        assert result.exit_code == 0 and "2 attachment file(s) in the bucket" in result.output.replace("\n", " ")
+
     def test_a_refused_restore_starts_the_server_again(self, restore, full_disk, monkeypatch):
         running, said = [True], []
         monkeypatch.setattr(system, "is_service_running", lambda: running[0])
@@ -1241,6 +1300,7 @@ class TestWhatARestoreReplacesIsKept:
 
 _KILLED_RESTORING = """
 import os, shutil, signal, sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from cli import system
 

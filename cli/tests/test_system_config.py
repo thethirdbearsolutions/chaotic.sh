@@ -1389,3 +1389,48 @@ class TestLegacySharedKeySettings:
         assert f"Environment=MCP_LEGACY_SHARED_KEY_IDS={self.ID}\n" in unit
         assert "Environment=MCP_LEGACY_RETIRE_DATE=2026-11-15\n" in unit
         assert server.invoke("set", "MCP_LEGACY_SHARED_KEY_IDS", "ck_nope").exit_code != 0
+
+
+class TestAttachmentsInABucket:
+    """CHT-2712."""
+
+    ALL = {
+        "CHAOTIC_S3_ENDPOINT": "https://s3.example.com", "CHAOTIC_S3_BUCKET": "files",
+        "CHAOTIC_S3_ACCESS_KEY_ID": "id", "CHAOTIC_S3_SECRET_ACCESS_KEY": PASSWORD,
+    }
+
+    def test_they_can_be_set_one_at_a_time(self, server):
+        server.write({})
+        for name, value in self.ALL.items():
+            result = server.invoke("set", name, value)
+            assert result.exit_code == 0 and PASSWORD not in result.output, result.output
+        assert ss.check({"settings": self.ALL}) == ([], [])
+
+    @pytest.mark.parametrize("missing", list(ALL))
+    def test_a_missing_one_is_a_warning(self, missing):
+        errors, (warning,) = ss.check({"settings": {k: v for k, v in self.ALL.items() if k != missing}})
+        assert errors == [] and f"{missing} is not set" in warning and PASSWORD not in warning
+
+    def test_an_unusable_one_is_said_once(self):
+        errors, warnings = ss.check({"settings": {**self.ALL, "CHAOTIC_S3_BUCKET": "my/files"}})
+        assert len(errors) == 1 and warnings == []
+
+    @pytest.mark.parametrize("value", [
+        "s3.example.com", "https://s3.example.com/files", f"https://id:{PASSWORD}@s3.example.com",
+        "https://s3.example.com:99999", "ftp://s3.example.com", "https://", "https://[", "https://é.example.com",
+    ])
+    def test_an_endpoint_the_server_would_refuse(self, value):
+        problem = ss.normalize("CHAOTIC_S3_ENDPOINT", value)[1]
+        assert "must be like https://s3.example.com" in problem and PASSWORD not in problem
+
+    @pytest.mark.parametrize("name, value", [
+        ("CHAOTIC_S3_BUCKET", "../x"), ("CHAOTIC_S3_BUCKET", "ab"), ("CHAOTIC_S3_ACCESS_KEY_ID", "clé"),
+        ("CHAOTIC_S3_SECRET_ACCESS_KEY", "clé"), ("CHAOTIC_S3_REGION", "ici là"),
+    ])
+    def test_others_the_server_would_refuse(self, name, value):
+        problem = ss.normalize(name, value)[1]
+        assert name in problem and (value not in problem or not ss.is_secret(name))
+
+    def test_an_empty_region_is_the_default(self):
+        """The server does not start with an empty one."""
+        assert ss.normalize("CHAOTIC_S3_REGION", "") == ("auto", None)

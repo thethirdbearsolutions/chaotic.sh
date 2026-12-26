@@ -1936,6 +1936,8 @@ def attachments_backup_for(backup_path: Path) -> Path:
     return backup_path.with_name(f"attachments.backup-{stamp}.tar")
 
 
+# How long the server keeps a file in the bucket that no attachment names.
+_BUCKET_KEEPS_DAYS = 30
 _BLOB_SHARD = re.compile(r"[0-9a-f]{2}")
 _BLOB_NAME = re.compile(r"[0-9a-f]{64}")
 
@@ -2336,6 +2338,31 @@ def _keep_attachments_longer(store: Path) -> None:
                     os.utime(path)
 
 
+def _keep_bucket_files_longer(database: Path) -> None:
+    """The same for those in a bucket (CHT-2712), whose days are counted in
+    the database itself: in the one being put back they may be long over,
+    or a deletion begun, for a file that has been attached again since.
+    Done before it takes its place, so that no server starts on it as it
+    is. If it cannot be done, say so, and restore all the same."""
+    try:
+        with contextlib.closing(sqlite3.connect(database)) as conn, conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stored_files'").fetchone():
+                # In the form the server writes and compares.
+                conn.execute("UPDATE stored_files SET last_used_at = strftime('%Y-%m-%d %H:%M:%S', 'now'), deleting_at = NULL")
+    except sqlite3.Error as e:
+        console.print(f"[yellow]Could not date the attachments in the bucket anew ({esc(e)}). The server may delete "
+                      "some that only the database being replaced still needs.[/yellow]")
+
+
+def _files_in_bucket(database: Path) -> int:
+    """How many files a database that nothing has open has in a bucket."""
+    try:
+        with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+            return conn.execute("SELECT COUNT(*) FROM stored_files").fetchone()[0]
+    except sqlite3.Error:  # no such table: from before there were buckets
+        return 0
+
+
 def database_in_use(port: int | None = None, host: str = "127.0.0.1") -> bool:
     """True if something that could hold the database open is still running:
     the managed service, or (when a port is given) any process on the port.
@@ -2423,6 +2450,7 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
                 console.print("Free some space and try again. Or add --no-copy to go on without: everything "
                               "written since the backup is then gone for good.")
                 return False
+        _keep_bucket_files_longer(staging)
         # The sidecars belong to the file being replaced, and a WAL replayed
         # onto the restored one would undo the restore. Remove them (durably)
         # BEFORE the rename, so there is no moment, crash included, in which
@@ -5042,6 +5070,10 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
         attachments_failed = False
         archive = attachments_backup_for(backup_path)
         store = attachments_dir()
+        in_bucket = _files_in_bucket(backup_path)
+        if in_bucket and time.time() - backup_path.stat().st_mtime > _BUCKET_KEEPS_DAYS * 86400:
+            console.print(f"[yellow]This backup is more than {_BUCKET_KEEPS_DAYS} days old. Attachments deleted since "
+                          "may be gone from the bucket for good; those answer 410.[/yellow]")
         if archive.exists() and _configured_attachments_dir() and not store.is_dir():
             # A moved store that is not there is a typo or an unmounted
             # disk: filling a new directory there would hide the files
@@ -5065,7 +5097,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
                 note = f" ({skipped} archive entries skipped: not attachment files, or damaged)" if skipped else ""
                 console.print(f"[green]Attachments restored: {esc(files)} file(s) put back into "
                               f"{esc(store)}{esc(note)}.[/green]")
-        else:
+        elif not in_bucket:
             console.print("[dim]This backup has no attachments archive; the attachments on disk were left as they are.[/dim]")
         done = f"The database was restored{'; its attachments were not, see above' if attachments_failed else ''}."
 
@@ -5192,6 +5224,9 @@ def system_backup(list_mode, restore_timestamp, no_copy, even_if_damaged):
             files_mb = archive.stat().st_size / (1024 * 1024)
             console.print(f"[green]Attachments archived: {esc(archive.name)} ({files_mb:.1f} MB) "
                           f"from {esc(store)}[/green]")
+        if in_bucket := _files_in_bucket(backup_path):
+            console.print(f"[yellow]Not in this backup: {in_bucket} attachment file(s) in the bucket. "
+                          "The bucket has the only copy.[/yellow]")
         cleanup_old_backups()
         if store_missing:
             # A moved store that is not there is most likely a mistyped
