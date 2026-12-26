@@ -171,14 +171,17 @@ function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingR
 function approvalNotesMissingFrom(activities, ritualStatus) {
     // By who said what, not by the ritual's name: a rename changes that.
     const key = (note, name) => `${name || ''}\n${note}`;
+    // Named as the server names them in the history (CHT-2663).
+    const approver = (a) => a.approved_by_name
+        || (a.approved_by ? null : a.approval_note.startsWith('Nobody else looked at this: ') ? 'Nobody' : 'Deleted user');
     const logged = new Set((activities || []).filter(approvalNote).map(a => key(approvalNote(a), a.user_name)));
     return ((ritualStatus && ritualStatus.completed_rituals) || [])
-        .filter(r => r.attestation && r.attestation.approval_note && !logged.has(key(r.attestation.approval_note, r.attestation.approved_by_name)))
+        .filter(r => r.attestation && r.attestation.approval_note && !logged.has(key(r.attestation.approval_note, approver(r.attestation))))
         .map(r => ({
             activity_type: 'ritual_approved',
             field_name: r.attestation.approval_note,
             new_value: r.name,
-            user_name: r.attestation.approved_by_name || null,
+            user_name: approver(r.attestation),
             user: r.attestation.approver || null,
             created_at: r.attestation.approved_at,
         }));

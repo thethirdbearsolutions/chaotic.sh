@@ -172,6 +172,21 @@ describe('renderTimeline', () => {
         }
     });
 
+    it('says once that nobody looked, or that the approver was deleted (CHT-2663)', () => {
+        for (const [name, note] of [['Nobody', 'Nobody else looked at this: the ticket has no owner.'], ['Deleted user', 'Option B']]) {
+            const status = { pending_rituals: [], completed_rituals: [
+                { name: 'seen', attestation: { note: 'n', attested_at: '2026-11-01T00:00:00Z', approved_at: '2026-11-02T00:00:00Z', approved_by: null, approved_by_name: null, approval_note: note } },
+            ] };
+            const logged = { activity_type: 'ritual_approved', field_name: note, new_value: 'seen', user_id: null, user_name: name, created_at: '2026-11-02T00:00:00Z' };
+            for (const activities of [[created], [created, logged]]) {
+                const el = dom(renderTimeline({ activities, ritualStatus: status, issueId: 'i1' }, fmt));
+                const said = [...el.querySelectorAll('.timeline-event')].filter(e => e.querySelector('.timeline-note[open]'));
+                expect(said).toHaveLength(1);
+                expect(said[0].querySelector('.timeline-meta').textContent).toContain(`· ${name} ·`);
+            }
+        }
+    });
+
     it('rebuilds an attestation the activity page left out, so its note is not lost (review I1)', () => {
         const status = { pending_rituals: [], completed_rituals: [
             { name: 'changelog', attestation: { attested_by_name: 'agent', attested_at: '2026-11-01T00:00:00Z', approved_at: '2026-11-01T00:00:00Z', note: 'Old note' } },

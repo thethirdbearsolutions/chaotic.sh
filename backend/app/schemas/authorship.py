@@ -11,8 +11,10 @@ from app.enums import ActivityType
 
 DELETED_USER_NAME = "Deleted user"
 
-#: How the note begins on a review that passed with nobody to ask (CHT-2456).
-#: Its line in the history has no user, though nobody was deleted.
+#: How the note begins on a review that passed with nobody to ask (CHT-2456),
+#: with ": " after it. Its line in the history has no user, though nobody was
+#: deleted. The CLI (UNSEEN in ritual_cmd.py) and the web app (passedUnseen
+#: and ticket-body.js) look for these words too, and so do old lines.
 NOBODY_LOOKED = "Nobody else looked at this"
 
 
@@ -27,8 +29,10 @@ def name_deleted_author(response: Any, id_field: str, name_field: str) -> Any:
 def name_actor(activity: Any) -> Any:
     """The same for a line of a ticket's history, which can also be by
     nobody (CHT-2663)."""
-    if (activity.user_id is None and activity.user_name is None
-            and activity.activity_type == ActivityType.RITUAL_APPROVED
-            and (activity.field_name or "").startswith(NOBODY_LOOKED)):
-        activity.user_name = "Nobody"
+    if activity.user_id is None and activity.user_name is None:
+        if activity.activity_type == ActivityType.RITUAL_APPROVED:
+            if (activity.field_name or "").startswith(f"{NOBODY_LOOKED}: "):
+                activity.user_name = "Nobody"
+        elif activity.activity_type == ActivityType.EMAIL_DELIVERY_FAILED:
+            activity.user_name = "Nobody"
     return name_deleted_author(activity, "user_id", "user_name")
