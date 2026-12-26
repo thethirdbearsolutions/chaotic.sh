@@ -22,7 +22,7 @@ from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.oxyde_models.issue import OxydeIssueComment
 from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.agent import AgentCreate
-from app.services import issue_comments
+from app.services import attachment_bucket, issue_comments
 from app.services.agent_service import AgentService
 from app.api import idempotency
 from app.db import transactions, write_queue
@@ -889,7 +889,7 @@ class TestSweep:
         async def referenced(shas):
             return next(answers)
 
-        monkeypatch.setattr(service, "_referenced", referenced)
+        monkeypatch.setattr(attachment_bucket, "named", referenced)
 
         result = await service.sweep_orphans()
 
@@ -901,7 +901,7 @@ class TestSweep:
         path = await self._orphan(client, auth_headers, test_issue)
         _age(path, ORPHAN_GRACE_SECONDS + 60)
         service = AttachmentService()
-        real = service._referenced
+        real = attachment_bucket.named
         calls = []
 
         async def referenced(shas):
@@ -910,7 +910,7 @@ class TestSweep:
                 os.utime(path)  # what an upload's commit does to a blob it reuses
             return await real(shas)
 
-        monkeypatch.setattr(service, "_referenced", referenced)
+        monkeypatch.setattr(attachment_bucket, "named", referenced)
 
         result = await service.sweep_orphans()
 
