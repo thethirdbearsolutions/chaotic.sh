@@ -80,7 +80,7 @@ CLI_EQUIVALENTS: dict[str, str] = {
     "owner_for": "`owner for`",
     "room": "`room list`, `room join`, `room say`, `room leave` (reading doesn't join)",
     "owner_tell": "`owner tell`",
-    "owner_set": "`owner set`, `owner clear`",
+    "owner_set": "`owner set`, `owner clear` (the whole list; `owner add` and `owner remove` change one path)",
     "label_list": "`label list`",
     "activity_recent": "`activity`",
     "project_list": "`project list`",

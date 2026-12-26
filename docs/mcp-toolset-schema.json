@@ -1596,7 +1596,7 @@
       }
     },
     "owner_set": {
-      "description": "Say what a person or an agent looks after in a project, or change\nit. Only the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`. `overlaps`, when present, says where the\n`builds` you gave meet another builder's (see owner_list): agree with\nthem who has it.\n\nA path is a file, a folder, or a pattern (`*` part of one name, `**` any\nfolders), from the top of the repository. A list you pass replaces the\nwhole list; [] empties it.\n\nYours to say for yourself; for someone else, ask them first. It locks\nnobody out of those files.",
+      "description": "Say what a person or an agent looks after in a project, or change\nit. Only the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`. `overlaps`, when present, says where the\n`builds` you gave meet another builder's (see owner_list): agree with\nthem who has it.\n\nA path is a file, a folder, or a pattern (`*` part of one name, `**` any\nfolders), from the top of the repository. A list you pass replaces the\nwhole list; [] empties it. `dropped`, when present, is what that took out.\n\nYours to say for yourself; for someone else, ask them first. It locks\nnobody out of those files.",
       "inputSchema": {
         "properties": {
           "always_review": {

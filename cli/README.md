@@ -439,6 +439,8 @@ chaotic label delete <id>      # Delete a label
 ```bash
 chaotic owner set me --rule "who gets told, and how" --builds src/inbox   # a part of the project is yours
 chaotic owner set Ada --reviews migrations   # paths someone reviews when others change them
+chaotic owner add me --builds docs/inbox.md  # one more path; `owner set` replaces the whole list
+chaotic owner remove me --builds docs/inbox.md
 chaotic owner list                           # Everyone, and whose paths are inside another's
 chaotic owner show me
 chaotic owner for src/inbox/send.py          # Whose part a file is in
@@ -975,7 +977,7 @@ registers them; the canonical descriptions and schemas are in
 | `owner_list` | `owner list`, `owner show` |
 | `owner_for` | `owner for` |
 | `owner_tell` | `owner tell` |
-| `owner_set` | `owner set`, `owner clear` |
+| `owner_set` | `owner set`, `owner clear` (the whole list; `owner add` and `owner remove` change one path) |
 | `room` | `room list`, `room join`, `room say`, `room leave` (reading doesn't join) |
 | `label_list` | `label list` |
 | `activity_recent` | `activity` |

@@ -10,7 +10,7 @@ from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
 from ..errors import BackendError, ToolInputError
 from ..names import is_ambiguous
-from ..owners import MAX_FILES, MAX_STEPS, FileName, TooMuch, file_names, find_owner, for_paths, overlaps, shortened
+from ..owners import LISTS, MAX_FILES, MAX_STEPS, FileName, TooMuch, dropped, file_names, find_owner, for_paths, overlaps, shortened
 
 PROJECT = "Project id, key, or name. Defaults to the current project."
 FILES = "Files from the top of the repository, such as the output of `git diff --name-only --no-renames main...HEAD`."
@@ -113,7 +113,7 @@ async def owner_set(
 
     A path is a file, a folder, or a pattern (`*` part of one name, `**` any
     folders), from the top of the repository. A list you pass replaces the
-    whole list; [] empties it.
+    whole list; [] empties it. `dropped`, when present, is what that took out.
 
     Yours to say for yourself; for someone else, ask them first. It locks
     nobody out of those files.
@@ -139,7 +139,12 @@ async def owner_set(
         if found is None:
             raise
         user_id = found["user_id"]
+    before = None
+    if set(change) & set(LISTS):
+        before = next((o for o in await backend.list_owners(project_id) if o["user_id"] == user_id), None)
     row = await backend.set_owner(project_id, user_id, **change)
+    if gone := dropped(before, row):
+        row = {**row, "dropped": gone}
     if builds:
         met = await asyncio.to_thread(overlaps, await backend.list_owners(project_id))
         if mine := [o for o in met if user_id in (o["user_id"], o["inside_user_id"])]:
