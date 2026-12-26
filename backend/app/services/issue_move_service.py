@@ -44,11 +44,10 @@ from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLi
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.project_owner import OxydeProjectOwner
-from app.services import epics, issue_lookup, ticket_changed, waiting_move
+from app.services import epics, issue_lookup, ticket_changed, waiting_move, who_is_asked
 from app.services.claim_review import held_issue_ids
 from app.services.issue_numbers import count_up_to, last_number_counted, next_free_number
 from app.services.notices import NothingToDecide, tell
-from app.services.ritual_service import RitualService
 
 logger = logging.getLogger(__name__)
 
@@ -219,7 +218,7 @@ async def move_issue(
     for i in issues:
         try:
             # It may have been here before, with a review that still waits.
-            await RitualService.ask_again(target.id, issue_id=i.id, of_admins=True)
+            await who_is_asked.ask_again(target.id, issue_id=i.id, of_admins=True)
         except Exception:
             logger.exception("Failed to ask who answers the reviews of moved issue=%s", i.id)
         try:

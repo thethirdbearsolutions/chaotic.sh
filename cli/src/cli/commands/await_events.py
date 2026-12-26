@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 import click
 
+from ..markup import plain
 from ..principals import principal_label
 
 
@@ -301,10 +302,14 @@ def _summarize_value(value) -> str:
     attestations carry the free-text note in new_value — embedded
     newlines and multi-paragraph notes must not break the single-line
     invariant."""
-    text = " ".join(str(value).split())
+    text = _one_line(value)
     if len(text) > _VALUE_DISPLAY_LIMIT:
         text = text[: _VALUE_DISPLAY_LIMIT - 1] + "…"
     return text
+
+
+def _one_line(value) -> str:
+    return plain(" ".join(str(value).split()))
 
 
 def _render_event_line(event: dict) -> str:
@@ -315,7 +320,7 @@ def _render_event_line(event: dict) -> str:
     even on a partial event — never crashes on a missing key.
     """
     ts = _format_event_ts(event.get("created_at"))
-    actor = principal_label(event.get("user"), event.get("user_name") or event.get("user_id") or "?")
+    actor = _one_line(principal_label(event.get("user"), event.get("user_name") or event.get("user_id") or "?"))
     activity = event.get("activity_type") or "?"
     target = (
         event.get("issue_identifier")
@@ -332,7 +337,7 @@ def _render_event_line(event: dict) -> str:
     if target:
         parts.append(target)
     if title:
-        parts.append(click.style(f'"{title}"', dim=True))
+        parts.append(click.style(f'"{_one_line(title)}"', dim=True))
     parts.append(click.style(f"by {actor}", dim=True))
 
     old_val = event.get("old_value")

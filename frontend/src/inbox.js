@@ -27,7 +27,7 @@ import { updateDetailViewField } from './inline-dropdown.js';
 import { clearComposer, setComposer } from './rich-composer.js';
 import { viewDocument } from './documents.js';
 import { formatRelativeTime, renderMarkdown } from './gate-approvals.js';
-import { renderArtifact, earlierRejection, isAwaitingApproval } from './ticket-gate.js';
+import { renderArtifact, renderAttestation, earlierRejection, isAwaitingApproval, isOpenGate } from './ticket-gate.js';
 import { renderApprovalActions } from './components/approval-actions.js';
 import { showApproveWithNoteModal, showRejectTicketRitualModal, showCompleteTicketRitualModal, completeGateRitual, warnIfStillInLimbo } from './rituals-view.js';
 import { loadLimboStatus } from './sprints.js';
@@ -1360,7 +1360,8 @@ function isDecisionEntry(entry) {
 /** How a decision row's ritual is decided: 'review' or 'gate'. */
 function decisionMode(entry, r) {
     if (entry.kind === 'sprint_ritual') return r?.approval_mode === 'gate' ? 'gate' : 'review';
-    return entry.kind === 'review_requested' ? 'review' : 'gate';
+    // Attested as a review, it may have become a gate since (CHT-2670).
+    return entry.kind === 'review_requested' && r?.approval_mode !== 'gate' ? 'review' : 'gate';
 }
 
 /** Whether the server offers this entry's recipient the decision now. */
@@ -1446,7 +1447,7 @@ function renderDecisionBody(entry) {
         body: r.prompt
             ? `<div class="inbox-expanded-body inbox-expanded-markdown"><div class="markdown-body">${renderMarkdown(r.prompt)}</div></div>`
             : '',
-        after: state,
+        after: renderAttestation(r) + earlierRejection(r) + state, // answered while it was a review
     };
 }
 
@@ -1498,7 +1499,7 @@ function renderSettledDecisionBody(entry) {
         body: r.prompt
             ? `<div class="inbox-expanded-body inbox-expanded-markdown"><div class="markdown-body">${renderMarkdown(r.prompt)}</div></div>`
             : '',
-        after,
+        after: renderAttestation(r) + after,
     };
 }
 
@@ -1556,12 +1557,12 @@ function decidableRitual(entry) {
     const r = d?.state === 'ready' ? d.ritual : null;
     if (!r || !canDecide(entry)) return null;
     if (entry.kind === 'sprint_ritual') {
-        if (r.approval_mode === 'gate') return !r.attestation ? r : null;
+        if (r.approval_mode === 'gate') return isOpenGate(r) ? r : null;
         return r.attestation && !r.attestation.approved_at ? r : null;
     }
-    if (entry.kind === 'review_requested') return isAwaitingApproval(r) ? r : null;
+    if (decisionMode(entry, r) === 'review') return isAwaitingApproval(r) ? r : null;
     const sentBack = r.last_rejection && !r.last_rejection.superseded_at;
-    return !r.attestation && !sentBack ? r : null;
+    return !r.attestation?.approved_at && !sentBack ? r : null;
 }
 
 /**
@@ -1586,7 +1587,8 @@ function renderDecisionActions(entry) {
             busy: decisionInFlight.has(entry.id),
             data: {
                 entryId: entry.id, ritualId: r.id, projectId: entry.project_id, ritualName: r.name,
-                ...(mode === 'gate' ? { ritualArtifact: r.artifact || '' } : {}),
+                // The first answer's link is kept, so none is asked for.
+                ...(mode === 'gate' ? { ritualArtifact: r.attestation?.artifact_ref ? '' : r.artifact || '' } : {}),
             },
         });
     }
@@ -1595,7 +1597,7 @@ function renderDecisionActions(entry) {
         data-entry-id="${escapeAttr(entry.id)}">Comment…</button>`
         : '';
     if (!r) return comment ? [comment] : [];
-    const isReview = entry.kind === 'review_requested';
+    const isReview = decisionMode(entry, r) === 'review';
     const actions = renderApprovalActions(isReview ? 'review' : 'gate', {
         approveAction: isReview ? 'approve-inbox-entry' : 'sign-off-inbox-entry',
         noteAction: 'approve-note-inbox-entry',
@@ -1755,8 +1757,8 @@ export function showInboxCommentModal(entryId) {
     if (!entry || !entry.issue_id || decisionInFlight.has(entryId)) return;
     const r = decidableRitual(entry);
     // A gate that needs an artifact is signed off in its own dialog.
-    const canDecideHere = !!r && !(entry.kind === 'gate_pending' && r.artifact);
-    const decideLabel = entry.kind === 'review_requested' ? 'Approve with this note' : 'Comment and sign off';
+    const canDecideHere = !!r && !(decisionMode(entry, r) === 'gate' && r.artifact);
+    const decideLabel = decisionMode(entry, r) === 'review' ? 'Approve with this note' : 'Comment and sign off';
     const ref = entry.issue_identifier || 'the ticket';
     // Same shape as the "Reassign back" dialog (CHT-2029): required comment,
     // inline error, Cancel, ⌘/Ctrl+Enter submits the primary button.
@@ -1768,7 +1770,7 @@ export function showInboxCommentModal(entryId) {
                 <textarea id="inbox-comment-text" rows="5" required aria-describedby="inbox-comment-help"
                     placeholder="${escapeAttr(r ? 'Questions, or what has to change.' : 'Your comment')}"></textarea>
                 <p class="form-help" id="inbox-comment-help">${canDecideHere
-                    ? `Comment posts it on ${escapeHtml(ref)}; ${entry.kind === 'gate_pending' ? 'Comment and sign off saves it as the sign-off note' : 'Approve with this note sends it to whoever asked, with the approval, and an @mention in it notifies nobody else'}.`
+                    ? `Comment posts it on ${escapeHtml(ref)}; ${decisionMode(entry, r) === 'gate' ? 'Comment and sign off saves it as the sign-off note' : 'Approve with this note sends it to whoever asked, with the approval, and an @mention in it notifies nobody else'}.`
                     : `Posted on ${escapeHtml(ref)}.`}${r ? ' To stop it until something changes, use Send back instead.' : ''}</p>
                 <p class="form-error hidden" id="inbox-comment-error" role="alert">Add a comment first.</p>
             </div>

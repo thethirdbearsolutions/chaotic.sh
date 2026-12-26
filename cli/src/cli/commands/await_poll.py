@@ -13,6 +13,7 @@ import click
 import httpx
 
 from ..client import APIError
+from ..markup import plain
 from .await_events import (
     PredicateExecutionError, _event_is_self, _event_matches_scope, _event_matches_type, _parse_event_dt,
     _run_until_predicate,
@@ -23,7 +24,7 @@ def _stderr(msg: str) -> None:
     """A notice that can't be said must not end the wait (CHT-2654)."""
     if sys.stderr:  # None when the caller closed it: Click would use stdout
         with contextlib.suppress(OSError):
-            click.echo(msg, err=True)
+            click.echo(plain(msg), err=True)
 
 
 class TerminatedBySignal(Exception):
