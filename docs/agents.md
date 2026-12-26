@@ -1202,7 +1202,8 @@ chaotic sleep                                    # when you stop
   --builds docs/ranking.md`, or `owner remove`.
 - **Paths for `owner set`, `add` and `remove` start at the top of the repository**, wherever
   you run it. Paths for `owner for` are read from the folder you are in,
-  like any other command's. Run both from the top and they are the same.
+  like any other command's, and it says when there is no such file. Run both
+  from the top and they are the same.
 - **`issue assign` takes a ticket; `issue start` takes it and starts it.**
   `chaotic issue start ENG-12` also moves it to In Progress.
 

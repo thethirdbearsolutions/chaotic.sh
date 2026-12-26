@@ -1,6 +1,8 @@
 """`chaotic owner`: who looks after which part of a project (CHT-2454)."""
 from __future__ import annotations
 
+import os.path
+import re
 import shlex
 import subprocess
 import sys
@@ -26,10 +28,10 @@ def _main():
     return sys.modules['cli.main']
 
 
-def _say(line: str = "") -> None:
+def _say(line: str = "", err: bool = False) -> None:
     """One plain line. Rules and file names are other people's text, so no
     control character in them reaches the terminal."""
-    click.echo("".join(c for c in line if unicodedata.category(c) != "Cc"))
+    click.echo("".join(c for c in line if unicodedata.category(c) != "Cc"), err=err)
 
 
 def _git(*args: str, cwd: str | None = None) -> list[str]:
@@ -64,24 +66,61 @@ def changed_files(commits: str) -> list[str]:
 
 def named_files(paths: tuple[str, ...]) -> list[str]:
     """PATHs as typed here, from the top of the checkout: a folder is its
-    tracked files, and a path git does not track is itself. Outside a
-    checkout, as they are."""
+    tracked files, and a path git does not track is itself. One that isn't
+    here at all may be about to be, or be gone, so it counts, and is said.
+    Outside a checkout, as they are."""
     top = _top()
     if top is None:
         return [_clean(p) for p in paths]
     prefix = subprocess.run(["git", "rev-parse", "--show-prefix"], capture_output=True, encoding="utf-8").stdout.rstrip("\n")
-    found = []
+    found, missing = [], {}
     for path in paths:
         tracked = _git("--literal-pathspecs", "ls-files", "-z", "--full-name", "--", path)
         if not tracked and (name := _clean(_from_top(prefix, path, top))) != "**":
             tracked = [name]
+            # As typed, or as it is kept: `cli/**` is the folder cli.
+            if not os.path.lexists(path) and not os.path.lexists(os.path.join(top, name)):
+                missing.setdefault(name, path)
         found += tracked
+    _not_here(missing, top)
     return found
 
 
-def _from_top(prefix: str, path: str, top: str) -> str:
-    import os.path
+def _not_here(missing: dict[str, str], top: str) -> None:
+    """Of paths that aren't here (name from the top: as typed), that they
+    aren't, and what to type for those that are there from the top. On
+    stderr, and not with --json, which promises nothing beside it."""
+    if not missing or _main().is_json_output():
+        return
+    if len(missing) == 1:
+        _say(f"There is no {next(iter(missing))} in this checkout.", err=True)
+    else:
+        more = f" and {len(missing) - SHOWN} more" if len(missing) > SHOWN else ""
+        _say(f"These {len(missing)} are not in this checkout: {', '.join([*missing][:SHOWN])}{more}", err=True)
+    meant = list(dict.fromkeys(there for path in missing.values() if (there := _at_the_top(path, top))))
+    if meant:
+        here = "Paths are read from the folder you are in."
+        if len(meant) > SHOWN:  # part of a list would be pasted as the whole
+            _say(f"{here} {len(meant)} of them are there from the top: run this in {top}", err=True)
+        else:
+            which = "what is" if len(meant) == 1 else "those that are"
+            _say(f"{here} For {which} there from the top, type: {' '.join(map(shlex.quote, meant))}", err=True)
 
+
+def _at_the_top(path: str, top: str) -> str | None:
+    """How to type from here what ``path`` names from the top, if git or
+    the disk has it."""
+    for said in dict.fromkeys((path, re.sub(r"(/\*\*?)+$", "", path))):  # docs/** is the folder docs
+        meant = os.path.normpath(os.path.join(top, said))
+        if os.path.relpath(meant, top).split(os.sep)[0] == os.pardir:
+            return None
+        if os.path.lexists(meant) or _git("--literal-pathspecs", "ls-files", "-z", "--", meant):
+            typed = os.path.relpath(meant)
+            return f"./{typed}" if typed.startswith("-") else typed
+    return None
+
+
+def _from_top(prefix: str, path: str, top: str) -> str:
     full = os.path.normpath(os.path.join(top, prefix, path))
     if os.path.isabs(path):  # git's `top` has no symlink in it; this may
         full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))

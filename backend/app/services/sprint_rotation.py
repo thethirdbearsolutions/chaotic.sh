@@ -260,6 +260,11 @@ async def pending_rituals(project_id: str, sprint_id: str) -> list[OxydeRitual]:
     ]
 
 
+async def waits_for(ritual: OxydeRitual, sprint_id: str) -> bool:
+    """Is it one of those the sprint is gated on, answered or not?"""
+    return ritual.id in {r.id for r in (await _gating(ritual.project_id, sprint_id)).chosen}
+
+
 async def apply_advances(selection: Selection) -> None:
     """Move the round-robin groups on, as `selection` says: for a sprint
     when it rotates (`_rotate`), for a ticket when it moves."""
