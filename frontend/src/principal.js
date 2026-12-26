@@ -67,12 +67,13 @@ export function principalAvatar(principal, { name, size = 'avatar-small', fallba
  */
 export function principalInitial(principal, { name, fallback = 'U' } = {}) {
     const agent = !!principal?.is_agent;
-    const initial = escapeHtml(initialOf(nameOf(principal, name, ''), fallback));
+    const letter = initialOf(nameOf(principal, name, ''), fallback);
+    const initial = escapeHtml(letter);
     const avatar = shownAvatar(principal?.avatar_url);
     let face = initial;
     if (avatar && isImageAvatar(avatar)) {
         // Decorative: the name is printed beside it.
-        face = `<img class="avatar-img" src="${escapeAttr(avatar)}" alt="">`;
+        face = `<img class="avatar-img" src="${escapeAttr(avatar)}" alt="" data-initial="${escapeAttr(letter)}">`;
     } else if (avatar) {
         face = `<span class="avatar-emoji">${escapeHtml(avatar)}</span>`;
     }
