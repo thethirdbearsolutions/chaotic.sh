@@ -201,7 +201,7 @@ export function updateUserInfo() {
     if (avatar) {
       if (isImageAvatar(avatar)) {
         avatarEl.className = 'avatar-small';
-        avatarEl.innerHTML = `<img class="avatar-img" src="${escapeAttr(avatar)}" alt="${escapeAttr(user.name)}">`;
+        avatarEl.innerHTML = `<img class="avatar-img" src="${escapeAttr(avatar)}" alt="${escapeAttr(user.name)}" data-initial="${escapeAttr(initialOf(user.name || '', 'U'))}">`;
       } else {
         avatarEl.className = 'avatar-small avatar-emoji';
         avatarEl.textContent = avatar;

@@ -981,7 +981,7 @@ export async function bulkDeleteDocuments() {
 // A comment's avatar: the initial in its round box, square for an agent (CHT-1429).
 function commentAvatar(comment) {
   const face = principalInitial(comment.author, { name: comment.author_name });
-  return `<div class="comment-avatar${face.cls}"${face.title}>${face.initial}</div>`;
+  return `<div class="comment-avatar${face.cls}"${face.title}>${face.face}</div>`;
 }
 
 /**

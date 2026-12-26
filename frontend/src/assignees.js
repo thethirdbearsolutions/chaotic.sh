@@ -22,6 +22,8 @@ function normalizeMemberAssignee(member) {
         parent_user_id: member.user?.owner_id || null,
         parent_user_name: member.user?.owner_name || null,
         kind: member.user?.kind || null,
+        // The member's summary carries their avatar (CHT-2147).
+        avatar_url: member.user?.avatar_url || null,
     };
 }
 

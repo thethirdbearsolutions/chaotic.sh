@@ -117,7 +117,7 @@ function renderComment(comment) {
     const face = principalInitial(comment.author, { name: comment.author_name });
     return `
         <li class="comment timeline-comment">
-            <div class="comment-avatar${face.cls}"${face.title}>${face.initial}</div>
+            <div class="comment-avatar${face.cls}"${face.title}>${face.face}</div>
             <div class="comment-body">
                 <div class="comment-header">
                     ${renderPrincipal(comment.author, { name: comment.author_name, fallback: 'User', nameClass: 'comment-author', badge: false, avatarElsewhere: true })}

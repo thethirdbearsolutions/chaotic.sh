@@ -70,6 +70,8 @@ vi.mock('./utils.js', () => ({
     escapeAttr: vi.fn((text) => text || ''),
     sanitizeColor: vi.fn((c) => c || '#888'),
     renderAvatar: vi.fn(() => '<span class="avatar"></span>'),
+    shownAvatar: vi.fn(() => null),
+    isImageAvatar: vi.fn(() => false),
     renderAgentBadge: vi.fn((isAgent) =>
         isAgent ? '<span class="badge badge-agent" title="AI agent">agent</span>' : ''
     ),

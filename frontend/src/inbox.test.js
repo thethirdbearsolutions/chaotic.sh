@@ -31,6 +31,8 @@ vi.mock('./utils.js', () => ({
     escapeHtml: vi.fn(s => s || ''),
     escapeAttr: vi.fn(s => s || ''),
     formatTimeAgo: vi.fn(() => '2h ago'),
+    shownAvatar: vi.fn(() => null),
+    isImageAvatar: vi.fn(() => false),
 }));
 
 vi.mock('./event-delegation.js', () => ({

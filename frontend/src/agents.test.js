@@ -63,6 +63,11 @@ describe('getAgents', () => {
 });
 
 describe('renderAgentAvatar', () => {
+  it('names the initial a dead picture falls back to (CHT-2147)', () => {
+    const html = renderAgentAvatar({ name: 'pixel', avatar_url: 'https://example.com/p.png' });
+    expect(html).toContain('data-initial="P"');
+  });
+
   it('renders default avatar when no avatar_url', () => {
     const agent = { name: 'TestBot' };
     const html = renderAgentAvatar(agent);

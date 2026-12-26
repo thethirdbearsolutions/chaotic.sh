@@ -17,7 +17,7 @@
  * `principal-guard.test.js` fails when another module renders a principal's
  * name or avatar itself.
  */
-import { escapeHtml, escapeAttr, renderAvatar, renderPrincipalBadge } from './utils.js';
+import { escapeHtml, escapeAttr, renderAvatar, renderPrincipalBadge, shownAvatar, isImageAvatar } from './utils.js';
 import { initialOf } from './initials.js';
 
 /**
@@ -59,16 +59,29 @@ export function principalAvatar(principal, { name, size = 'avatar-small', fallba
 }
 
 /**
- * A principal's avatar as a bare initial in the caller's own box (the
- * comment and inbox avatars), with the agent mark added to that box's class.
- * @returns {{cls: string, title: string, initial: string}}
+ * A principal's avatar for the caller's own box (the comment and inbox
+ * avatars), with the agent mark added to that box's class. `initial` is the
+ * bare letter; `face` is what to put in the box: their picture or emoji when
+ * the summary carries one (CHT-2147), else the same letter.
+ * @returns {{cls: string, title: string, initial: string, face: string}}
  */
 export function principalInitial(principal, { name, fallback = 'U' } = {}) {
     const agent = !!principal?.is_agent;
+    const letter = initialOf(nameOf(principal, name, ''), fallback);
+    const initial = escapeHtml(letter);
+    const avatar = shownAvatar(principal?.avatar_url);
+    let face = initial;
+    if (avatar && isImageAvatar(avatar)) {
+        // Decorative: the name is printed beside it.
+        face = `<img class="avatar-img" src="${escapeAttr(avatar)}" alt="" data-initial="${escapeAttr(letter)}">`;
+    } else if (avatar) {
+        face = `<span class="avatar-emoji">${escapeHtml(avatar)}</span>`;
+    }
     return {
         cls: agent ? ' principal-agent' : '',
         title: agent ? ` title="${escapeAttr(principalTitle(principal))}"` : '',
-        initial: escapeHtml(initialOf(nameOf(principal, name, ''), fallback)),
+        initial,
+        face,
     };
 }
 

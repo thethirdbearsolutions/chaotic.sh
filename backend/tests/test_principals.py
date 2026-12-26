@@ -32,13 +32,14 @@ def _is_agent_of(principal, agent, owner):
         "owner_id": owner.id, "owner_name": owner.name,
         # A hand-made agent (CHT-1498): no registrar.
         "kind": "assistant", "registered_by_id": None, "registered_by_name": None,
+        "avatar_url": None,
     }
 
 
 def _is_person(principal, user):
     assert principal == {
         "id": user.id, "name": user.name, "is_agent": False, "owner_id": None, "owner_name": None,
-        "kind": None, "registered_by_id": None, "registered_by_name": None,
+        "kind": None, "registered_by_id": None, "registered_by_name": None, "avatar_url": None,
     }
 
 
@@ -82,6 +83,69 @@ class TestLoadPrincipals:
         await fill_principals([row])
         assert row.attestation.attester.is_agent and row.attestation.attester.owner_id == test_user.id
         assert row.attestation.approver.id == test_user.id
+
+
+class TestAvatars:
+    """A summary carries the principal's avatar, so every place that names
+    them can show it (CHT-2147); never an inline image, which would be
+    copied into every row."""
+
+    @pytest.mark.parametrize("stored, carried", [
+        ("\U0001f43b", "\U0001f43b"),
+        ("https://example.com/a.png", "https://example.com/a.png"),
+        ("/api/avatars/" + "a" * 64, "/api/avatars/" + "a" * 64),
+        ("data:image/png;base64,iVBORw0KGgo=", None),
+        ("DATA:image/png;base64,iVBORw0KGgo=", None),
+        ("https://example.com/" + "a" * 3000, None),
+        ("https://example.com/" + "a" * (2048 - 20), "https://example.com/" + "a" * (2048 - 20)),
+        ("https://example.com/" + "a" * (2049 - 20), None),
+        # Saved before the server refused them (CHT-2003): never passed on.
+        ("http://example.com/a.png", None),
+        ("javascript://x", None),
+        ("//example.com/a.png", None),
+        ("/etc/passwd", None),
+        # Text is drawn in a letter-sized box.
+        ("\U0001f468\u200d\U0001f469\u200d\U0001f467", "\U0001f468\u200d\U0001f469\u200d\U0001f467"),
+        ("x" * 16, "x" * 16),
+        ("x" * 17, None),
+        ("", None),
+        (None, None),
+    ])
+    def test_summary_avatar(self, stored, carried):
+        from app.schemas.principal import summary_avatar
+        assert summary_avatar(stored) == carried
+
+    async def test_people_and_agents_carry_theirs(self, test_user, agent):
+        test_user.avatar_url = "/api/avatars/" + "b" * 64
+        await test_user.save(update_fields={"avatar_url"})
+        agent.avatar_url = "\U0001f916"
+        await agent.save(update_fields={"avatar_url"})
+
+        got = await load_principals([test_user.id, agent.id])
+        assert got[test_user.id].avatar_url == "/api/avatars/" + "b" * 64
+        assert got[agent.id].avatar_url == "\U0001f916"
+
+    async def test_an_inline_image_is_left_out(self, test_user):
+        test_user.avatar_url = "data:image/png;base64," + "A" * 50_000
+        await test_user.save(update_fields={"avatar_url"})
+        got = await load_principals([test_user.id])
+        assert got[test_user.id].avatar_url is None
+
+    async def test_team_members_carry_theirs(self, client, auth_headers, test_user, test_team):
+        """The web app's assignee list (board, issue list, pickers) reads it here."""
+        test_user.avatar_url = "\U0001f43b"
+        await test_user.save(update_fields={"avatar_url"})
+        members = _ok(await client.get(f"/api/teams/{test_team.id}/members", headers=auth_headers))
+        me = next(m for m in members if m["user_id"] == test_user.id)
+        assert me["user"]["avatar_url"] == "\U0001f43b"
+
+    async def test_an_issue_says_who_made_it_with_their_face(
+        self, client, auth_headers, test_user, test_issue,
+    ):
+        test_user.avatar_url = "https://example.com/me.png"
+        await test_user.save(update_fields={"avatar_url"})
+        one = _ok(await client.get(f"/api/issues/{test_issue.id}", headers=auth_headers))
+        assert one["creator"]["avatar_url"] == "https://example.com/me.png"
 
 
 class TestIssueSurfaces:

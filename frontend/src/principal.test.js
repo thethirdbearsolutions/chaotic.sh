@@ -75,9 +75,35 @@ describe('principalAvatar', () => {
 
 describe('principalInitial', () => {
     it('gives an agent the mark and a tooltip, a person neither', () => {
-        expect(principalInitial(agent)).toEqual({ cls: ' principal-agent', title: ' title="AI agent of Ada"', initial: 'B' });
-        expect(principalInitial(person)).toEqual({ cls: '', title: '', initial: 'A' });
+        expect(principalInitial(agent)).toEqual({ cls: ' principal-agent', title: ' title="AI agent of Ada"', initial: 'B', face: 'B' });
+        expect(principalInitial(person)).toEqual({ cls: '', title: '', initial: 'A', face: 'A' });
         expect(principalInitial(null, { name: 'Zed' }).initial).toBe('Z');
+    });
+
+    // CHT-2147: the summary carries the avatar, and the box shows it.
+    it('puts their picture in the box when the summary has one', () => {
+        const face = principalInitial({ ...person, avatar_url: '/api/avatars/' + 'a'.repeat(64) }).face;
+        const img = dom(face).firstElementChild;
+        expect(img.tagName).toBe('IMG');
+        expect(img.getAttribute('src')).toBe('/api/avatars/' + 'a'.repeat(64));
+        expect(img.className).toBe('avatar-img');
+        expect(principalInitial({ ...agent, avatar_url: 'https://example.com/b.png' }).face).toContain('src="https://example.com/b.png"');
+    });
+
+    it('puts an emoji in the box, escaped', () => {
+        expect(principalInitial({ ...person, avatar_url: '🐻' }).face).toBe('<span class="avatar-emoji">🐻</span>');
+        expect(principalInitial({ ...person, avatar_url: '<b>' }).face).toBe('<span class="avatar-emoji">&lt;b&gt;</span>');
+    });
+
+    it('falls back to the letter for an avatar it will not load', () => {
+        expect(principalInitial({ ...person, avatar_url: 'http://example.com/a.png' }).face).toBe('A');
+        expect(principalInitial({ ...person, avatar_url: 'javascript://x' }).face).toBe('A');
+        expect(principalInitial({ ...person, avatar_url: null }).face).toBe('A');
+    });
+
+    it('names the initial the fallback shows if the picture fails', () => {
+        const img = dom(principalInitial({ ...person, avatar_url: 'https://example.com/a.png' }).face).firstElementChild;
+        expect(img.dataset.initial).toBe('A');
     });
 });
 

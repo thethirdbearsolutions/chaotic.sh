@@ -38,6 +38,15 @@ describe('assignees', () => {
             expect(getAssigneeById('a1')).toBeTruthy();
             expect(getAssigneeById('a1').is_agent).toBe(true);
         });
+
+        it('keeps a member\'s avatar from their summary (CHT-2147)', () => {
+            buildAssignees(() => [
+                { user_id: 'u1', user_name: 'Alice', user: { id: 'u1', is_agent: false, avatar_url: '🐻' } },
+                { user_id: 'u2', user_name: 'Bob' },
+            ], () => []);
+            expect(getAssigneeById('u1').avatar_url).toBe('🐻');
+            expect(getAssigneeById('u2').avatar_url).toBeNull();
+        });
     });
 
     describe('getAssigneeById', () => {
