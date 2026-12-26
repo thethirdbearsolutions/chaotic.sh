@@ -13,7 +13,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
 from app.schemas.issue import IssueUpdate
 from app.services import notices
-from app.services.notices import RitualModeChanged, GateCompleted, GateRequested, ProjectDeleted, RejectionAnswered, tell
+from app.services.notices import GateCompleted, GateRequested, NoLongerAsked, ProjectDeleted, RejectionAnswered, tell
 from app.services.inbox_service import InboxService
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
@@ -114,6 +114,7 @@ class TestUpdatedAt:
         c2 = await OxydeInboxEntry.objects.get(id=c.id)
         assert c2.read_at is not None and c2.updated_at == c2.read_at
 
+    @pytest.mark.asks_by_hand("its entries are written by hand")
     async def test_no_writer_leaves_updated_at_behind_created_at(
         self, db, test_project, test_issue, test_user, gate_close_ritual,
     ):
@@ -353,6 +354,7 @@ class TestActions:
         later = await _sync(client, auth_headers, since=body["next_cursor"])
         assert [e["state"] for e in later["entries"]] == ["resolved"]
 
+    @pytest.mark.asks_by_hand("the role is taken away by hand")
     async def test_no_decide_actions_once_admin_role_is_lost(
         self, client, db, test_team, test_issue, test_user, auth_headers, gate_claim_ritual,
     ):
@@ -363,6 +365,7 @@ class TestActions:
         [entry] = (await _sync(client, auth_headers))["entries"]
         assert set(_by_kind(entry)) == {"mark_read", "archive"}
 
+    @pytest.mark.asks_by_hand("its entries are written by hand")
     async def test_no_decide_actions_for_an_agent(
         self, client, db, test_team, test_issue, gate_claim_ritual,
     ):
@@ -383,6 +386,7 @@ class TestActions:
         [entry] = (await _sync(client, headers))["entries"]
         assert set(_by_kind(entry)) == {"mark_read", "archive"}
 
+    @pytest.mark.asks_by_hand("its entries are written by hand")
     async def test_entry_without_ritual_gets_no_decide_actions(
         self, client, db, test_team, test_user, auth_headers,
     ):
@@ -796,7 +800,7 @@ class TestReferentsGoAway:
 
         async def broken(self):
             raise RuntimeError("inbox down")
-        monkeypatch.setattr(RitualModeChanged, "notices", broken)
+        monkeypatch.setattr(NoLongerAsked, "settles", broken)
         with pytest.raises(RuntimeError, match="inbox down"):
             await self._switch(gate_claim_ritual, ApprovalMode.AUTO)
         assert (await OxydeRitual.objects.get(id=gate_claim_ritual.id)).approval_mode == ApprovalMode.GATE
@@ -864,9 +868,9 @@ class TestReferentsGoAway:
         await RitualService().update(
             gate_claim_ritual, RitualUpdate(prompt="reworded", approval_mode=ApprovalMode.GATE),
         )
-        assert (await _sync(client, auth_headers, since=cursor))["entries"] == []
-        row = await OxydeInboxEntry.objects.get(id=entry["id"])
-        assert row.resolved_at is None
+        # Sent again for its new words, and still the same open entry (CHT-2717).
+        [again] = (await _sync(client, auth_headers, since=cursor))["entries"]
+        assert (again["id"], again["state"], again["body"]) == (entry["id"], "open", "reworded")
 
     async def test_deleting_the_project_sends_tombstones(
         self, client, db, test_team, test_project, test_issue, test_user, auth_headers, gate_claim_ritual,

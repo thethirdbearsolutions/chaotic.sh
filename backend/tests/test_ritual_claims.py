@@ -9,11 +9,11 @@ from app.oxyde_models.document import OxydeDocumentComment
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualClaim
 from app.oxyde_models.sprint import OxydeSprint
-from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.schemas.agent import AgentCreate
 from app.services import room_service
 from app.services.agent_service import AgentService
+from app.services.team_service import TeamService
 
 pytestmark = pytest.mark.asyncio
 
@@ -265,7 +265,7 @@ async def test_another_admin_cannot_complete_a_held_gate(
     call, claims, crew, limbo, rituals, test_team, test_user2, auth_headers2,
 ):
     """And answering or claiming one ritual leaves the others' claims."""
-    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
+    await TeamService().add_member(test_team, test_user2, TeamRole.ADMIN)
     gate = f"/rituals/{rituals['gate'].id}"
     await call("POST", f"{gate}/claim", {})
     refused = (await call("POST", f"{gate}/complete", {}, auth_headers2, status=409))["detail"]

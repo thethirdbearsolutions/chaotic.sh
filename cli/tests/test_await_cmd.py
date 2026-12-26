@@ -14,7 +14,7 @@ import json
 import pytest
 
 from cli.scope import NoTeamToDefault
-from cli.commands import await_cmd
+from cli.commands import await_cmd, await_events, await_poll
 from cli.commands.shared import parse_duration
 
 
@@ -74,38 +74,38 @@ class TestParseDuration:
 
 class TestTypeTokenResolution:
     def test_none_means_any(self):
-        assert await_cmd._resolve_type_filter(None) is None
-        assert await_cmd._resolve_type_filter("any") is None
+        assert await_events._resolve_type_filter(None) is None
+        assert await_events._resolve_type_filter("any") is None
 
     def test_single_token(self):
-        assert await_cmd._resolve_type_filter("commented") == {
+        assert await_events._resolve_type_filter("commented") == {
             "commented", "doc_commented",
         }
 
     def test_multiple_tokens_union(self):
-        out = await_cmd._resolve_type_filter("status_changed,assigned")
+        out = await_events._resolve_type_filter("status_changed,assigned")
         assert out == {"status_changed", "assigned"}
 
     def test_any_anywhere_means_no_filter(self):
         # If 'any' appears in a comma list, the whole spec is no-filter.
-        assert await_cmd._resolve_type_filter("commented,any") is None
+        assert await_events._resolve_type_filter("commented,any") is None
 
     def test_unknown_token_raises(self):
         import click
         with pytest.raises(click.BadParameter):
-            await_cmd._resolve_type_filter("not_a_real_token")
+            await_events._resolve_type_filter("not_a_real_token")
 
     def test_intent_and_ritual_tokens_map_to_new_enum_values(self):
         # These are the wake events the future use case (and the agent
         # await harness) depends on.
-        assert await_cmd._resolve_type_filter("intent_opened") == {"intent_opened"}
-        assert await_cmd._resolve_type_filter("intent_cleared") == {"intent_cleared"}
-        assert await_cmd._resolve_type_filter("intent_canceled") == {"intent_canceled"}
-        assert await_cmd._resolve_type_filter("approved") == {"ritual_approved"}
-        assert await_cmd._resolve_type_filter("attested") == {"ritual_attested"}
+        assert await_events._resolve_type_filter("intent_opened") == {"intent_opened"}
+        assert await_events._resolve_type_filter("intent_cleared") == {"intent_cleared"}
+        assert await_events._resolve_type_filter("intent_canceled") == {"intent_canceled"}
+        assert await_events._resolve_type_filter("approved") == {"ritual_approved"}
+        assert await_events._resolve_type_filter("attested") == {"ritual_attested"}
 
     def test_doc_deleted_is_awaitable(self):
-        assert await_cmd._resolve_type_filter("deleted") == {"doc_deleted"}
+        assert await_events._resolve_type_filter("deleted") == {"doc_deleted"}
 
     def test_every_backend_activity_type_has_a_token(self):
         # Forward direction (token → wire) is pinned above; this pins
@@ -124,7 +124,7 @@ class TestTypeTokenResolution:
 
         covered = {
             wire
-            for wires in await_cmd.TYPE_TOKEN_TO_WIRE.values()
+            for wires in await_events.TYPE_TOKEN_TO_WIRE.values()
             for wire in wires
         }
         backend_values = {e.value for e in backend_enums.ActivityType} | {
@@ -139,25 +139,25 @@ class TestTypeTokenResolution:
 class TestEventScopeMatching:
     def test_issue_scope_matches_issue_events(self):
         scope = {"issue_id": "iss_1"}
-        assert await_cmd._event_matches_scope({"issue_id": "iss_1"}, scope)
-        assert not await_cmd._event_matches_scope({"issue_id": "iss_2"}, scope)
+        assert await_events._event_matches_scope({"issue_id": "iss_1"}, scope)
+        assert not await_events._event_matches_scope({"issue_id": "iss_2"}, scope)
 
     def test_ritual_name_matches_field_name_or_new_value(self):
         scope = {"ritual_name": "code-review"}
         # RITUAL_ATTESTED puts the ritual name in field_name.
-        assert await_cmd._event_matches_scope(
+        assert await_events._event_matches_scope(
             {"activity_type": "ritual_attested",
              "field_name": "code-review", "new_value": None},
             scope,
         )
         # RITUAL_APPROVED puts the ritual name in new_value.
-        assert await_cmd._event_matches_scope(
+        assert await_events._event_matches_scope(
             {"activity_type": "ritual_approved",
              "field_name": "status", "new_value": "code-review"},
             scope,
         )
         # Mismatch on both is rejected.
-        assert not await_cmd._event_matches_scope(
+        assert not await_events._event_matches_scope(
             {"activity_type": "ritual_attested",
              "field_name": "other", "new_value": "other"},
             scope,
@@ -167,13 +167,13 @@ class TestEventScopeMatching:
         scope = {"ritual_name": "code-review"}
         # ATTESTED must match on field_name only; new_value carries the
         # attestation note, which could coincidentally equal the name.
-        assert not await_cmd._event_matches_scope(
+        assert not await_events._event_matches_scope(
             {"activity_type": "ritual_attested",
              "field_name": "other", "new_value": "code-review"},
             scope,
         )
         # APPROVED must match on new_value only.
-        assert not await_cmd._event_matches_scope(
+        assert not await_events._event_matches_scope(
             {"activity_type": "ritual_approved",
              "field_name": "code-review", "new_value": "other"},
             scope,
@@ -182,17 +182,17 @@ class TestEventScopeMatching:
     def test_ritual_scope_rejects_non_ritual_events(self):
         # A status named like the ritual must NOT wake the ritual wait.
         scope = {"ritual_name": "code-review"}
-        assert not await_cmd._event_matches_scope(
+        assert not await_events._event_matches_scope(
             {"activity_type": "status_changed",
              "field_name": "status", "new_value": "code-review"},
             scope,
         )
-        assert not await_cmd._event_matches_scope(
+        assert not await_events._event_matches_scope(
             {"activity_type": "moved_to_sprint",
              "field_name": None, "new_value": "code-review"},
             scope,
         )
-        assert not await_cmd._event_matches_scope(
+        assert not await_events._event_matches_scope(
             {"activity_type": "commented",
              "field_name": "code-review", "new_value": None},
             scope,
@@ -200,12 +200,12 @@ class TestEventScopeMatching:
 
     def test_ritual_ticket_id_restricts_to_issue(self):
         scope = {"ritual_name": "x", "ritual_ticket_id": "iss_1"}
-        assert await_cmd._event_matches_scope(
+        assert await_events._event_matches_scope(
             {"activity_type": "ritual_attested",
              "field_name": "x", "issue_id": "iss_1"},
             scope,
         )
-        assert not await_cmd._event_matches_scope(
+        assert not await_events._event_matches_scope(
             {"activity_type": "ritual_attested",
              "field_name": "x", "issue_id": "iss_2"},
             scope,
@@ -218,7 +218,7 @@ class TestEventScopeMatching:
         # attribute an intent event to a named ritual, so we skip them.
         scope = {"ritual_name": "code-review"}
         for activity_type in ("intent_opened", "intent_cleared", "intent_canceled"):
-            assert not await_cmd._event_matches_scope(
+            assert not await_events._event_matches_scope(
                 {"activity_type": activity_type,
                  "issue_id": "iss_1",
                  "field_name": None,
@@ -232,7 +232,7 @@ class TestEventScopeMatching:
         # what gates the lifecycle event.
         scope = {"ritual_name": "code-review", "ritual_ticket_id": "iss_1"}
         for activity_type in ("intent_opened", "intent_cleared", "intent_canceled"):
-            assert await_cmd._event_matches_scope(
+            assert await_events._event_matches_scope(
                 {"activity_type": activity_type,
                  "issue_id": "iss_1",
                  "field_name": None,
@@ -240,7 +240,7 @@ class TestEventScopeMatching:
                 scope,
             ), f"{activity_type} should match when ticket scope is present"
             # Wrong issue is still rejected.
-            assert not await_cmd._event_matches_scope(
+            assert not await_events._event_matches_scope(
                 {"activity_type": activity_type,
                  "issue_id": "iss_2",
                  "field_name": None,
@@ -251,19 +251,19 @@ class TestEventScopeMatching:
 
 class TestEventTypeFiltering:
     def test_none_filter_matches_all(self):
-        assert await_cmd._event_matches_type(
+        assert await_events._event_matches_type(
             {"activity_type": "commented"}, None,
         )
 
     def test_set_filter_includes_doc_variants(self):
-        wire = await_cmd._resolve_type_filter("commented")
-        assert await_cmd._event_matches_type(
+        wire = await_events._resolve_type_filter("commented")
+        assert await_events._event_matches_type(
             {"activity_type": "commented"}, wire,
         )
-        assert await_cmd._event_matches_type(
+        assert await_events._event_matches_type(
             {"activity_type": "doc_commented"}, wire,
         )
-        assert not await_cmd._event_matches_type(
+        assert not await_events._event_matches_type(
             {"activity_type": "status_changed"}, wire,
         )
 
@@ -276,33 +276,33 @@ class TestEventTypeFiltering:
 class TestIsTransient:
     def test_connect_error_is_transient(self):
         import httpx
-        assert await_cmd._is_transient(httpx.ConnectError("boom"))
+        assert await_poll._is_transient(httpx.ConnectError("boom"))
 
     def test_timeout_is_transient(self):
         import httpx
-        assert await_cmd._is_transient(httpx.TimeoutException("boom"))
+        assert await_poll._is_transient(httpx.TimeoutException("boom"))
 
     def test_apierror_without_status_code_is_transient(self):
         # The non-server-response form of APIError (e.g. local failure
         # before a status code is known). Treat as transient so a wait
         # doesn't die on a momentary blip.
-        assert await_cmd._is_transient(await_cmd.APIError("network blip"))
+        assert await_poll._is_transient(await_cmd.APIError("network blip"))
 
     def test_apierror_429_is_transient(self):
-        assert await_cmd._is_transient(
+        assert await_poll._is_transient(
             await_cmd.APIError("rate limited", status_code=429),
         )
 
     def test_apierror_5xx_is_transient(self):
         for code in (500, 502, 503, 504):
-            assert await_cmd._is_transient(
+            assert await_poll._is_transient(
                 await_cmd.APIError("server err", status_code=code),
             ), code
 
     def test_apierror_4xx_not_transient(self):
         # Auth/perm failures won't self-heal — kill the wait fast.
         for code in (400, 401, 403, 404, 422):
-            assert not await_cmd._is_transient(
+            assert not await_poll._is_transient(
                 await_cmd.APIError("client err", status_code=code),
             ), code
 
@@ -311,7 +311,7 @@ class TestIsTransient:
         # didn't exist and `_is_transient` blew up with AttributeError
         # on every server error, killing all retries.
         try:
-            await_cmd._is_transient(await_cmd.APIError("boom"))
+            await_poll._is_transient(await_cmd.APIError("boom"))
         except AttributeError as exc:
             pytest.fail(f"_is_transient must not raise AttributeError: {exc}")
 
@@ -326,7 +326,7 @@ class TestIsTransient:
             httpx.ReadTimeout("boom"),
             httpx.ConnectTimeout("boom"),
         ):
-            assert await_cmd._is_transient(exc), type(exc).__name__
+            assert await_poll._is_transient(exc), type(exc).__name__
 
     def test_misconfiguration_is_not_transient(self):
         # A typo'd API URL must fail loud at startup, not silently
@@ -339,7 +339,7 @@ class TestIsTransient:
             httpx.TooManyRedirects("loop"),
             ValueError("not httpx at all"),
         ):
-            assert not await_cmd._is_transient(exc), type(exc).__name__
+            assert not await_poll._is_transient(exc), type(exc).__name__
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +361,7 @@ class TestRenderEventLine:
             "issue_identifier": "CHT-1334",
             "issue_title": "Polling await command",
         }
-        line = _strip_ansi(await_cmd._render_event_line(event))
+        line = _strip_ansi(await_events._render_event_line(event))
         assert "2026-05-11 14:22:07" in line
         assert "commented" in line
         assert "CHT-1334" in line
@@ -374,9 +374,9 @@ class TestRenderEventLine:
             "activity_type": "ritual_approved", "user_name": "bob", "issue_identifier": "ENG-1",
             "new_value": "design-review", "field_name": "Option B, otherwise good",
         }
-        line = _strip_ansi(await_cmd._render_event_line(event))
+        line = _strip_ansi(await_events._render_event_line(event))
         assert "→ design-review note: Option B, otherwise good" in line
-        assert "note:" not in _strip_ansi(await_cmd._render_event_line({**event, "field_name": None}))
+        assert "note:" not in _strip_ansi(await_events._render_event_line({**event, "field_name": None}))
 
     def test_status_change_shows_old_to_new(self):
         event = {
@@ -387,7 +387,7 @@ class TestRenderEventLine:
             "old_value": "todo",
             "new_value": "in_review",
         }
-        line = _strip_ansi(await_cmd._render_event_line(event))
+        line = _strip_ansi(await_events._render_event_line(event))
         assert "todo → in_review" in line
 
     def test_status_change_with_only_new_value(self):
@@ -398,7 +398,7 @@ class TestRenderEventLine:
             "issue_identifier": "CHT-1334",
             "new_value": "done",
         }
-        line = _strip_ansi(await_cmd._render_event_line(event))
+        line = _strip_ansi(await_events._render_event_line(event))
         assert "→ done" in line
 
     def test_comment_event_omits_arrow(self):
@@ -410,17 +410,17 @@ class TestRenderEventLine:
             "issue_identifier": "CHT-1334",
             "new_value": "looks great",
         }
-        line = _strip_ansi(await_cmd._render_event_line(event))
+        line = _strip_ansi(await_events._render_event_line(event))
         assert "→" not in line
         assert "(looks great)" in line
 
     def test_missing_fields_do_not_crash(self):
         # Partial event — no user, no target, no timestamp.
-        line = _strip_ansi(await_cmd._render_event_line({}))
+        line = _strip_ansi(await_events._render_event_line({}))
         assert "?" in line  # falls back gracefully
 
     def test_multiline_attestation_note_stays_one_line(self):
-        line = await_cmd._render_event_line({
+        line = await_events._render_event_line({
             "created_at": "2026-05-11T14:22:07Z",
             "activity_type": "ritual_attested",
             "issue_identifier": "CHT-1334",
@@ -431,7 +431,7 @@ class TestRenderEventLine:
 
     def test_long_value_is_truncated(self):
         long_note = "x" * 500
-        line = _strip_ansi(await_cmd._render_event_line({
+        line = _strip_ansi(await_events._render_event_line({
             "created_at": "2026-05-11T14:22:07Z",
             "activity_type": "ritual_attested",
             "issue_identifier": "CHT-1334",
@@ -442,14 +442,14 @@ class TestRenderEventLine:
         assert "…" in line
 
     def test_summarize_value_short_values_unchanged(self):
-        assert await_cmd._summarize_value("in_review") == "in_review"
+        assert await_events._summarize_value("in_review") == "in_review"
 
     def test_summarize_value_collapses_whitespace(self):
-        assert await_cmd._summarize_value("a\n\n b\tc") == "a b c"
+        assert await_events._summarize_value("a\n\n b\tc") == "a b c"
 
     def test_falls_back_to_user_id_when_no_name(self):
         event = {"activity_type": "commented", "user_id": "u_42"}
-        line = _strip_ansi(await_cmd._render_event_line(event))
+        line = _strip_ansi(await_events._render_event_line(event))
         assert "by u_42" in line
 
 
@@ -460,51 +460,51 @@ class TestRenderEventLine:
 
 class TestNormalizeEvent:
     def test_all_contract_keys_present_even_when_backend_omits(self):
-        out = await_cmd._normalize_event({"id": "e1", "activity_type": "commented"})
-        for key in await_cmd._EVENT_SCHEMA_KEYS:
+        out = await_events._normalize_event({"id": "e1", "activity_type": "commented"})
+        for key in await_events._EVENT_SCHEMA_KEYS:
             assert key in out, key
         assert out["id"] == "e1"
         assert out["document_id"] is None
         assert out["sprint_name"] is None
 
     def test_unknown_backend_fields_pass_through(self):
-        out = await_cmd._normalize_event({"id": "e1", "future_field": 7})
+        out = await_events._normalize_event({"id": "e1", "future_field": 7})
         assert out["future_field"] == 7
 
     def test_emitted_json_carries_full_contract(self, capsys):
-        await_cmd._emit_event({"id": "e1"}, json_output=True)
+        await_events._emit_event({"id": "e1"}, json_output=True)
         line = capsys.readouterr().out
         assert line.endswith("\n")
         parsed = json.loads(line)
-        assert set(await_cmd._EVENT_SCHEMA_KEYS) <= set(parsed)
+        assert set(await_events._EVENT_SCHEMA_KEYS) <= set(parsed)
 
     def test_predicate_stdin_carries_full_contract(self):
         # `grep document_id` only matches if the normalized key is
         # present on an event the backend sent without it.
-        assert await_cmd._run_until_predicate(
+        assert await_events._run_until_predicate(
             "grep -q document_id", {"id": "e1"},
         ) is True
 
 
 class TestUntilPredicate:
     def test_zero_exit_means_match(self):
-        assert await_cmd._run_until_predicate(
+        assert await_events._run_until_predicate(
             "exit 0", {"id": "x"},
         ) is True
 
     def test_wedged_predicate_raises_predicate_broken(self, monkeypatch):
         # A predicate that outlives the execution ceiling must surface
         # as PredicateExecutionError, not hang the poll loop forever.
-        monkeypatch.setattr(await_cmd, "_UNTIL_TIMEOUT_SECS", 0.2)
-        with pytest.raises(await_cmd.PredicateExecutionError) as exc_info:
-            await_cmd._run_until_predicate("sleep 10", {"id": "x"})
+        monkeypatch.setattr(await_events, "_UNTIL_TIMEOUT_SECS", 0.2)
+        with pytest.raises(await_events.PredicateExecutionError) as exc_info:
+            await_events._run_until_predicate("sleep 10", {"id": "x"})
         assert "did not finish" in str(exc_info.value)
 
     def test_fast_predicate_unaffected_by_ceiling(self):
-        assert await_cmd._run_until_predicate("true", {"id": "x"}) is True
+        assert await_events._run_until_predicate("true", {"id": "x"}) is True
 
     def test_nonzero_exit_means_keep_polling(self):
-        assert await_cmd._run_until_predicate(
+        assert await_events._run_until_predicate(
             "exit 1", {"id": "x"},
         ) is False
 
@@ -512,8 +512,8 @@ class TestUntilPredicate:
         # Shell exit 127 = command not found. Predicate is genuinely
         # broken (jq not installed, typo, etc.) and we surface as a
         # fatal error rather than polling forever.
-        with pytest.raises(await_cmd.PredicateExecutionError):
-            await_cmd._run_until_predicate(
+        with pytest.raises(await_events.PredicateExecutionError):
+            await_events._run_until_predicate(
                 "this_binary_does_not_exist_anywhere_12345", {"id": "x"},
             )
 
@@ -522,11 +522,11 @@ class TestUntilPredicate:
         # contains our event JSON. Demonstrates the event-on-stdin contract.
         sink = tmp_path / "payload.json"
         cmd = f"cat > {sink}"
-        await_cmd._run_until_predicate(cmd, {"id": "evt_42"})
+        await_events._run_until_predicate(cmd, {"id": "evt_42"})
         data = json.loads(sink.read_text())
         assert data["id"] == "evt_42"
         # The predicate sees the normalized (contract-complete) shape.
-        assert set(await_cmd._EVENT_SCHEMA_KEYS) <= set(data)
+        assert set(await_events._EVENT_SCHEMA_KEYS) <= set(data)
 
     def test_event_not_interpolated_into_command(self, tmp_path):
         # An adversarial event value containing shell metacharacters must
@@ -534,7 +534,7 @@ class TestUntilPredicate:
         # not in argv.
         sink = tmp_path / "out.json"
         evt = {"id": "$(touch /tmp/should_not_exist_chaotic_test)"}
-        await_cmd._run_until_predicate(f"cat > {sink}", evt)
+        await_events._run_until_predicate(f"cat > {sink}", evt)
         # Confirm the metacharacter survived as a literal string.
         assert json.loads(sink.read_text())["id"].startswith("$(")
 
@@ -559,7 +559,7 @@ class TestPollingLoop:
         def fetch(skip, limit):
             return events
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch,
             watermark=watermark,
             scope={},
@@ -583,7 +583,7 @@ class TestPollingLoop:
         def fetch(skip, limit):
             return events
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={}, type_filter=None,
             exclude_user_id=None, until_cmd=None,
             timeout_secs=5, interval_secs=0.01,
@@ -596,7 +596,7 @@ class TestPollingLoop:
         def fetch(skip, limit):
             return []
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={}, type_filter=None,
             exclude_user_id=None, until_cmd=None,
             timeout_secs=0.2, interval_secs=0.05,
@@ -613,7 +613,7 @@ class TestPollingLoop:
         def fetch(skip, limit):
             return events
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={}, type_filter=None,
             exclude_user_id="me", until_cmd=None,
             timeout_secs=0.2, interval_secs=0.05,
@@ -635,7 +635,7 @@ class TestPollingLoop:
         def fetch(skip, limit):
             return events
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={}, type_filter={"lease_expired"},
             exclude_user_id="me", until_cmd=None,
             timeout_secs=0.2, interval_secs=0.05,
@@ -644,10 +644,10 @@ class TestPollingLoop:
         assert result["id"] == "mine"
 
     def test_event_is_self_helper_exempts_lease_expired(self):
-        assert await_cmd._event_is_self(
+        assert await_events._event_is_self(
             {"activity_type": "commented", "user_id": "me"}, "me",
         ) is True
-        assert await_cmd._event_is_self(
+        assert await_events._event_is_self(
             {"activity_type": "lease_expired", "user_id": "me"}, "me",
         ) is False
 
@@ -661,7 +661,7 @@ class TestPollingLoop:
         def fetch(skip, limit):
             return events
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={},
             type_filter={"commented"},
             exclude_user_id=None, until_cmd=None,
@@ -686,7 +686,7 @@ class TestPollingLoop:
         def fetch(skip, limit):
             return events
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={}, type_filter=None,
             exclude_user_id=None,
             until_cmd='grep -q yes',
@@ -706,7 +706,7 @@ class TestPollingLoop:
             call_count["n"] += 1
             return events
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={}, type_filter=None,
             exclude_user_id=None, until_cmd=None,
             timeout_secs=2, interval_secs=0.05,
@@ -717,7 +717,7 @@ class TestPollingLoop:
 
     def test_transient_error_retries_and_recovers(self, monkeypatch, capsys):
         import httpx
-        monkeypatch.setattr(await_cmd, "_BACKOFF_SCHEDULE", (0.01, 0.02))
+        monkeypatch.setattr(await_poll, "_BACKOFF_SCHEDULE", (0.01, 0.02))
         watermark = datetime(2026, 1, 1, tzinfo=timezone.utc)
         later = watermark + timedelta(seconds=10)
         calls = {"n": 0}
@@ -728,7 +728,7 @@ class TestPollingLoop:
                 raise httpx.ConnectError("blip")
             return [_event("e1", later, activity_type="commented")]
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={}, type_filter=None,
             exclude_user_id=None, until_cmd=None,
             timeout_secs=5, interval_secs=0.01,
@@ -744,7 +744,7 @@ class TestPollingLoop:
             raise await_cmd.APIError("forbidden", status_code=403)
 
         with pytest.raises(await_cmd.APIError):
-            await_cmd._poll(
+            await_poll._poll(
                 fetch, watermark=watermark, scope={}, type_filter=None,
                 exclude_user_id=None, until_cmd=None,
                 timeout_secs=5, interval_secs=0.01,
@@ -760,7 +760,7 @@ class TestPollingLoop:
         def fetch(skip, limit):
             return events
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={}, type_filter=None,
             exclude_user_id=None, until_cmd=None,
             timeout_secs=5, interval_secs=0.01,
@@ -778,7 +778,7 @@ class TestPollingLoop:
         page1 = [
             _event(f"noise{i}", watermark + timedelta(seconds=500 - i),
                    activity_type="updated")
-            for i in range(await_cmd._PAGE_LIMIT)
+            for i in range(await_poll._PAGE_LIMIT)
         ]
         page2 = [target, _event("old", watermark - timedelta(seconds=5),
                                 activity_type="commented")]
@@ -786,11 +786,11 @@ class TestPollingLoop:
         def fetch(skip, limit):
             if skip == 0:
                 return page1
-            if skip == await_cmd._PAGE_LIMIT:
+            if skip == await_poll._PAGE_LIMIT:
                 return page2
             return []
 
-        result = await_cmd._poll(
+        result = await_poll._poll(
             fetch, watermark=watermark, scope={},
             type_filter={"commented"},
             exclude_user_id=None, until_cmd=None,
@@ -803,7 +803,7 @@ class TestFetchNewPages:
     def _full_page(self, base_ts, n_start):
         return [
             _event(f"e{n_start + i}", base_ts - timedelta(seconds=i))
-            for i in range(await_cmd._PAGE_LIMIT)
+            for i in range(await_poll._PAGE_LIMIT)
         ]
 
     def test_short_page_ends_walk(self):
@@ -814,24 +814,24 @@ class TestFetchNewPages:
             calls.append((skip, limit))
             return [_event("e1", floor + timedelta(seconds=1))]
 
-        rows = await_cmd._fetch_new_pages(fetch, floor)
+        rows = await_poll._fetch_new_pages(fetch, floor)
         assert len(rows) == 1
-        assert calls == [(0, await_cmd._PAGE_LIMIT)]
+        assert calls == [(0, await_poll._PAGE_LIMIT)]
 
     def test_walk_stops_when_page_reaches_floor(self):
         floor = datetime(2026, 1, 1, tzinfo=timezone.utc)
         # Page 1 entirely above floor; page 2 crosses it.
         page1 = self._full_page(floor + timedelta(seconds=1000), 0)
-        page2 = [_event("below", floor - timedelta(seconds=1))] * await_cmd._PAGE_LIMIT
+        page2 = [_event("below", floor - timedelta(seconds=1))] * await_poll._PAGE_LIMIT
         calls = []
 
         def fetch(skip, limit):
             calls.append(skip)
             return page1 if skip == 0 else page2
 
-        rows = await_cmd._fetch_new_pages(fetch, floor)
-        assert calls == [0, await_cmd._PAGE_LIMIT]
-        assert len(rows) == 2 * await_cmd._PAGE_LIMIT
+        rows = await_poll._fetch_new_pages(fetch, floor)
+        assert calls == [0, await_poll._PAGE_LIMIT]
+        assert len(rows) == 2 * await_poll._PAGE_LIMIT
 
     def test_depth_cap_warns_and_stops(self, capsys):
         floor = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -844,8 +844,8 @@ class TestFetchNewPages:
                 floor + timedelta(seconds=10_000_000 - skip), skip,
             )
 
-        await_cmd._fetch_new_pages(fetch, floor)
-        assert len(calls) == await_cmd._MAX_PAGES
+        await_poll._fetch_new_pages(fetch, floor)
+        assert len(calls) == await_poll._MAX_PAGES
         assert "may be missed" in capsys.readouterr().err
 
     def test_rows_without_timestamps_do_not_break_walk(self):
@@ -854,7 +854,7 @@ class TestFetchNewPages:
         def fetch(skip, limit):
             return [{"id": "no-ts"}]
 
-        rows = await_cmd._fetch_new_pages(fetch, floor)
+        rows = await_poll._fetch_new_pages(fetch, floor)
         assert rows == [{"id": "no-ts"}]
 
 
@@ -866,12 +866,12 @@ class TestPruneSeen:
             "at-floor": floor,
             "new": floor + timedelta(seconds=1),
         }
-        await_cmd._prune_seen(seen, floor)
+        await_poll._prune_seen(seen, floor)
         assert sorted(seen) == ["at-floor", "new"]
 
     def test_empty_map_is_fine(self):
         seen: dict = {}
-        await_cmd._prune_seen(seen, datetime(2026, 1, 1, tzinfo=timezone.utc))
+        await_poll._prune_seen(seen, datetime(2026, 1, 1, tzinfo=timezone.utc))
         assert seen == {}
 
 
@@ -979,7 +979,7 @@ class TestCommandTree:
         for cmd in ("ritual", "rituals"):
             result = runner.invoke(root, ["await", cmd, "--help"])
             assert result.exit_code == 0
-            assert await_cmd._RITUAL_DEFAULT_TYPES in result.output, (
+            assert await_events._RITUAL_DEFAULT_TYPES in result.output, (
                 f"`await {cmd} --help` should disclose the default "
                 f"--type filter; got:\n{result.output}"
             )
@@ -1164,7 +1164,7 @@ class TestClickExitCodeContract:
         assert len(lines) == 1
         parsed = json.loads(lines[0])
         assert parsed["id"] == "e1"
-        assert set(await_cmd._EVENT_SCHEMA_KEYS) <= set(parsed)
+        assert set(await_events._EVENT_SCHEMA_KEYS) <= set(parsed)
 
     def test_timeout_exits_124(self, monkeypatch):
         from click.testing import CliRunner
@@ -1224,7 +1224,7 @@ class TestClickExitCodeContract:
         monkeypatch.setattr(await_cmd, "_require_current_project", lambda: "p")
 
         CliRunner().invoke(self._root(), ["await", "rituals"])
-        assert captured["type_spec"] == await_cmd._RITUAL_DEFAULT_TYPES
+        assert captured["type_spec"] == await_events._RITUAL_DEFAULT_TYPES
 
         captured.clear()
         CliRunner().invoke(
@@ -1510,8 +1510,8 @@ class TestSignalAndPipeHandling:
         return excinfo.value.code
 
     def test_sigterm_handler_raises_terminated(self):
-        with pytest.raises(await_cmd.TerminatedBySignal):
-            await_cmd._raise_terminated(signal.SIGTERM, None)
+        with pytest.raises(await_poll.TerminatedBySignal):
+            await_poll._raise_terminated(signal.SIGTERM, None)
 
     def test_sigterm_during_poll_exits_143(self, monkeypatch, capsys):
         # Deliver a real SIGTERM mid-poll: the installed handler must
@@ -1701,8 +1701,8 @@ class TestServerSideNarrowing:
             return []
 
         floor = datetime.now(timezone.utc)
-        assert await_cmd._fetch_new_pages(fetch, floor) == []
-        assert seen == [(0, await_cmd._PAGE_LIMIT)]
+        assert await_poll._fetch_new_pages(fetch, floor) == []
+        assert seen == [(0, await_poll._PAGE_LIMIT)]
 
     def test_since_aware_fetchers_get_the_floor(self):
         seen = []
@@ -1713,7 +1713,7 @@ class TestServerSideNarrowing:
 
         fetch.accepts_since = True
         floor = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
-        await_cmd._fetch_new_pages(fetch, floor)
+        await_poll._fetch_new_pages(fetch, floor)
         assert seen == [floor]
 
     def _run_cmd(self, monkeypatch, argv):
@@ -1838,12 +1838,12 @@ class TestForMe:
         assert result.exit_code == 2 and "No such option" in result.output
 
     def test_events_always_carry_comment_id(self):
-        assert await_cmd._normalize_event({"id": "x"})["comment_id"] is None
+        assert await_events._normalize_event({"id": "x"})["comment_id"] is None
 
 
 def test_a_canceled_request_says_why_on_its_line():
     """CHT-2425: the close that is not coming, and the reason."""
-    line = await_cmd._render_event_line({
+    line = await_events._render_event_line({
         "activity_type": "intent_canceled", "issue_identifier": "ENG-1", "new_value": "close",
         "field_name": "the sprint is over its budget", "user_name": "Ada",
     })
@@ -1852,7 +1852,7 @@ def test_a_canceled_request_says_why_on_its_line():
 
 def test_a_close_that_only_started_the_ticket_says_so_on_its_line():
     """CHT-2517."""
-    line = await_cmd._render_event_line({
+    line = await_events._render_event_line({
         "activity_type": "intent_cleared", "issue_identifier": "ENG-1", "new_value": "claim",
         "field_name": "started, not closed: the close can be asked for now", "user_name": "Ada",
     })

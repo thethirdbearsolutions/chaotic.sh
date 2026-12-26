@@ -83,6 +83,7 @@ def attested(note):
 
 @pytest.mark.asyncio
 class TestNotifyGatePending:
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_fans_out_to_admins_only(
         self, db, test_project, test_team, test_user, test_user2, test_issue, gate_close_ritual,
     ):
@@ -104,6 +105,7 @@ class TestNotifyGatePending:
         assert entries[0].team_id == test_team.id
         assert entries[0].read_at is None
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_dedupes_repeated_notify_for_same_open_entry(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
@@ -112,6 +114,7 @@ class TestNotifyGatePending:
         entries = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(entries) == 1
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_new_entry_after_prior_one_settled(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
@@ -126,6 +129,7 @@ class TestNotifyGatePending:
         assert len(entries) == 2
 
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_reading_an_entry_does_not_make_a_second_one(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
@@ -144,6 +148,7 @@ class TestNotifyGatePending:
         assert rows[0].read_at is None
         assert rows[0].updated_at > before
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_an_archived_undecided_entry_is_reopened_not_doubled(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
@@ -160,6 +165,7 @@ class TestNotifyGatePending:
         assert len(rows) == 1
         assert rows[0].archived_at is None and rows[0].read_at is None
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_two_admins_one_read_one_untouched(
         self, db, test_project, test_team, test_user, test_user2, test_issue, gate_close_ritual,
     ):
@@ -169,17 +175,18 @@ class TestNotifyGatePending:
         from unittest.mock import patch
 
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
-        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         await OxydeInboxEntry.objects.filter(
             issue_id=test_issue.id, recipient_user_id=test_user2.id,
         ).update(read_at=datetime.now(timezone.utc))
         with patch.object(InboxService, "push") as push:
-            await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
+            await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         pushed = push.call_args.args[0]
         assert [e.recipient_user_id for e in pushed] == [test_user2.id]
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
         assert len(rows) == 2 and all(r.read_at is None for r in rows)
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_an_unread_review_takes_the_new_note_without_a_push(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
@@ -203,7 +210,7 @@ class TestNotifyGatePending:
         reopen wins: the row stays settled and read, and nothing is sent."""
         from datetime import datetime, timezone
 
-        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         now = datetime.now(timezone.utc)
         await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=now)
         stale = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()
@@ -215,6 +222,7 @@ class TestNotifyGatePending:
         row = await OxydeInboxEntry.objects.get(id=stale.id)
         assert row.read_at is not None and row.resolved_at is not None
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_a_review_asked_again_carries_the_new_note(
         self, db, test_project, test_issue, gate_close_ritual,
     ):
@@ -237,6 +245,7 @@ class TestNotifyGatePending:
 
 @pytest.mark.asyncio
 class TestGatePendingEmailLink:
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_gate_pending_email_includes_issue_deep_link(
         self, db, test_project, test_issue, gate_close_ritual, monkeypatch,
     ):
@@ -279,6 +288,7 @@ class TestGatePendingEmailLink:
 
 @pytest.mark.asyncio
 class TestNotifyReviewRequested:
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_fans_out_to_admins(
         self, db, test_project, test_team, test_user, test_issue, review_close_ritual,
     ):
@@ -292,6 +302,7 @@ class TestNotifyReviewRequested:
         # No note: no body, never the ritual's prompt (CHT-2031).
         assert entries[0].body is None
 
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_body_is_the_attestation_note(
         self, db, test_project, test_team, test_user, test_issue, review_close_ritual,
     ):
@@ -578,6 +589,7 @@ class TestInboxTeamScoping:
 
 
 class TestResolveGateOrReview:
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_resolves_gate_pending_only_for_matching_ritual_issue(
         self, db, test_project, test_issue, gate_close_ritual, review_close_ritual,
     ):
@@ -805,6 +817,7 @@ class TestIntegrationHooks:
 
 @pytest.mark.asyncio
 class TestInboxBroadcast:
+    @pytest.mark.asks_by_hand("it tells of a request nobody made")
     async def test_notify_gate_pending_broadcasts_inbox_event(
         self, db, test_project, test_issue, gate_close_ritual, captured_broadcasts,
     ):
@@ -869,6 +882,7 @@ class TestInboxApi:
         resp = await client.get("/api/inbox", headers=auth_headers)
         assert [e["title"] for e in resp.json()] == ["mention"]
 
+    @pytest.mark.asks_by_hand("its entries are written by hand")
     async def test_list_kind_filter(self, client, db, test_team, test_user, auth_headers):
         """CHT-2031: the Inbox's type filter asks the server, so a page of
         mentions can't hide the approvals behind it."""

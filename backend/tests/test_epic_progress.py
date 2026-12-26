@@ -434,6 +434,7 @@ async def test_in_flight_is_capped_but_counted(client, interactive_headers, test
 
 
 @pytest.mark.asyncio
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_awaiting_human_lists_review_and_gate_rituals(
     client, interactive_headers, test_project, test_user, db, review_close_ritual, gate_close_ritual, make_ritual,
 ):
@@ -498,6 +499,7 @@ async def test_awaiting_human_lists_review_and_gate_rituals(
 
 
 @pytest.mark.asyncio
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_awaiting_human_keeps_open_work_under_a_closed_epic(
     client, interactive_headers, test_project, test_user, db, review_close_ritual,
 ):

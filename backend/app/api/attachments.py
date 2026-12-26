@@ -6,14 +6,17 @@ route loads the issue (or the attachment, then its issue) through a
 cannot see answers exactly like a missing one. The bytes are served
 only with a credential: there is no public or signed address.
 """
+import logging
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, Response
 
-from app.api.deps import CurrentUser, body_of
+from app.api.deps import CurrentUser, body_of, check_sign_in_again
 from app.api.idempotency import HEADER as IDEMPOTENCY_HEADER
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.paging import SkipParam
@@ -23,6 +26,7 @@ from app.auth.authorize import authorize
 from app.auth.actor import is_human_request
 from app.config import get_settings
 from app.enums import IssueStatus
+from app.oxyde_models.user import OxydeUser
 from app.schemas.attachment import (
     AttachmentCreated, AttachmentResponse, AttachmentsClear, AttachmentsCleared, AttachmentSort, ProjectAttachment,
     ProjectAttachments,
@@ -34,12 +38,16 @@ from app.services.attachment_service import (
     TEXT_TYPE,
     AttachmentRefused,
     AttachmentService,
+    StagedBlob,
     attachment_url,
     too_large,
 )
 from app.services import issue_comments
+from app.services.s3 import StorageUnavailable
 from app.services.principals import fill_principals
 from app.services.team_service import TeamService
+
+logger = logging.getLogger(__name__)
 
 # Routes under /issues/{issue_id}, and under /attachments/{attachment_id}.
 issue_router = APIRouter(route_class=IdempotentRoute)
@@ -65,12 +73,28 @@ _DOWNLOAD_HEADERS = {
 # The query parameter is cut to MAX_FILENAME after cleaning; this bounds
 # what is accepted at all.
 _FILENAME_QUERY_MAX = 4 * MAX_FILENAME
+_STORAGE_RETRY_SECONDS = 30
 
 
 def _refusal(refused: AttachmentRefused) -> HTTPException:
     return HTTPException(
         status_code=refused.status_code,
         detail={"error_code": refused.error_code, "message": str(refused)},
+    )
+
+
+def _storage_unavailable(why: StorageUnavailable) -> HTTPException:
+    """503, never the 410 of a file that is gone. The log says why; the
+    caller can only try again."""
+    logger.warning("attachment storage: %s", why)
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail={
+            "error_code": "attachment_storage_unavailable",
+            "message": "The storage this server keeps attachments in is not working just now. Try again in a while. "
+                       "If it goes on, the server's log says why.",
+        },
+        headers={"Retry-After": str(_STORAGE_RETRY_SECONDS)},
     )
 
 
@@ -108,6 +132,55 @@ def _fields(a) -> dict:
     }
 
 
+def _allowed(current_user, issue_id: str, comment_id: str | None):
+    """Whether this caller may attach a file there: asked before the bytes
+    are received, and again when the row is saved."""
+    async def allowed():
+        issue, project = await visible_issue(current_user, issue_id)
+        await authorize("attachment.create", issue)
+        if comment_id is not None:
+            comment = await issue_comments.get_comment_by_id(comment_id)
+            if comment is None or comment.issue_id != issue.id:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+            # A file under someone else's comment would read as their evidence.
+            if comment.author_id != current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail="Can only attach files to your own comments",
+                )
+        return issue, project
+
+    return allowed
+
+
+# The file a keyed upload received, on request.state.
+_RECEIVED = "received_file"
+
+
+@asynccontextmanager
+async def _receive_first(request: Request, user) -> AsyncIterator[None]:
+    """Receive the file, into the bucket too if there is one. A keyed
+    upload runs in one transaction, and everybody else who writes waits
+    for that: this comes before it (CHT-2712)."""
+    # FastAPI answers a query it does not accept only after this.
+    if len(name := request.query_params.get("filename", "")) > _FILENAME_QUERY_MAX:
+        raise RequestValidationError([{
+            "type": "string_too_long", "loc": ("query", "filename"), "input": name,
+            "msg": f"String should have at most {_FILENAME_QUERY_MAX} characters", "ctx": {"max_length": _FILENAME_QUERY_MAX},
+        }])
+    allowed = _allowed(user, request.path_params["issue_id"], request.query_params.get("comment_id"))
+    service = AttachmentService()
+    try:
+        async with service.received(body_of(request), allowed=allowed) as staged:
+            if service.bucket is not None:  # which can take a while
+                await check_sign_in_again(request)
+            setattr(request.state, _RECEIVED, staged)
+            yield
+    except AttachmentRefused as refused:
+        raise _refusal(refused) from refused
+    except StorageUnavailable as exc:
+        raise _storage_unavailable(exc) from exc
+
+
 @issue_router.post(
     "/{issue_id}/attachments",
     response_model=AttachmentCreated,
@@ -115,7 +188,7 @@ def _fields(a) -> dict:
     dependencies=[Depends(_refuse_oversized_body)],
 )
 @writes("attachment.create")
-@idempotent
+@idempotent(before=_receive_first)
 async def upload_attachment(
     issue_id: str,
     request: Request,
@@ -131,7 +204,11 @@ async def upload_attachment(
     comment of the caller's on this issue the file belongs to; without it the file is
     attached to the issue alone. Honours ``Idempotency-Key``: a resend
     stores the file once. When the project's attachment space is nearly full, ``warnings`` says so."""
-    return await attach_file(issue_id, current_user, body_of(request), filename=filename, comment_id=comment_id)
+    staged = getattr(request.state, _RECEIVED, None)
+    if staged is not None:
+        return await _attach(staged, issue_id, current_user, filename, comment_id)
+    async with _receive_first(request, current_user):
+        return await _attach(getattr(request.state, _RECEIVED), issue_id, current_user, filename, comment_id)
 
 
 @writes("attachment.create")
@@ -142,38 +219,40 @@ async def attach_file(
     filename: str | None = None,
     comment_id: str | None = None,
 ) -> AttachmentCreated:
-    """What ``upload_attachment`` does with the body, for a caller that
+    """What ``upload_attachment`` does with its body, for a caller that
     has the bytes some other way: the in-process MCP server, whose
     ``issue_attach`` takes them as base64 (CHT-1996). The same checks,
     in the same order."""
-    project = None  # as it is when last asked
-
-    async def allowed():
-        nonlocal project
-        issue, project = await visible_issue(current_user, issue_id)
-        await authorize("attachment.create", issue)
-        if comment_id is not None:
-            comment = await issue_comments.get_comment_by_id(comment_id)
-            if comment is None or comment.issue_id != issue.id:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-            # A file under someone else's comment would read as their evidence.
-            if comment.author_id != current_user.id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN, detail="Can only attach files to your own comments",
-                )
-        return issue, project
-
-    issue, _ = await allowed()
     service = AttachmentService()
     try:
-        attachment = await service.upload(
-            issue=issue, project_id=project.id, uploader_id=current_user.id, allowed=allowed,
-            chunks=chunks, filename=filename, comment_id=comment_id,
+        async with service.received(chunks, allowed=_allowed(current_user, issue_id, comment_id)) as staged:
+            # Storing it can take a while. A request's sign-in is asked again.
+            if service.bucket is not None and not await OxydeUser.objects.filter(
+                id=current_user.id, is_active=True,
+            ).exists():
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account is deactivated")
+            return await _attach(staged, issue_id, current_user, filename, comment_id)
+    except AttachmentRefused as refused:
+        raise _refusal(refused) from refused
+    except StorageUnavailable as exc:
+        raise _storage_unavailable(exc) from exc
+
+
+async def _attach(
+    staged: StagedBlob, issue_id: str, current_user, filename: str | None, comment_id: str | None,
+) -> AttachmentCreated:
+    service = AttachmentService()
+    try:
+        attachment, project_id = await service.attach(
+            staged, uploader_id=current_user.id, filename=filename, comment_id=comment_id,
+            allowed=_allowed(current_user, issue_id, comment_id),
         )
     except AttachmentRefused as refused:
         raise _refusal(refused) from refused
+    except StorageUnavailable as exc:
+        raise _storage_unavailable(exc) from exc
     (response,) = await fill_principals([
-        AttachmentCreated(**_fields(attachment), warnings=await service.space_warnings(project.id)),
+        AttachmentCreated(**_fields(attachment), warnings=await service.space_warnings(project_id)),
     ])
     return response
 
@@ -286,19 +365,11 @@ async def download_attachment(
     page that fetched them can show them; anything else as an
     ``attachment`` to save. 410 ``attachment_blob_missing`` when the row
     is there but its file is not (a database restored without its
-    attachments)."""
+    attachments); 503 ``attachment_storage_unavailable`` when the server
+    keeps its files in a bucket and cannot reach it (CHT-2712)."""
     attachment, _issue, _project = await visible_attachment(current_user, attachment_id)
     etag = f'"{attachment.sha256}"'
     service = AttachmentService()
-    path = service.store.path_for(attachment.sha256)
-    if not path.is_file():
-        raise HTTPException(
-            status_code=status.HTTP_410_GONE,
-            detail={
-                "error_code": "attachment_blob_missing",
-                "message": "This attachment's file is no longer stored on the server.",
-            },
-        )
     inline = attachment.content_type in RASTER_IMAGE_TYPES
     media_type = f"{TEXT_TYPE}; charset=utf-8" if attachment.content_type == TEXT_TYPE else attachment.content_type
     headers = {
@@ -306,8 +377,23 @@ async def download_attachment(
         "ETag": etag,
         "Content-Disposition": _content_disposition("inline" if inline else "attachment", attachment.filename),
     }
-    if _matches(if_none_match, etag):
-        # Still this file, and still the caller's to see: keep the copy.
+    # Still this file, and still the caller's to see: keep the copy.
+    unchanged = _matches(if_none_match, etag)
+    if unchanged and service.bucket is not None:  # not fetched for nobody
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    try:
+        path = await service.file_of(attachment)
+    except StorageUnavailable as exc:
+        raise _storage_unavailable(exc) from exc
+    if path is None:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail={
+                "error_code": "attachment_blob_missing",
+                "message": "This attachment's file is no longer stored on the server.",
+            },
+        )
+    if unchanged:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return FileResponse(path, media_type=media_type, headers=headers)
 

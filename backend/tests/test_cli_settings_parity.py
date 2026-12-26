@@ -313,3 +313,47 @@ def test_legacy_key_id_forms_refused_by_both(monkeypatch, entry):
     assert cli_settings.normalize("MCP_LEGACY_SHARED_KEY_IDS", entry)[1] is not None
     monkeypatch.setenv("MCP_LEGACY_SHARED_KEY_IDS", entry)
     assert Settings().mcp_legacy_shared_key_ids == ""
+
+
+def _server_takes(**settings) -> bool:
+    from app.config import Settings
+
+    try:
+        Settings(**settings)
+    except ValueError:
+        return False
+    return True
+
+
+def test_storage_endpoints_the_cli_accepts_start_the_server():
+    """CHT-2712: and those it refuses would stop it."""
+    differ, accepted = [], 0
+    for scheme, host, port, tail in itertools.product([*SCHEMES, "ftp", ""], [*HOSTS, "", "é.example.com"], PORTS, TAILS):
+        value, problem = cli_settings.normalize("CHAOTIC_S3_ENDPOINT", f"{scheme}://{host}{port}{tail}")
+        accepted += problem is None
+        if problem is None and not _server_takes(s3_endpoint=value):
+            differ.append(value)
+    assert differ == [] and accepted > 50
+
+
+@pytest.mark.parametrize("name, field", [
+    ("CHAOTIC_S3_BUCKET", "s3_bucket"), ("CHAOTIC_S3_ACCESS_KEY_ID", "s3_access_key_id"),
+    ("CHAOTIC_S3_SECRET_ACCESS_KEY", "s3_secret_access_key"), ("CHAOTIC_S3_REGION", "s3_region"),
+])
+@pytest.mark.parametrize("raw", ["", " ", "ab", "abc", "a.b-c_d", "-abc", "../x", "a b", "é" * 4, "x" * 64, "Ab/+=9"])
+def test_other_storage_settings_the_cli_accepts_start_the_server(name, field, raw):
+    value, problem = cli_settings.normalize(name, raw)
+    if problem is None:
+        assert _server_takes(**{field: value})
+
+
+@pytest.mark.parametrize("raw", ["1MiB", "1TiB"])
+def test_the_cache_size_the_cli_accepts_starts_the_server(raw):
+    assert _server_takes(attachment_cache_bytes=cli_settings.normalize("CHAOTIC_ATTACHMENT_CACHE_BYTES", raw)[0])
+
+
+def test_the_cli_knows_how_long_an_unused_file_is_kept():
+    from app.services.attachment_service import ORPHAN_GRACE_SECONDS
+
+    system = (_PATH.parent / "system.py").read_text()
+    assert f"\n_BUCKET_KEEPS_DAYS = {ORPHAN_GRACE_SECONDS // 86400}\n" in system

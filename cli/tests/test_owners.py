@@ -357,6 +357,155 @@ class TestCommands:
         assert "Say what they look after" in _run(cli_runner, "set", "me", code=2)
         assert "leaves the repository" in _run(cli_runner, "set", "me", "--builds", "../x", code=2)
 
+    @pytest.fixture
+    def kept(self, client):
+        """A server that keeps what it is sent. Ada has cli/system.py and
+        reviews **/*.sql; a team admin has said so."""
+        rows = {o["user_id"]: {**o, "always_review": [], "set_by_admin": True} for o in OWNERS}
+        client.saver_is_admin = True
+
+        def save(_project, user_id, **change):
+            rows[user_id] = {**rows.get(user_id, {**_owner("New"), "user_id": user_id}), **change,
+                             "set_by_admin": client.saver_is_admin}
+            return rows[user_id]
+
+        client.get_owners = MagicMock(side_effect=lambda _project: list(rows.values()))
+        client.set_owner = MagicMock(side_effect=save)
+        return rows
+
+    def test_set_says_what_it_dropped(self, cli_runner, client, kept):
+        """CHT-2749: a path left out by mistake went without a word."""
+        out = _run(cli_runner, "set", "me", "--builds", "docs")
+        assert "Dropped from what they build: cli/system.py\n" in out and "what they review" not in out
+        assert json.loads(_run(cli_runner, "set", "me", "--reviews", "", "--json"))["dropped"] == {"reviews": ["**/*.sql"]}
+        assert "ropped" not in _run(cli_runner, "set", "me", "--builds", "x", "--builds", "docs/")
+        assert "dropped" not in json.loads(_run(cli_runner, "set", "me", "--rule", "r", "--json"))
+
+    def test_add_keeps_the_rest(self, cli_runner, client, kept):
+        out = _run(cli_runner, "add", "me", "--builds", "./docs/", "--builds", "cli/system.py", "--always-review", "db")
+        client.set_owner.assert_called_once_with(
+            "test-project-123", "id-Ada", builds=["cli/system.py", "docs"], always_review=["db"])
+        assert "builds  cli/system.py, docs\n" in out and "ropped" not in out
+        assert "Cable's cli" in out  # where it meets another's
+        assert json.loads(_run(cli_runner, "add", "me", "--builds", "cli/main.py", "--json"))["overlaps"]
+
+    def test_adding_what_is_there_sends_nothing(self, cli_runner, client, kept):
+        """Sending it would undo a team admin's word on the list."""
+        assert "Nothing to add" in _run(cli_runner, "add", "me", "--builds", "cli/system.py")
+        assert json.loads(_run(cli_runner, "add", "me", "--builds", "cli/system.py/", "--json"))["set_by_admin"] is True
+        client.set_owner.assert_not_called()
+
+    def test_add_begins_a_part(self, cli_runner, client, kept):
+        client.get_me.return_value = {"id": "id-New", "name": "New"}
+        _run(cli_runner, "add", "me", "--reviews", "docs")
+        client.set_owner.assert_called_once_with("test-project-123", "id-New", reviews=["docs"])
+
+    def test_remove_keeps_the_rest(self, cli_runner, client, kept):
+        kept["id-Ada"]["builds"] = ["cli/system.py", "docs"]
+        out = _run(cli_runner, "remove", "me", "--builds", "docs/")
+        client.set_owner.assert_called_once_with("test-project-123", "id-Ada", builds=["cli/system.py"])
+        assert "Dropped from what they build: docs\n" in out
+
+    def test_removing_what_is_not_there_changes_nothing(self, cli_runner, client, kept):
+        out = _run(cli_runner, "remove", "me", "--reviews", "**/*.sql", "--builds", "cli/system.py", "--builds", "cli", code=1)
+        assert "Not in what they build: cli. Nothing was changed. What is there: cli/system.py." in out
+        client.get_me.return_value = {"id": "id-New", "name": "New"}
+        assert "looks after nothing" in _run(cli_runner, "remove", "me", "--builds", "x", code=1)
+        client.set_owner.assert_not_called()
+
+    @pytest.mark.parametrize("command", ["add", "remove"])
+    def test_add_and_remove_need_a_path(self, cli_runner, client, command):
+        assert "Say which paths" in _run(cli_runner, command, "me", code=2)
+        assert "Say which paths" in _run(cli_runner, command, "me", "--builds", "", code=2)
+
+    def test_an_admin_hears_which_paths_they_also_confirm(self, cli_runner, client, kept):
+        """Their owner may have put paths there that the admin never saw."""
+        ada = {**kept["id-Ada"], "set_by_admin": False}
+        kept["id-Ada"] = dict(ada)
+        out = _run(cli_runner, "add", "me", "--builds", "docs")
+        assert "about them: cli/system.py, **/*.sql\n" in out
+        assert "confirm" not in _run(cli_runner, "add", "me", "--builds", "web")  # confirmed by now
+        kept["id-Ada"] = dict(ada)
+        assert "about them: **/*.sql\n" in _run(cli_runner, "set", "me", "--builds", "cli/system.py")
+        kept["id-Ada"] = dict(ada)
+        assert "confirm" not in _run(cli_runner, "set", "me", "--builds", "a", "--reviews", "b")  # gave them all
+        kept["id-Ada"] = dict(ada)
+        assert "confirm" not in _run(cli_runner, "remove", "me", "--builds", "cli/system.py", "--reviews", "**/*.sql")
+
+    def test_an_admin_who_removes_one_path_confirms_the_others(self, cli_runner, client, kept):
+        kept["id-Ada"] = {**kept["id-Ada"], "builds": ["cli/system.py", "docs"], "set_by_admin": False}
+        assert "about them: cli/system.py, **/*.sql\n" in _run(cli_runner, "remove", "me", "--builds", "docs")
+
+    @pytest.mark.parametrize("confirmed", [True, False])
+    def test_the_rule_alone_leaves_an_admins_word_as_it_was(self, cli_runner, client, kept, confirmed):
+        """The server does not touch it, whoever asks."""
+        def save(_project, user_id, **change):
+            return {**kept[user_id], **change}
+
+        kept["id-Ada"] = {**kept["id-Ada"], "set_by_admin": confirmed}
+        client.set_owner.side_effect = save
+        said = _run(cli_runner, "set", "me", "--rule", "r")
+        assert "confirm" not in said and "undoes" not in said
+
+    def test_an_older_server_knows_no_admins_word(self, cli_runner, client, kept):
+        for row in kept.values():
+            del row["set_by_admin"], row["always_review"]
+        client.set_owner.side_effect = lambda _project, user_id, **change: {**kept[user_id], **change}
+        for args in (["add", "me", "--builds", "cli/system.py"], ["add", "me", "--builds", "docs"],
+                     ["remove", "me", "--reviews", "**/*.sql"]):
+            assert "admin" not in _run(cli_runner, *args)
+
+    def test_a_path_put_there_meanwhile_is_named(self, cli_runner, client, kept):
+        """An admin's word would cover it unseen."""
+        save = client.set_owner.side_effect
+
+        def after_another(project, user_id, **change):
+            kept[user_id]["reviews"] = ["payments"]
+            return save(project, user_id, **change)
+
+        kept["id-Ada"] = dict(kept["id-Ada"])
+        client.get_owners.side_effect = lambda _project: [dict(o) for o in kept.values()]
+        client.set_owner.side_effect = after_another
+        assert "about them: payments\n" in _run(cli_runner, "add", "me", "--builds", "docs")
+
+    @pytest.mark.parametrize("args", [
+        ("add", "me", "--builds", "docs"), ("set", "me", "--builds", "docs"), ("remove", "me", "--builds", "cli/system.py"),
+    ])
+    def test_anyone_else_hears_that_the_paths_need_an_admin_again(self, cli_runner, client, kept, args):
+        client.saver_is_admin = False
+        assert "this undoes it for all of them" in _run(cli_runner, *args)
+        assert "undoes" not in _run(cli_runner, "add", "me", "--builds", "more")  # it is undone already
+        assert "undoes" not in _run(cli_runner, "set", "me", "--rule", "r")
+        out = _run(cli_runner, "add", "me", "--builds", "more")
+        assert "Nothing to add" in out and "has not set these paths" in out
+
+    def test_with_no_paths_left_nothing_is_undone(self, cli_runner, client, kept):
+        client.saver_is_admin = False
+        assert "undoes" not in _run(cli_runner, "remove", "me", "--builds", "cli/system.py", "--reviews", "**/*.sql")
+
+    def test_a_word_on_no_paths_is_not_undone(self, cli_runner, client, kept):
+        kept["id-Ada"] = {**kept["id-Ada"], "builds": [], "reviews": []}
+        client.saver_is_admin = False
+        assert "undoes" not in _run(cli_runner, "add", "me", "--builds", "x")
+
+    def test_an_owner_with_only_a_rule_has_no_paths_to_confirm(self, cli_runner, client, kept):
+        kept["id-Ada"] |= {"builds": [], "reviews": [], "set_by_admin": False}
+        assert "confirm" not in _run(cli_runner, "add", "me", "--builds", "a", "--builds", "./a/")
+        client.set_owner.assert_called_once_with("test-project-123", "id-Ada", builds=["a"])
+
+    def test_removing_everything_is_clearing(self, cli_runner, client, kept):
+        assert "To take it all out: chaotic owner clear Gone --project ENG\n" in _run(
+            cli_runner, "remove", "Gone", "--builds", "web", "--project", "ENG", code=1)
+        client.set_owner.assert_not_called()
+
+    def test_remove_finds_the_owner_of_two_with_a_name(self, cli_runner, client, kept):
+        """As `show` and `clear` do: the other has nothing to remove."""
+        kept["id-Cable"]["builds"] = ["cli", "docs"]
+        client.get_team_members = MagicMock(return_value=[{"user_id": u, "user_name": "Cable"} for u in ("id-Cable", "x")])
+        client.get_team_agents = MagicMock(return_value=[])
+        _run(cli_runner, "remove", "Cable", "--builds", "docs", "--project", "ENG")
+        client.set_owner.assert_called_once_with("p1", "id-Cable", builds=["cli"])
+
     def test_set_says_whose_path_it_is_in(self, cli_runner, client):
         assert "cli/system.py: Ada has it, inside Cable's cli" in _run(cli_runner, "set", "me", "--builds", "cli/system.py")
         assert "Cable's" not in _run(cli_runner, "set", "me", "--rule", "x")

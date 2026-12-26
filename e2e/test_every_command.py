@@ -66,6 +66,8 @@ project show
 project update --default-sprint-budget 50
 project attachments
 owner set me --rule 'who gets told' --builds src/inbox
+owner add me --builds docs/inbox.md
+owner remove me --builds docs/inbox.md
 owner list
 owner show me
 owner for src/inbox/send.py

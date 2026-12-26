@@ -14,6 +14,7 @@ from chaotic_mcp_tools.estimates import off_scale_warning
 from chaotic_mcp_tools.shapes import with_budget_state
 from ..config import require_profile_choice
 from ..markup import LineConsole, esc
+from ..output import Fail
 
 
 # ── Duration parsing ─────────────────────────────────────────────────────────
@@ -642,3 +643,15 @@ def page_hint(command: str, flags: list[str], rows: list, limit: int, before: st
         return None
     return " ".join([command, *flags, "--before", rows[-1]["id"]])
 
+
+def _named(rows: list, name: str, kind: str = "ritual", see: str | None = None, any_case: bool = False) -> dict:
+    """The ritual (or ritual group) called `name`, or the one error for a
+    name that isn't there."""
+    def same(row_name):
+        return row_name == name or (any_case and row_name.lower() == name.lower())
+
+    row = next((r for r in rows if same(r["name"])), None)
+    if row is None:
+        raise Fail(f"{kind.capitalize()} '{name}' not found.", kind.replace(" ", "_") + "_not_found",
+                   hint=f"Run `{see}` to see them." if see else f"Run `chaotic {kind} list` to see available {kind}s.")
+    return row
