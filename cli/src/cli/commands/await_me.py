@@ -22,7 +22,7 @@ from datetime import timedelta
 import click
 import httpx
 
-from . import await_cmd as a
+from . import await_cmd as a, await_events as events, await_poll as waiting
 from chaotic_mcp_tools.limbo import ONE_ANSWER, one_line as _plain, who_may_answer
 
 from .. import session_identity
@@ -83,7 +83,7 @@ def _save(path, told: dict, projects: list[str] = (), warn: bool = True) -> bool
             session_identity.write_cache(path, _joined(_load(path), told, projects))
     except (OSError, session_identity.SessionIdentityError) as exc:
         if warn:
-            a._stderr(
+            waiting._stderr(
                 f"await: could not remember what you were told ({exc}), so the next wait may repeat it, "
                 "or miss what comes in between"
             )
@@ -100,33 +100,33 @@ def _merged(one: dict | None, other: dict | None) -> dict | None:
     """Everything either mark says was told."""
     if not one or not other:
         return one or other
-    until = max((m["until"] for m in (one, other) if m.get("until")), key=a._parse_event_dt, default=None)
+    until = max((m["until"] for m in (one, other) if m.get("until")), key=events._parse_event_dt, default=None)
     if until is None:
         return {"until": None, "seen": []}
-    floor = a._parse_event_dt(until) - _OVERLAP
+    floor = events._parse_event_dt(until) - _OVERLAP
     return {"until": until, "seen": sorted(
         k for k in {*one.get("seen", ()), *other.get("seen", ())}
-        if (at := a._parse_event_dt(k.rpartition(" ")[2])) and at >= floor
+        if (at := events._parse_event_dt(k.rpartition(" ")[2])) and at >= floor
     )}
 
 
 def _inbox_mark(entries: list[dict], before: dict | None = None) -> dict:
     """How far the inbox has been told once its unread `entries` are."""
-    until = max((e["created_at"] for e in entries), key=a._parse_event_dt, default=None)
+    until = max((e["created_at"] for e in entries), key=events._parse_event_dt, default=None)
     here = {"until": until, "seen": [_entry_key(e) for e in entries]}
     return _merged(here, before or {"until": None, "seen": []})
 
 
 def _new_entries(entries: list[dict], mark: dict) -> list[dict]:
     """Oldest first. With no `until`, nothing was unread then, so all of it is new."""
-    until = a._parse_event_dt(mark["until"]) if mark.get("until") else None
+    until = events._parse_event_dt(mark["until"]) if mark.get("until") else None
     seen = set(mark.get("seen", ()))
     new = [
         e for e in entries
         if e.get("kind") not in QUIET and _entry_key(e) not in seen
-        and (until is None or a._parse_event_dt(e["created_at"]) >= until - _OVERLAP)
+        and (until is None or events._parse_event_dt(e["created_at"]) >= until - _OVERLAP)
     ]
-    return sorted(new, key=lambda e: a._parse_event_dt(e["created_at"]))
+    return sorted(new, key=lambda e: events._parse_event_dt(e["created_at"]))
 
 
 def remember_waking(me_id: str, api_url: str, team_id: str | None, inbox: list[dict]) -> None:
@@ -187,7 +187,7 @@ def _comments_since(room: dict, mark: dict, whole: bool) -> tuple[list[dict], in
     """The room's comments back to where `mark` stops, and how many older
     ones were left out: with nothing told yet, one page is enough, unless
     they want the `whole` of it."""
-    floor = a._parse_event_dt(mark["until"]) - _OVERLAP if mark.get("until") else None
+    floor = events._parse_event_dt(mark["until"]) - _OVERLAP if mark.get("until") else None
     found, end = {}, room["said"]
     while end > 0:
         start = max(0, end - _LIMIT)
@@ -195,7 +195,7 @@ def _comments_since(room: dict, mark: dict, whole: bool) -> tuple[list[dict], in
         page = a._client().get_document_comments(room["id"], skip=start, limit=_LIMIT if end == room["said"] else end - start)
         found.update((c["id"], c) for c in page)
         end = start
-        if any(a._parse_event_dt(c["created_at"]) < floor for c in page) if floor else not whole:
+        if any(events._parse_event_dt(c["created_at"]) < floor for c in page) if floor else not whole:
             break
     return list(found.values()), end if floor is None else 0
 
@@ -291,9 +291,9 @@ def _look(
     # is not the caller's is just empty, and this is what says so.
     try:
         a._client().get_team_activities(
-            team_id=team_id, skip=0, limit=1, project_id=listening_on, since=a._now_utc().isoformat(), for_me=True)
+            team_id=team_id, skip=0, limit=1, project_id=listening_on, since=events._now_utc().isoformat(), for_me=True)
     except (APIError, httpx.HTTPError) as exc:
-        if not (new or sprints or rooms or a._is_transient(exc)):
+        if not (new or sprints or rooms or waiting._is_transient(exc)):
             raise
     return (
         {"inbox": new, "sprints": sprints, "rooms": rooms},
@@ -351,7 +351,7 @@ def _still(owner: str | None) -> None:
     listening under another name."""
     now = session_identity.current_owner()
     if now != owner:
-        a._stderr(
+        waiting._stderr(
             f"await: this session is now {now or 'nobody in particular'}, not "
             f"{owner or 'who it was'}. Run `chaotic await me` again to listen as who you are now."
         )
@@ -361,7 +361,7 @@ def _still(owner: str | None) -> None:
 def _wait(me_id, team_id, projects, listening_on, path, owner) -> tuple[dict, dict] | None:
     """The news and what it makes told, or None at the deadline. Looks at
     least once."""
-    deadline, backoff_idx = a._deadline(), 0
+    deadline, backoff_idx = waiting._deadline(), 0
     unsaved = None  # what the file should say, while it cannot be written
 
     def remember(told):
@@ -383,11 +383,11 @@ def _wait(me_id, team_id, projects, listening_on, path, owner) -> tuple[dict, di
                 remember(told)
             news, after = _look(entries, me_id, team_id, projects, listening_on, told)
         except Exception as exc:  # noqa: BLE001 - re-raised unless transient
-            if not a._is_transient(exc):
+            if not waiting._is_transient(exc):
                 raise
-            wait = a._backoff_wait(backoff_idx, deadline)
+            wait = waiting._backoff_wait(backoff_idx, deadline)
             backoff_idx += 1
-            a._stderr(f"await: transient error ({type(exc).__name__}); retrying in {wait:.0f}s")
+            waiting._stderr(f"await: transient error ({type(exc).__name__}); retrying in {wait:.0f}s")
         else:
             _still(owner)  # else this may be another owner's inbox
             backoff_idx = max(0, backoff_idx - 1)
@@ -398,11 +398,11 @@ def _wait(me_id, team_id, projects, listening_on, path, owner) -> tuple[dict, di
             # Jittered, so a crew parked at once does not look at once.
             wait = INTERVAL * random.uniform(0.75, 1.25)
         if deadline is not None:
-            left = deadline - a.time.time()
+            left = deadline - waiting.time.time()
             if left <= 0:
                 return None
             wait = min(wait, left)
-        a.time.sleep(wait)
+        waiting.time.sleep(wait)
 
 
 def _projects(named: tuple[str, ...]) -> list[str]:
@@ -412,11 +412,11 @@ def _projects(named: tuple[str, ...]) -> list[str]:
         return list(dict.fromkeys(a._resolve_project_arg(p) for p in named))
     m = a._main()
     try:
-        return [a._retrying(lambda: m.need_project("No current project."), "choosing the project")]
+        return [waiting._retrying(lambda: m.need_project("No current project."), "choosing the project")]
     except click.ClickException as exc:
         if getattr(exc, "error_code", None) not in a._NOTHING_CHOSEN:
             raise
-        a._stderr("await: no current project, so only your inbox is watched. Name one with --project to hear about its sprint.")
+        waiting._stderr("await: no current project, so only your inbox is watched. Name one with --project to hear about its sprint.")
         return []
 
 
@@ -448,19 +448,19 @@ def register(await_):
         those too on a ticket used as a channel, wait on that ticket with
         `chaotic await issue ID --for-me`.
         """
-        with a._clean_exits():
+        with waiting._clean_exits():
             try:
                 owner = session_identity.current_owner()
                 team_id = a._require_current_team()
                 projects = _projects(named)
                 if not os.environ.get(session_identity.SESSION_ENV, "").strip():
-                    a._stderr(
+                    waiting._stderr(
                         f"await: {session_identity.SESSION_ENV} is not set, so every `await me` with this key on this "
                         "machine counts as one session: what one of them is told, the others are not."
                     )
-                me = a._retrying(lambda: a._client().get_me(), "resolving the current user")
+                me = waiting._retrying(lambda: a._client().get_me(), "resolving the current user")
                 if (its_team := me.get("agent_team_id")) and its_team != team_id:
-                    a._stderr(
+                    waiting._stderr(
                         "await: the current team is not the one this key belongs to, so nothing would ever reach you. "
                         "Choose it with `chaotic team use`."
                     )
@@ -470,10 +470,10 @@ def register(await_):
                 path = _told_path(me["id"], a._main().get_api_url(), team_id)
                 found = _wait(me["id"], team_id, projects, listening_on, path, owner)
             except (click.ClickException, session_identity.SessionIdentityError) as exc:
-                a._stderr(f"await: {exc.format_message() if isinstance(exc, click.ClickException) else exc}")
+                waiting._stderr(f"await: {exc.format_message() if isinstance(exc, click.ClickException) else exc}")
                 raise SystemExit(1) from exc
             if found is None:
-                a._stderr("await: timeout")
+                waiting._stderr("await: timeout")
                 raise SystemExit(124)
             news, told = found
             if json_output:
