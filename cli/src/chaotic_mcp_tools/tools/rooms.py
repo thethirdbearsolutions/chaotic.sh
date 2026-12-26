@@ -13,6 +13,7 @@ from pydantic import Field
 from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
 from ..errors import BackendError, ToolInputError, TransportError, backend_error_payload
+from ..names import told_apart_in
 from ..shapes import as_time, listing
 
 # The most comments one answer holds.
@@ -42,7 +43,7 @@ async def room(
         project_id, _ = await backend.resolve_project(project, team)
         me = await backend.me_id()
         rooms = await backend.list_rooms(project_id, limit=MOST + 1)
-        return listing("rooms", [_shown(r, me) for r in rooms], MOST, (), True)
+        return listing("rooms", [_shown(r, me, told_apart_in(r)) for r in rooms], MOST, (), True)
     room = room.strip()
     if not room:
         raise ToolInputError("`room` is blank. Omit it to list the open rooms.")
@@ -53,7 +54,7 @@ async def room(
     me = await backend.me_id()
     found = await backend.get_room(room)
     # Read before anything is written, so a failed read has said nothing.
-    read = {} if leave and say is None and since is None else await _read(backend, found, since)
+    read, seen = ({}, []) if leave and say is None and since is None else await _read(backend, found, since)
     said = {}
     if say is not None:
         was_in = _is_in(found, me)
@@ -80,23 +81,23 @@ async def room(
             found = left
     if said and not said["warnings"]:
         del said["warnings"]
-    return {**_shown(found, me, about=after is None and say is None and not leave), "opened_at": found["opened_at"], **said, **read}
+    # One set of names for the whole answer, so it says one thing of each.
+    names = told_apart_in(found, seen)
+    if read:
+        read["comments"] = [_said(c, names) for c in read["comments"]]
+    return {**_shown(found, me, names, about=after is None and say is None and not leave), "opened_at": found["opened_at"], **said, **read}
 
 
 def _is_in(found: dict, me: str) -> bool:
     return any(p["here"] and p["user_id"] == me for p in found["people"])
 
 
-def _name(who: dict | None) -> str:
-    return (who or {}).get("name") or "Deleted user"
-
-
-def _shown(found: dict, me: str, about: bool = False) -> dict:
+def _shown(found: dict, me: str, names: dict[str, str], about: bool = False) -> dict:
     people = found["people"]
     out = {
         "id": found["id"], "reason": found["reason"], "you_are_in": _is_in(found, me),
-        "here": [_name(p.get("user")) for p in people if p["here"]],
-        "called": [_name(p.get("user")) for p in people if p["wanted"] and not p.get("joined_at")],
+        "here": [names.get(p["user_id"], "Deleted user") for p in people if p["here"]],
+        "called": [names.get(p["user_id"], "Deleted user") for p in people if p["wanted"] and not p.get("joined_at")],
         "comment_count": found["said"], "last_said_at": found.get("last_said_at"),
     }
     if about:
@@ -115,8 +116,9 @@ def _time(value: str) -> datetime:
         ) from None
 
 
-async def _read(backend: Backend, found: dict, since: datetime | None) -> dict:
-    """The room's latest comments, or the first ones since a time.
+async def _read(backend: Backend, found: dict, since: datetime | None) -> tuple[dict, list[dict]]:
+    """The room's latest comments, or the first ones since a time; and
+    every one that was fetched, for whose names it may show.
 
     By time, not by how many were read: a comment deleted since would move
     a count. The server stamps each while it holds the writer's lock, so
@@ -129,13 +131,14 @@ async def _read(backend: Backend, found: dict, since: datetime | None) -> dict:
         skip = max(0, found["said"] - MOST)
         rows = (await backend.list_document_comments(found["id"], skip=skip, limit=_PAGE))[:MOST]
         return {
-            "comments": [_said(c) for c in rows], **({"earlier": skip} if skip else {}),
+            "comments": rows, **({"earlier": skip} if skip else {}),
             "after": rows[-1]["created_at"] if rows else found["opened_at"],
-        }
-    new, end = {}, found["said"]
+        }, rows
+    new, seen, end = {}, [], found["said"]
     while end > 0:
         start = max(0, end - _PAGE)
         page = await backend.list_document_comments(found["id"], skip=start, limit=_PAGE)
+        seen += page
         new.update((c["id"], c) for c in page if _time(c["created_at"]) > since)
         if any(_time(c["created_at"]) <= since for c in page):
             break
@@ -144,11 +147,14 @@ async def _read(backend: Backend, found: dict, since: datetime | None) -> dict:
     shown = rows[:MOST]
     more = len(rows) - len(shown)
     return {
-        "comments": [_said(c) for c in shown], **({"more": more} if more else {}),
+        "comments": shown, **({"more": more} if more else {}),
         # Not `after` again: a mistyped one, far ahead, would hide all that comes.
         "after": shown[-1]["created_at"] if shown else found.get("last_said_at") or found["opened_at"],
+    }, seen
+
+
+def _said(c: dict, names: dict[str, str]) -> dict:
+    return {
+        "id": c.get("id"), "author_name": names.get(c.get("author_id")) or c.get("author_name"),
+        "content": c.get("content"), "created_at": c.get("created_at"),
     }
-
-
-def _said(c: dict) -> dict:
-    return {k: c.get(k) for k in ("id", "author_name", "content", "created_at")}

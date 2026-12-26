@@ -6,6 +6,8 @@ import unicodedata
 
 import click
 
+from chaotic_mcp_tools.names import told_apart_in
+
 from .. import session_identity
 from . import await_me
 from .shared import print_warnings
@@ -29,13 +31,10 @@ def _line(text) -> str:
     return " ".join(str(text or "").split())
 
 
-def _name(principal) -> str:
-    return _line((principal or {}).get("name")) or "Someone"
-
-
-def _who(room: dict) -> list[str]:
-    here = [_name(p["user"]) for p in room["people"] if p["here"]]
-    expected = [_name(p["user"]) for p in room["people"] if p["wanted"] and not p["joined_at"]]
+def _who(room: dict, comments: list[dict] = ()) -> list[str]:
+    names = told_apart_in(room, comments)
+    here = [names.get(p["user_id"], "Someone") for p in room["people"] if p["here"]]
+    expected = [names.get(p["user_id"], "Someone") for p in room["people"] if p["wanted"] and not p["joined_at"]]
     lines = [f"Here: {', '.join(here)}" if here else "Nobody is here yet."]
     if expected:
         lines.append(f"Called, not here yet: {', '.join(expected)}")
@@ -154,12 +153,13 @@ def register(cli):
             _say()
             _say(joined["about"])
         _say()
-        for line in _who(joined):
+        for line in _who(joined, comments):
             _say(line)
         if joined["said"] > len(comments):
             _say(f"({joined['said'] - len(comments)} earlier comments are on its page.)")
+        names = told_apart_in(joined, comments)
         for c in comments:
-            _say(f"{c.get('author_name') or 'Chaotic'}: {c['content']}")
+            _say(f"{names.get(c.get('author_id')) or c.get('author_name') or 'Chaotic'}: {c['content']}")
         _say()
         _say(f'Talk:   chaotic room say {joined["id"]} "..."')
         _say("Listen: chaotic await me --timeout 25m")
