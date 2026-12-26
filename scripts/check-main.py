@@ -22,6 +22,7 @@ can still be recorded as main's: run it again. Nobody has tried this on a Mac.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -95,10 +96,15 @@ class Attempt(NamedTuple):
         given, or a path on this machine."""
         lines = re.findall(r"^(?:FAILED|ERROR) \w[^\s\[]*\.py[^\s\[]*(?:\[.*?\](?= - |$))?|^ FAIL  .+$|^FAIL .+$",
                            self.log, re.MULTILINE)
-        lines = [re.sub(r" /.*/", " ", line.strip()) for line in lines]
-        # A speed budget and the coverage say by how much they were missed, which is never the same twice.
-        return {re.sub(r"\d[\d.]*", "#", line) if line.startswith("FAIL ") else line:
-                line if line.startswith("FAIL ") else line.partition("[")[0] for line in lines}
+        tests = {}
+        for line in lines:
+            said = re.sub(r" /.*/", " ", line.strip())
+            if said.startswith("FAIL "):
+                # A speed budget and the coverage say by how much they were missed: never the same twice.
+                tests[re.sub(r"\d[\d.]*", "#", said)] = said
+            else:  # each run has a checkout of its own
+                tests[re.sub(r"check-main-\w+", "", line)] = said.partition("[")[0]
+        return tests
 
     def __str__(self) -> str:
         """What failed, for whoever runs this."""
@@ -192,23 +198,27 @@ def run() -> int:
     if ran.code:
         tests = ran.tests
         print(f"It failed:\n  {ran}", flush=True)
+        green = None
         try:
             before = _last_green()
             if before and before.commit != ran.commit:
                 print("Is it main, or this machine? The last green one now runs here too, about as long again.",
                       flush=True)
                 green = attempt(before.commit)
-                if not is_main(ran, green):
-                    print(f"That one failed too:\n  {green}\nSo this machine can't tell whether main is broken, and "
-                          "nothing is recorded. Steps after the one that failed were not tried. Try another machine.")
-                    return 1
-                found.append(f"The last green one, {green.commit[:8]}, does better on the same machine.")
-                if ran.step == green.step:
-                    tests = {name: said for name, said in tests.items() if name not in green.tests}
+        except (SystemExit, KeyboardInterrupt, subprocess.CalledProcessError) as e:
+            why = f"git {e.cmd[1]} failed" if isinstance(e, subprocess.CalledProcessError) else "it was stopped"
+            sys.exit(f"Main at {ran.commit[:8]} failed here, and that is not recorded: the last green one "
+                     f"didn't get to its end ({why}), so this can't tell whether main is broken.")
+        if green:
+            if not is_main(ran, green):
+                print(f"That one failed too:\n  {green}\nSo this machine can't tell whether main is broken, and "
+                      "nothing is recorded. Steps after the one that failed were not tried. Try another machine.")
+                return 1
+            found.append(f"The last green one, {green.commit[:8]}, does better on the same machine.")
+            if ran.step == green.step:
+                tests = {name: said for name, said in tests.items() if name not in green.tests}
+            with contextlib.suppress(subprocess.CalledProcessError):  # recording it tries for longer
                 before = _last_green()  # somebody may have finished meanwhile
-        except (SystemExit, KeyboardInterrupt, subprocess.CalledProcessError):
-            sys.exit(f"Main at {ran.commit[:8]} failed here, and that is not recorded: "
-                     "the last green one didn't get to its end, so this can't tell whether main is broken.")
         if before and before.commit == ran.commit:
             print(f"But the same commit passed {before.when}, so it stays green and nothing is recorded.")
             return 1

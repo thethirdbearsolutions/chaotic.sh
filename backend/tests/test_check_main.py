@@ -143,11 +143,14 @@ JUSTFILE = "ci:\n    sync\n    cd backend && pytest\n    cd e2e && pytest\n"
     ("exit 1", "echo;" + failing(2), False),
     ("exit 1", "exit 1", False),
     (failing(3, "a.py::one[b c]", "a.py::two"), failing(3, "a.py::one[a]", "a.py::two"), True),
+    (failing(3, "a.py::one[GET /a/{id}]"), failing(3, "a.py::one[GET /b/{id}]"), True),
+    (failing(3, "a.py::one[$PWD/x]").replace("'END'", "END"), failing(3, "a.py::one[$PWD/x]").replace("'END'", "END"), False),
     (failing(3).replace("error:", "FAIL  one: 401 ms (budget 9 ms)\nerror:"),
      failing(3).replace("error:", "FAIL  one: 402.5 ms (budget 9 ms)\nerror:"), False),
     (failing(3, "a.py::one"), "exit 137", None),
 ], ids=["green passes", "same test", "same step", "another test", "got past it", "never got to it", "a step without tests",
-        "no step", "no step in either", "another parameter", "slower still", "stopped"])
+        "no step", "no step in either", "another parameter", "another path",
+        "a file in the checkout", "slower still", "stopped"])
 def test_a_red_is_main_s_only_if_the_last_green_one_does_better_here(repo, now, green, recorded):
     (repo.at / "theirs" / "justfile").write_text(JUSTFILE)
     repo.git("add", ".", at="theirs")
@@ -163,7 +166,7 @@ def test_a_red_is_main_s_only_if_the_last_green_one_does_better_here(repo, now, 
     repo.ci(f"if [ $(git rev-parse HEAD) = {good} ]; then\n{green}\nfi\n{now}")
     code, said = repo.check()
     assert code == 1 and ("so this machine can't tell" in said.lower()) == (recorded is False)
-    assert ("failed here, and that is not recorded" in said) == (recorded is None)
+    assert ("failed here, and that is not recorded" in said and "(it was stopped)" in said) == (recorded is None)
     assert not list(repo.at.glob("check-main-*/checkout"))
     said = repo.check("--last")[1]
     assert said.startswith("red") == (recorded is True)
@@ -208,6 +211,23 @@ def test_somebody_else_s_green_meanwhile_counts(repo):
     code, said = repo.check()
     assert code == 1 and "it stays green" in said
     assert repo.check("--last")[0] == 0
+
+
+def test_a_broken_main_is_recorded_though_origin_was_away_for_a_moment(repo):
+    good = repo.git("rev-parse", "HEAD")
+    repo.ci("exit 0")
+    repo.check()
+    repo.merge("breaks")
+    away = repo.at / "away"
+    repo.ci(f"[ $(git rev-parse HEAD) = {good} ] && touch {away}")
+    # The first `ls-remote` after that fails.
+    repo.program("git", f"""
+        if [ "$1" = ls-remote ] && [ -e {away} ]; then rm {away}; exit 128; fi
+        exec {shutil.which("git")} "$@"
+    """)
+    code, said = repo.check()
+    assert code == 1 and "does better" in said and not away.exists()
+    assert repo.check("--last")[1].startswith("red")
 
 
 def test_a_machine_that_lacks_a_program_is_said_before_anything_runs(repo):
