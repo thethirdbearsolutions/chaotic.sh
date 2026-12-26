@@ -1645,13 +1645,15 @@ async def test_a_mark_goes_on_when_its_project_is_deleted_and_is_there_once(
 
 
 @pytest.mark.asks_by_hand("it calls deleting() and deletes nothing")
-@pytest.mark.parametrize("most", [5, 6])
-async def test_the_limit_is_on_the_pairs_it_looks_at(epic, under, change, monkeypatch, client, auth_headers, most):
+@pytest.mark.parametrize("most,under_it_still", [(5, True), (6, True), (6, False)])
+async def test_the_limit_is_on_the_pairs_it_looks_at(epic, under, change, monkeypatch, most, under_it_still):
     """Three tickets, each under the deleted one and the epic: six."""
     between = await under(epic)
     await change(between, parent_id=None)
     await change(between, parent_id=epic.id)  # that it was under nothing is no pair
     left = {(await under(between)).id for _ in range(3)}
+    if not under_it_still:
+        await change(between, parent_id=None)
     looked, real = [], owner_review.execute_raw
 
     async def counted(sql, params):
