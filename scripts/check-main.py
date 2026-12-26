@@ -13,11 +13,11 @@ workflow starts for them. A run that was stopped records nothing. The
 result that counts is the one for the newest main, and of two for the same
 main the later.
 
-A red stops everybody, so it is recorded only if main is what's broken. When
-`just ci` fails, the last main that was green runs here too, which takes
-about as long again. If that fails in the same way, it is this machine or
-something outside, not what was merged since, and nothing is recorded.
-Nobody has tried this on a Mac.
+A red stops everybody, so when `just ci` fails, the last main that was green
+runs here too, which takes about as long again. Red is recorded if that one
+does better. If it doesn't, this machine can't tell whether main is broken,
+and nothing is recorded. What fails only now and then, such as a download,
+can still be recorded as main's: run it again. Nobody has tried this on a Mac.
 """
 from __future__ import annotations
 
@@ -50,7 +50,9 @@ KEPT = re.compile(
     r"|\w+_(CACHE_DIR|CACHE_HOME|INDEX_URL|DOWNLOAD_HOST|REGISTRY|USERCONFIG)", re.IGNORECASE)
 # Nor this machine's git settings: with a name and email in them, a test that
 # needs one passes here and fails on GitHub (CHT-2776).
-SET = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+SET = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+       # nor an address made up from its host name
+       "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.useConfigOnly", "GIT_CONFIG_VALUE_0": "true"}
 # `just` reports a step that a signal ended as 128 and its number. A crash
 # (SIGSEGV, SIGABRT) is a result; being told to stop is not.
 ASKED_TO_STOP = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -87,23 +89,30 @@ class Attempt(NamedTuple):
         return lines[int(line[1]) - 1].strip() if line and int(line[1]) <= len(lines) else ""
 
     @property
-    def tests(self) -> list[str]:
-        """The names of the tests that failed: never the assertion's text,
-        what a test was given, or a path on this machine."""
-        tests = re.findall(r"^(?:FAILED|ERROR) \w[^\s\[]*\.py[^\s\[]*|^ FAIL  .+$|^FAIL .+$", self.log, re.MULTILINE)
-        return list(dict.fromkeys(re.sub(r" /.*/", " ", line.strip()) for line in tests))
+    def tests(self) -> dict[str, str]:
+        """The tests that failed: what tells one from another, and what may
+        be published. That is never the assertion's text, what a test was
+        given, or a path on this machine."""
+        lines = re.findall(r"^(?:FAILED|ERROR) \w[^\s\[]*\.py[^\s\[]*(?:\[.*?\](?= - |$))?|^ FAIL  .+$|^FAIL .+$",
+                           self.log, re.MULTILINE)
+        lines = [re.sub(r" /.*/", " ", line.strip()) for line in lines]
+        # A speed budget and the coverage say by how much they were missed, which is never the same twice.
+        return {re.sub(r"\d[\d.]*", "#", line) if line.startswith("FAIL ") else line:
+                line if line.startswith("FAIL ") else line.partition("[")[0] for line in lines}
+
+    def __str__(self) -> str:
+        """What failed, for whoever runs this."""
+        return "\n  ".join([self.error or "\n  ".join(self.log.splitlines()[-5:]), *list(self.tests.values())[:20]])
 
 
-def is_main(ran: Attempt, green: Attempt) -> bool | None:
-    """Whether it is main that is broken, by how the last green one did on
-    the same machine; None if that doesn't say."""
+def is_main(ran: Attempt, green: Attempt) -> bool:
+    """Whether main is shown to be broken, by how the last green one did on
+    the same machine."""
     if green.code == 0:
         return True
     if ran.step != green.step:  # `just` prints each step as it starts: did it get past this one?
-        return True if ran.step and ran.step in green.log.splitlines() else None
-    if bool(ran.tests) != bool(green.tests):
-        return None
-    return not set(ran.tests) <= set(green.tests)
+        return bool(ran.step) and ran.step in green.log.splitlines()
+    return bool(green.tests) and not ran.tests.keys() <= green.tests.keys()
 
 
 def _not_now() -> None:
@@ -162,32 +171,50 @@ def attempt(commit: str = "main") -> Attempt:
     return Attempt(commit, code, re.sub(r"\x1b\[[\d;]*m", "", log.read_text(errors="replace")), steps, minutes)
 
 
+def _missing(name: str) -> bool:
+    if shutil.which(name) is None:
+        return True
+    # A Mac without Java has a `java` that only says so.
+    return name == "java" and subprocess.run([name, "-version"], capture_output=True).returncode != 0
+
+
+def _last_green() -> main_state.Run | None:
+    return main_state.last_run(main_state.fetch("main"), green=True)
+
+
 def run() -> int:
-    missing = [f"{name} ({source})" for name, source in NEEDED.items() if shutil.which(name) is None]
+    missing = [f"{name} ({source})" for name, source in NEEDED.items() if _missing(name)]
     if missing:
-        sys.exit(f"Main can't be checked here, so nothing is recorded. Not on the PATH: {', '.join(missing)}.")
-    before = main_state.last_run(main_state.fetch("main"), green=True)
+        sys.exit(f"Main can't be checked here, so nothing is recorded. This needs: {', '.join(missing)}.")
+    _last_green()  # a clone that can't say should say so now
     ran = attempt()
-    found, tests = [f"Took {ran.minutes:.0f} minutes."], ran.tests
-    if ran.code and before:
-        print("It failed:", ran.error, *tests[:20], sep="\n  ", flush=True)
-        if before.commit == ran.commit:
-            print(f"But the same commit passed {before.when}, so no merge broke it. It stays green.")
-            return 1
-        print("Is it main, or this machine? The last green one now runs here too, about as long again.", flush=True)
-        green = attempt(before.commit)
-        mains = is_main(ran, green)
-        if not mains:
-            print("That one failed too:", green.error, *green.tests[:20], sep="\n  ")
-            print("In the same way, so it isn't what was merged since: it is this machine, or something outside."
-                  if mains is False else "But not in the same way, so this can't tell whether main is broken.",
-                  "Nothing is recorded.")
-            return 1
-        found.append(f"The last green one, {green.commit[:8]}, does not fail like this on the same machine.")
-        if ran.step == green.step:
-            tests = [test for test in tests if test not in green.tests]
+    found = [f"Took {ran.minutes:.0f} minutes."]
     if ran.code:
-        found += [line[:200] for line in [ran.error, *tests][:20] if line]
+        tests = ran.tests
+        print(f"It failed:\n  {ran}", flush=True)
+        try:
+            before = _last_green()
+            if before and before.commit != ran.commit:
+                print("Is it main, or this machine? The last green one now runs here too, about as long again.",
+                      flush=True)
+                green = attempt(before.commit)
+                if not is_main(ran, green):
+                    print(f"That one failed too:\n  {green}\nSo this machine can't tell whether main is broken, and "
+                          "nothing is recorded. Steps after the one that failed were not tried. Try another machine.")
+                    return 1
+                found.append(f"The last green one, {green.commit[:8]}, does better on the same machine.")
+                if ran.step == green.step:
+                    tests = {name: said for name, said in tests.items() if name not in green.tests}
+                before = _last_green()  # somebody may have finished meanwhile
+        except (SystemExit, KeyboardInterrupt, subprocess.CalledProcessError):
+            sys.exit(f"Main at {ran.commit[:8]} failed here, and that is not recorded: "
+                     "the last green one didn't get to its end, so this can't tell whether main is broken.")
+        if before and before.commit == ran.commit:
+            print(f"But the same commit passed {before.when}, so it stays green and nothing is recorded.")
+            return 1
+        if not before:
+            found.append("There was no green one to compare with.")
+        found += [line[:200] for line in [ran.error, *dict.fromkeys(tests.values())][:20] if line]
     said = "\n".join([f"{'red' if ran.code else 'green'} {ran.commit}", "", *found])
     print(said, flush=True)
     try:

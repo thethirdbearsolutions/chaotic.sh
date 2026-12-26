@@ -89,7 +89,7 @@ def last_run(main: str, green: bool = False) -> Run | None:
         if commit in found and (not green or found[commit][0] == "green"):
             colour, when, detail = found[commit]
             return Run(colour == "green", commit, when, since, detail)
-    if any(not green or colour == "green" for colour, *_ in found.values()) and git("rev-parse", "--is-shallow-repository") == "true":
+    if found and git("rev-parse", "--is-shallow-repository") == "true":
         raise Shallow("this clone is shallow, so it can't say what the last run on main found: git fetch --unshallow")
     return None
 

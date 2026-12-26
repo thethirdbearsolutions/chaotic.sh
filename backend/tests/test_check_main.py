@@ -33,7 +33,7 @@ class Repo:
         monkeypatch.setenv("TMPDIR", str(at))
         (at / "bin").mkdir()
         for name in ("uv", "npm", "curl", "sqlite3", "java", "keytool"):  # not every machine has them
-            self.program(name, "exit 9")
+            self.program(name, "exit 0")
 
     def git(self, *args, at="mine"):
         return subprocess.run(
@@ -114,6 +114,7 @@ def test_a_red_run_says_what_failed_until_a_later_one_is_green(repo):
     code, said = repo.check("--last")
     assert code == 1 and "red: main at" in said
     assert said.splitlines()[2:] == [
+        "There was no green one to compare with.",
         "error: Recipe `ci` failed on line 3 with exit code 1",
         "FAILED tests/test_a.py::test_one", "ERROR tests/test_b.py", "FAIL undo.mjs"]
 
@@ -137,12 +138,16 @@ JUSTFILE = "ci:\n    sync\n    cd backend && pytest\n    cd e2e && pytest\n"
     (failing(3), failing(3), False),
     (failing(3, "a.py::one", "a.py::two"), failing(3, "a.py::two"), True),
     (failing(3, "a.py::one"), failing(4, "a.py::one"), True),  # it got past that step
-    (failing(3, "a.py::one"), failing(2), None),  # it never got to it
-    (failing(3, "a.py::one"), failing(3), None),
-    ("exit 1", failing(2), None),
-    ("exit 1", "echo; exit 1", False),
-], ids=["green passes", "same test", "same step", "another test", "got past it", "never got to it",
-        "a step without tests", "no step", "no step in either"])
+    (failing(3, "a.py::one"), failing(2), False),  # it never got to it
+    (failing(3, "a.py::one"), failing(3), False),
+    ("exit 1", "echo;" + failing(2), False),
+    ("exit 1", "exit 1", False),
+    (failing(3, "a.py::one[b c]", "a.py::two"), failing(3, "a.py::one[a]", "a.py::two"), True),
+    (failing(3).replace("error:", "FAIL  one: 401 ms (budget 9 ms)\nerror:"),
+     failing(3).replace("error:", "FAIL  one: 402.5 ms (budget 9 ms)\nerror:"), False),
+    (failing(3, "a.py::one"), "exit 137", None),
+], ids=["green passes", "same test", "same step", "another test", "got past it", "never got to it", "a step without tests",
+        "no step", "no step in either", "another parameter", "slower still", "stopped"])
 def test_a_red_is_main_s_only_if_the_last_green_one_does_better_here(repo, now, green, recorded):
     (repo.at / "theirs" / "justfile").write_text(JUSTFILE)
     repo.git("add", ".", at="theirs")
@@ -157,14 +162,14 @@ def test_a_red_is_main_s_only_if_the_last_green_one_does_better_here(repo, now, 
         now = now.replace(f"line {n} ", f"line {n + 1} ")
     repo.ci(f"if [ $(git rev-parse HEAD) = {good} ]; then\n{green}\nfi\n{now}")
     code, said = repo.check()
-    assert code == 1 and ("Nothing is recorded." in said) != (recorded is True)
-    assert ("this machine, or something outside" in said) == (recorded is False)
-    assert ("can't tell whether main" in said) == (recorded is None)
+    assert code == 1 and ("so this machine can't tell" in said.lower()) == (recorded is False)
+    assert ("failed here, and that is not recorded" in said) == (recorded is None)
     assert not list(repo.at.glob("check-main-*/checkout"))
     said = repo.check("--last")[1]
     assert said.startswith("red") == (recorded is True)
     if recorded:
-        assert f"{good[:8]}, does not fail like this" in said and "a.py::one" in said and "a.py::two" not in said
+        assert f"{good[:8]}, does better" in said and "a.py::one" in said
+        assert "a.py::two" not in said and "[" not in said
 
 
 def test_it_is_the_last_green_one_that_is_tried(repo):
@@ -183,16 +188,35 @@ def test_a_commit_that_passed_stays_green(repo):
     repo.check()
     repo.ci(failing(3, "a.py::one"))
     code, said = repo.check()
-    assert code == 1 and "a.py::one" in said and "It stays green." in said and "last green one" not in said
+    assert code == 1 and "a.py::one" in said and "it stays green" in said and "last green one" not in said
+    assert repo.check("--last")[0] == 0
+
+
+def test_somebody_else_s_green_meanwhile_counts(repo):
+    good = repo.git("rev-parse", "HEAD")
+    repo.ci("exit 0")
+    repo.check()
+    commit = repo.merge("next")
+    repo.ci(f"""
+        [ $(git rev-parse HEAD) = {good} ] || exit 1
+        cd {repo.at}/theirs && git fetch -q
+        export GIT_AUTHOR_NAME=Ada GIT_AUTHOR_EMAIL=ada@example.com
+        export GIT_COMMITTER_NAME=Ada GIT_COMMITTER_EMAIL=ada@example.com
+        result=$(git commit-tree -p origin/main-runs -m "green {commit}" "$(git mktree </dev/null)")
+        git push -q origin "$result:refs/heads/main-runs"
+    """)
+    code, said = repo.check()
+    assert code == 1 and "it stays green" in said
     assert repo.check("--last")[0] == 0
 
 
 def test_a_machine_that_lacks_a_program_is_said_before_anything_runs(repo):
     repo.ci("touch ../started")
     (repo.at / "bin" / "sqlite3").unlink()
+    repo.program("java", "exit 1")  # as a Mac's, without Java
     repo.monkeypatch.setenv("PATH", str(repo.at / "bin"))
     code, said = repo.check()
-    assert code == 1 and "can't be checked here" in said and "Not on the PATH: sqlite3 (apt-get install sqlite3)." in said
+    assert code == 1 and "can't be checked here" in said and "This needs: sqlite3 (apt-get install sqlite3), java (" in said
     assert not list(repo.at.glob("check-main-*"))
 
 
@@ -281,7 +305,7 @@ def test_the_run_has_no_git_name_of_this_machine_s(repo):
     repo.monkeypatch.setenv("HOME", str(repo.at / "home"))
     repo.monkeypatch.delenv("GIT_CONFIG_GLOBAL")
     assert repo.git("config", "user.name") == "Ada"
-    repo.ci("! git config user.name")
+    repo.ci("! git config user.name && git config user.useConfigOnly && ! git commit --allow-empty -m x")
     assert repo.check()[0] == 0
 
 
