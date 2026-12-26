@@ -40,8 +40,8 @@ export function byName(w: Pick<World, 'people' | 'known'>, name: string, likely?
     const called = (all: ReadonlyMap<string, { name: string }>) => [...all].filter(([, p]) => p.name === name), here = called(w.people), all = here.length ? here : called(w.known);
     return all.length === 1 ? all[0][0] : null;
 }
-/** Who waits for your approval. A notice of it may be from whoever sent it back, so it's only for an older server, which gives no id. */
-export const asker = (w: Pick<World, 'people' | 'known'>, a: Approval, issue: Issue, notice?: Entry) => a.requested_by ?? notice?.source_user_id ?? byName(w, a.requested_by_name, issue.assignee_id);
+/** Who waits for your approval. An older server gives no id; a notice that asks for a review is from whoever attested. */
+export const asker = (w: Pick<World, 'people' | 'known'>, a: Approval, issue: Issue, notice?: Entry) => a.requested_by ?? (notice?.kind === 'review_requested' ? notice.source_user_id : null) ?? byName(w, a.requested_by_name, issue.assignee_id);
 /**
  * Does it want something from you? A guess, so it errs towards yes, and what it
  * says no to is still shown as having been said to you, never as skippable.

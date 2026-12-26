@@ -77,6 +77,9 @@ describe('what needs you', () => {
     it('goes by who the server says it was, not by the name or by who sent it back before', () => {
         const i = issue(), a = approval('Rook', { requested_by: 'rook-2' }), back = entry('gate_rejected', i, 'no tests', { ritual_id: 'r', source_user_id: 'bob' });
         for (const inbox of [[], [back]]) expect(desk(world([i], { inbox, approvals: new Map([[i.id, [a]]]) }))[0].who).toBe('rook-2');
+        // An older server gives no id. Whoever a notice says asked, asked; whoever sent it back didn't.
+        const old = (kind: string) => desk(world([i], { inbox: [entry(kind, i, '', { ritual_id: 'r', source_user_id: 'bob' })], approvals: new Map([[i.id, [approval('Rook')]]]) }))[0].who;
+        expect([old('review_requested'), old('gate_rejected')]).toEqual(['bob', 'rook']);
     });
     it('has nothing for somebody who may not approve, and doesn’t call the one who waits quiet', () => {
         const i = issue({ status: 'in_progress', assignee_id: 'wren', updated_at: h(9) });
