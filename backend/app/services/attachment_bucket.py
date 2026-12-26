@@ -138,6 +138,12 @@ class AttachmentBucket:
         except TimeoutError as exc:
             raise StorageUnavailable(f"{sha256} was not stored in time") from exc
 
+    async def adopt(self, sha256: str, size: int) -> None:
+        """Write down a file that was found here, though the row does not
+        say so."""
+        if await self._expect(sha256, size):
+            await OxydeStoredFile.objects.filter(sha256=sha256).update(bucket=self.name)
+
     async def _expect(self, sha256: str, size: int) -> bool:
         """Write down that the file will be here, used now. True if so far
         it is in another bucket."""
@@ -179,11 +185,15 @@ class AttachmentBucket:
         await asyncio.shield(fetching)
         return final
 
+    async def fetch(self, path: Path, *, sha256: str, size: int) -> None:
+        """Write the file to ``path``, checked. Raises ObjectMissing."""
+        await self.s3.get(self._key(sha256), path, sha256=sha256, size=size)
+
     async def _fetch(self, sha256: str, size: int) -> None:
         part = self.tmp / f"{uuid.uuid4().hex}.part"
         try:
             self.tmp.mkdir(parents=True, exist_ok=True)
-            await self.s3.get(self._key(sha256), part, sha256=sha256, size=size)
+            await self.fetch(part, sha256=sha256, size=size)
             await self.keep(part, sha256)
         except ObjectMissing:
             row = await OxydeStoredFile.objects.filter(sha256=sha256).first()

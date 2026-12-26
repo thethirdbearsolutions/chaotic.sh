@@ -673,7 +673,7 @@ chaotic system config check                                             # then r
   missing, only that it may not be read, and deletions can stay unfinished.
 - **Turn off** any rule at the service that deletes objects by age.
 - **New files** go to the bucket. Those already on the disk stay there and
-  still open.
+  still open, until you move them (see below).
 - **On the disk** stays a cache of the files read lately, 256 MiB unless
   `CHAOTIC_ATTACHMENT_CACHE_BYTES` says otherwise.
 - **If the service doesn't answer**, or one of the first four settings is
@@ -688,6 +688,29 @@ chaotic system config check                                             # then r
   can keep earlier versions of an object, that helps against a mistake.
 - **Going back to the disk:** without the settings, new files go to the disk
   again. Those in the bucket answer 503 until the settings are back.
+
+**Moving the files already on the disk** (CHT-2714). Do this after the
+restart. The server keeps running, and every attachment opens all the while:
+
+```bash
+chaotic system attachments move-to-bucket   # copies, reads each file back and checks it
+chaotic system attachments clear-disk       # later, if you want the space: deletes the disk's copies
+```
+
+- **`move-to-bucket`** deletes nothing. Stop it and run it again as you
+  like: it only sends what's missing. It reads back what's there each time,
+  which some services charge for. At the end it names the files that failed,
+  and the attachments whose file is in neither place.
+- **`clear-disk`** reads every file back once more, and deletes nothing
+  unless all of them are in the bucket. Then it asks. Afterwards the bucket
+  has the only copy, so wait with this until you have another one, or can do
+  without.
+- Files on the disk that no attachment uses any more aren't moved. The
+  server deletes them after their 30 days, as before.
+- No upgrade, backup or restore can start while one of these runs.
+
+This has been tested against a stand-in for S3, not yet against a real
+service. Try it with a test server first, with a bucket of its own.
 
 ## CORS and browser-based MCP clients
 
