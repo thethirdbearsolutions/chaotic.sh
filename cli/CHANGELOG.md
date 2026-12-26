@@ -15,14 +15,18 @@ owner's paths and keep the rest. In the new web app (`/next`), Triage says
 what's left to place, documents can be read and answered, and you can cancel a
 ticket as a repeat of another or say that one blocks another. From this
 version on, `chaotic system upgrade` checks for disk space before it starts,
-and finishes or undoes an upgrade that was cut short more reliably.
+and stops, with nothing changed, if there may be too little: up to five times
+the database's size, plus 600 MB. That includes the upgrade to this version.
+It also finishes or undoes an upgrade that was cut short more reliably.
 
 A server can also keep attachments in an S3-compatible bucket. It's off unless
 you set it up, has not been tried against a real storage service yet, and
 `chaotic system backup` doesn't copy the files that are only in the bucket.
 
-One migration (0084), which changes no existing data; coming from 0.2.1, four
-(0081-0084). No setting has to change before upgrading. Install the CLI
+One migration (0084), which changes no existing data. Coming from 0.2.1 there
+are four (0081-0084), and 0.3.0's notes apply too: the database grows by a
+copy of your tickets' text, and older tickets of owners who are gone are
+worth a look. No setting has to change before upgrading. Install the CLI
 first, and reconnect MCP clients afterwards.
 
 ```
@@ -32,8 +36,9 @@ chaotic system upgrade --version v0.4.0
 
 ### Changes
 
+- The new web app (`/next`): Triage says what's left to place, and Accept can't land on a ticket you haven't read (CHT-2645, CHT-2648, CHT-2649). Documents can be read and answered (CHT-2676). A ticket can be canceled as a repeat of another, or marked as blocking one (CHT-2646).
 - `chaotic wake search`, when the owner you have is `app:search`, says so and makes nobody. It used to make a second owner with the same name, which the agent that made it couldn't switch off. `--new` makes one all the same. Needs an up-to-date server. (CHT-2765)
-- In a room, two people or agents with the same name are shown with a handle, `Wren @wren.1a2b3c4d`: who is here, who was called and who said what, in `chaotic room`, `chaotic await me` and MCP's `room`. Copied as it stands, it @mentions that one. A name with an `@` in it, such as an email address, always has its handle beside it. (CHT-2697)
+- In a room, two people or agents with the same name are shown with a handle, `Wren @wren.1a2b3c4d`: who is here, who was called and who said what, in `chaotic room`, `chaotic await me` and MCP's `room`. Copied as it stands, it @mentions that one. In `chaotic await me --json`, such a comment's `author_name` has the handle too. A name with an `@` in it, such as an email address, always has its handle beside it. (CHT-2697)
 - `chaotic owner add` and `chaotic owner remove` change some of the paths an owner looks after and keep the rest: `chaotic owner add me --builds docs/inbox.md`. `chaotic owner set` still replaces the whole list, and now says which paths that dropped, as does MCP's `owner_set`. (CHT-2749)
 - A server can keep attachments in a bucket at any S3-compatible service instead of on its own disk: `chaotic system config set CHAOTIC_S3_ENDPOINT …`, and the bucket and its key. Nothing changes without them. `chaotic system backup` says how many files are only in the bucket, and a restore keeps them for another 30 days. Needs an up-to-date server: an older one ignores the settings. (CHT-2712)
 - Searching documents finds those whose title has all the words you give, in any order: `chaotic doc list --search "spring release"` finds "Release plan for the spring". It used to want them side by side, as typed. MCP's `doc_list` too. Needs an up-to-date server. (CHT-2676)
