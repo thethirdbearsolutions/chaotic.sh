@@ -50,3 +50,9 @@ own ideas. Look at How it's going (`G H`).
 
 Open it with `?nocrews` (http://127.0.0.1:24500/?nocrews) to see the crew on a
 server that has no named crews: they're grouped by the project they look after.
+
+## Still pictures
+
+`sketch/stills/` has pictures to react to, not to click through: `crew.png` (one
+crew) and `agent.png` (one agent in it). `node sketch/stills/crew.cjs` draws both
+again, with `npm run sketch:open` running.
