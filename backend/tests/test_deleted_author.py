@@ -1,5 +1,7 @@
 """A deleted author's work survives and reads as "Deleted user"; an agent
 that authored anything cannot be deleted (CHT-1427)."""
+from datetime import datetime, timezone
+
 import pytest
 
 from app.oxyde_models.document import OxydeDocument, OxydeDocumentActivity, OxydeDocumentComment
@@ -8,8 +10,35 @@ from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.enums import ActivityType, DocumentActivityType, TeamRole
 from app.schemas.agent import AgentCreate
-from app.schemas.authorship import DELETED_USER_NAME
+from app.schemas.authorship import DELETED_USER_NAME, NOBODY_LOOKED
+from app.schemas.issue import IssueActivityResponse
 from app.services.agent_service import AgentHasAuthoredContentError, AgentService
+
+
+@pytest.mark.parametrize("kind,note,user,name", [
+    (ActivityType.RITUAL_APPROVED, f"{NOBODY_LOOKED}: it has no owner.", None, "Nobody"),
+    (ActivityType.RITUAL_APPROVED, f"{NOBODY_LOOKED} but me", None, DELETED_USER_NAME),
+    (ActivityType.RITUAL_APPROVED, f"{NOBODY_LOOKED}: I did", "u1", None),
+    (ActivityType.RITUAL_ATTESTED, f"{NOBODY_LOOKED}: x", None, DELETED_USER_NAME),
+    (ActivityType.EMAIL_DELIVERY_FAILED, "gate_pending_email", None, "Nobody"),
+])
+def test_a_line_by_nobody_is_not_by_a_deleted_user(kind, note, user, name):
+    """CHT-2663."""
+    line = IssueActivityResponse(
+        id="a", issue_id="i", user_id=user, activity_type=kind, field_name=note, old_value=None, new_value=None, created_at=datetime.now(timezone.utc))
+    assert line.user_name == name
+
+
+async def test_deleting_a_child_moves_the_epic_in_their_name(client, auth_headers, test_project, test_user):
+    async def file(**what):
+        r = await client.post(f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={"title": "T", **what})
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+    epic = await file(issue_type="epic")
+    child = await file(parent_id=epic, status="todo")
+    assert (await client.delete(f"/api/issues/{child}", headers=auth_headers)).status_code == 204
+    rows = await OxydeIssueActivity.objects.filter(issue_id=epic, activity_type=ActivityType.STATUS_CHANGED).order_by("created_at").all()
+    assert [(r.new_value, r.user_id) for r in rows] == [("todo", test_user.id), ("backlog", test_user.id)]
 
 
 async def _author_everything(project, team, author_id):

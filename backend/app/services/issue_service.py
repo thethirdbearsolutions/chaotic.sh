@@ -1259,7 +1259,7 @@ class IssueService:
         above = await ticket_changed.tickets_above(issue.id)
         await self._delete_rows(issue)
         await ticket_changed.ask_above(issue.id, above=above)
-        await epics.rederive_parents([parent_id])
+        await epics.rederive_parents([parent_id], actor_id)
         if was_open:
             await epics.notify_children_closed(parent_id, actor_id, "was deleted")
 

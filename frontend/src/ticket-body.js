@@ -169,16 +169,28 @@ function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingR
 
 /** An approval's note the activity list does not carry, for the same reason. */
 function approvalNotesMissingFrom(activities, ritualStatus) {
-    // By who said what, not by the ritual's name: a rename changes that.
+    // By who said what: a rename changes the ritual's name, so that only
+    // decides between two with the same note.
     const key = (note, name) => `${name || ''}\n${note}`;
-    const logged = new Set((activities || []).filter(approvalNote).map(a => key(approvalNote(a), a.user_name)));
+    // Named as the server names them in the history (CHT-2663).
+    const approver = (a) => a.approved_by_name
+        || (a.approved_by ? null : a.approval_note.startsWith('Nobody else looked at this: ') ? 'Nobody' : 'Deleted user');
+    const logged = (activities || []).filter(approvalNote).map(a => ({ said: key(approvalNote(a), a.user_name), ritual: a.new_value }));
+    // Whether a line of the history is this approval; each line is one only.
+    const take = (r, sameName) => {
+        const said = key(r.attestation.approval_note, approver(r.attestation));
+        const at = logged.findIndex(l => l.said === said && (!sameName || l.ritual === r.name));
+        return at >= 0 && logged.splice(at, 1).length > 0;
+    };
     return ((ritualStatus && ritualStatus.completed_rituals) || [])
-        .filter(r => r.attestation && r.attestation.approval_note && !logged.has(key(r.attestation.approval_note, r.attestation.approved_by_name)))
+        .filter(r => r.attestation && r.attestation.approval_note)
+        .filter(r => !take(r, true))
+        .filter(r => !take(r, false))
         .map(r => ({
             activity_type: 'ritual_approved',
             field_name: r.attestation.approval_note,
             new_value: r.name,
-            user_name: r.attestation.approved_by_name || null,
+            user_name: approver(r.attestation),
             user: r.attestation.approver || null,
             created_at: r.attestation.approved_at,
         }));

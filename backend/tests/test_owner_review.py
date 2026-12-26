@@ -230,7 +230,7 @@ async def test_an_owner_no_admin_named_does_not_count(part, crew, attest, decide
 
 
 @pytest.mark.parametrize("unowned", [True, False])
-async def test_it_passes_when_nobody_can_and_says_so(part, crew, ritual, ticket, attest, unowned):
+async def test_it_passes_when_nobody_can_and_says_so(part, crew, ritual, ticket, attest, unowned, client, auth_headers, test_team):
     ritual.owner_review = OwnerReview.PASS
     await ritual.save(update_fields=["owner_review"])
     if unowned:
@@ -241,6 +241,19 @@ async def test_it_passes_when_nobody_can_and_says_so(part, crew, ritual, ticket,
     assert not await _asked(ticket)
     [shown] = await OxydeIssueActivity.objects.filter(issue_id=ticket.id, new_value=ritual.name).all()
     assert shown.field_name == answer["approval_note"] and shown.user_id is None
+    # By nobody, not by a deleted user (CHT-2663), on the ticket and in the team's feed.
+    for url in (f"/api/issues/{ticket.id}/activities", f"/api/issues/activities?team_id={test_team.id}"):
+        r = await client.get(url, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert [a["user_name"] for a in r.json() if a["activity_type"] == "ritual_approved"] == ["Nobody"], url
+
+
+async def test_an_approver_who_was_deleted_is_still_called_that(part, crew, ritual, ticket, attest, decide, client, auth_headers):
+    await attest(crew["Ada"])
+    await decide(crew["Post"])
+    await OxydeIssueActivity.objects.filter(issue_id=ticket.id, activity_type=ActivityType.RITUAL_APPROVED).update(user_id=None)
+    rows = (await client.get(f"/api/issues/{ticket.id}/activities", headers=auth_headers)).json()
+    assert [a["user_name"] for a in rows if a["activity_type"] == "ritual_approved"] == ["Deleted user"]
 
 
 async def test_it_does_not_pass_while_somebody_can(part, crew, ritual, attest):
