@@ -62,6 +62,7 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import stat
 import subprocess
 import threading
@@ -339,12 +340,14 @@ def owner_name(ref: str) -> str:
     return ref.rsplit(":", 1)[-1].replace("-", " ").replace("_", " ").strip().title()[:NAME_MAX] or ref
 
 
-def _owner_fields(ref: str, wake: str) -> dict:
+def _owner_fields(ref: str, wake: str, new: bool = False) -> dict:
     """What registering an owner adds to the body. An older server
     ignores all of it."""
     if not is_owner(ref):
         return {}
-    return {"session": session_tag(), "session_label": _workspace_label()[:NAME_MAX], "wake": wake}
+    fields = {"session": session_tag(), "session_label": _workspace_label()[:NAME_MAX], "wake": wake}
+    # A ref that is likely a slip for another owner's makes nobody (CHT-2765).
+    return fields if new or wake == "renew" else {**fields, "if_similar": "refuse"}
 
 
 def _owner_record_fields(ref: str, reg: dict) -> dict:
@@ -386,7 +389,7 @@ def _replaced_advice(ref: str) -> str:
 
 
 @contextmanager
-def _explaining_a_held_owner(ref: str):
+def _explaining_a_held_owner(ref: str, name: str | None = None):
     """Add what to do to the server's refusal of an owner someone else has."""
     try:
         yield
@@ -401,6 +404,13 @@ def _explaining_a_held_owner(ref: str):
             )
         elif code == "identity_not_awake":
             advice = f"Run `chaotic wake {ref}`."
+        elif code == "similar_owner":
+            meant = [f"`chaotic wake {shlex.quote(o['external_ref'])}`" for o in exc.detail.get("similar") or ()]
+            advice = (
+                f"Nobody was made. If you meant {'one of those' if len(meant) > 1 else 'that one'}: {' or '.join(meant)}. "
+                f"To make a new owner all the same: `chaotic wake {shlex.quote(ref)} --new"
+                f"{f' --name {shlex.quote(name)}' if name else ''}`."
+            )
         elif (code or "").startswith("name_"):
             advice = "Give a new owner another name with `chaotic wake <ref> --name ...`."
         else:
@@ -409,9 +419,10 @@ def _explaining_a_held_owner(ref: str):
         raise SessionIdentityError(f"{message} {advice}", status_code=exc.status_code, detail=exc.detail) from exc
 
 
-def wake(ref: str, *, take_over: bool = False, name: str | None = None) -> dict:
+def wake(ref: str, *, take_over: bool = False, name: str | None = None, new: bool = False) -> dict:
     """Make this session the lasting owner `ref`: register it as awake
-    here, then remember the choice. `name` is for a new owner. Returns the
+    here, then remember the choice. `name` is for a new owner. One that is
+    likely a slip for another's ref is not made, unless `new`. Returns the
     cached record, with the refs of owners it could not let go under
     `still_awake`. Refused, with nothing changed, while another session is
     awake as it, unless `take_over`."""
@@ -432,7 +443,7 @@ def wake(ref: str, *, take_over: bool = False, name: str | None = None) -> dict:
             before = _saved() if trusted else None
         except SessionIdentityError:
             before = None  # unreadable: waking is how it is put right
-        session_key(ref, credential, api_url, wake="take_over" if take_over else "if_asleep", name=name)
+        session_key(ref, credential, api_url, wake="take_over" if take_over else "if_asleep", name=name, new=new)
         record = _owner_record(ref, api_url, credential)
         awake = _scope(record)
         left = _let_all_go([s for s in _scopes(before) if s != awake], awake)
@@ -949,7 +960,7 @@ def _registrar_team(credential: str, api_url: str) -> str:
 
 def _register(
     ref: str, credential: str, api_url: str, team_id: str | None, me: dict, wake: str = "renew",
-    name: str | None = None,
+    name: str | None = None, new: bool = False,
 ) -> dict:
     """Register `ref` with the registrar `credential` (`me` is its
     /auth/me). The label goes as `default_name`, which names a new
@@ -980,8 +991,8 @@ def _register(
     chosen = None if is_owner(ref) else chosen_name()
     body["default_name"] = chosen or (
         name or owner_name(ref) if is_owner(ref) else default_name(me.get("name") or "Claude Code"))
-    body.update(_owner_fields(ref, wake))
-    with _blaming_chosen_name(chosen), _explaining_a_held_owner(ref):
+    body.update(_owner_fields(ref, wake, new))
+    with _blaming_chosen_name(chosen), _explaining_a_held_owner(ref, name):
         reg = _registrar_call("POST", f"{api_url}/agents/register", credential, body)
     agent = reg.get("agent") or {}
     if not reg.get("api_key"):
@@ -1002,7 +1013,9 @@ def _register(
     }
 
 
-def _register_via_header(ref: str, api_url: str, wake: str = "renew", new_name: str | None = None) -> dict:
+def _register_via_header(
+    ref: str, api_url: str, wake: str = "renew", new_name: str | None = None, new: bool = False,
+) -> dict:
     """Register `ref` with the registrar key the proxy injects (CHT-1906).
     No generated default_name: without /auth/me this process does not
     know the registrar's name, and the server's own default names it.
@@ -1013,9 +1026,9 @@ def _register_via_header(ref: str, api_url: str, wake: str = "renew", new_name: 
         body["default_name"] = name
     elif is_owner(ref):
         body["default_name"] = new_name or owner_name(ref)
-    body.update(_owner_fields(ref, wake))
+    body.update(_owner_fields(ref, wake, new))
     try:
-        with _blaming_chosen_name(name), _explaining_a_held_owner(ref):
+        with _blaming_chosen_name(name), _explaining_a_held_owner(ref, new_name):
             reg = _registrar_call("POST", f"{api_url}/agents/register", None, body)
     except SessionIdentityError as exc:
         if exc.status_code == 422 and "team_id" in str(exc):
@@ -1048,6 +1061,7 @@ def _register_via_header(ref: str, api_url: str, wake: str = "renew", new_name: 
 
 def _session_key_via_header(
     ref: str, api_url: str, failed_key: str | None, wake: str | None = None, name: str | None = None,
+    new: bool = False,
 ) -> str:
     """`session_key` in header mode: one slot per (session, server), the
     same lock and cache rules, and no team (only an agent registrar can
@@ -1077,7 +1091,7 @@ def _session_key_via_header(
             if renewing_owner:
                 _awake_scope(ref, api_url, HEADER_FP)  # `chaotic sleep` may have had the lock
                 _refuse_if_replaced(read_cache(slot) if trusted else None, ref, failed_key)
-            record = _register_via_header(ref, api_url, wake or "renew", name)
+            record = _register_via_header(ref, api_url, wake or "renew", name, new)
             write_cache(slot, record)
             return record["api_key"]
     except OSError as exc:
@@ -1088,7 +1102,7 @@ def _session_key_via_header(
 
 def session_key(
     ref: str, credential: str | None, api_url: str, *, failed_key: str | None = None, wake: str | None = None,
-    name: str | None = None,
+    name: str | None = None, new: bool = False,
 ) -> str:
     """The key to send for this session. With `failed_key` (the key a 401
     just refused), a cached key equal to it is not used: another process
@@ -1107,7 +1121,7 @@ def session_key(
     in the current team, so theirs includes it. Which one applies is
     known from the cache, or from /auth/me when registering."""
     if not credential and registrar_key_via() == "header":
-        return _session_key_via_header(ref, api_url, failed_key, wake, name)
+        return _session_key_via_header(ref, api_url, failed_key, wake, name, new)
     if not credential:
         raise SessionIdentityError(
             "session_identity is auto but no registrar key is configured "
@@ -1190,7 +1204,7 @@ def session_key(
                     return key
             slot_team = None if me.get("is_agent") else team_id
             try:
-                new_record = _register(ref, credential, api_url, slot_team, me, wake or "renew", name)
+                new_record = _register(ref, credential, api_url, slot_team, me, wake or "renew", name, new)
             except SessionIdentityError as exc:
                 definitive = exc.status_code is not None and 400 <= exc.status_code < 500 and exc.status_code != 429
                 if definitive and slot_team and not configured_team:
