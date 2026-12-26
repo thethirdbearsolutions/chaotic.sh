@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.db import transactions
 from app.enums import ApprovalMode, InboxEntryKind, RitualArtifact, RitualTrigger, SelectionMode, SprintStatus, TeamRole
 from app.oxyde_models.document import OxydeDocumentComment
 from app.oxyde_models.inbox import OxydeInboxEntry
@@ -299,6 +300,22 @@ async def test_answering_twice_is_said_once(call, crew, limbo, rituals):
     for _ in range(2):
         await call("POST", f"/rituals/{rituals['auto'].id}/attest", {"note": "Read"}, headers)
     assert len(await _said(limbo)) == 1
+
+
+async def test_open_pages_hear_of_it_once_it_is_saved(call, crew, limbo, rituals, monkeypatch):
+    """They ask the server again at once, and have to find it there."""
+    heard = []
+
+    async def hears(team_id, event_type, payload, *, project_id):
+        heard.append((event_type, transactions.active()))
+
+    monkeypatch.setattr("app.websocket.broadcast_attestation_event", hears)
+    _, headers = crew["Tern"]
+    path = f"/rituals/{rituals['auto'].id}"
+    await call("POST", f"{path}/claim", {}, headers)
+    await call("DELETE", f"{path}/claim", None, headers)
+    await call("POST", f"{path}/attest", {"note": "Read"}, headers)
+    assert heard == [(event, False) for event in ("ritual_claimed", "ritual_released", "ritual_attested")]
 
 
 async def test_open_pages_hear_of_a_claim(call, crew, limbo, rituals, test_project, monkeypatch):
