@@ -24,6 +24,9 @@ SOMETHING = {
 }
 # Commands rather than stored fields: null is "not asked".
 COMMANDS = {"attest", "expect", "label_ids", "lease_seconds", "status_follows_children", "budget_follows_default"}
+# A condition on the change rather than a field: null is "there was none",
+# which is untrue of what this test changes.
+CONDITIONS = {"if_updated_at"}
 # Refused with a sentence instead (app/schemas/user.py clean_name).
 REFUSED = {"name": {"/api/users/me", "/api/agents/{agent_id}"}}
 # Bodies whose only fields are required.
@@ -107,6 +110,9 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
     assert before.status_code == 200, before.text
     before = before.json()
     for field in BODIES[path]["properties"]:
+        if field in CONDITIONS:
+            assert (await patch(part | {field: None})).status_code == 409, field
+            continue
         never_empty = field in NEVER_EMPTY.get(BODIES[path]["title"], ())
         if not (never_empty or field in COMMANDS or path in REFUSED.get(field, ())):
             if field == "owner_review":  # only a person, on a review ritual, may set it (CHT-2456)

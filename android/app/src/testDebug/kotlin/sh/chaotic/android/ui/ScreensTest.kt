@@ -118,7 +118,7 @@ class ScreensTest {
     fun sprintTabShowsArrearsAndLimbo() {
         val cards = listOf(
             SprintCard("p1", "t1", "Chaotic", "CHT", "s1", "Sprint 118", 20, 23, limbo = false),
-            SprintCard("p2", "t1", "Website", "WEB", "s2", "Sprint 4", null, 4, true, listOf("retro", "demo")),
+            SprintCard("p2", "t1", "Website", "WEB", "s2", "Sprint 4", null, 4, true, listOf("retro: anyone", "demo")),
         )
         home(HomeState(sprintCards = cards, tab = HomeTab.SPRINT))
 
@@ -127,7 +127,7 @@ class ScreensTest {
             "Over budget by 3 points. Tickets cannot move to in progress, done or canceled " +
                 "until this sprint is closed.",
         ).assertIsDisplayed()
-        compose.onNodeWithText("Closing, waiting on rituals: retro, demo").assertIsDisplayed()
+        compose.onNodeWithText("Closing, waiting on its rituals.\nretro: anyone\ndemo").assertIsDisplayed()
         compose.onNodeWithText("4 points spent, no budget").assertIsDisplayed()
     }
 
