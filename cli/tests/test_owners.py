@@ -456,11 +456,12 @@ class TestCommands:
             assert "admin" not in _run(cli_runner, *args)
 
     @pytest.fixture
-    def meanwhile(self, client, kept):
+    def meanwhile(self, client, kept, monkeypatch):
         """Somebody changes the part between each read and write, as often as
         there are changes left, and the server refuses what was made from
         the old one."""
         from cli.api_errors import APIError
+        monkeypatch.setattr("time.sleep", lambda _seconds: None)
         save, others, told = client.set_owner.side_effect, [], []
         kept["id-Ada"] = {**kept["id-Ada"], "updated_at": "t0"}
 
@@ -492,10 +493,19 @@ class TestCommands:
         _run(cli_runner, "remove", "me", "--builds", "cli/system.py", code=1)
         assert kept["id-Ada"] is None and told == ["t0"]
 
+    def test_a_second_try_is_about_the_same_person(self, cli_runner, client, kept, meanwhile):
+        """Cleared meanwhile, and another of that name has the path (#964)."""
+        others, told = meanwhile
+        others.append(None)
+        other = {**kept["id-Ada"], "user_id": "id-Ada2"}
+        client.get_owners.side_effect = [[dict(kept["id-Ada"])], [other]]
+        assert "looks after nothing" in _run(cli_runner, "remove", "Ada", "--builds", "cli/system.py", code=1)
+        assert told == ["t0"]
+
     def test_a_part_that_never_holds_still_is_given_up(self, cli_runner, client, kept, meanwhile):
         others, told = meanwhile
         others += [{**kept["id-Ada"], "updated_at": f"t{n}"} for n in range(1, 9)]
-        _run(cli_runner, "add", "me", "--builds", "docs", code=1)
+        assert "Run it again" in _run(cli_runner, "add", "me", "--builds", "docs", code=1)
         assert len(told) == 4
 
     def test_another_refusal_is_not_tried_again(self, cli_runner, client, kept):

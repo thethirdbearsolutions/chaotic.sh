@@ -66,6 +66,14 @@ class TestSaying:
         assert await OxydeProjectOwner.objects.count() == 0
         assert (await say(builds=["a"], if_updated_at="2026-01-01T00:00:00")).status_code == 422  # whose time?
 
+    async def test_whoever_may_not_change_it_hears_only_that(self, client, auth_headers, url, quill, test_user, test_team):
+        """An old part or not: a team admin said these paths."""
+        await client.patch(f"{url}/{quill.id}", headers=auth_headers, json={"builds": ["a"]})
+        _, key, *_ = await AgentService().create(AgentCreate(name="Other"), test_user, test_team.id)
+        for extra in ({}, {"if_updated_at": None}):
+            r = await client.patch(f"{url}/{quill.id}", headers={"Authorization": f"Bearer {key}"}, json={"builds": ["b"], **extra})
+            assert r.status_code == 403, r.text
+
     async def test_of_two_at_once_one_is_refused(self, client, auth_headers, url, quill):
         was = (await client.patch(f"{url}/{quill.id}", headers=auth_headers, json={"builds": ["a"]})).json()["updated_at"]
         answers = await asyncio.gather(*(client.patch(

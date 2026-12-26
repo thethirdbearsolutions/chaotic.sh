@@ -1,9 +1,11 @@
 """`chaotic owner`: who looks after which part of a project (CHT-2454)."""
 from __future__ import annotations
 
+import random
 import shlex
 import subprocess
 import sys
+import time
 import unicodedata
 
 import click
@@ -375,8 +377,12 @@ def register(cli):
             try:
                 return work()
             except APIError as e:
-                if e.error_code != "owner_changed" or not left:
+                if e.error_code != "owner_changed":
                     raise
+                if not left:
+                    raise Fail("Others keep changing what they look after, so nothing was saved. Run it again.",
+                               "owner_changed") from None
+                time.sleep(random.uniform(0.05, 0.4))  # or they meet again
 
     def _confirmation(before, row, given) -> None:
         """What this did to a team admin's word on the paths, which covers
@@ -491,10 +497,15 @@ def register(cli):
         paths = given_paths(builds, reviews, always)
         project_id = in_project(project)
 
+        found = None
+
         def work():
-            before = _among(m.client.get_owners(project_id), who)
+            # Found by name once: a second look may find another of that name.
+            nonlocal found
+            before = part_of(project_id, found) if found else _among(m.client.get_owners(project_id), who)
             if before is None:
                 raise click.ClickException(f"{who} looks after nothing in this project.")
+            found = before["user_id"]
             for what, some in paths.items():
                 if missing := [p for p in some if p not in (before.get(what) or ())]:
                     raise click.ClickException(
