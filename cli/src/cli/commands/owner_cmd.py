@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os.path
+import re
 import shlex
 import subprocess
 import sys
@@ -72,47 +73,50 @@ def named_files(paths: tuple[str, ...]) -> list[str]:
     if top is None:
         return [_clean(p) for p in paths]
     prefix = subprocess.run(["git", "rev-parse", "--show-prefix"], capture_output=True, encoding="utf-8").stdout.rstrip("\n")
-    found, missing = [], []
+    found, missing = [], {}
     for path in paths:
         tracked = _git("--literal-pathspecs", "ls-files", "-z", "--full-name", "--", path)
         if not tracked and (name := _clean(_from_top(prefix, path, top))) != "**":
             tracked = [name]
             # As typed, or as it is kept: `cli/**` is the folder cli.
             if not os.path.lexists(path) and not os.path.lexists(os.path.join(top, name)):
-                missing.append((name, path))
+                missing.setdefault(name, path)
         found += tracked
     _not_here(missing, top)
     return found
 
 
-def _not_here(missing: list[tuple[str, str]], top: str) -> None:
-    """Of paths that aren't here, as (name from the top, as typed): that
-    they aren't, and what to type for those that are there from the top.
-    On stderr, and not with --json, which promises nothing beside it."""
+def _not_here(missing: dict[str, str], top: str) -> None:
+    """Of paths that aren't here (name from the top: as typed), that they
+    aren't, and what to type for those that are there from the top. On
+    stderr, and not with --json, which promises nothing beside it."""
     if not missing or _main().is_json_output():
         return
     if len(missing) == 1:
-        _say(f"There is no {missing[0][0]} in this checkout.", err=True)
+        _say(f"There is no {next(iter(missing))} in this checkout.", err=True)
     else:
-        _say(f"These {len(missing)} are not in this checkout: {_some([name for name, _ in missing])}", err=True)
-    if meant := [there for _, path in missing if (there := _at_the_top(path, top))]:
-        _say("Paths are read from the folder you are in. For the one at the top, type: "
-             f"{_some([shlex.quote(p) for p in meant], ' ')}", err=True)
-
-
-def _some(names: list[str], between: str = ", ") -> str:
-    more = len(names) - SHOWN
-    return between.join(names[:SHOWN]) + (f" (and {more} more)" if more > 0 else "")
+        more = f" and {len(missing) - SHOWN} more" if len(missing) > SHOWN else ""
+        _say(f"These {len(missing)} are not in this checkout: {', '.join([*missing][:SHOWN])}{more}", err=True)
+    meant = list(dict.fromkeys(there for path in missing.values() if (there := _at_the_top(path, top))))
+    if meant:
+        here = "Paths are read from the folder you are in."
+        if len(meant) > SHOWN:  # part of a list would be pasted as the whole
+            _say(f"{here} {len(meant)} of them are there from the top: run this in {top}", err=True)
+        else:
+            which = "what is" if len(meant) == 1 else "those that are"
+            _say(f"{here} For {which} there from the top, type: {' '.join(map(shlex.quote, meant))}", err=True)
 
 
 def _at_the_top(path: str, top: str) -> str | None:
     """How to type from here what ``path`` names from the top, if git or
     the disk has it."""
-    meant = os.path.normpath(os.path.join(top, path))
-    if os.path.relpath(meant, top).split(os.sep)[0] == os.pardir:
-        return None
-    if os.path.lexists(meant) or _git("--literal-pathspecs", "ls-files", "-z", "--", meant):
-        return os.path.relpath(meant)
+    for said in dict.fromkeys((path, re.sub(r"(/\*\*?)+$", "", path))):  # docs/** is the folder docs
+        meant = os.path.normpath(os.path.join(top, said))
+        if os.path.relpath(meant, top).split(os.sep)[0] == os.pardir:
+            return None
+        if os.path.lexists(meant) or _git("--literal-pathspecs", "ls-files", "-z", "--", meant):
+            typed = os.path.relpath(meant)
+            return f"./{typed}" if typed.startswith("-") else typed
     return None
 
 

@@ -350,7 +350,7 @@ class TestCommands:
 
     def test_a_path_that_is_not_here_is_said(self, cli_runner, client, repo, monkeypatch):
         """Typed from the top, in a subfolder: it sounded like a file nobody has (CHT-2768)."""
-        hint = "Paths are read from the folder you are in. For the one at the top, type: "
+        hint = "Paths are read from the folder you are in. For what is there from the top, type: "
         monkeypatch.chdir(repo / "cli")
         said = self._said(cli_runner, "for", "docs/a b.md")
         assert said == f"There is no cli/docs/a b.md in this checkout.\n{hint}'../docs/a b.md'\n"
@@ -376,8 +376,18 @@ class TestCommands:
             (repo / f"f{n}").touch()
         said = self._said(cli_runner, "for", "gone", *(f"f{n}" for n in range(22)))
         first, second = said.splitlines()
-        assert first.startswith("These 23 are not in this checkout: cli/gone, cli/f0, ") and first.endswith("cli/f18 (and 3 more)")
-        assert " type: ../f0 ../f1 " in second and second.endswith("../f19 (and 2 more)")
+        assert first.startswith("These 23 are not in this checkout: cli/gone, cli/f0, ") and first.endswith("cli/f18 and 3 more")
+        assert second.endswith(f"22 of them are there from the top: run this in {repo}") and "type:" not in second
+        said = self._said(cli_runner, "for", "gone", "f0", "./f0", "f1")
+        assert said.startswith("These 3 are not in this checkout: cli/gone, cli/f0, cli/f1\n")
+        assert said.endswith("For those that are there from the top, type: ../f0 ../f1\n")
+
+    def test_what_it_says_to_type_works(self, cli_runner, client, repo, monkeypatch):
+        monkeypatch.chdir(repo / "cli")
+        (repo / "cli" / "-dash.py").touch()
+        for typed, right in (("cli/-dash.py", "./-dash.py"), ("docs/**", "../docs"), ("docs/a b.md", "'../docs/a b.md'")):
+            assert self._said(cli_runner, "for", typed).endswith(f"type: {right}\n")
+            assert self._said(cli_runner, "for", right.strip("'")) == ""
 
     def test_a_path_that_is_here_or_was_is_not_remarked_on(self, cli_runner, client, repo, monkeypatch):
         (repo / "cli" / "untracked.py").touch()
