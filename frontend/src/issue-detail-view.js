@@ -188,7 +188,7 @@ const passedUnseen = (a) => a.activity_type === 'ritual_approved' && !a.user_id 
 
 /** Who did it, as a bare name: for a place that marks an agent another way. */
 export function activityActorName(activity) {
-    return activity.user_name || activity.user_email || (passedUnseen(activity) ? 'nobody else looked' : 'Unknown');
+    return activity.user_name || activity.user_email || 'Unknown';
 }
 
 /** Who did it, as plain text: "Name (agent)" for an agent (CHT-1429). */

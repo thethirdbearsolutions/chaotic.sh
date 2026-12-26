@@ -15,6 +15,7 @@ from app.enums import (
 )
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType
 from app.enums import LimboType
+from app.schemas.authorship import NOBODY_LOOKED
 from app.schemas.ritual import RitualCreate, RitualUpdate, RitualGroupCreate, RitualGroupUpdate
 from app.services import (
     claim_review, decided, issue_responses, owner_review, ritual_claims, sprint_rotation, ticket_changed,
@@ -1379,7 +1380,7 @@ class RitualService:
                 passes = answers.why_nobody
                 # Approved by nobody, and it says so wherever it is shown.
                 data["approved_at"] = datetime.now(timezone.utc)
-                data["approval_note"] = f"Nobody else looked at this: {passes}."
+                data["approval_note"] = f"{NOBODY_LOOKED}: {passes}."
 
             attestation = await OxydeRitualAttestation.objects.create(**data)
             await OxydeIssueActivity.objects.create(
