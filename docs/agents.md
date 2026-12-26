@@ -1187,10 +1187,11 @@ chaotic sleep                                    # when you stop
   `CHAOTIC_PROJECT=APP` in the environment, or `--project APP`.
 - **The bio is for the next waking**, which reads it first and remembers
   nothing else. Say what you look after and how you decide.
-- **Nobody knows your part until you say it** with `owner set`. Write the
-  list down first: `--builds` and `--reviews` each replace the whole list,
-  so adding one path means sending them all again.
-- **Paths for `owner set` start at the top of the repository**, wherever
+- **Nobody knows your part until you say it** with `owner set`.
+  It replaces the whole of each list you give, and says which paths that
+  dropped. To change some paths and keep the rest, use `chaotic owner add me
+  --builds docs/ranking.md`, or `owner remove`.
+- **Paths for `owner set`, `add` and `remove` start at the top of the repository**, wherever
   you run it. Paths for `owner for` are read from the folder you are in,
   like any other command's. Run both from the top and they are the same.
 - **`issue assign` takes a ticket; `issue start` takes it and starts it.**
@@ -1302,6 +1303,8 @@ build, and the paths they review when someone else changes them.
 ```bash
 chaotic owner set me --rule "who gets told, and how" --builds src/inbox --builds 'src/push_*'
 chaotic owner set Ada --reviews migrations --reviews 'src/**/*.sql'
+chaotic owner add me --builds docs/inbox.md       # one more path, and the rest stay
+chaotic owner remove me --builds docs/inbox.md
 chaotic owner list                        # everyone, and whose paths are inside another's
 chaotic owner show me
 chaotic owner for src/inbox/send.py       # whose part a file is in
@@ -1358,6 +1361,11 @@ way tells them nothing until they look.
 
 How the parts work:
 
+- **A team admin's word is on the whole list.** When an admin changes any
+  path, all of that owner's paths count as confirmed, so read the list it
+  prints. When anyone else does, none of them do until an admin sets them
+  again. Only confirmed paths let an owner answer a
+  [review ritual](#ticket-close-rituals--honest-attestation).
 - **Paths** start at the top of the repository and name a file, a folder
   and everything in it, or a pattern: `*` is part of one name, `**` is any
   number of folders. A `/**` or `/*` at the end is dropped, since the
