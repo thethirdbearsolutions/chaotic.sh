@@ -27,11 +27,9 @@ async def ask_above(issue_id: str | None, *, above: list[tuple[str, str]] | None
     """Whoever works on a ticket may no longer answer the reviews of what it
     is or was under (CHT-2653): ask whoever can. ``above`` when the ticket is
     gone and they were read before."""
-    from app.services.ritual_service import RitualService  # it moves tickets, so it imports this
-
     for parent_id, project_id in await tickets_above(issue_id) if above is None else above:
         try:
-            await RitualService.ask_again(project_id, issue_id=parent_id)
+            await who_is_asked.ask_again(project_id, issue_id=parent_id)
         except Exception:
             logger.exception("Failed to ask who answers the reviews of issue=%s, above another", parent_id)
 

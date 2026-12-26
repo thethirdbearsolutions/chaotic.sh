@@ -1421,13 +1421,13 @@ async def test_an_attestation_under_it_outlives_the_rituals_name(epic, crew, rit
 async def test_one_that_fails_leaves_the_others_asked(epic, crew, under, change, client, auth_headers, monkeypatch):
     inner = await under(epic)
     ticket = await under(inner)
-    ask = RitualService.ask_again
+    ask = who_is_asked.ask_again
 
     async def fails(project_id, *, issue_id=None, of_admins=False):
         if issue_id == inner.id:
             raise RuntimeError("no")
         await ask(project_id, issue_id=issue_id, of_admins=of_admins)
-    monkeypatch.setattr(RitualService, "ask_again", staticmethod(fails))
+    monkeypatch.setattr(who_is_asked, "ask_again", fails)
     await change(ticket, assignee_id=crew["Post"].id)
     assert set(await _asked(epic)) == {crew["Bea"].id}
 
@@ -1448,12 +1448,12 @@ async def test_a_project_that_is_deleted_takes_its_history(epic, crew, under, cl
 
 
 async def test_a_start_looks_at_the_epic_once(epic, crew, under, change, monkeypatch):
-    ticket, asked, ask = await under(epic), [], RitualService.ask_again
+    ticket, asked, ask = await under(epic), [], who_is_asked.ask_again
 
     async def counted(project_id, *, issue_id=None, of_admins=False):
         asked.append(issue_id)
         await ask(project_id, issue_id=issue_id, of_admins=of_admins)
-    monkeypatch.setattr(RitualService, "ask_again", staticmethod(counted))
+    monkeypatch.setattr(who_is_asked, "ask_again", counted)
     await change(ticket, crew["Ada"], status="in_progress")
     assert asked.count(epic.id) == 1
 

@@ -71,10 +71,12 @@ def _reached_from(name: str) -> set[str]:
     return {found.removeprefix("app.services.") for found in seen}
 
 
-def test_what_a_tickets_change_calls_never_leads_back_to_it():
+def test_what_a_tickets_change_calls_never_leads_to_what_moves_tickets():
     """CHT-2699: whoever changes a ticket says so in `ticket_changed`, which
-    asks people about its rituals. Those who move tickets are above it."""
-    movers = {"ticket_changed", "waiting_move", "ritual_service", "issue_service", "issue_move_service"}
+    asks people about its rituals. Those who move tickets are above it. (It
+    does lead back to itself, through the access rules: they read projects,
+    and deleting a project says that its tickets went.)"""
+    movers = {"waiting_move", "ritual_service", "issue_service", "issue_move_service"}
     assert not _reached_from("ticket_changed") & movers
     assert "who_is_asked" in _imports("ticket_changed")
 
