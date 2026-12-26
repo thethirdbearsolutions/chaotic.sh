@@ -47,14 +47,28 @@ def test_the_services_call_it_and_it_calls_neither():
 
 
 def _reached_from(name: str) -> set[str]:
-    """Every service `name` leads to, through as many others as it takes."""
-    here = {path.stem for path in SERVICES.glob("*.py")} - {"__init__"}
-    seen, todo = set(), [name]
+    """Every module of the app that service `name` leads to, through as many
+    others as it takes, and outside the services too."""
+    app_dir = SERVICES.parent
+    files = {
+        ".".join(p.relative_to(app_dir.parent).with_suffix("").parts).removesuffix(".__init__"): p
+        for p in app_dir.rglob("*.py")
+    }
+    seen, todo = set(), [f"app.services.{name}"]
     while todo:
-        for found in (_imports(todo.pop()) & here) - seen:
-            seen.add(found)
-            todo.append(found)
-    return seen
+        for node in ast.walk(ast.parse(files[todo.pop()].read_text())):
+            if isinstance(node, ast.ImportFrom):
+                assert not node.level  # a relative import would go unseen
+                # A name that is no module, `IssueService`, is the package's own.
+                found = {n if (n := f"{node.module}.{a.name}") in files else node.module for a in node.names}
+            elif isinstance(node, ast.Import):
+                found = {alias.name for alias in node.names}
+            else:
+                continue
+            new = (found & files.keys()) - seen
+            seen |= new
+            todo += new
+    return {found.removeprefix("app.services.") for found in seen}
 
 
 def test_what_a_tickets_change_calls_never_leads_back_to_it():

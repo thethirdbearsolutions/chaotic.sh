@@ -874,7 +874,6 @@ async def test_a_person_who_leaves_the_team_or_deletes_their_account(
 
 @pytest.mark.asks_by_hand("the asking fails on purpose")
 async def test_asking_may_fail_and_the_change_stands(part, crew, ticket, attest, client, auth_headers, monkeypatch):
-
     async def broken(*a, **k):
         raise RuntimeError("no")
     await attest(crew["Ada"])
