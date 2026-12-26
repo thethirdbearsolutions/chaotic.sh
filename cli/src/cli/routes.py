@@ -409,29 +409,40 @@ class Routes:
         except APIError as e:
             if e.error_code not in ("ticket_rituals_pending", "claim_rituals_pending") or "attested" in (e.detail or {}):
                 raise
+        recorded = []
         try:
-            awaiting = self._attest_one_by_one(issue_id, attest)
-        except APIError as e:
+            awaiting = self._attest_one_by_one(issue_id, attest, recorded)
             if updated is None or not kwargs:
-                raise
-            raise APIError(f"{e} The other changes were saved.", status_code=e.status_code,
-                           detail=e.detail, error_code=e.error_code) from e
-        if updated is None or not kwargs:
-            updated = self._request("PATCH", f"/issues/{issue_id}", kwargs)
+                return {**self._request("PATCH", f"/issues/{issue_id}", kwargs),
+                        "attested": list(attest), "awaiting_approval": awaiting or None}
+        except APIError as e:
+            # Say what this server kept: it does not undo one for the other.
+            if recorded:
+                e.args = (f"{e}\nRecorded: {', '.join(recorded)}.",)
+                if isinstance(e.detail, dict):
+                    e.detail = {**e.detail, "attested": recorded}
+            if updated is not None and kwargs:
+                e.args = (f"{e} The other changes were saved.",)
+            raise
         return {**updated, "attested": list(attest), "awaiting_approval": awaiting or None}
 
-    def _attest_one_by_one(self, issue_id: str, attest: dict[str, str]) -> list[str]:
+    def _attest_one_by_one(self, issue_id: str, attest: dict[str, str], recorded: list[str]) -> list[str]:
         """For servers that do not take ``attest`` on an update. Returns
-        the names that wait for a person's approval."""
+        the names that wait for a person's approval, and adds to
+        ``recorded`` each one as it is saved. Every name is looked up
+        first: these servers finish a refused close or claim with its last
+        ritual, so a wrong name after that would report a failure for a
+        ticket that had closed."""
         awaiting = []
         rituals = self.get_pending_issue_rituals(issue_id) or {}
         pending = {r["name"]: r for r in rituals.get("pending_rituals") or []}
         completed = {r["name"] for r in rituals.get("completed_rituals") or []}
-        for name, note in attest.items():
-            ritual = pending.get(name)
-            if ritual is None and name not in completed:
+        for name in attest:
+            if name not in pending and name not in completed:
                 known = ", ".join(sorted(pending)) or "none"
                 raise APIError(f"Not a pending ticket ritual: {name}. Pending: {known}.", status_code=400)
+        for name, note in attest.items():
+            ritual = pending.get(name)
             if ritual is None:
                 continue
             if ritual.get("approval_mode") == "review":
@@ -442,6 +453,7 @@ class Routes:
                 self.complete_gate_ritual_for_issue(ritual["id"], issue_id, note)
             else:
                 self.attest_ritual_for_issue(ritual["id"], issue_id, note)
+            recorded.append(name)
         return awaiting
 
     def batch_update_issues(self, issue_ids: list[str], **fields) -> list:
