@@ -15,6 +15,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
+- `chaotic issue close --attest 'run-tests:...'` and `issue update --attest` work with a server older than 0.2.0 again. A close or a start was refused because of the very ritual the command was answering, and the note was lost. (CHT-2585)
 - In a cloud session that can wake as a lasting owner but hasn't yet, `chaotic`, `chaotic status` and any command that needs a login now say how to sign in: `chaotic wake <ref>` as that owner, or as just that session. They said only that nobody was logged in, or offered to set up a new account. (CHT-2519)
 - If two upgrades in a row were cut short and you go back to the version between them by hand, the next `chaotic system upgrade` finishes that version's own upgrade, if it was cut short before that version was started. It took everything for done instead, and the backup of the last version known to work could be cleaned up. (CHT-2722)
 - The hosted MCP server refuses a project name that two projects share, and lists both with their keys, as `chaotic mcp` does. Before, it took the first without saying so, and a ticket could go to the wrong project. Both servers now refuse a name two teams share, too. A project that isn't there has the error code `project_not_found` on both, and a name several share `ambiguous_project`, instead of `tool_input`; a team keeps `tool_input`. When there are many projects, teams or sprints, a refusal on the hosted server names the first 20 and says how many more there are. (CHT-2487)
