@@ -167,9 +167,11 @@ async def deleting(*, issue_id: str | None = None, project_id: str | None = None
         "UNION SELECT u.child, f.parent_id FROM up u JOIN issue_former_parents f "
         f"ON f.issue_id = u.parent WHERE f.issue_id IN {gone}) "
         "SELECT child, parent FROM up CROSS JOIN issues p ON p.id = up.parent "
-        f"WHERE child != parent AND child NOT IN {gone} AND parent NOT IN {gone}", [issue_id or project_id] * 8)
-    for row in rows:
-        await OxydeIssueFormerParent.objects.create(issue_id=row["child"], parent_id=row["parent"])
+        f"WHERE child != parent AND child NOT IN {gone} AND parent NOT IN {gone} AND NOT EXISTS "
+        "(SELECT 1 FROM issue_former_parents f WHERE f.issue_id = child AND f.parent_id = parent)", [issue_id or project_id] * 8)
+    if rows:
+        await OxydeIssueFormerParent.objects.bulk_create(
+            [OxydeIssueFormerParent(issue_id=r["child"], parent_id=r["parent"]) for r in rows], batch_size=500)
 
 
 async def _workers_under(ids: list[str], ritual) -> set[str]:

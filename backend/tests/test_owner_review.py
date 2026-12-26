@@ -1537,6 +1537,7 @@ async def test_what_left_first_is_still_found_after_a_delete(epic, crew, under, 
     assert await OxydeIssueActivity.objects.filter(issue_id__in=[ticket.id, left.id]).count() == said
     kept = await OxydeIssueFormerParent.objects.all()
     assert all(k.issue_id != k.parent_id for k in kept)
+    assert len({(k.issue_id, k.parent_id) for k in kept}) == len(kept)
     await client.delete(f"/api/issues/{ticket.id}", headers=auth_headers)
     assert ticket.id not in {k.issue_id for k in await OxydeIssueFormerParent.objects.all()}
 
@@ -1553,3 +1554,24 @@ async def test_a_deleted_project_in_between_hides_nobody(epic, crew, under, chan
     assert (await client.delete(f"/api/projects/{other['id']}", headers=auth_headers)).status_code == 204
     assert await owner_review._under(epic.id) == [ticket.id]
     assert set(await _asked(epic)) == {crew["Bea"].id}
+
+
+async def test_what_a_ticket_was_under_is_kept_once(epic, under, change, client, auth_headers):
+    """It was under two tickets of the epic, and both are deleted."""
+    one, two = await under(epic), await under(epic)
+    ticket = await under(one)
+    await change(ticket, parent_id=two.id)
+    for gone in (one, two):
+        assert (await client.delete(f"/api/issues/{gone.id}", headers=auth_headers)).status_code == 204
+    kept = await OxydeIssueFormerParent.objects.all()
+    assert [(k.issue_id, k.parent_id) for k in kept] == [(ticket.id, epic.id)]
+
+
+async def test_deleting_one_with_many_under_it(epic, under, client, auth_headers, test_project, test_user):
+    """More than are written at once."""
+    between = await under(epic)
+    ids = {(await OxydeIssue.objects.create(
+        project_id=test_project.id, identifier=f"{test_project.key}-{9000 + n}", number=9000 + n, title="T",
+        creator_id=test_user.id, parent_id=between.id)).id for n in range(502)}
+    assert (await client.delete(f"/api/issues/{between.id}", headers=auth_headers)).status_code == 204
+    assert set(await owner_review._under(epic.id)) == ids
