@@ -348,6 +348,9 @@ class TestRejectGate:
         [gate] = item["pending_approvals"]
         assert gate["rejection_note"] == "Not this sprint"
         assert gate["rejected_by_name"] == "Test User"
+        # Whose agent asked and who sent it back, not only a name (CHT-2638).
+        assert (gate["requested_by"], gate["requester"]["is_agent"]) == (agent.id, True)
+        assert (gate["rejected_by"], gate["rejecter"]["is_agent"]) == (test_user.id, False)
 
     async def test_asking_again_renotifies_the_approvers(
         self, client, auth_headers, test_user, test_issue, agent, owner, gate_close_ritual,

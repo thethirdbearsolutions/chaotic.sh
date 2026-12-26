@@ -5606,6 +5606,8 @@ class TestPendingGatesAPISuccessPaths:
         issue_data = next((i for i in data if i["issue_id"] == issue.id), None)
         assert issue_data is not None
         assert issue_data["title"] == "Gated Issue"
+        [gate] = issue_data["pending_gates"]
+        assert gate["requested_by"] == gate["requester"]["id"] == test_user.id
 
     async def test_get_issues_with_pending_gates_empty(
         self, client, auth_headers, test_project
@@ -5907,6 +5909,7 @@ class TestGetIssuesWithPendingApprovals:
         assert approval["approval_mode"] == "gate"
         assert approval["limbo_type"] == "close"
         assert approval["requested_by_name"] == test_user.name
+        assert approval["rejected_by"] is approval["rejected_by_name"] is None
 
     @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_returns_review_ritual_pending_approval(self, db, test_project, test_issue, test_user):
@@ -5938,7 +5941,7 @@ class TestGetIssuesWithPendingApprovals:
         approval = result[0]["pending_approvals"][0]
         assert approval["ritual_name"] == "review-test"
         assert approval["approval_mode"] == "review"
-        assert approval["requested_by_name"] == test_user.name
+        assert (approval["requested_by"], approval["requested_by_name"]) == (test_user.id, test_user.name)
         assert approval["attestation_note"] == "Needs review"
 
     async def test_excludes_approved_review_attestations(self, db, test_project, test_issue, test_user):

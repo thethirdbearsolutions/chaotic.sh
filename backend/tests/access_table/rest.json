@@ -1568,7 +1568,7 @@
    "404 Project not found": "no_team member author admin owner owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent registrar"
   },
   "home": {
-   "200 sees PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent registrar",
+   "200 sees @author PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent registrar",
    "401 Not authenticated": "signed_out",
    "404 Project not found": "no_team outsider sibling_agent other_team_agent"
   }
@@ -1793,7 +1793,7 @@
    "404 Project not found": "no_team member author admin owner owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent registrar"
   },
   "home": {
-   "200 sees PROJ.issue2 PROJ.pending PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent registrar",
+   "200 sees @author PROJ.issue2 PROJ.pending PROJ.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent registrar",
    "401 Not authenticated": "signed_out",
    "404 Project not found": "no_team outsider sibling_agent other_team_agent"
   }
@@ -2026,7 +2026,7 @@
    "403 Not authorized to access this team": "no_team member author admin owner owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent registrar"
   },
   "home": {
-   "200 sees FREE.project FREE.sprint PROJ.project SIB.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent registrar",
+   "200 sees @author FREE.project FREE.sprint PROJ.project SIB.project": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent registrar",
    "401 Not authenticated": "signed_out",
    "403 Not authorized to access this team": "no_team outsider other_team_agent",
    "403 This identity is scoped to one project and cannot use team-wide data. Ask for its own project's data instead, or use a team-scoped key": "project_agent sibling_agent"

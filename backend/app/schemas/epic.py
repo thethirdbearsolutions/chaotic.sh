@@ -1,8 +1,11 @@
 """Epic progress (CHT-1902): the Epics view's one batch read."""
+from typing import ClassVar
+
 from pydantic import BaseModel, field_validator
 
 from app.enums import ApprovalMode, IssuePriority, IssueStatus, SprintStatus
 from app.schemas.issue import IssueActivityResponse, IssueResponse, _coerce_enum
+from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.utils import DateTimeUTC
 
 
@@ -67,17 +70,21 @@ class EpicTicket(BaseModel):
         return _coerce_enum(IssueStatus, v)
 
 
-class AwaitingHuman(BaseModel):
+class AwaitingHuman(HasPrincipals, BaseModel):
     """A ticket ritual that only a person can clear (CHT-2043): a REVIEW
     attestation waiting for approval, or a GATE a person has to
     complete. The same set the ritual approvals banner reads."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"requester": "requested_by"}
 
     ritual_name: str
     approval_mode: ApprovalMode
     identifier: str
     title: str
     since: DateTimeUTC | None = None
+    requested_by: str | None = None
     requested_by_name: str | None = None
+    requester: PrincipalSummary | None = None
 
     @field_validator("approval_mode", mode="before")
     @classmethod
@@ -181,13 +188,17 @@ class OverviewTicket(BaseModel):
         return _coerce_enum(IssueStatus, v)
 
 
-class OverviewDocument(BaseModel):
+class OverviewDocument(HasPrincipals, BaseModel):
     """A document linked to the epic or a ticket under it (CHT-2097)."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"author": "author_id"}
 
     id: str
     title: str
     icon: str | None = None
+    author_id: str | None = None
     author_name: str | None = None
+    author: PrincipalSummary | None = None
     updated_at: DateTimeUTC | None = None
     # Which of the epic's issues it is linked to, the epic itself first.
     linked_to: list[str]

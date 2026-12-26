@@ -33,7 +33,7 @@ export interface Entry {
 export interface Aside { id: string; away: boolean; at: string; /** When it was last about something new, by the server's clock. */ news?: string }
 export interface Approval {
     ritual_id: string; ritual_name: string; ritual_prompt: string; trigger: string; approval_mode: 'review' | 'gate';
-    requested_by_name: string; requested_at: string | null; attestation_note: string | null; rejected_at: string | null;
+    /** An older server gives only the name. */ requested_by?: string | null; requester?: Principal | null; requested_by_name: string; requested_at: string | null; attestation_note: string | null; rejected_at: string | null;
 }
 /** `at` is null for one of your own that the server hasn't got yet. */
 export interface Said { verdict: string; ritual_id: string; ritual_name: string; by_id: string | null; by_name: string | null; at: string | null; note: string | null }
