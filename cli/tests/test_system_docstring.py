@@ -31,11 +31,14 @@ def test_docstring_command_list_matches_registered_commands():
     assert _docstring_command_list() == registered
 
 
-def test_docstring_does_not_claim_migrate_or_uninstall_are_commands():
+def test_docstring_does_not_claim_migrate_is_a_command():
     documented = _docstring_command_list()
     assert "migrate" not in documented
-    assert "uninstall" not in documented
     # Fixture assumption: if these ever become real commands, the docstring
     # (and this test) need updating, not the other way around.
     assert "migrate" not in system_module.system.commands
-    assert "uninstall" not in system_module.system.commands
+
+
+def test_uninstall_is_a_command_since_cht_179():
+    assert "uninstall" in system_module.system.commands
+    assert "uninstall" in _docstring_command_list()

@@ -1,10 +1,10 @@
 """System commands for self-hosted server management.
 
 The system commands manage the lifecycle of a local Chaotic server installation:
-install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, attachments, audit.
+install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, attachments, audit, uninstall.
 
 There is no standalone `migrate` command -- migrations run automatically
-inside install/upgrade -- and no `uninstall` command.
+inside install/upgrade.
 
 These commands orchestrate existing tools (git, systemd/launchd, just, uv)
 rather than bundling the server.
@@ -40,9 +40,9 @@ import click
 from rich.markup import escape
 
 from .markup import LineConsole, esc
-from .output import is_json_output, needs_yes
+from .output import Fail, is_json_output, needs_yes
 
-from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, require_profile_choice, set_api_url
+from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, load_global_config, require_profile_choice, save_global_config, set_api_url
 from . import auto_upgrade, server_ops, server_settings, upgrade, upgrade_journal
 from .system_audit import system_audit
 from .server_ops import ServerOps
@@ -1206,9 +1206,9 @@ _upgrade_lock_previous_handlers: dict[int, object] = {}
 # or foreign file never ends up in the refusal message.
 UPGRADE_LOCK_LABELS = ("upgrade", "reconfigure", "install", "start", "stop", "backup",
                        "backup --restore", "config set", "config unset", "config adopt",
-                       "attachments move-to-bucket", "attachments clear-disk")
+                       "attachments move-to-bucket", "attachments clear-disk", "uninstall")
 # Holders that can sit at a confirmation prompt, holding the lock.
-_UPGRADE_LOCK_PROMPTING = ("upgrade", "reconfigure", "install")
+_UPGRADE_LOCK_PROMPTING = ("upgrade", "reconfigure", "install", "uninstall")
 # How many times a lock file deleted or replaced between our open and our
 # flock is reopened before giving up.
 _UPGRADE_LOCK_ATTEMPTS = 5
@@ -4439,6 +4439,339 @@ def system_stop():
         if up or service_state() not in _STOPPED_STATES:
             raise SystemExit(1)
     _mark_stopped_by_hand()
+
+
+@system.command("uninstall")
+@click.option("--keep-data/--delete-data", "keep_data", default=None,
+              help="Keep or delete the database, attachments and backups in ~/.chaotic/data. "
+                   "Asked if not given; required with --yes.")
+@click.option("--yes", "-y", is_flag=True, help="Skip the confirmation prompt")
+@click.pass_context
+@_releases_upgrade_lock
+def system_uninstall(ctx, keep_data, yes):
+    """Remove the local server: stop it, take away its service and
+    auto-upgrade timer, and delete its code and logs.
+
+    The database, attachments and backups are deleted only if you say so,
+    with --delete-data or yes when asked. If they are kept, a later
+    `chaotic system install` uses them again. The `chaotic` command
+    itself stays (`uv tool uninstall chaotic-cli` or `pipx uninstall
+    chaotic-cli` removes it)."""
+    # Refused here, before anything is removed, when several profiles
+    # leave it unclear whose api_url to clear.
+    require_profile_choice()
+    if yes:
+        ctx.ensure_object(dict)["yes"] = True
+    unattended = bool(ctx.obj and ctx.obj.get("yes")) or is_json_output()
+
+    service_path = _service_file_or_none()
+    timer = _auto_upgrade_timer_present()
+    # Only what install made: its checkout (with the justfile) or its service.
+    if not is_server_installed() and service_path is None and not timer:
+        _uninstall_leftovers(keep_data)
+        return
+
+    if keep_data is None and unattended and DATA_DIR.exists():
+        # Deleting the data deletes its backups too: never by default.
+        failure = Fail("Say what to do with the data: --keep-data or --delete-data.", "data_choice_required",
+                       f"{DATA_DIR} holds the database, attachments and backups. Nothing was changed.")
+        failure.exit_code = 2  # a usage error, like a missing --yes
+        raise failure
+
+    # A killed upgrade left the database half done; the next upgrade puts
+    # it right from this record (CHT-2369). Keeping data in that state
+    # would keep it broken.
+    if UPGRADE_JOURNAL.exists() and keep_data is not False:
+        raise Fail("An upgrade did not finish, so the data isn't in a state worth keeping yet.", "upgrade_unfinished",
+                   "Run `chaotic system upgrade` to finish it, then uninstall. To drop the data instead, "
+                   f"copy {DATA_DIR} somewhere safe first: --delete-data deletes it, backups and all.")
+
+    # Before the questions, so nobody answers them for nothing: not while
+    # an upgrade, backup or another system command is at work.
+    _refuse_if_upgrade_locked("uninstall")
+
+    server_info = load_server_json()
+    port = server_info.get("port", DEFAULT_PORT)
+    console.print("This removes the local Chaotic server:")
+    if service_path is not None:
+        console.print(f"  its service ({esc(service_path)}), stopped first")
+    if timer:
+        console.print("  its auto-upgrade timer")
+    console.print(f"  its code ({esc(SERVER_DIR)}), logs ({esc(LOGS_DIR)}) and old service files")
+    console.print(f"  its settings ({esc(SERVER_JSON)}), kept with the data if you keep that")
+    if keep_data is False:
+        console.print(f"  its data ({esc(DATA_DIR)}): the database, attachments stored there and every backup")
+    elsewhere = _attachments_elsewhere(server_info)
+    if elsewhere and keep_data is not True:
+        console.print(f"  [yellow]Not removed, if you delete the data: attachments kept in {esc(elsewhere)}.[/yellow]")
+    if not _confirm_action("Remove the server?", default=False):
+        console.print("Nothing was changed.")
+        return
+    if keep_data is None:
+        keep_data = not DATA_DIR.exists() or not click.confirm(
+            f"Also delete its data in {DATA_DIR} (the database, attachments stored there and every backup)? "
+            "This cannot be undone.", default=False)
+
+    # A checkout with no service file can be a server somebody runs by
+    # hand (as install's resume knows): never delete code under it.
+    if service_path is None and is_port_in_use(port, server_info.get("host", "127.0.0.1")):
+        console.print(f"[red]Something is serving on port {esc(port)}, and there is no service file to stop it "
+                      "with. Stop it first; nothing was removed.[/red]")
+        raise SystemExit(1)
+
+    # The server first: if it won't stop, nothing has been taken away yet.
+    # Asked to stop whatever state it reads as: a crash-looping unit or a
+    # loaded launchd job that isn't running would otherwise be left loaded.
+    if service_path is not None and not stop_service() and not _service_stopped_now():
+        console.print("[red]The server did not stop, so nothing was removed.[/red]")
+        console.print("Check with: chaotic system status")
+        raise SystemExit(1)
+
+    if timer:
+        try:
+            with auto_upgrade._units_lock():
+                removed = auto_upgrade._remove_units()
+        except OSError:
+            removed = False
+        if not removed:
+            console.print("[red]The auto-upgrade timer is still running. Stop it with: "
+                          f"systemctl --user stop {esc(auto_upgrade.TIMER)}[/red]")
+            console.print("then run this command again. The server is stopped and the timer's unit files may be gone; "
+                          "its code and data are untouched.")
+            raise SystemExit(1)
+        console.print("Auto-upgrade timer removed.")
+
+    if service_path is not None:
+        _remove_service_file(service_path)
+        console.print("Service removed.")
+
+    problems = _remove_server_files()
+    if keep_data:
+        kept_settings = _keep_server_json()
+        if DATA_DIR.exists():
+            console.print(f"Kept {esc(DATA_DIR)}.")
+        if kept_settings is not None:
+            console.print(f"Kept the old server's settings (any bucket keys among them) in {esc(kept_settings)}. "
+                          "A new install doesn't read them: it makes a new secret key, so sign-ins, push "
+                          "subscriptions and remembered devices start afresh; give it the settings you need "
+                          "with --config.")
+        _say_cli_still_points(port)
+    else:
+        data_problems = _delete_data()
+        if not data_problems:
+            _forget_local_server(port)
+        problems += data_problems
+    if problems:
+        for problem in problems:
+            console.print(f"[red]{esc(problem)}[/red]")
+        console.print("[red]The server is stopped, but not everything could be removed.[/red]")
+        raise SystemExit(1)
+    console.print("[green]The local Chaotic server is uninstalled.[/green]")
+
+
+def _service_stopped_now() -> bool:
+    """After a stop that reported failure: is it stopped all the same? On
+    Linux the stop may still be running inside systemd (the CLI's wait
+    ran out), so it waits for the unit to settle; never on a guess."""
+    if get_os() == "linux":
+        return wait_for_service_settled() in _STOPPED_STATES and not _socket_active()
+    return not is_service_running()
+
+
+def _remove_tree(path: Path) -> list[str]:
+    """Delete `path`, saying what couldn't be. A symlink is removed as a
+    link: what it points at is not install's to delete."""
+    if path.is_symlink():
+        target = os.readlink(path)
+        path.unlink()
+        return [f"{path} was a link to {target}: the link is removed, {target} is left as it is."]
+    if not path.exists():
+        return []
+    failed: list[str] = []
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=lambda _f, p, e: failed.append(f"Could not remove {p}: {e}"))
+    else:
+        shutil.rmtree(path, onerror=lambda _f, p, e: failed.append(f"Could not remove {p}: {e[1]}"))
+    return failed[:5] + ([f"... and {len(failed) - 5} more."] if len(failed) > 5 else [])
+
+
+def _remove_file(path: Path) -> list[str]:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        return [f"Could not remove {path}: {e}"]
+    return []
+
+
+def _remove_server_files() -> list[str]:
+    problems: list[str] = []
+    for path in (SERVER_DIR, LOGS_DIR, SERVICE_BACKUP_DIR, STAGING_DIR):
+        problems += _remove_tree(path)
+    for path in (DEPLOY_HOLD, DEPLOY_GATE, STOPPED_BY_HAND, UPGRADE_JOURNAL):
+        problems += _remove_file(path)
+    if not problems:
+        console.print("Server code and logs removed.")
+    return problems
+
+
+def _keep_server_json() -> Path | None:
+    """Move server.json in with the kept data, never over an earlier one."""
+    if not SERVER_JSON.exists():
+        return None
+    home = DATA_DIR if DATA_DIR.is_dir() else GLOBAL_CONFIG_DIR
+    target = home / KEPT_SERVER_JSON
+    if target.exists():
+        target = home / f"{KEPT_SERVER_JSON}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+    os.replace(SERVER_JSON, target)
+    return target
+
+
+def _attachments_elsewhere(server_info: dict) -> str | None:
+    """Where attachments live if not under DATA_DIR: a directory or bucket
+    the operator chose, which uninstall never deletes."""
+    settings = server_settings.stored_settings(server_info)
+    bucket = settings.get("CHAOTIC_S3_BUCKET")
+    if bucket:
+        return f"the bucket {bucket}"
+    folder = settings.get("CHAOTIC_ATTACHMENTS_DIR")
+    if folder and not Path(folder).expanduser().resolve().is_relative_to(DATA_DIR.resolve()):
+        return folder
+    return None
+
+
+def _auto_upgrade_timer_present() -> bool:
+    """The auto-upgrade timer's units are there, or systemd still runs it
+    (a run that could not stop it has already deleted its files)."""
+    if get_os() != "linux":
+        return False
+    if any((auto_upgrade._units_dir() / unit).exists() for unit in (auto_upgrade.TIMER, auto_upgrade.SERVICE)):
+        return True
+    try:
+        return auto_upgrade._systemctl("is-active", auto_upgrade.TIMER).stdout.strip() == "active"
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+
+
+# Where --keep-data puts the old server.json, inside the kept data.
+KEPT_SERVER_JSON = "server.json.uninstalled"
+
+
+def _delete_data() -> list[str]:
+    problems = _remove_tree(DATA_DIR)
+    for path in [SERVER_JSON, UPGRADE_JOURNAL, *GLOBAL_CONFIG_DIR.glob(f"{KEPT_SERVER_JSON}*")]:
+        problems += _remove_file(path)
+    if not problems:
+        console.print("Data removed.")
+    return problems
+
+
+def _uninstall_leftovers(keep_data: bool | None) -> None:
+    """No server is installed. What an interrupted run left goes, if you
+    agree; data an earlier `uninstall --keep-data` kept goes too if
+    --delete-data says so."""
+    console.print("Chaotic server is not installed here.")
+    if SERVER_DIR.exists():
+        console.print(f"{esc(SERVER_DIR)} is there but isn't an install (no justfile): "
+                      "it is left alone; remove it yourself if it was one.")
+    leftovers = [p for p in (LOGS_DIR, SERVICE_BACKUP_DIR, STAGING_DIR, DEPLOY_HOLD, STOPPED_BY_HAND)
+                 if p.exists() or p.is_symlink()]
+    problems: list[str] = []
+    if leftovers:
+        console.print(f"An earlier run left: {esc(', '.join(str(p) for p in leftovers))}.")
+        _refuse_if_upgrade_locked("uninstall")
+        if _confirm_action("Remove them?", default=False):
+            for path in leftovers:
+                problems += _remove_tree(path) if path.is_dir() and not path.is_symlink() else _remove_file(path)
+            if not problems:
+                console.print("Removed them.")
+    data_left = DATA_DIR.exists() or SERVER_JSON.exists() or any(GLOBAL_CONFIG_DIR.glob(f"{KEPT_SERVER_JSON}*"))
+    if not data_left:
+        if not leftovers:
+            console.print("Nothing to remove.")
+    elif keep_data is not False:
+        console.print(f"Its data is still in {esc(DATA_DIR)}. "
+                      "`chaotic system uninstall --delete-data` deletes it.")
+    else:
+        _refuse_if_upgrade_locked("uninstall")
+        if not _confirm_action(f"Delete {DATA_DIR} (the database, attachments stored there and every backup)? "
+                               "This cannot be undone.", default=False):
+            console.print("Nothing was changed.")
+        else:
+            port = _kept_port()
+            data_problems = _delete_data()
+            problems += data_problems
+            if not data_problems:
+                if port is not None:
+                    _forget_local_server(port)
+                else:
+                    console.print("The chaotic command's settings were left alone: "
+                                  "which port the server used isn't known.")
+    for problem in problems:
+        console.print(f"[red]{esc(problem)}[/red]")
+    if problems:
+        raise SystemExit(1)
+
+
+def _kept_port() -> int | None:
+    """The port of the server whose data was kept: from server.json, or
+    the newest copy --keep-data kept; None if none says."""
+    kept = [*DATA_DIR.glob(f"{KEPT_SERVER_JSON}*"), *GLOBAL_CONFIG_DIR.glob(f"{KEPT_SERVER_JSON}*")]
+    kept.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in [SERVER_JSON, *kept]:
+        try:
+            port = json.loads(path.read_text()).get("port", DEFAULT_PORT)
+        except (OSError, ValueError, AttributeError):
+            continue
+        return port if isinstance(port, int) else None
+    return None
+
+
+def _service_file_or_none() -> Path | None:
+    """The service file install wrote, if it is there; None on an OS
+    without one."""
+    try:
+        path = get_service_file_path()
+    except RuntimeError:
+        return None
+    return path if path.exists() else None
+
+
+def _remove_service_file(path: Path) -> None:
+    """Disable and delete the service file (and chaotic.socket), already
+    stopped. On Linux the enable link goes with `disable`, and by hand in
+    case systemd could not be reached."""
+    if get_os() == "linux":
+        try:
+            run_command(["systemctl", "--user", "disable", SYSTEMD_SERVICE], check=False, timeout=30)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        _remove_socket_file()
+        (get_systemd_user_dir() / "default.target.wants" / SYSTEMD_SERVICE).unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        _daemon_reload()
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _say_cli_still_points(port) -> None:
+    """Data kept: the CLI keeps its address and sign-in, for a reinstall."""
+    if load_global_config().get("api_url") == f"http://localhost:{port}/api":
+        console.print(f"The chaotic command still points at http://localhost:{esc(port)}/api. "
+                      "After a new install, sign in again.")
+
+
+def _forget_local_server(port: int) -> None:
+    """The data is gone, so this profile's sign-in to it is too: install
+    set api_url to the server, and its token and current team and project
+    were for accounts that no longer exist."""
+    config = load_global_config()
+    if config.get("api_url") != f"http://localhost:{port}/api":
+        return
+    for key in ("api_url", "token", "current_team", "current_project"):
+        config.pop(key, None)
+    save_global_config(config)
+    console.print("Signed this profile of the chaotic command out of it and cleared its address. "
+                  "`chaotic config show` says where it points now; `chaotic config set-url URL` changes it.")
 
 
 def _mark_stopped_by_hand() -> None:
