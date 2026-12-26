@@ -174,7 +174,8 @@ def test_it_is_the_last_green_one_that_is_tried(repo):
     for name in ("breaks", "doesn't mend it"):
         repo.merge(name)
         assert repo.check()[0] == 1
-        assert f"The last green one, {good[:8]}," in repo.check("--last")[1]
+        said = repo.check("--last")[1]
+        assert "Merged since: 0." in said and f"The last green one, {good[:8]}," in said
 
 
 def test_a_commit_that_passed_stays_green(repo):
