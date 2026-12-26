@@ -13,7 +13,7 @@ from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.team import OxydeTeam, OxydeTeamMember
 from app.schemas.issue import IssueUpdate
 from app.services import notices
-from app.services.notices import RitualModeChanged, GateCompleted, GateRequested, ProjectDeleted, RejectionAnswered, tell
+from app.services.notices import GateCompleted, GateRequested, NoLongerAsked, ProjectDeleted, RejectionAnswered, tell
 from app.services.inbox_service import InboxService
 from app.services.issue_service import ClaimRitualsError, IssueService, TicketRitualsError
 from app.services.ritual_service import RitualService
@@ -800,7 +800,7 @@ class TestReferentsGoAway:
 
         async def broken(self):
             raise RuntimeError("inbox down")
-        monkeypatch.setattr(RitualModeChanged, "notices", broken)
+        monkeypatch.setattr(NoLongerAsked, "settles", broken)
         with pytest.raises(RuntimeError, match="inbox down"):
             await self._switch(gate_claim_ritual, ApprovalMode.AUTO)
         assert (await OxydeRitual.objects.get(id=gate_claim_ritual.id)).approval_mode == ApprovalMode.GATE
@@ -858,7 +858,6 @@ class TestReferentsGoAway:
         for e in entries:
             assert (await OxydeInboxEntry.objects.get(id=e.id)).resolved_at is not None
 
-    @pytest.mark.asks_by_hand("the entry keeps the old words, CHT-2717")
     async def test_other_ritual_edits_leave_the_entry_open(
         self, client, db, test_issue, test_user, auth_headers, gate_claim_ritual,
     ):
@@ -869,9 +868,9 @@ class TestReferentsGoAway:
         await RitualService().update(
             gate_claim_ritual, RitualUpdate(prompt="reworded", approval_mode=ApprovalMode.GATE),
         )
-        assert (await _sync(client, auth_headers, since=cursor))["entries"] == []
-        row = await OxydeInboxEntry.objects.get(id=entry["id"])
-        assert row.resolved_at is None
+        # Sent again for its new words, and still the same open entry (CHT-2717).
+        [again] = (await _sync(client, auth_headers, since=cursor))["entries"]
+        assert (again["id"], again["state"], again["body"]) == (entry["id"], "open", "reworded")
 
     async def test_deleting_the_project_sends_tombstones(
         self, client, db, test_team, test_project, test_issue, test_user, auth_headers, gate_claim_ritual,
