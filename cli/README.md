@@ -245,10 +245,13 @@ What you say may begin with an @mention, so there not every `@` is a file:
 | `@notes.md`, `@./notes`, `@/tmp/x`  | what the file says; refused if it isn't there or has no text |
 | `-` or `@-`                         | standard input; refused if it's empty     |
 | `@alice`, `@alice, please look`     | the words themselves, even where a file is called `alice` (`@./alice` reads that) |
-| `@@./notes.md`                      | the text `@./notes.md`                    |
+| `@ada.smith`, and a file is called that | nothing: it's refused, and says how to write either |
+| `@@./notes.md`, `@@alice`           | the text `@./notes.md`, `@alice`          |
 
 A name with a space in it (`@my notes.md`) is a file only when the file is
-there; write `@./my notes.md`, and a slip is refused. To send text you didn't
+there; write `@./my notes.md`, and a slip is refused. So is a slip in a name with a
+usual text ending, such as `.md`, `.txt` or `.json`. Any other name that isn't
+there (`@notes.pdf`) is sent as it stands. To send text you didn't
 write yourself, whatever it says, pipe it to `-`.
 
 The same goes for the note in `--attest 'ritual:@./note.md'`, for

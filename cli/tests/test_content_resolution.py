@@ -232,6 +232,7 @@ def said(monkeypatch, tmp_path):
     (tmp_path / "two words.md").write_text("Spaced.")
     (tmp_path / "empty.md").write_text(" \n")
     (tmp_path / "docs").mkdir()
+    (tmp_path / "v1.2").mkdir()
     return lambda value: resolve_said_value(None, None, value)
 
 
@@ -254,7 +255,7 @@ def test_said_reads_a_file_or_drops_the_escape(said, value, sent):
 @pytest.mark.parametrize("value", [
     "Done.", "", "-foo", "--", "@", "@@",
     "@quill", "@quill.1a2b3c4d", "@ada.smith", "@docs", "@quill,", "@quill请看",
-    "@quill, please look", "@quill see ./gone.md", "@quill see gone.md", "@quill\nsee notes.md",
+    "@quill, please look", "@quill see ./gone.md", "@quill see gone.md", "@quill\nsee notes.md", "@./x is broken\nplease look", "@v1.2",
     "@@ -1,3 +1,4 @@", "@@ -1 +1 @@\n-a/b\n+c/d",
     "see @notes.md", "@quill " + "x" * 5000,
 ])
@@ -279,7 +280,7 @@ def test_a_dotted_name_that_is_also_a_file_is_refused(said, tmp_path):
 
 @pytest.mark.parametrize("value", [
     "@gone.md", "@GONE.MD", "@gone.yaml", "@gone.csv", "@gone.patch", "@gone.log",
-    "@./gone", "@../gone", "@~/gone.md", "@/tmp/no/such/file", "@sub/gone",
+    "@./gone", "@../gone", "@~/gone.md", "@~/gone", "@/tmp/no/such/file", "@sub/gone",
     "@./my notes.md", "@/tmp/no such/notes.md",
     "@C:\\gone away.md", ".\\gone".join(["@", ""]), "@sub\\gone",
     "@docs/", "@./docs",
