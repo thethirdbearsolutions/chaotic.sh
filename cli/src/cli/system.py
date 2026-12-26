@@ -2209,6 +2209,8 @@ def _snapshot(target: Path, timeout: float = BACKUP_TIMEOUT) -> bool:
             # The copy inherits the WAL flag from the live file; flip the
             # backup to a rollback journal so it is one self-contained
             # file that never grows -wal/-shm sidecars of its own.
+            # Without a -shm file even now: no room for that kills the process.
+            dst.execute("PRAGMA locking_mode=EXCLUSIVE")
             dst.execute("PRAGMA journal_mode=DELETE")
             return dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         finally:
@@ -2303,11 +2305,22 @@ def _need_room(path: Path, size: int) -> None:
     """Raises OSError unless `size` bytes can be written there. By doing it:
     SQLite may keep a full disk to itself, and a quota shows nowhere."""
     with open(path, "wb") as f:
+        path.unlink()  # so that a kill leaves nothing behind
         while size > 0:
             size -= f.write(os.urandom(min(size, 1 << 20)))  # a disk that compresses gains nothing
         f.flush()
         os.fsync(f.fileno())
-    path.unlink()
+
+
+def _need_room_for(backup: Path, target: Path) -> None:
+    """For a copy of it, if a -wal has to be written into that: at most the
+    size of the -wal again. Without one, copying says it if there is none."""
+    wal = _sidecars(backup)[0]
+    if wal.exists() and (size := wal.stat().st_size):
+        try:
+            _need_room(target, backup.stat().st_size + 2 * size + (1 << 16))
+        except OSError as e:
+            raise OSError(f"{e.strerror or e}. The backup was not changed; free some space and try again") from e
 
 
 def _unwritten(database: Path) -> bool:
@@ -2469,25 +2482,22 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         # A journal that a restore killed halfway left beside its copy would
         # be applied to this one.
         _remove_database(staging)
-        with contextlib.suppress(FileNotFoundError):
-            if in_wal := _sidecars(backup_path)[0].stat().st_size:
-                # What is in it is written into the copy: at most its size again.
-                try:
-                    _need_room(staging, backup_path.stat().st_size + 2 * in_wal + (1 << 16))
-                except OSError as e:
-                    raise OSError(f"{e.strerror or e}. The backup was not changed; free some space and try again") from e
+        _need_room_for(backup_path, staging)
         incomplete = _copy_database(backup_path, staging)
-        if incomplete and re.search("disk is full|disk I/O error|unable to open|locked|readonly", incomplete):
-            # Not the backup's fault (CHT-2760).
-            raise OSError(f"{incomplete}. The backup was not changed. The disk may be full or failing")
+        if incomplete:
+            # From the start: SQLite may name an index of the backup after it.
+            if re.match("database or disk is full|disk I/O error|unable to open|database is locked|attempt to write a readonly",
+                        incomplete):
+                raise OSError(f"{incomplete}. The backup was not changed. The disk may be full or failing")
+            _remove_database(staging)
+            _need_room_for(backup_path, staging)  # or it filled up meanwhile, which SQLite may not say
+            _copy_writable(backup_path, staging)  # SQLite may have begun to write into the other
         damage = incomplete or _damage(staging)
         cut_off = _cut_off(backup_path)
         if damage and even_if_damaged and not cut_off:
             console.print(f"[yellow]This backup is damaged ({esc(damage)}). Putting it back all the same.[/yellow]")
             if incomplete:
                 console.print(f"[yellow]What is in {esc(_sidecars(backup_path)[0].name)} could not be read, and is left out.[/yellow]")
-                _remove_database(staging)
-                _copy_writable(backup_path, staging)  # SQLite may have begun to write into the other
         elif damage or cut_off:
             # Better the database that is there than one nothing can read.
             _remove_database(staging)

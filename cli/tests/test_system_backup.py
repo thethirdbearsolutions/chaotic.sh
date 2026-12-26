@@ -860,7 +860,7 @@ class TestWhatARestoreReplacesIsKept:
 
         def run(which="latest", *flags, exit_code=0):
             result = CliRunner().invoke(system.system, ["backup", "--restore", which, *flags])
-            assert result.exit_code == exit_code, result.output
+            assert exit_code in (None, result.exit_code), result.output
             return result.output.replace("\n", " ")
         run.backup, run.db = backup, db
         return run
@@ -1180,11 +1180,27 @@ class TestWhatARestoreReplacesIsKept:
         assert _count(restore.db) == 600
 
     @pytest.mark.parametrize("in_two_parts", [True], indirect=True)
-    def test_nor_is_a_damaged_one_put_back_half(self, restore, in_two_parts, disk):
+    @pytest.mark.parametrize("filled_up_later", [False, True])
+    def test_nor_is_a_damaged_one_put_back_half(self, restore, in_two_parts, disk, monkeypatch, filled_up_later):
+        """SQLite says "malformed database schema" then, and nothing of the disk."""
+        real, looks = system._need_room, []
+
+        def need_room(*a):
+            looks.append(a)
+            if not (filled_up_later and len(looks) % 2):
+                real(*a)
+        monkeypatch.setattr(system, "_need_room", need_room)
         before, (main, wal) = restore.db.read_bytes(), map(len, in_two_parts)
+        said = set()
         for disk.room in range(main, main + 2 * wal, 4096 * 4):
-            assert "free some space" in restore("latest", "--no-copy", "--even-if-damaged", exit_code=1)
-            assert restore.db.read_bytes() == before
+            looks.clear()
+            output = restore("latest", "--no-copy", "--even-if-damaged", exit_code=None if filled_up_later else 1)
+            if "Database restored." in output:
+                break  # there was just enough
+            said |= {len(looks)} if "free some space" in output else set()
+            assert restore.db.read_bytes() == before and "was not replaced" in output
+        assert said == ({2} if filled_up_later else {1})
+        looks.clear()
         disk.room = main + 2 * wal + (1 << 16)
         assert "is damaged" in restore("latest", "--no-copy", "--even-if-damaged")
         with contextlib.closing(sqlite3.connect(restore.db)) as conn:
@@ -1221,6 +1237,12 @@ class TestWhatARestoreReplacesIsKept:
             pytest.skip("root may write to it all the same")
         restore()
         assert _count(restore.db) == 600
+
+    def test_a_name_in_the_error_is_not_the_disk(self, restore, monkeypatch):
+        real = system._copy_database
+        monkeypatch.setattr(system, "_copy_database", lambda *a: real(*a) or "malformed database schema (ix_blocked_disk is full)")
+        restore("latest", "--even-if-damaged")
+        assert _count(restore.db) == 50
 
     def test_a_file_that_lacks_its_wal_is_not_whole(self, restore, monkeypatch):
         """Even if nothing is wrong with what it has."""
