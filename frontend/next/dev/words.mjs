@@ -21,7 +21,7 @@ const lines = () => p.locator('.menu .item .label').allInnerTexts(), top = async
 /** Open the box and type, without Enter. */
 const typed = async (words) => { await press('Control+k'); await p.keyboard.type(words); await p.waitForTimeout(100); await once(words); };
 /** No line twice, and only one that's lit. */
-const once = async (words) => { const l = await p.locator('.menu .item').allInnerTexts(), lit = await p.locator('.menu .item[data-on]').count(); if (new Set(l).size !== l.length || lit !== Math.min(1, l.length)) { bad++; console.log('BAD  the same line twice, or not one lit:', words, JSON.stringify(l), lit); } };
+const once = async (words) => { const [l, lit] = await p.evaluate(() => { const all = [...document.querySelectorAll('.menu .item')]; return [all.map((x) => x.innerText), all.filter((x) => x.hasAttribute('data-on')).length]; }); if (new Set(l).size !== l.length || lit !== Math.min(1, l.length)) { bad++; console.log('BAD  the same line twice, or not one lit:', words, JSON.stringify(l), lit); } };
 const news = async () => (await p.locator('.toast').allInnerTexts()).join(' ');
 const said = async (words) => { await typed(words); await press('Enter'); };
 const people = new Map((await call('GET', `/teams/${seed.team}/roster`)).map((x) => [x.name.split(' ')[0].toLowerCase(), x]));
