@@ -461,8 +461,9 @@ class TestCommands:
         there are changes left, and the server refuses what was made from
         the old one."""
         from cli.api_errors import APIError
-        monkeypatch.setattr("time.sleep", lambda _seconds: None)
         save, others, told = client.set_owner.side_effect, [], []
+        self.waits = []
+        monkeypatch.setattr("time.sleep", self.waits.append)
         kept["id-Ada"] = {**kept["id-Ada"], "updated_at": "t0"}
 
         def server(project, user_id, if_updated_at="not sent", **change):
@@ -506,7 +507,9 @@ class TestCommands:
         others, told = meanwhile
         others += [{**kept["id-Ada"], "updated_at": f"t{n}"} for n in range(1, 9)]
         assert "Run it again" in _run(cli_runner, "add", "me", "--builds", "docs", code=1)
-        assert len(told) == 4
+        assert len(told) == 4 and len(self.waits) == 3 and min(self.waits) > 0
+        said = json.loads(_run(cli_runner, "add", "me", "--builds", "docs", "--json", code=1))
+        assert said["error_code"] == "owner_changed"
 
     def test_another_refusal_is_not_tried_again(self, cli_runner, client, kept):
         from cli.api_errors import APIError
