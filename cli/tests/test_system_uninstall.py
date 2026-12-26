@@ -1,7 +1,6 @@
 """`chaotic system uninstall` (CHT-179): stops the server, removes its
 service, timer, code and logs, and deletes the data only when told to."""
 import json
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
