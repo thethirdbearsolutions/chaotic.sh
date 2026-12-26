@@ -386,6 +386,16 @@ def words(result):
     return [c["id"] for r in news(result)["rooms"] for c in r["comments"]]
 
 
+def test_a_speaker_with_my_name_is_told_apart(run):
+    """Who else is in the room comes from the room, not only from what was said."""
+    class Namesakes(Rooms):
+        def _room(self, *args, **kw):
+            return {**super()._room(*args, **kw), "people": [{"user_id": "me", "user": {"id": "me", "name": "Wren"}}]}
+
+    [room] = json.loads(run(Namesakes({"comments": [ONE]}), "--json").stdout)["rooms"]
+    assert [c["author_name"] for c in room["comments"]] == ["Wren (@wren.wren)"]
+
+
 def test_what_others_say_in_my_room_wakes_me_once(run):
     assert words(run(Rooms({"comments": [ONE, MINE]}), "--json")) == ["c1"]
     quiet = Rooms({"comments": [ONE, MINE]})

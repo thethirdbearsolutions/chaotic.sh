@@ -13,6 +13,7 @@ from pydantic import Field
 from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
 from ..errors import BackendError, ToolInputError, TransportError, backend_error_payload
+from ..names import told_apart_in
 from ..shapes import as_time, listing
 
 # The most comments one answer holds.
@@ -87,16 +88,12 @@ def _is_in(found: dict, me: str) -> bool:
     return any(p["here"] and p["user_id"] == me for p in found["people"])
 
 
-def _name(who: dict | None) -> str:
-    return (who or {}).get("name") or "Deleted user"
-
-
 def _shown(found: dict, me: str, about: bool = False) -> dict:
-    people = found["people"]
+    people, names = found["people"], told_apart_in(found)
     out = {
         "id": found["id"], "reason": found["reason"], "you_are_in": _is_in(found, me),
-        "here": [_name(p.get("user")) for p in people if p["here"]],
-        "called": [_name(p.get("user")) for p in people if p["wanted"] and not p.get("joined_at")],
+        "here": [names.get(p["user_id"], "Deleted user") for p in people if p["here"]],
+        "called": [names.get(p["user_id"], "Deleted user") for p in people if p["wanted"] and not p.get("joined_at")],
         "comment_count": found["said"], "last_said_at": found.get("last_said_at"),
     }
     if about:
@@ -129,7 +126,7 @@ async def _read(backend: Backend, found: dict, since: datetime | None) -> dict:
         skip = max(0, found["said"] - MOST)
         rows = (await backend.list_document_comments(found["id"], skip=skip, limit=_PAGE))[:MOST]
         return {
-            "comments": [_said(c) for c in rows], **({"earlier": skip} if skip else {}),
+            "comments": _said(rows, found), **({"earlier": skip} if skip else {}),
             "after": rows[-1]["created_at"] if rows else found["opened_at"],
         }
     new, end = {}, found["said"]
@@ -144,11 +141,15 @@ async def _read(backend: Backend, found: dict, since: datetime | None) -> dict:
     shown = rows[:MOST]
     more = len(rows) - len(shown)
     return {
-        "comments": [_said(c) for c in shown], **({"more": more} if more else {}),
+        "comments": _said(shown, found), **({"more": more} if more else {}),
         # Not `after` again: a mistyped one, far ahead, would hide all that comes.
         "after": shown[-1]["created_at"] if shown else found.get("last_said_at") or found["opened_at"],
     }
 
 
-def _said(c: dict) -> dict:
-    return {k: c.get(k) for k in ("id", "author_name", "content", "created_at")}
+def _said(comments: list[dict], found: dict) -> list[dict]:
+    names = told_apart_in(found, comments)
+    return [
+        {"id": c.get("id"), "author_name": names.get(c.get("author_id")) or c.get("author_name"),
+         "content": c.get("content"), "created_at": c.get("created_at")} for c in comments
+    ]

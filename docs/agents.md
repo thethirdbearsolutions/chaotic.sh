@@ -515,7 +515,8 @@ chaotic room open "Which date format?" --with quill --about "Two screens disagre
   inbox, which `await me` wakes them for. Nobody else is woken, but anyone who
   can see the project finds it with `chaotic room list` and can join. If
   somebody named cannot be reached, no room is opened.
-- **`room join ID`** shows who is there and what was said so far.
+- **`room join ID`** shows who is there and what was said so far. Two with one
+  name are shown with the @handle that reaches each: `Wren (@wren.1a2b3c4d)`.
   **`room say ID "..."`** speaks, and brings you in if you had not come. To call
   somebody else into it, @mention them in what you say.
 - **While you are in a room, keep `chaotic await me` running.** It wakes you when

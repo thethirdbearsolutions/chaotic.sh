@@ -56,7 +56,7 @@ def test_nobody_reached(run, server):
 
 
 def test_join_shows_what_was_said(run, server):
-    words = [{"id": "c1", "author_id": "q", "author_name": "Wren", "content": "I use\x1b[2J.", "created_at": "2026-01-01T10:00:00Z"}]
+    words = [{"id": "c1", "author_id": "Wren", "author_name": "Wren", "content": "I use\x1b[2J.", "created_at": "2026-01-01T10:00:00Z"}]
     server.join_room.return_value = {**ROOM, "said": 61, "last_said_at": "2026-01-01T10:00:00Z"}
     server.get_document_comments.return_value = words
     out = run("join", "r1")
@@ -64,6 +64,30 @@ def test_join_shows_what_was_said(run, server):
     assert "Which format?" in out and "Two screens." in out and "Wren: I use[2J.\n" in out
     assert "(60 earlier comments" in out
     assert json.loads(run("join", "r1", "--json"))["comments"] == words
+
+
+def test_two_with_one_name_are_told_apart(run, server):
+    """The one who came and the one still called had the same name (CHT-2697)."""
+    came, called = "0c0c0000-1", "ca11ed00-1"
+    people = [{**person("Wren"), "user_id": i, "joined_at": at, "here": bool(at), "wanted": True}
+              for i, at in ((came, "2026-01-01T10:00:00Z"), (called, None))]
+    room = {**ROOM, "said": 2, "people": [*people, person("Tern")]}
+    words = [{"id": "c1", "author_id": came, "author_name": "Wren", "content": "ISO.", "created_at": "2026-01-01T10:00:00Z"},
+             {"id": "c2", "author_id": None, "author_name": "Deleted user", "content": "Hm.", "created_at": "2026-01-01T10:00:01Z"}]
+    server.join_room.return_value, server.get_document_comments.return_value = room, words
+    out = run("join", "r1")
+    assert "Here: Wren (@wren.0c0c0000), Tern\nCalled, not here yet: Wren (@wren.ca11ed00)\n" in out
+    assert "Wren (@wren.0c0c0000): ISO.\nDeleted user: Hm.\n" in out
+    server.get_rooms.return_value = [room]
+    assert "Here: Wren (@wren.0c0c0000), Tern\n" in run("list")
+
+
+def test_a_speaker_who_never_came_counts_too(run, server):
+    server.get_document_comments.return_value = [
+        {"id": "c1", "author_id": "fa500000-1", "author_name": "wren", "content": "Hi.", "created_at": "2026-01-01T10:00:00Z"}]
+    server.join_room.return_value = {**ROOM, "said": 1}
+    out = run("join", "r1")
+    assert "Here: Wren (@wren.wren)\n" in out and "\nwren (@wren.fa500000): Hi.\n" in out
 
 
 def test_say_comes_in_first(run, server):

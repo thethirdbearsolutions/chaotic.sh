@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -194,6 +195,32 @@ def describe(teammate: Teammate, everyone: list[Teammate]) -> str:
     elif teammate.asleep:
         parts.append("asleep")
     return f"{teammate.name or teammate.email or 'unnamed'} ({', '.join(parts)})"
+
+
+def told_apart(who: Iterable[tuple[str | None, str | None]]) -> dict[str, str]:
+    """What to call each of `who`, (id, name) pairs shown together: the
+    name, and where two of them share it, also the @handle that reaches
+    only that one (CHT-2697). Whoever has no id or no name is left out."""
+    names = {i: " ".join(name.split()) for i, name in who if i and name and name.strip()}
+    shared = Counter(map(fold_name, names.values()))
+    starts = Counter(_hex(i)[:SHOWN_ID_LEN] for i in names)
+
+    def handle(i: str) -> str:
+        # The server reads the id in one, whatever the word before it.
+        start = _hex(i)[:SHOWN_ID_LEN]
+        word = folded_handle(names[i].split()[0]) or "agent"
+        return f"{word}.{start if starts[start] == 1 else _hex(i)}"
+
+    return {i: f"{name} (@{handle(i)})" if shared[fold_name(name)] > 1 else name for i, name in names.items()}
+
+
+def told_apart_in(room: dict, comments: Iterable[dict] = ()) -> dict[str, str]:
+    """`told_apart` for a room: whoever is or was in it or is called to it,
+    and whoever wrote `comments`."""
+    return told_apart([
+        *((p["user_id"], (p.get("user") or {}).get("name")) for p in room.get("people") or ()),
+        *((c.get("author_id"), c.get("author_name")) for c in comments),
+    ])
 
 
 _AMBIGUOUS = "Ambiguous: "

@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from chaotic_mcp_tools.names import MAX_LISTED, Teammate, ambiguous_message, find
+from chaotic_mcp_tools.names import MAX_LISTED, Teammate, ambiguous_message, find, told_apart
 
 ALICE = Teammate("a11ce000-1", "Alice", email="alice@example.com", handle="alice")
 OLD = Teammate("01d00000-1", "Search", handle="search.01d00000", is_agent=True, owner="Alice",
@@ -18,6 +18,25 @@ OWNER = Teammate("0e4e7000-1", "Search", handle="search.0e4e7000", is_agent=True
 
 def ids(found):
     return [t.id for t in found]
+
+
+class TestToldApart:
+    def test_only_a_shared_name_gets_a_handle(self):
+        assert told_apart([(OLD.id, "Search"), (NEW.id, " search"), (ALICE.id, "Alice"), (OLD.id, "Search")]) == {
+            OLD.id: "Search (@search.01d00000)", NEW.id: "search (@search.4e300000)", ALICE.id: "Alice"}
+
+    def test_the_handle_finds_that_one(self):
+        for each in (OLD, NEW):
+            handle = told_apart([(OLD.id, "Search it"), (NEW.id, "Search it")])[each.id].split("(")[1].rstrip(")")
+            assert handle.startswith("@search.")
+            assert find([ALICE, OLD, NEW], handle) == [each]
+
+    def test_ids_that_start_alike_are_given_whole(self):
+        one, two = "01d00000-0000-4000-8000-000000000001", "01d00000-0000-4000-8000-000000000002"
+        assert told_apart([(one, "探す"), (two, "探す")])[one] == "探す (@agent.01d00000000040008000000000000001)"
+
+    def test_nobody_and_the_nameless_are_left_out(self):
+        assert told_apart([(None, "Deleted user"), (None, "Deleted user"), ("a", None), ("b", " ")]) == {}
 
 
 class TestFind:
