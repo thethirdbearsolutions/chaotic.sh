@@ -78,6 +78,7 @@ class UnattendedRun:
         self.blame = False  # the new version ran, so a failure is its own
         self.intact = True  # the old version and its data are as they were
         self.answering = True
+        self.finishing: str | None = None  # the version of an earlier upgrade, which may stay
         # What earlier runs left, read before this one writes anything.
         before = read_record()
         self.failed = {key: before.get(key) for key in ("failed_commit", "failed_at", "failed_step")}
@@ -154,6 +155,11 @@ def phase(name: str, *, from_commit: str | None = None, to_commit: str | None = 
 def rolled_back(complete: bool) -> None:
     if _run is not None:
         _run.intact = complete
+
+
+def finishing(commit: str) -> None:
+    if _run is not None:
+        _run.finishing = commit
 
 
 def frontend(ok: bool, message: str) -> None:
@@ -283,6 +289,17 @@ def check_server(ops: ServerOps, commit: str | None, unfinished: bool = False) -
     if _run.down:
         _run.reason = "An earlier upgrade stopped partway and the server could not be started again."
         raise SystemExit(1)
+
+
+def it_answers() -> None:
+    """The version of an unfinished upgrade does, after all."""
+    if _run is not None:
+        _run.answering = True
+
+
+def handed_over_to() -> str | None:
+    """The version that the installed CLI handed this run over to install."""
+    return os.environ.get(HANDED_OVER_ENV) if _run is not None else None
 
 
 def failed_before(commit: str) -> bool:
@@ -544,6 +561,9 @@ def _finish(ops: ServerOps, run: UnattendedRun, code: int) -> int:
 def _state_after(ops: ServerOps, run: UnattendedRun) -> str:
     """What is running now that a stopped upgrade failed, checked rather
     than assumed."""
+    if run.finishing and _answers_as(ops, run.finishing):
+        run.down = False
+        return f"The server is still running {run.finishing[:8]}, and answers. The next run tries again."
     short = (run.from_commit or "")[:8]
     back = _answers_as(ops, run.from_commit)
     # One that was dead before, and was put back whole, is as this run found
