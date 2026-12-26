@@ -230,6 +230,19 @@ Resolution rules:
 Stdin can only be consumed once per command; if multiple flags pass `-`,
 the second sees EOF.
 
+The commands that post what you say (`issue comment`, `doc comment`, their
+`comment-edit`, and `room open`, `say` and `end`) take `-` and `@FILE` too:
+
+```bash
+chaotic issue comment CHT-11 @./notes.md
+chaotic room say ROOM_ID - < notes.md
+```
+
+What you say may begin with an @mention, so there `@` means a file only when
+that file exists. `@alice, please look` is posted as it is. A path to a file
+that isn't there (`@./nots.md`) is refused, and so is a file with no text in
+it. To post such a path itself, write `@@./notes.md`.
+
 ## Which team and project a command is for
 
 The first of these that names one is used:

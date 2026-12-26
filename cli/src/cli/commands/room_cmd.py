@@ -8,7 +8,7 @@ import click
 
 from .. import session_identity
 from . import await_me
-from .shared import print_warnings
+from .shared import print_warnings, resolve_said_value
 
 #: Comments shown to somebody who joins, and rooms in a list; the web app has them all.
 SHOWN = 50
@@ -79,10 +79,10 @@ def register(cli):
         """
 
     @room.command("open")
-    @click.argument("reason")
+    @click.argument("reason", callback=resolve_said_value)
     @click.option("--with", "wanted", multiple=True, metavar="HANDLE",
                   help="Call this person or agent, by their @mention handle. Repeat it for more")
-    @click.option("--about", help="More, in Markdown, for whoever walks in")
+    @click.option("--about", help="More, in Markdown, for whoever walks in; @FILE reads a file, - reads stdin", callback=resolve_said_value)
     @project_option
     @m.require_auth
     @m.handle_error
@@ -166,13 +166,15 @@ def register(cli):
 
     @room.command("say")
     @click.argument("room_id")
-    @click.argument("text")
+    @click.argument("text", callback=resolve_said_value)
     @m.require_auth
     @m.handle_error
     def room_say(room_id, text):
         """Say something in a room; you come in if you had not.
 
         Everyone in it hears. To call somebody who is not, @mention them.
+        TEXT is the words themselves, or @FILE to say what a file says, or -
+        for standard input.
         """
         if not text.strip():
             raise click.UsageError("Say something: TEXT is blank.")
@@ -200,7 +202,7 @@ def register(cli):
 
     @room.command("end")
     @click.argument("room_id")
-    @click.argument("outcome")
+    @click.argument("outcome", callback=resolve_said_value)
     @m.require_auth
     @m.handle_error
     def room_end(room_id, outcome):

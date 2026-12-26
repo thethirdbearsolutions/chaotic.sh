@@ -5,6 +5,7 @@ lookups), display helpers, and other shared utilities. Decorators and resolvers
 that call config functions (get_current_team, get_token, etc.) remain in
 cli.main because existing tests patch those via the cli.main namespace.
 """
+import os
 import re
 import sys
 
@@ -263,6 +264,52 @@ def resolve_content_value(ctx, param, value):
                 f"Could not read content from {path!r}: {exc.strerror or exc}"
             )
     return value
+
+
+# Endings of a file somebody writes a comment in. A handle may hold a dot
+# too (`@quill.1a2b3c4d`), so not every dot makes a file's name.
+_TEXT_FILE_ENDINGS = (".md", ".markdown", ".txt", ".text", ".rst", ".log", ".json", ".html")
+
+
+def _names_a_file(value: str) -> bool:
+    """Whether VALUE as a whole is `@` and a file's name, not a mention."""
+    path = value[1:]
+    if not value.startswith("@") or not path or "\n" in path:
+        return False
+    if os.path.exists(path) and not os.path.isdir(path):
+        return True
+    # A mention has no slash in it, so this is a path with a slip in it.
+    return not re.search(r"\s", path) and ("/" in path or "\\" in path or path.lower().endswith(_TEXT_FILE_ENDINGS))
+
+
+def resolve_said_value(ctx, param, value):
+    """Click callback: `resolve_content_value` for words that are posted,
+    where a text may well begin with an @mention (CHT-2728).
+
+      ``-``           read stdin to EOF
+      ``@<path>``     read that file, when it is there; one word that can only
+                      be a path (a slash, or an ending like .md) is refused
+                      when it is not
+      ``@@<path>``    post ``@<path>`` itself, where that would be read or refused
+      anything else   posted as it is: "@alice, please look", a pasted "@@ -1 +1 @@"
+
+    Refuses a file or a stdin with nothing in it. The newline a file ends
+    with is left out.
+    """
+    if not value:
+        return value
+    if value.startswith("@@") and _names_a_file(value[1:]):
+        return value[1:]
+    if value != "-" and not _names_a_file(value):
+        return value
+    try:
+        text = resolve_content_value(ctx, param, value)
+    except click.UsageError as exc:
+        raise click.UsageError(f"{exc.format_message()}. Nothing was posted. To post it as it stands, type @{value}")
+    if not text.strip():
+        source = "standard input" if value == "-" else repr(value[1:])
+        raise click.UsageError(f"Nothing was posted: {source} has no text in it.")
+    return text.rstrip("\r\n")
 
 
 def status_color_markup(status: str) -> str:

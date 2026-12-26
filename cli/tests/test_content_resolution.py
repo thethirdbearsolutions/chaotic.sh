@@ -219,3 +219,97 @@ def test_team_create_binary_file_json_emits_error_json(patched_for_integration, 
     assert result.exit_code == 2
     data = json_mod.loads(result.stdout)
     assert str(binary) in data['error']
+
+
+# ── Words that are posted, which may begin with an @mention (CHT-2728) ───────
+
+
+@pytest.fixture
+def said(monkeypatch, tmp_path):
+    from cli.commands.shared import resolve_said_value
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "notes.md").write_text("From the file.\n\nTwo parts.\n")
+    (tmp_path / "two words.md").write_text("Spaced.")
+    (tmp_path / "empty.md").write_text(" \n")
+    (tmp_path / "docs").mkdir()
+    return lambda value: resolve_said_value(None, None, value)
+
+
+@pytest.mark.parametrize("value, posted", [
+    ("@notes.md", "From the file.\n\nTwo parts."),
+    ("@./notes.md", "From the file.\n\nTwo parts."),
+    ("@two words.md", "Spaced."),
+    ("@@notes.md", "@notes.md"),
+    ("@@./gone.md", "@./gone.md"),
+])
+def test_said_reads_a_file(said, value, posted):
+    assert said(value) == posted
+
+
+@pytest.mark.parametrize("value", [
+    "Done.", "", "-foo", "--", "@", "@@",
+    "@quill", "@quill.1a2b3c4d", "@ada.smith", "@docs",
+    "@quill, please look", "@quill see ./gone.md", "@quill\nsee notes.md",
+    "@@quill", "@@ -1,3 +1,4 @@", "@@ -1 +1 @@\n-a/b\n+c/d",
+    "see @notes.md", "@quill " + "x" * 5000,
+])
+def test_said_leaves_other_text_alone(said, value):
+    assert said(value) == value
+
+
+@pytest.mark.parametrize("value", ["@gone.md", "@./gone", "@/tmp/no/such/file", "@docs/"])
+def test_said_refuses_a_path_with_nothing_there(said, value):
+    with pytest.raises(click.UsageError) as exc:
+        said(value)
+    assert "Nothing was posted" in str(exc.value)
+    assert f"type @{value}" in str(exc.value)
+
+
+def test_said_reads_stdin_and_refuses_an_empty_one(said, monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.StringIO("piped in\n"))
+    assert said("-") == "piped in"
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with pytest.raises(click.UsageError, match="standard input has no text"):
+        said("-")
+    with pytest.raises(click.UsageError, match="has no text"):
+        said("@empty.md")
+
+
+# Every argument that takes somebody's words.
+SAYING = [
+    ("issue", "comment", "content"), ("issue", "comment-edit", "content"),
+    ("doc", "comment", "content"), ("doc", "comment-edit", "content"),
+    ("room", "say", "text"), ("room", "end", "outcome"),
+    ("room", "open", "reason"), ("room", "open", "about"),
+]
+
+
+@pytest.mark.parametrize("group, command, name", SAYING)
+def test_what_is_said_can_come_from_a_file(group, command, name):
+    from cli.main import cli
+    found = cli.commands[group].commands[command]
+    param = next(p for p in found.params if p.name == name)
+    assert param.callback.__name__ == "resolve_said_value"
+
+
+@pytest.mark.parametrize("value, posted", [("@{file}", "From a file."), ("@quill, look", "@quill, look")])
+def test_issue_comment_posts_the_words_not_the_name(patched_for_integration, tmp_path, value, posted):
+    runner, _ = patched_for_integration
+    file = tmp_path / "notes.md"
+    file.write_text("From a file.\n")
+    from cli.main import cli, client
+    client.get_issue_by_identifier = MagicMock(return_value={"id": "i1", "identifier": "ENG-1"})
+    client.create_comment = MagicMock(return_value={"id": "c1"})
+    result = runner.invoke(cli, ["issue", "comment", "ENG-1", value.format(file=file)])
+    assert result.exit_code == 0, result.output
+    client.create_comment.assert_called_once_with("i1", posted)
+
+
+def test_issue_comment_with_a_missing_file_posts_nothing(patched_for_integration):
+    runner, _ = patched_for_integration
+    from cli.main import cli, client
+    client.create_comment = MagicMock()
+    result = runner.invoke(cli, ["issue", "comment", "ENG-1", "@./gone.md"])
+    assert result.exit_code == 2
+    assert "Nothing was posted" in result.output
+    client.create_comment.assert_not_called()

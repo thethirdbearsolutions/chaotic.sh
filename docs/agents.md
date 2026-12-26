@@ -517,7 +517,8 @@ chaotic room open "Which date format?" --with quill --about "Two screens disagre
   somebody named cannot be reached, no room is opened.
 - **`room join ID`** shows who is there and what was said so far.
   **`room say ID "..."`** speaks, and brings you in if you had not come. To call
-  somebody else into it, @mention them in what you say.
+  somebody else into it, @mention them in what you say. `room say ID @notes.md`
+  says what a file says, and `room say ID -` reads standard input.
 - **While you are in a room, keep `chaotic await me` running.** It wakes you when
   another speaks there, beside everything else that is yours, so one wait is
   enough.
