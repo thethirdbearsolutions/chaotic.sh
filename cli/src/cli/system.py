@@ -4484,9 +4484,9 @@ def system_uninstall(ctx, keep_data, yes):
     if service_path is not None:
         console.print(f"  its service ({esc(service_path)}), stopped first")
     if timer:
-        console.print("  its nightly auto-upgrade timer")
+        console.print("  its auto-upgrade timer")
     console.print(f"  its code ({esc(SERVER_DIR)}), logs ({esc(LOGS_DIR)}) and old service files")
-    console.print("  the chaotic command's link to it, if it points there")
+    console.print(f"  its settings ({esc(SERVER_JSON)}), which a new install writes afresh")
     if not _confirm_action("Remove the server?", default=False):
         console.print("Nothing was changed.")
         return
@@ -4507,7 +4507,8 @@ def system_uninstall(ctx, keep_data, yes):
         if not auto_upgrade._remove_units():
             console.print("[red]The auto-upgrade timer is still running. Stop it with: "
                           f"systemctl --user stop {esc(auto_upgrade.TIMER)}[/red]")
-            console.print("then run this command again. The server is stopped; nothing else was removed.")
+            console.print("then run this command again. The server is stopped and the timer's unit files are gone; "
+                          "its code and data are untouched.")
             raise SystemExit(1)
         console.print("Auto-upgrade timer removed.")
 
@@ -4521,14 +4522,15 @@ def system_uninstall(ctx, keep_data, yes):
         path.unlink(missing_ok=True)
     console.print("Server code and logs removed.")
 
+    # Not reused by a new install, which writes its own (key and settings).
+    SERVER_JSON.unlink(missing_ok=True)
     if keep_data:
-        kept = [str(p) for p in (DATA_DIR, SERVER_JSON) if p.exists()]
-        if kept:
-            console.print(f"Kept {esc(' and '.join(kept))}.")
+        if DATA_DIR.exists():
+            console.print(f"Kept {esc(DATA_DIR)}.")
+        _say_cli_still_points(port)
     else:
         _delete_data()
-
-    _forget_local_server(port, signed_out=not keep_data)
+        _forget_local_server(port)
     console.print("[green]The local Chaotic server is uninstalled.[/green]")
 
 
@@ -4567,9 +4569,8 @@ def _uninstall_leftover_data(keep_data: bool | None) -> None:
                            "This cannot be undone.", default=False):
         console.print("Nothing was changed.")
         return
-    port = load_server_json().get("port", DEFAULT_PORT)
     _delete_data()
-    _forget_local_server(port, signed_out=True)
+    _forget_local_server(None)
 
 
 def _service_file_or_none() -> Path | None:
@@ -4599,20 +4600,32 @@ def _remove_service_file(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def _forget_local_server(port, signed_out: bool) -> None:
-    """The CLI stops pointing at the server it no longer has: install set
-    this profile's api_url to it. Its token and current team go too when
-    its accounts were deleted."""
+def _say_cli_still_points(port) -> None:
+    """Data kept: the CLI keeps its address and sign-in, for a reinstall."""
+    if load_global_config().get("api_url") == f"http://localhost:{port}/api":
+        console.print(f"The chaotic command still points at http://localhost:{esc(port)}/api, "
+                      "ready for a new install.")
+
+
+def _forget_local_server(port: int | None) -> None:
+    """The data is gone, so the CLI's sign-in to it is too: install set
+    this profile's api_url to the server, and its token and current team
+    and project were for accounts that no longer exist. With no port
+    known (an earlier --keep-data run removed server.json), any
+    http://localhost:<port>/api is taken as this server's."""
     config = load_global_config()
-    if config.get("api_url") != f"http://localhost:{port}/api":
+    url = config.get("api_url")
+    if port is not None:
+        ours = url == f"http://localhost:{port}/api"
+    else:
+        ours = isinstance(url, str) and re.fullmatch(r"http://localhost:\d+/api", url) is not None
+    if not ours:
         return
-    config.pop("api_url", None)
-    if signed_out:
-        for key in ("token", "current_team", "current_project"):
-            config.pop(key, None)
+    for key in ("api_url", "token", "current_team", "current_project"):
+        config.pop(key, None)
     save_global_config(config)
-    console.print("Cleared the chaotic command's server address, which was this server. "
-                  "`chaotic config set-url URL` points it at another.")
+    console.print("Signed the chaotic command out of it. With no address set it uses the default, "
+                  f"http://localhost:{DEFAULT_PORT}/api: `chaotic config set-url URL` points it elsewhere.")
 
 
 def _mark_stopped_by_hand() -> None:

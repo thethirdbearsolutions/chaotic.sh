@@ -74,7 +74,8 @@ def test_keep_data_removes_the_server_and_keeps_the_data(home):
     assert not home["server"].exists() and not (home["root"] / "logs").exists()
     assert not home["service"].exists()
     assert (home["data"] / "chaotic.db").exists()
-    assert (home["root"] / "server.json").exists()
+    # A new install writes its own: keeping it would only mislead.
+    assert not (home["root"] / "server.json").exists()
     assert "Kept " in result.output
     result.stop_service.assert_called_once()
 
@@ -134,13 +135,14 @@ def test_the_cli_forgets_the_local_server(home):
     result = _run(home, ["--yes", "--delete-data"], config=config)
     assert result.exit_code == 0, result.output
     assert result.saved_config == {"other": 1}
-    assert "Cleared the chaotic command's server address" in result.output
+    assert "Signed the chaotic command out" in result.output
 
 
-def test_a_kept_account_keeps_its_token(home):
+def test_kept_data_keeps_the_cli_pointing_there(home):
     config = {"api_url": "http://localhost:24300/api", "token": "t"}
     result = _run(home, ["--yes", "--keep-data"], config=config)
-    assert result.saved_config == {"token": "t"}
+    assert result.saved_config is None
+    assert "still points at http://localhost:24300/api" in result.output
 
 
 def test_a_cli_pointed_elsewhere_is_left_alone(home):
@@ -227,10 +229,11 @@ def test_kept_data_can_be_deleted_later(home):
     import shutil
     shutil.rmtree(home["server"])
     home["service"].unlink()
-    config = {"api_url": "http://localhost:24300/api", "token": "t"}
+    (home["root"] / "server.json").unlink()  # the earlier run removed it
+    config = {"api_url": "http://localhost:24301/api", "token": "t", "current_team": "T"}
     result = _run(home, ["--yes", "--delete-data"], config=config)
     assert result.exit_code == 0, result.output
-    assert not home["data"].exists() and not (home["root"] / "server.json").exists()
+    assert not home["data"].exists()
     assert result.saved_config == {}
 
 
