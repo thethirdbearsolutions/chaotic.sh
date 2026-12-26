@@ -1793,7 +1793,7 @@ class RitualService:
         if not note:
             raise ValueError("A rejection needs a reason.")
 
-        undone = None
+        undone = intent = None
         try:
             async with atomic():
                 # Take SQLite's writer lock before reading (CHT-1617). A
@@ -1859,9 +1859,10 @@ class RitualService:
                             attested_by_id=intent.requested_by_id,
                             attested_at=intent.requested_at,
                         )
-                    elif attestation is not None and attestation.claimed_unapproved_at is not None:
-                        # Claimed ahead of its review, before the ritual
-                        # became a GATE: the claim is what waits on it.
+                    elif attestation is not None:
+                        # Attested before the ritual became a GATE: the
+                        # answer waits on it (CHT-2670), or the claim made
+                        # ahead of its review.
                         record = dict(
                             attested_by_id=attestation.attested_by, attested_at=attestation.attested_at,
                         )
@@ -1926,6 +1927,7 @@ class RitualService:
                 if project is not None:
                     await tell(RitualRejected(
                         ritual=ritual, issue=issue, team_id=project.team_id, rejection=rejection, undone=undone,
+                        nothing_waits=intent is None,
                     ))
         except IntegrityError:
             # uq_ritual_rejection_outstanding: a concurrent reject of the
@@ -1971,11 +1973,16 @@ class RitualService:
             )
         await self._validate_not_agent_for_gate(ritual, user_id)
         self._validate_note(ritual, note)
-        artifact_ref = await self._sprint_artifact(ritual, sprint_id, user_id, document_id, url)
-
         ritual_id = ritual.id
-
         existing = await self.get_attestation(ritual_id, sprint_id)
+        if existing and existing.artifact_ref:
+            # Theirs, whose answer it is: the first one's evidence stays.
+            artifact_ref = existing.artifact_ref
+            if existing.approved_at is None and (document_id or url):
+                _say(warnings, "The first answer's link was kept; yours was not saved. Say it in your note instead.")
+        else:
+            artifact_ref = await self._sprint_artifact(ritual, sprint_id, user_id, document_id, url)
+
         if existing and existing.approved_at is not None:
             _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))  # as in attest
             return existing
@@ -1993,8 +2000,7 @@ class RitualService:
                         id=existing.id, approved_at__isnull=True,
                     ).update(
                         approved_by=user_id, approved_at=now, approval_note=(note or "").strip() or None,
-                        # Theirs, whose answer it is: the first one's evidence stays.
-                        artifact_ref=existing.artifact_ref or artifact_ref,
+                        artifact_ref=artifact_ref,
                     )
                     attestation = await self.get_attestation(ritual_id, sprint_id)
                     if not updated:

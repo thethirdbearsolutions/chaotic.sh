@@ -886,27 +886,34 @@ export async function completeSprint(sprintId) {
 // Limbo Management
 // ============================================================================
 
+// Which load `limboStatus` is from, and the newest one asked for.
+let limboShown = 0;
+let limboAsked = 0;
 let limboLoad = null;
 
-/** Done when the newest load is, so that what a caller then reads is the latest. */
+/** Done when the newest load is, so that what a caller then reads is the
+ * latest: true when it was read, false when the server couldn't be asked. */
 export function loadLimboStatus() {
     const projectId = getCurrentProject();
-    if (!projectId) return Promise.resolve();
-    const load = readLimboStatus(projectId, () => limboLoad === load);
-    limboLoad = load;
-    return load;
+    if (!projectId) return Promise.resolve(false);
+    limboLoad = readLimboStatus(projectId, ++limboAsked);
+    return limboLoad;
 }
 
-async function readLimboStatus(projectId, isNewest) {
+async function readLimboStatus(projectId, asked) {
     try {
         const status = await api.getLimboStatus(projectId);
-        if (!isNewest()) return await limboLoad;
-        if (getCurrentProject() !== projectId) return;
-        limboStatus = status;
-        renderLimboBanner();
+        // Not over a newer answer, or on another project's page.
+        if (asked > limboShown && getCurrentProject() === projectId) {
+            limboShown = asked;
+            limboStatus = status;
+            renderLimboBanner();
+        }
     } catch (e) {
         console.error('Failed to load limbo status:', e);
     }
+    if (asked !== limboAsked) await limboLoad;
+    return limboShown >= asked;
 }
 
 const pendingCount = () => `${limboStatus.pending_rituals.length} ritual(s) pending`;
@@ -945,7 +952,6 @@ function renderLimboBanner() {
 }
 
 function showLimboModal(sprint) {
-    const projectId = getCurrentProject();
     document.getElementById('modal-title').textContent = 'Sprint In Limbo';
     document.getElementById('modal-content').innerHTML = `
         <div class="limbo-modal">
@@ -967,41 +973,36 @@ function showLimboModal(sprint) {
         </div>
     `;
     showModal();
-    loadLimboRituals(projectId);
+    loadLimboStatus().then(read => { if (read) drawLimboRituals(); });
 }
 
-async function loadLimboRituals(projectId) {
-    try {
-        const status = await api.getLimboStatus(projectId);
-        const container = document.getElementById('limbo-rituals-list');
-        if (!container) return;
+function drawLimboRituals() {
+    const container = document.getElementById('limbo-rituals-list');
+    if (!container) return;
 
-        if (status.pending_rituals.length === 0) {
-            container.innerHTML = '<p>No pending rituals.</p>';
-            return;
-        }
-
-        container.innerHTML = status.pending_rituals.map(r => `
-            <div class="limbo-ritual-item">
-                <div class="ritual-status">
-                    ${r.attestation ?
-                        (r.attestation.approved_at ?
-                            '<span class="ritual-done">\u2713</span>' :
-                            '<span class="ritual-pending">\u23F3</span>') :
-                        '<span class="ritual-todo">\u25CB</span>'}
-                </div>
-                <div class="ritual-info">
-                    <div class="ritual-name">${escapeHtml(r.name)} <span class="ritual-mode">(${escapeHtml(whoLabel(r.approval_mode))})</span></div>
-                    ${renderWhoMayAnswer(r)}
-                    ${renderWhoHasIt(r)}
-                    <div class="ritual-prompt markdown-body">${renderMarkdown(r.prompt)}</div>
-                    ${renderAttestationNote(r.attestation)}
-                </div>
-            </div>
-        `).join('');
-    } catch (e) {
-        console.error('Failed to load limbo rituals:', e);
+    if (limboStatus.pending_rituals.length === 0) {
+        container.innerHTML = '<p>No pending rituals.</p>';
+        return;
     }
+
+    container.innerHTML = limboStatus.pending_rituals.map(r => `
+        <div class="limbo-ritual-item">
+            <div class="ritual-status">
+                ${r.attestation ?
+                    (r.attestation.approved_at ?
+                        '<span class="ritual-done">\u2713</span>' :
+                        '<span class="ritual-pending">\u23F3</span>') :
+                    '<span class="ritual-todo">\u25CB</span>'}
+            </div>
+            <div class="ritual-info">
+                <div class="ritual-name">${escapeHtml(r.name)} <span class="ritual-mode">(${escapeHtml(whoLabel(r.approval_mode))})</span></div>
+                ${renderWhoMayAnswer(r)}
+                ${renderWhoHasIt(r)}
+                <div class="ritual-prompt markdown-body">${renderMarkdown(r.prompt)}</div>
+                ${renderAttestationNote(r.attestation)}
+            </div>
+        </div>
+    `).join('');
 }
 
 /**
@@ -1015,9 +1016,8 @@ export async function refreshOpenLimbo() {
     const inDialog = (what) => (isModalOpen() ? document.querySelector(what) : null);
     if (!inDialog('.limbo-details, #limbo-rituals-list') && !document.getElementById('limbo-banner')) return;
     const projectId = getCurrentProject();
-    await loadLimboStatus();
-    if (getCurrentProject() !== projectId) return;
-    if (inDialog('#limbo-rituals-list')) await loadLimboRituals(projectId);
+    if (!await loadLimboStatus() || getCurrentProject() !== projectId) return;
+    if (inDialog('#limbo-rituals-list')) drawLimboRituals();
     const details = inDialog('.limbo-details');
     if (!details) return;
     // A redraw replaces the button somebody was about to press.
@@ -1138,7 +1138,7 @@ function renderRitualActions(ritual, projectId) {
     if (ritual.approval_mode === 'gate') {
         return `
             <div class="ritual-actions">
-                <button class="btn btn-small btn-primary" data-action="complete-gate-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-project-id="${escapeAttr(projectId)}" data-ritual-name="${escapeAttr(ritual.name)}" data-ritual-artifact="${escapeAttr(ritual.artifact || '')}" data-ritual-note-required="${ritual.note_required ? '1' : ''}">Complete</button>
+                <button class="btn btn-small btn-primary" data-action="complete-gate-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-project-id="${escapeAttr(projectId)}" data-ritual-name="${escapeAttr(ritual.name)}" data-ritual-artifact="${escapeAttr(ritual.attestation?.artifact_ref ? '' : ritual.artifact || '')}" data-ritual-note-required="${ritual.note_required ? '1' : ''}">Complete</button>
             </div>
         `;
     }

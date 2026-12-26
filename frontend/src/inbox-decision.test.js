@@ -1365,6 +1365,12 @@ describe('an answer to what has become a gate since (CHT-2670)', () => {
             expect(el.querySelector('.ticket-gate-attestation')).not.toBeNull();
         });
 
+    it('still shows the answer once it is settled', async () => {
+        await openRow(REVIEW, { pending_rituals: [{ ...RITUAL, approval_mode: 'gate' }], completed_rituals: [] });
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        expect(row(REVIEW.id).querySelector('.ticket-gate-attestation')).not.toBeNull();
+    });
+
     it('does so for a sprint ritual', async () => {
         api.getLimboStatus.mockResolvedValue({ in_limbo: true, pending_rituals: [
             { id: 'sr-1', name: 'retro', prompt: 'Held?', approval_mode: 'gate', attestation: answered }] });

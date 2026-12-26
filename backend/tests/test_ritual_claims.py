@@ -338,7 +338,8 @@ async def test_the_first_answers_link_stays_when_somebody_signs_it_off(call, cre
     path = f"/rituals/{review.id}"
     await call("POST", f"{path}/attest", {"note": "Read", "url": "https://example.com/theirs"}, headers)
     await OxydeRitual.objects.filter(id=review.id).update(approval_mode=ApprovalMode.GATE)
-    await call("POST", f"{path}/complete", {"note": "Yes", "url": "https://example.com/mine"})
+    signed = await call("POST", f"{path}/complete", {"note": "Yes", "url": "https://example.com/mine"})
+    assert "yours was not saved" in str(signed["warnings"])
     row = await OxydeRitualAttestation.objects.get(ritual_id=review.id, sprint_id=limbo.id)
     assert (row.attested_by, row.artifact_ref) == (tern.id, "https://example.com/theirs")
 

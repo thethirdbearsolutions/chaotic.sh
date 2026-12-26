@@ -1107,6 +1107,11 @@ describe('ws-handlers.js', () => {
         });
     });
 
+    it("a sprint's change refreshes an open limbo (CHT-2668)", () => {
+        dispatch({ type: 'updated', entity: 'sprint', data: { id: 's1', name: 'Sprint 2' } });
+        expect(refreshOpenLimbo).toHaveBeenCalledOnce();
+    });
+
     describe('attestation', () => {
         it('of a sprint ritual refreshes the limbo, and no ticket (CHT-2668)', () => {
             openIssueDetail('issue-1');

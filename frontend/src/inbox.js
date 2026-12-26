@@ -1447,7 +1447,7 @@ function renderDecisionBody(entry) {
         body: r.prompt
             ? `<div class="inbox-expanded-body inbox-expanded-markdown"><div class="markdown-body">${renderMarkdown(r.prompt)}</div></div>`
             : '',
-        after: renderAttestation(r) + state, // answered while it was a review
+        after: renderAttestation(r) + earlierRejection(r) + state, // answered while it was a review
     };
 }
 
@@ -1499,7 +1499,7 @@ function renderSettledDecisionBody(entry) {
         body: r.prompt
             ? `<div class="inbox-expanded-body inbox-expanded-markdown"><div class="markdown-body">${renderMarkdown(r.prompt)}</div></div>`
             : '',
-        after,
+        after: renderAttestation(r) + after,
     };
 }
 
@@ -1587,7 +1587,8 @@ function renderDecisionActions(entry) {
             busy: decisionInFlight.has(entry.id),
             data: {
                 entryId: entry.id, ritualId: r.id, projectId: entry.project_id, ritualName: r.name,
-                ...(mode === 'gate' ? { ritualArtifact: r.artifact || '' } : {}),
+                // The first answer's link is kept, so none is asked for.
+                ...(mode === 'gate' ? { ritualArtifact: r.attestation?.artifact_ref ? '' : r.artifact || '' } : {}),
             },
         });
     }
@@ -1769,7 +1770,7 @@ export function showInboxCommentModal(entryId) {
                 <textarea id="inbox-comment-text" rows="5" required aria-describedby="inbox-comment-help"
                     placeholder="${escapeAttr(r ? 'Questions, or what has to change.' : 'Your comment')}"></textarea>
                 <p class="form-help" id="inbox-comment-help">${canDecideHere
-                    ? `Comment posts it on ${escapeHtml(ref)}; ${entry.kind === 'gate_pending' ? 'Comment and sign off saves it as the sign-off note' : 'Approve with this note sends it to whoever asked, with the approval, and an @mention in it notifies nobody else'}.`
+                    ? `Comment posts it on ${escapeHtml(ref)}; ${decisionMode(entry, r) === 'gate' ? 'Comment and sign off saves it as the sign-off note' : 'Approve with this note sends it to whoever asked, with the approval, and an @mention in it notifies nobody else'}.`
                     : `Posted on ${escapeHtml(ref)}.`}${r ? ' To stop it until something changes, use Send back instead.' : ''}</p>
                 <p class="form-error hidden" id="inbox-comment-error" role="alert">Add a comment first.</p>
             </div>

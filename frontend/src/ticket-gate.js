@@ -137,7 +137,7 @@ function rejectionLine(rej) {
 /** A re-attested review keeps the send-back it answers, as context (CHT-1606). */
 export function earlierRejection(r) {
     const rej = r && r.last_rejection;
-    if (!rej || !rej.superseded_at || !isAwaitingApproval(r)) return '';
+    if (!rej || !rej.superseded_at || !r.attestation || r.attestation.approved_at) return '';
     return `<div class="ticket-gate-earlier">Sent back before: ${rejectionLine(rej)}</div>`;
 }
 

@@ -1532,6 +1532,46 @@ describe('refreshOpenLimbo (CHT-2668)', () => {
         expect(document.querySelector('.limbo-details').textContent).toContain('Wren (agent) has it');
     });
 
+    it('keeps an answer it has when the next load fails', async () => {
+        let first;
+        api.getLimboStatus.mockReturnValueOnce(new Promise(resolve => { first = resolve; }));
+        const older = refreshOpenLimbo();
+        api.getLimboStatus.mockRejectedValueOnce(new Error('down'));
+        await refreshOpenLimbo();
+        first(limbo(wren));
+        await older;
+        expect(document.querySelector('.limbo-details').textContent).toContain('Wren (agent) has it');
+    });
+
+    it('waits for the newest load when an older one fails', async () => {
+        api.getLimboStatus.mockRejectedValueOnce(new Error('down'));
+        const older = loadLimboStatus();
+        api.getLimboStatus.mockResolvedValue(limbo(null, { in_limbo: false, pending_rituals: [] }));
+        loadLimboStatus();
+        expect(await older).toBe(true);
+        expect(getLimboStatus().in_limbo).toBe(false);
+    });
+
+    it('draws the "Sprint In Limbo" list from the newest answer, with one request each', async () => {
+        document.getElementById('modal-content').innerHTML = '<div id="limbo-rituals-list"></div>';
+        let first;
+        api.getLimboStatus.mockReturnValueOnce(new Promise(resolve => { first = resolve; }));
+        const older = refreshOpenLimbo();
+        api.getLimboStatus.mockResolvedValue(limbo(wren));
+        await refreshOpenLimbo();
+        first(limbo(null));
+        await older;
+        expect(document.getElementById('limbo-rituals-list').textContent).toContain('Wren (agent) has it');
+        expect(api.getLimboStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks for no second link when the answer has one', async () => {
+        api.getLimboStatus.mockResolvedValue(limbo(null, { pending_rituals: [{ id: 'r1', name: 'retro', prompt: '', approval_mode: 'gate', artifact: 'url',
+            attestation: { attested_by_name: 'Ada', artifact_ref: 'https://example.com/theirs', approved_at: null } }] }));
+        await refreshOpenLimbo();
+        expect(document.querySelector('[data-action="complete-gate-ritual"]').dataset.ritualArtifact).toBe('');
+    });
+
     it('shows nothing of a project the page has left', async () => {
         document.getElementById('limbo-banner').remove();
         api.getLimboStatus.mockImplementationOnce(async () => {
