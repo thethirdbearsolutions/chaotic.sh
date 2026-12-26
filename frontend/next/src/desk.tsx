@@ -84,7 +84,7 @@ function Several({ line: l }: { line: Line }) {
             {l.paper && <>
                 {l.words && <section className="decide" aria-label="Said to you"><header><b>{data.known.get(l.words.by ?? '')?.name ?? 'Someone'} {l.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(l.words.at)}</time></header><Prose md={l.words.text} /></section>}
             </>}
-            {l.kind === 'notice' && !l.paper && <><p className="lede">{l.entries[0].body || l.line}</p><p className="note">Open it in the current app: this one has no page for it yet.</p></>}
+            {l.kind === 'notice' && !l.paper && <><p className="lede">{l.entries[0].body || l.line}</p>{l.entries[0].kind === 'sprint_ritual' && l.entries[0].project_id && <Owes project={l.entries[0].project_id} />}<p className="note">Open it in the current app: this one has no page for it yet.</p></>}
             {r && <>
                 <div className="budget split" role="img" aria-label={`${r.asked.length} asked for, ${r.unasked.length} not`} data-warn={r.drifting || undefined}><i style={{ flexGrow: r.asked.length }} /><i style={{ flexGrow: r.unasked.length }} /></div>
                 <p className="lede">{count(n, 'ticket')} finished since {when(data.since)}{r.unasked.length ? `: ${r.asked.length} asked for, ${r.unasked.length} that agents found for themselves.` : ', all asked for.'}</p>
