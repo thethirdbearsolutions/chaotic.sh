@@ -856,17 +856,20 @@ class RitualRejected(Event):
 
     A review's attestation is gone, so nothing is left to review. A gate is
     still pending and any admin can still complete it: only the rejecter's
-    own entry is settled (PR #353 review finding 4)."""
+    own entry is settled (PR #353 review finding 4). Unless only an answer
+    waited there, from when it was a review, and nobody's request
+    (``nothing_waits``)."""
 
     ritual: object
     issue: object
     team_id: str
     rejection: object
     undone: object | None = None
+    nothing_waits: bool = False
 
     async def settles(self) -> Sequence[dict]:
         asked = _asked(self.ritual.id, self.issue.id)
-        if self.ritual.approval_mode != ApprovalMode.REVIEW:
+        if self.ritual.approval_mode != ApprovalMode.REVIEW and not self.nothing_waits:
             asked["recipient_user_id"] = self.rejection.rejected_by_id
         return [asked]
 

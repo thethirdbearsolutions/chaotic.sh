@@ -80,8 +80,7 @@ from app.auth.field_actions import IssueState, issue_update_actions
 from app.config import get_settings
 from app.db.transactions import atomic, take_writer_lock
 from app.db.write_guard import system_work
-from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueStatus, LimboType, RitualTrigger
-from app.oxyde_models.inbox import OxydeInboxEntry
+from app.enums import ActivityType, ApprovalMode, IssueStatus, LimboType, RitualTrigger
 from app.oxyde_models.issue import (
     OxydeIssue,
     OxydeIssueActivity,
@@ -610,19 +609,6 @@ async def ask(
         issue.identifier, rituals=pending_rituals, issue_pk=issue.id,
         answered_rejection_ids=answered_rejection_ids,
     )
-
-
-async def is_asked(issue_id: str, ritual_id: str) -> bool:
-    """Whether a decision on the ritual is wanted here now: a start or a
-    close waits on it, or somebody has been asked."""
-    if await OxydeInboxEntry.objects.filter(
-        issue_id=issue_id, ritual_id=ritual_id, kind=InboxEntryKind.REVIEW_REQUESTED, resolved_at=None,
-    ).exists():
-        return True
-    intents = await OxydeTicketLimbo.objects.filter(issue_id=issue_id, cleared_at=None).all()
-    return bool(intents) and await OxydeTicketLimboBlocker.objects.filter(
-        limbo_id__in=[i.id for i in intents], ritual_id=ritual_id,
-    ).exists()
 
 
 async def _rejected_gates_asked_again(

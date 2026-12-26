@@ -448,7 +448,7 @@ class TestCommands:
     def test_add_keeps_the_rest(self, cli_runner, client, kept):
         out = _run(cli_runner, "add", "me", "--builds", "./docs/", "--builds", "cli/system.py", "--always-review", "db")
         client.set_owner.assert_called_once_with(
-            "test-project-123", "id-Ada", builds=["cli/system.py", "docs"], always_review=["db"])
+            "test-project-123", "id-Ada", builds=["cli/system.py", "docs"], always_review=["db"], if_updated_at=None)
         assert "builds  cli/system.py, docs\n" in out and "ropped" not in out
         assert "Cable's cli" in out  # where it meets another's
         assert json.loads(_run(cli_runner, "add", "me", "--builds", "cli/main.py", "--json"))["overlaps"]
@@ -462,12 +462,12 @@ class TestCommands:
     def test_add_begins_a_part(self, cli_runner, client, kept):
         client.get_me.return_value = {"id": "id-New", "name": "New"}
         _run(cli_runner, "add", "me", "--reviews", "docs")
-        client.set_owner.assert_called_once_with("test-project-123", "id-New", reviews=["docs"])
+        client.set_owner.assert_called_once_with("test-project-123", "id-New", reviews=["docs"], if_updated_at=None)
 
     def test_remove_keeps_the_rest(self, cli_runner, client, kept):
         kept["id-Ada"]["builds"] = ["cli/system.py", "docs"]
         out = _run(cli_runner, "remove", "me", "--builds", "docs/")
-        client.set_owner.assert_called_once_with("test-project-123", "id-Ada", builds=["cli/system.py"])
+        client.set_owner.assert_called_once_with("test-project-123", "id-Ada", builds=["cli/system.py"], if_updated_at=None)
         assert "Dropped from what they build: docs\n" in out
 
     def test_removing_what_is_not_there_changes_nothing(self, cli_runner, client, kept):
@@ -519,6 +519,74 @@ class TestCommands:
                      ["remove", "me", "--reviews", "**/*.sql"]):
             assert "admin" not in _run(cli_runner, *args)
 
+    @pytest.fixture
+    def meanwhile(self, client, kept, monkeypatch):
+        """Somebody changes the part between each read and write, as often as
+        there are changes left, and the server refuses what was made from
+        the old one."""
+        from cli.api_errors import APIError
+        save, others, told = client.set_owner.side_effect, [], []
+        self.waits = []
+        monkeypatch.setattr("time.sleep", self.waits.append)
+        kept["id-Ada"] = {**kept["id-Ada"], "updated_at": "t0"}
+
+        def server(project, user_id, if_updated_at="not sent", **change):
+            told.append(if_updated_at)
+            if others:
+                kept[user_id] = others.pop(0)
+            now = (kept.get(user_id) or {}).get("updated_at")
+            if if_updated_at not in ("not sent", now):
+                raise APIError("changed", status_code=409, detail={"error_code": "owner_changed", "message": "changed"})
+            return save(project, user_id, **change)
+
+        client.get_owners.side_effect = lambda _project: [dict(o) for o in kept.values() if o]
+        client.set_owner.side_effect = server
+        return others, told
+
+    def test_two_changes_at_once_both_stay(self, cli_runner, client, kept, meanwhile):
+        others, told = meanwhile
+        others.append({**kept["id-Ada"], "builds": ["cli/system.py", "theirs"], "updated_at": "t1"})
+        assert "ropped" not in _run(cli_runner, "add", "me", "--builds", "docs")
+        assert kept["id-Ada"]["builds"] == ["cli/system.py", "theirs", "docs"] and told == ["t0", "t1"]
+        others.append({**kept["id-Ada"], "builds": ["cli/system.py", "docs"], "updated_at": "t2"})
+        _run(cli_runner, "remove", "me", "--builds", "docs")
+        assert kept["id-Ada"]["builds"] == ["cli/system.py"]
+
+    def test_a_part_cleared_meanwhile_stays_cleared(self, cli_runner, client, kept, meanwhile):
+        others, told = meanwhile
+        others.append(None)
+        _run(cli_runner, "remove", "me", "--builds", "cli/system.py", code=1)
+        assert kept["id-Ada"] is None and told == ["t0"]
+
+    def test_a_second_try_is_about_the_same_person(self, cli_runner, client, kept, meanwhile):
+        """Cleared meanwhile, and another of that name has the path (#964)."""
+        others, told = meanwhile
+        others.append(None)
+        other = {**kept["id-Ada"], "user_id": "id-Ada2"}
+        client.get_owners.side_effect = [[dict(kept["id-Ada"])], [other]]
+        assert "looks after nothing" in _run(cli_runner, "remove", "Ada", "--builds", "cli/system.py", code=1)
+        assert told == ["t0"]
+
+    def test_a_part_that_never_holds_still_is_given_up(self, cli_runner, client, kept, meanwhile):
+        others, told = meanwhile
+        others += [{**kept["id-Ada"], "updated_at": f"t{n}"} for n in range(1, 9)]
+        assert "Run it again" in _run(cli_runner, "add", "me", "--builds", "docs", code=1)
+        assert len(told) == 4 and len(self.waits) == 3 and min(self.waits) > 0
+        said = json.loads(_run(cli_runner, "add", "me", "--builds", "docs", "--json", code=1))
+        assert said["error_code"] == "owner_changed"
+
+    def test_another_refusal_is_not_tried_again(self, cli_runner, client, kept):
+        from cli.api_errors import APIError
+        client.set_owner.side_effect = APIError("no", status_code=409, detail={"error_code": "other", "message": "no"})
+        _run(cli_runner, "add", "me", "--builds", "docs", code=1)
+        assert client.set_owner.call_count == 1
+
+    def test_set_replaces_whatever_is_there(self, cli_runner, client, kept, meanwhile):
+        others, told = meanwhile
+        others.append({**kept["id-Ada"], "updated_at": "t1"})
+        _run(cli_runner, "set", "me", "--builds", "docs")
+        assert told == ["not sent"]
+
     def test_a_path_put_there_meanwhile_is_named(self, cli_runner, client, kept):
         """An admin's word would cover it unseen."""
         save = client.set_owner.side_effect
@@ -555,7 +623,7 @@ class TestCommands:
     def test_an_owner_with_only_a_rule_has_no_paths_to_confirm(self, cli_runner, client, kept):
         kept["id-Ada"] |= {"builds": [], "reviews": [], "set_by_admin": False}
         assert "confirm" not in _run(cli_runner, "add", "me", "--builds", "a", "--builds", "./a/")
-        client.set_owner.assert_called_once_with("test-project-123", "id-Ada", builds=["a"])
+        client.set_owner.assert_called_once_with("test-project-123", "id-Ada", builds=["a"], if_updated_at=None)
 
     def test_removing_everything_is_clearing(self, cli_runner, client, kept):
         assert "To take it all out: chaotic owner clear Gone --project ENG\n" in _run(
@@ -568,7 +636,7 @@ class TestCommands:
         client.get_team_members = MagicMock(return_value=[{"user_id": u, "user_name": "Cable"} for u in ("id-Cable", "x")])
         client.get_team_agents = MagicMock(return_value=[])
         _run(cli_runner, "remove", "Cable", "--builds", "docs", "--project", "ENG")
-        client.set_owner.assert_called_once_with("p1", "id-Cable", builds=["cli"])
+        client.set_owner.assert_called_once_with("p1", "id-Cable", builds=["cli"], if_updated_at=None)
 
     def test_set_says_whose_path_it_is_in(self, cli_runner, client):
         assert "cli/system.py: Ada has it, inside Cable's cli" in _run(cli_runner, "set", "me", "--builds", "cli/system.py")

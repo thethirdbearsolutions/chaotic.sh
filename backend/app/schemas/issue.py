@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.schemas.error import ErrorSummary
 from app.schemas.partial import PartialUpdate
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType, IssueRelationType
-from app.schemas.authorship import name_deleted_author
+from app.schemas.authorship import name_actor, name_deleted_author
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
@@ -462,7 +462,7 @@ class IssueActivityResponse(HasPrincipals, BaseModel):
 
     @model_validator(mode="after")
     def _name_deleted_author(self):
-        return name_deleted_author(self, "user_id", "user_name")
+        return name_actor(self)
 
 
 class IssueActivityFeedResponse(HasPrincipals, HasWebLink, BaseModel):
@@ -510,7 +510,7 @@ class IssueActivityFeedResponse(HasPrincipals, HasWebLink, BaseModel):
 
     @model_validator(mode="after")
     def _name_deleted_author(self):
-        return name_deleted_author(self, "user_id", "user_name")
+        return name_actor(self)
 
 
 class TeamCommentResponse(HasPrincipals, HasWebLink, BaseModel):

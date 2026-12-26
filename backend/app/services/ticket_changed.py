@@ -11,7 +11,7 @@ from app import websocket
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.user import OxydeUser
 from app.schemas.issue import IssueResponse
-from app.services import issue_relations, issue_responses
+from app.services import issue_relations, issue_responses, who_is_asked
 
 logger = logging.getLogger(__name__)
 
@@ -20,20 +20,16 @@ async def ask_though_canceled(issue: OxydeIssue) -> None:
     """Somebody wants to start or close a canceled ticket, and it waits:
     whoever may answer what holds it is asked, which canceling had ended
     (CHT-2678). In the transaction that saves the request."""
-    from app.services.ritual_service import RitualService  # it moves tickets, so it imports this
-
-    await RitualService.ask_again(issue.project_id, issue_id=issue.id, of_admins=True)
+    await who_is_asked.ask_again(issue.project_id, issue_id=issue.id, of_admins=True)
 
 
 async def ask_above(issue_id: str | None, *, above: list[tuple[str, str]] | None = None) -> None:
     """Whoever works on a ticket may no longer answer the reviews of what it
     is or was under (CHT-2653): ask whoever can. ``above`` when the ticket is
     gone and they were read before."""
-    from app.services.ritual_service import RitualService  # it moves tickets, so it imports this
-
     for parent_id, project_id in await tickets_above(issue_id) if above is None else above:
         try:
-            await RitualService.ask_again(project_id, issue_id=parent_id)
+            await who_is_asked.ask_again(project_id, issue_id=parent_id)
         except Exception:
             logger.exception("Failed to ask who answers the reviews of issue=%s, above another", parent_id)
 
@@ -60,10 +56,8 @@ async def follow(
     nobody, so whoever answers is asked again, admins too. ``shown``, when
     given, gets the ticket as open pages are told it."""
     if reviewers:
-        from app.services.ritual_service import RitualService  # it moves tickets, so it imports this
-
         try:
-            await RitualService.ask_again(issue.project_id, issue_id=issue.id, of_admins=reopened)
+            await who_is_asked.ask_again(issue.project_id, issue_id=issue.id, of_admins=reopened)
         except Exception:
             logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
         await ask_above(issue.id)

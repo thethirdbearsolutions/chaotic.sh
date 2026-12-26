@@ -1353,3 +1353,33 @@ describe('a settled entry (CHT-1942)', () => {
         expect(showToast).toHaveBeenCalledWith(expect.stringContaining('resolved'), 'error');
     });
 });
+
+describe('an answer to what has become a gate since (CHT-2670)', () => {
+    const answered = { attested_by_name: 'builder-bot', note: 'All read.', approved_at: null };
+
+    it.each([['asked to review', REVIEW, { ...RITUAL, approval_mode: 'gate' }], ['asked to sign off', GATE, { ...GATE_RITUAL, attestation: answered }]])(
+        'offers Sign off to somebody %s, and shows the answer', async (_, entry, ritual) => {
+            const el = await openRow(entry, { pending_rituals: [ritual], completed_rituals: [] });
+            expect(el.querySelector('[data-action="approve-inbox-entry"]')).toBeNull();
+            expect(el.querySelector('[data-action="sign-off-inbox-entry"]')).not.toBeNull();
+            expect(el.querySelector('.ticket-gate-attestation')).not.toBeNull();
+        });
+
+    it('still shows the answer once it is settled', async () => {
+        await openRow(REVIEW, { pending_rituals: [{ ...RITUAL, approval_mode: 'gate' }], completed_rituals: [] });
+        recordInboxEvent('resolved', { recipient_user_id: 'me', ids: [REVIEW.id], count: 1 });
+        expect(row(REVIEW.id).querySelector('.ticket-gate-attestation')).not.toBeNull();
+    });
+
+    it('does so for a sprint ritual', async () => {
+        api.getLimboStatus.mockResolvedValue({ in_limbo: true, pending_rituals: [
+            { id: 'sr-1', name: 'retro', prompt: 'Held?', approval_mode: 'gate', attestation: answered }] });
+        const entry = { ...REVIEW, id: 'sprint-9', kind: 'sprint_ritual', issue_id: null, issue_identifier: null, project_id: 'proj-1', ritual_id: 'sr-1' };
+        setInboxEntries([entry]);
+        renderInbox();
+        toggleInboxEntryExpand(entry.id);
+        await flush();
+        expect(row(entry.id).querySelector('[data-action="sign-off-inbox-entry"]')).not.toBeNull();
+        expect(row(entry.id).textContent).toContain('All read.');
+    });
+});

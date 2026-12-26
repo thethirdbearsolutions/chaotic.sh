@@ -14,9 +14,8 @@ from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualRejection
 from app.oxyde_models.user import OxydeUser
-from app.services import owner_review
+from app.services import owner_review, who_is_asked
 from app.services.issue_service import IssueService
-from app.services.ritual_service import RitualService
 from app.services.team_service import TeamService
 
 from .test_claim_before_approval import _headers, web  # noqa: F401
@@ -112,7 +111,7 @@ async def test_an_edit_does_not_look_again_who_is_asleep(
     await attest(crew["Ada"])
     monkeypatch.setattr(owner_service, "is_asleep", lambda use: True)
     assert await rename_and_promote("one", "admin") == {crew["Post"].id}
-    await RitualService.ask_again(ticket.project_id, issue_id=ticket.id)  # the ticket itself changed
+    await who_is_asked.ask_again(ticket.project_id, issue_id=ticket.id)  # the ticket itself changed
     assert set(await _asked(ticket)) == {crew["Post"].id, test_user.id, user2_in_team.id}
     monkeypatch.setattr(owner_service, "is_asleep", lambda use: False)
     assert await rename_and_promote("two", "member") == {crew["Post"].id, test_user.id}
@@ -231,7 +230,7 @@ async def test_an_owner_no_admin_named_does_not_count(part, crew, attest, decide
 
 
 @pytest.mark.parametrize("unowned", [True, False])
-async def test_it_passes_when_nobody_can_and_says_so(part, crew, ritual, ticket, attest, unowned):
+async def test_it_passes_when_nobody_can_and_says_so(part, crew, ritual, ticket, attest, unowned, client, auth_headers, test_team):
     ritual.owner_review = OwnerReview.PASS
     await ritual.save(update_fields=["owner_review"])
     if unowned:
@@ -242,6 +241,19 @@ async def test_it_passes_when_nobody_can_and_says_so(part, crew, ritual, ticket,
     assert not await _asked(ticket)
     [shown] = await OxydeIssueActivity.objects.filter(issue_id=ticket.id, new_value=ritual.name).all()
     assert shown.field_name == answer["approval_note"] and shown.user_id is None
+    # By nobody, not by a deleted user (CHT-2663), on the ticket and in the team's feed.
+    for url in (f"/api/issues/{ticket.id}/activities", f"/api/issues/activities?team_id={test_team.id}"):
+        r = await client.get(url, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert [a["user_name"] for a in r.json() if a["activity_type"] == "ritual_approved"] == ["Nobody"], url
+
+
+async def test_an_approver_who_was_deleted_is_still_called_that(part, crew, ritual, ticket, attest, decide, client, auth_headers):
+    await attest(crew["Ada"])
+    await decide(crew["Post"])
+    await OxydeIssueActivity.objects.filter(issue_id=ticket.id, activity_type=ActivityType.RITUAL_APPROVED).update(user_id=None)
+    rows = (await client.get(f"/api/issues/{ticket.id}/activities", headers=auth_headers)).json()
+    assert [a["user_name"] for a in rows if a["activity_type"] == "ritual_approved"] == ["Deleted user"]
 
 
 async def test_it_does_not_pass_while_somebody_can(part, crew, ritual, attest):
@@ -875,12 +887,10 @@ async def test_a_person_who_leaves_the_team_or_deletes_their_account(
 
 @pytest.mark.asks_by_hand("the asking fails on purpose")
 async def test_asking_may_fail_and_the_change_stands(part, crew, ticket, attest, client, auth_headers, monkeypatch):
-    from app.services.ritual_service import RitualService
-
     async def broken(*a, **k):
         raise RuntimeError("no")
     await attest(crew["Ada"])
-    monkeypatch.setattr(RitualService, "ask_again", staticmethod(broken))
+    monkeypatch.setattr(who_is_asked, "ask_again", broken)
     await _delete(client, auth_headers, crew["Post"])
     assert await OxydeUser.objects.get_or_none(id=crew["Post"].id) is None
 
@@ -948,14 +958,13 @@ async def test_a_person_who_is_deactivated(part, crew, kim, ticket, attest, test
 
 async def test_one_project_that_fails_leaves_the_others_asked(monkeypatch, db):
     from app.services.owner_service import OwnerService
-    from app.services.ritual_service import RitualService
 
     asked = []
 
     async def ask(project_id):
         asked.append(project_id)
         raise RuntimeError("no")
-    monkeypatch.setattr(RitualService, "ask_again", staticmethod(ask))
+    monkeypatch.setattr(who_is_asked, "ask_again", ask)
     await OwnerService().ask_anew(["p1", "p2"])
     assert set(asked) == {"p1", "p2"}
 
@@ -963,13 +972,12 @@ async def test_one_project_that_fails_leaves_the_others_asked(monkeypatch, db):
 async def test_nobody_is_asked_before_the_change_is_saved(monkeypatch, db):
     from app.db.transactions import atomic
     from app.services.owner_service import OwnerService
-    from app.services.ritual_service import RitualService
 
     asked = []
 
     async def ask(project_id):
         asked.append(project_id)
-    monkeypatch.setattr(RitualService, "ask_again", staticmethod(ask))
+    monkeypatch.setattr(who_is_asked, "ask_again", ask)
     async with atomic():
         await OwnerService().ask_anew(["p1"])
         assert not asked
@@ -1024,7 +1032,7 @@ async def test_canceled_as_its_reviewers_are_asked_again(
         return found
     monkeypatch.setattr(owner_review, "who_answers", then_cancel)
     await OxydeIssue.objects.filter(id=ticket.id).update(owner_id=crew["Bea"].id)
-    await RitualService.ask_again(test_project.id, issue_id=ticket.id)
+    await who_is_asked.ask_again(test_project.id, issue_id=ticket.id)
     await others[0]
 
     assert await _asked(ticket) == {}
@@ -1045,7 +1053,7 @@ async def test_approved_as_its_reviewers_are_asked_again(
         return found
     monkeypatch.setattr(owner_review, "who_answers", then_approve)
     await OxydeInboxEntry.objects.filter(issue_id=ticket.id).delete()  # nobody has been asked
-    await RitualService.ask_again(test_project.id, issue_id=ticket.id)
+    await who_is_asked.ask_again(test_project.id, issue_id=ticket.id)
     await others[1]
 
     assert await _asked(ticket) == {}
@@ -1111,7 +1119,7 @@ async def test_a_ticket_that_moved_away_is_not_the_old_projects_to_ask_about(
     await OxydeInboxEntry.objects.filter(issue_id=ticket.id).delete()
     other = await OxydeProject.objects.create(team_id=test_project.team_id, name="Other", key="OTH")
     await OxydeIssue.objects.filter(id=ticket.id).update(project_id=other.id)
-    await RitualService.ask_again(test_project.id)
+    await who_is_asked.ask_again(test_project.id)
     assert await _asked(ticket) == {}
 
 
@@ -1426,13 +1434,13 @@ async def test_an_attestation_under_it_outlives_the_rituals_name(epic, crew, rit
 async def test_one_that_fails_leaves_the_others_asked(epic, crew, under, change, client, auth_headers, monkeypatch):
     inner = await under(epic)
     ticket = await under(inner)
-    ask = RitualService.ask_again
+    ask = who_is_asked.ask_again
 
     async def fails(project_id, *, issue_id=None, of_admins=False):
         if issue_id == inner.id:
             raise RuntimeError("no")
         await ask(project_id, issue_id=issue_id, of_admins=of_admins)
-    monkeypatch.setattr(RitualService, "ask_again", staticmethod(fails))
+    monkeypatch.setattr(who_is_asked, "ask_again", fails)
     await change(ticket, assignee_id=crew["Post"].id)
     assert set(await _asked(epic)) == {crew["Bea"].id}
 
@@ -1453,12 +1461,12 @@ async def test_a_project_that_is_deleted_takes_its_history(epic, crew, under, cl
 
 
 async def test_a_start_looks_at_the_epic_once(epic, crew, under, change, monkeypatch):
-    ticket, asked, ask = await under(epic), [], RitualService.ask_again
+    ticket, asked, ask = await under(epic), [], who_is_asked.ask_again
 
     async def counted(project_id, *, issue_id=None, of_admins=False):
         asked.append(issue_id)
         await ask(project_id, issue_id=issue_id, of_admins=of_admins)
-    monkeypatch.setattr(RitualService, "ask_again", staticmethod(counted))
+    monkeypatch.setattr(who_is_asked, "ask_again", counted)
     await change(ticket, crew["Ada"], status="in_progress")
     assert asked.count(epic.id) == 1
 
