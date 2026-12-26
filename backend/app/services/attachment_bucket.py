@@ -25,8 +25,9 @@ it are two steps:
   and could take the new copy with it: the upload is refused until
   ``_SETTLED`` has passed.
 * **A database put back from a backup** does not know what was attached
-  since, and may itself be replaced by the newer one again. The object
-  knows: every upload writes it anew. One written after the grace began is
+  since, and may itself be replaced by the newer one again. A restore
+  dates every row anew (``chaotic system backup --restore``); the object
+  knows too: every upload writes it anew. One written after the grace began is
   not deleted, whatever the row says.
 
 ``put`` and ``sweep`` hold a lock for each file while they work on it. The

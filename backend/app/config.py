@@ -383,7 +383,7 @@ class Settings(BaseSettings):
         except ValueError as exc:
             raise ValueError("CHAOTIC_S3_ENDPOINT's port is not one") from exc
         if url.scheme not in ("https", "http") or not url.hostname or url.username is not None \
-                or url.path.strip("/") or url.query or url.fragment:
+                or url.path.strip("/") or set("?#") & set(self.s3_endpoint):
             raise ValueError("CHAOTIC_S3_ENDPOINT must be like https://s3.example.com, without the bucket")
         return self
 
