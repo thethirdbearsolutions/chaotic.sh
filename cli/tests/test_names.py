@@ -35,12 +35,14 @@ class TestToldApart:
         one, two = "01d00000-0000-4000-8000-000000000001", "01d00000-0000-4000-8000-000000000002"
         assert told_apart([(one, "探す"), (two, "探す")])[one] == "探す @agent.01d00000000040008000000000000001"
 
-    @pytest.mark.parametrize("one, other", [("Wren", "Wr\u200ben"), ("Wren", "Wren\x07"), ("Jos\u00e9", "Jose\u0301"), ("Wren B", "WrenB")])
+    @pytest.mark.parametrize("one, other", [("Wren", "Wr\u200ben"), ("Wren", "Wren\x07"), ("Jos\u00e9", "Jose\u0301"), ("Wren B", "WrenB"),
+                                            ("Wren", "Wren\ufe0f"), ("Wren", "Wren\u2800"), ("Wren", "Wren\u3164")])
     def test_names_that_look_the_same_are_shared(self, one, other):
         assert all(" @" in label for label in told_apart([("a", one), ("b", other)]).values())
 
     def test_a_name_cannot_pass_for_a_handle(self):
         assert told_apart([(NEW.id, "Wren @wren.01d00000")]) == {NEW.id: "Wren @wren.01d00000 @wren.4e300000"}
+        assert told_apart([(NEW.id, "Wren \uff20wren.01d00000")])[NEW.id].endswith(" @wren.4e300000")
 
     def test_nobody_and_the_nameless_are_left_out(self):
         assert told_apart([(None, "Deleted user"), (None, "Deleted user"), ("a", None), ("b", " ")]) == {}
