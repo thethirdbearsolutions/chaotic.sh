@@ -181,6 +181,19 @@ def has_proxied_identity() -> bool:
         return True
 
 
+def could_wake() -> bool:
+    """Is `chaotic wake` what signs this session in (CHT-2519)? It is where
+    a proxy supplies the registrar key and nothing turned session identity
+    on. Whether the proxy really does is not known until it is tried."""
+    if not (os.environ.get(SESSION_ENV) or "").strip():
+        return False
+    try:
+        registrar_settings()  # refuses what `wake` would
+        return registrar_key_via() == "header" and not (os.environ.get(MODE_ENV) is not None and mode() == "off")
+    except SessionIdentityError:
+        return False
+
+
 def proxied_ref() -> str | None:
     """This session's ref when its registrar key comes from the proxy
     (header mode), else None. Then the session identity is the only
