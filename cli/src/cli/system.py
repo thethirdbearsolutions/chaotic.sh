@@ -24,6 +24,7 @@ import shutil
 import contextlib
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -2209,6 +2210,8 @@ def _snapshot(target: Path, timeout: float = BACKUP_TIMEOUT) -> bool:
             # The copy inherits the WAL flag from the live file; flip the
             # backup to a rollback journal so it is one self-contained
             # file that never grows -wal/-shm sidecars of its own.
+            # Without a -shm file even now: no room for that kills the process.
+            dst.execute("PRAGMA locking_mode=EXCLUSIVE")
             dst.execute("PRAGMA journal_mode=DELETE")
             return dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         finally:
@@ -2275,16 +2278,56 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     return backup_path
 
 
-def _copy_database(source: Path, target: Path) -> None:
-    """Copy a database that nothing has open, damaged or not, as one file if
-    SQLite can make it one. What is still in its WAL then, SQLite could not
-    write into the database."""
+def _copy_writable(source: Path, target: Path) -> None:
     shutil.copy(source, target)  # not copy2: these are sorted by their time
+    target.chmod(target.stat().st_mode | stat.S_IWUSR)
+
+
+def _copy_database(source: Path, target: Path) -> str | None:
+    """Copy a database that nothing has open, damaged or not, as one file if
+    SQLite can make it one. If not, what is still in its WAL then is missing
+    from the file, which may be half written: returns why."""
+    _copy_writable(source, target)
     wal = _sidecars(source)[0]
     if wal.exists() and wal.stat().st_size > 0:
-        shutil.copy(wal, _sidecars(target)[0])
-    with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(target)) as conn:
-        conn.execute("PRAGMA journal_mode=DELETE")
+        _copy_writable(wal, _sidecars(target)[0])
+    why = "SQLite could not write its -wal file into it"
+    try:
+        with contextlib.closing(sqlite3.connect(target)) as conn:
+            # Without a -shm file: no room for that would kill the process.
+            conn.execute("PRAGMA locking_mode=EXCLUSIVE")
+            conn.execute("PRAGMA journal_mode=DELETE")
+    except sqlite3.Error as e:
+        why = str(e)
+    return why if _unwritten(target) else None
+
+
+def _need_room(path: Path, size: int) -> None:
+    """Raises OSError unless `size` bytes can be written there. By doing it:
+    SQLite may keep a full disk to itself, and a quota shows nowhere."""
+    with open(path, "wb") as f:
+        path.unlink()  # so that a kill leaves nothing behind
+        while size > 0:
+            size -= f.write(os.urandom(min(size, 1 << 20)))  # a disk that compresses gains nothing
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _need_room_for(backup: Path, target: Path) -> None:
+    """For a copy of it, if a -wal has to be written into that: at most the
+    size of the -wal again. Without one, copying says it if there is none."""
+    wal = _sidecars(backup)[0]
+    if wal.exists() and (size := wal.stat().st_size):
+        try:
+            _need_room(target, backup.stat().st_size + 2 * size + (1 << 16))
+        except OSError as e:
+            raise OSError(f"{e.strerror or e}. The backup was not changed; free some space and try again") from e
+
+
+def _unwritten(database: Path) -> bool:
+    """True if a -wal or -journal beside it has something the file needs."""
+    return any(path.exists() and path.stat().st_size > 0
+               for path in (database.with_name(database.name + end) for end in ("-wal", "-journal")))
 
 
 def _keep_database() -> Path | None:
@@ -2440,13 +2483,22 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         # A journal that a restore killed halfway left beside its copy would
         # be applied to this one.
         _remove_database(staging)
-        _copy_database(backup_path, staging)
-        with open(staging, "rb") as f:
-            os.fsync(f.fileno())
-        damage = _damage(staging)
+        _need_room_for(backup_path, staging)
+        incomplete = _copy_database(backup_path, staging)
+        if incomplete:
+            # From the start: SQLite may name an index of the backup after it.
+            if re.match("database or disk is full|disk I/O error|unable to open|database is locked|attempt to write a readonly",
+                        incomplete):
+                raise OSError(f"{incomplete}. The backup was not changed. The disk may be full or failing")
+            _remove_database(staging)
+            _need_room_for(backup_path, staging)  # or it filled up meanwhile, which SQLite may not say
+            _copy_writable(backup_path, staging)  # SQLite may have begun to write into the other
+        damage = incomplete or _damage(staging)
         cut_off = _cut_off(backup_path)
         if damage and even_if_damaged and not cut_off:
             console.print(f"[yellow]This backup is damaged ({esc(damage)}). Putting it back all the same.[/yellow]")
+            if incomplete:
+                console.print(f"[yellow]What is in {esc(_sidecars(backup_path)[0].name)} could not be read, and is left out.[/yellow]")
         elif damage or cut_off:
             # Better the database that is there than one nothing can read.
             _remove_database(staging)
@@ -2467,6 +2519,10 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
                               "written since the backup is then gone for good.")
                 return False
         _keep_bucket_files_longer(staging)
+        if _unwritten(staging):
+            raise OSError("SQLite could not finish writing it. Free some space and try again")
+        with open(staging, "rb") as f:
+            os.fsync(f.fileno())
         # The sidecars belong to the file being replaced, and a WAL replayed
         # onto the restored one would undo the restore. Remove them (durably)
         # BEFORE the rename, so there is no moment, crash included, in which
@@ -2478,11 +2534,6 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
             raise OSError(f"{wal.name} is still there after removing it")
         os.replace(staging, DATABASE_PATH)
         _fsync_dir(DATABASE_PATH.parent)
-        # What is there now was chosen: no later repair may replace it.
-        upgrade_journal.not_served_file().unlink(missing_ok=True)
-        if kept is not None:
-            console.print(f"The database it replaced is kept in {esc(kept)}.")
-            console.print(f"  [dim]To go back to it: {esc(_restore_command(kept))}[/dim]")
     except OSError as e:
         _remove_database(staging)
         if kept is not None:
@@ -2490,6 +2541,15 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         console.print(f"[red]Could not restore {esc(backup_path.name)}: {esc(e)}. "
                       f"The database file {esc(DATABASE_PATH)} was not replaced.[/red]")
         return False
+    # Replaced: nothing that fails from here on changes that.
+    with contextlib.suppress(OSError):
+        _remove_database(staging)  # an empty -wal or -shm may be left
+    with contextlib.suppress(OSError):
+        # What is there now was chosen: no later repair may replace it.
+        upgrade_journal.not_served_file().unlink(missing_ok=True)
+    if kept is not None:
+        console.print(f"The database it replaced is kept in {esc(kept)}.")
+        console.print(f"  [dim]To go back to it: {esc(_restore_command(kept))}[/dim]")
     return True
 
 

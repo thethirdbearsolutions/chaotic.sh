@@ -120,7 +120,8 @@ def register(ritual):
         \b
         Prompt text:
           Give the prompt as RITUAL_PROMPT, or with --prompt-file PATH
-          (--prompt-file - reads stdin). Use the file when the prompt has
+          (--prompt-file - reads stdin). RITUAL_PROMPT is always the text
+          itself, @FILE and - included. Use the file when the prompt has
           `backticks` or $VARIABLES: inside "double quotes" the shell runs
           `...` as a command and expands $VARIABLES before chaotic sees
           them. Single quotes work for a prompt without an apostrophe.

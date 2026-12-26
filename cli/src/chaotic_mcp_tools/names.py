@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -194,6 +195,50 @@ def describe(teammate: Teammate, everyone: list[Teammate]) -> str:
     elif teammate.asleep:
         parts.append("asleep")
     return f"{teammate.name or teammate.email or 'unnamed'} ({', '.join(parts)})"
+
+
+# Neither spaces nor format characters, but as invisible: what emoji carry
+# along, the Braille blank and the Hangul fillers.
+_BLANK = frozenset([*map(chr, range(0xFE00, 0xFE10)), *"\u2800\u115f\u1160\u3164\uffa0"])
+
+
+def _looks(name: str) -> str:
+    """The form in which two names that look the same are equal, close to
+    the server's ``normalize_name``: no invisible characters, no spaces."""
+    plain = unicodedata.normalize("NFKC", name)
+    return "".join(
+        c for c in plain if not c.isspace() and unicodedata.category(c) not in ("Cc", "Cf") and c not in _BLANK
+    ).casefold()
+
+
+def told_apart(who: Iterable[tuple[str | None, str | None]]) -> dict[str, str]:
+    """What to call each of `who`, (id, name) pairs shown together: the
+    name, and where two of them look the same, also the @handle of
+    that one (CHT-2697), as ``Wren @wren.1a2b3c4d``: a mention needs
+    the space before it, so this can be pasted. A name with an @ in it gets
+    one too, as it may imitate that. Whoever has no id or no name is left out."""
+    names = {i: " ".join(name.split()) for i, name in who if i and name and name.strip()}
+    shared = Counter(map(_looks, names.values()))
+    starts = Counter(_hex(i)[:SHOWN_ID_LEN] for i in names)
+
+    def handle(i: str) -> str:
+        # The server reads the id in one, whatever the word before it.
+        start = _hex(i)[:SHOWN_ID_LEN]
+        word = folded_handle(names[i].split()[0]) or "agent"
+        return f"{word}.{start if starts[start] == 1 else _hex(i)}"
+
+    return {
+        i: f"{name} @{handle(i)}" if shared[_looks(name)] > 1 or "@" in _looks(name) else name for i, name in names.items()
+    }
+
+
+def told_apart_in(room: dict, comments: Iterable[dict] = ()) -> dict[str, str]:
+    """`told_apart` for a room: whoever is or was in it or is called to it,
+    and whoever wrote `comments`."""
+    return told_apart([
+        *((p["user_id"], (p.get("user") or {}).get("name")) for p in room.get("people") or ()),
+        *((c.get("author_id"), c.get("author_name")) for c in comments),
+    ])
 
 
 _AMBIGUOUS = "Ambiguous: "

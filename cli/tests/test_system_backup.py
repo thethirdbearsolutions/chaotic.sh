@@ -18,6 +18,7 @@ import sys
 import tarfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from unittest.mock import patch
 
@@ -859,7 +860,7 @@ class TestWhatARestoreReplacesIsKept:
 
         def run(which="latest", *flags, exit_code=0):
             result = CliRunner().invoke(system.system, ["backup", "--restore", which, *flags])
-            assert result.exit_code == exit_code, result.output
+            assert exit_code in (None, result.exit_code), result.output
             return result.output.replace("\n", " ")
         run.backup, run.db = backup, db
         return run
@@ -1120,6 +1121,172 @@ class TestWhatARestoreReplacesIsKept:
         assert "is damaged" in output
         assert restore.db.read_bytes() == damaged == restore.backup.read_bytes()
         assert len(self._kept()) == 1
+
+    @pytest.fixture
+    def in_two_parts(self, restore, request):
+        """The backup, now with 600 issues, 200 of them only in the -wal
+        beside it. With a parameter, its schema is broken too."""
+        wal = system._sidecars(restore.backup)[0]
+        with contextlib.closing(sqlite3.connect(restore.backup)) as writer:
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            for count in (350, 200):
+                writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                writer.executemany("INSERT INTO issues (title) VALUES (?)", [("words " * 60,)] * count)
+                writer.commit()
+            if getattr(request, "param", False):
+                writer.execute("CREATE INDEX broken ON issues (title)")
+                writer.execute("PRAGMA writable_schema=ON")
+                writer.execute("UPDATE sqlite_master SET sql = 'CREATE INDEX broken ON (' WHERE name = 'broken'")
+                writer.commit()
+            parts = restore.backup.read_bytes(), wal.read_bytes()
+        restore.backup.write_bytes(parts[0])
+        wal.write_bytes(parts[1])
+        return parts
+
+    @pytest.fixture
+    def disk(self, monkeypatch):
+        """Full, during a restore, once a file reaches `disk.room` bytes."""
+        resource = pytest.importorskip("resource")
+        real = system.restore_backup
+
+        def restore_backup(*a, **k):
+            unlimited = resource.getrlimit(resource.RLIMIT_FSIZE)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (disk.room, unlimited[1]))
+            try:
+                return real(*a, **k)
+            finally:
+                resource.setrlimit(resource.RLIMIT_FSIZE, unlimited)
+        monkeypatch.setattr(system, "restore_backup", restore_backup)
+        disk = SimpleNamespace(room=None)
+        return disk
+
+    @pytest.mark.parametrize("flags", [(), ("--no-copy",), ("--no-copy", "--even-if-damaged")])
+    @pytest.mark.parametrize("looked", [True, False])
+    def test_on_a_full_disk_it_is_all_or_nothing(self, restore, in_two_parts, disk, monkeypatch, flags, looked):
+        """CHT-2760: rows were lost, or a whole backup was called damaged, or
+        put back unreadable. Also if the room is gone after the look at it."""
+        before, (main, wal) = restore.db.read_bytes(), map(len, in_two_parts)
+        if not looked:
+            monkeypatch.setattr(system, "_need_room", lambda *a: None)
+        for disk.room in range(main, main + (2 * wal if looked else wal // 2), 4096 * 4):
+            output = restore("latest", *flags, exit_code=1)
+            assert "was not replaced" in output and "is damaged" not in output
+            assert ("free some space" if looked else "The disk may be full") in output
+            assert restore.db.read_bytes() == before and not self._kept()
+            assert not list(restore.db.parent.glob("*.restoring*"))
+        disk.room = main + 2 * wal + (1 << 16)
+        restore("latest", *flags)
+        assert _count(restore.db) == 600
+
+    @pytest.mark.parametrize("in_two_parts", [True], indirect=True)
+    @pytest.mark.parametrize("filled_up_later", [False, True])
+    def test_nor_is_a_damaged_one_put_back_half(self, restore, in_two_parts, disk, monkeypatch, filled_up_later):
+        """SQLite says "malformed database schema" then, and nothing of the disk."""
+        real, looks = system._need_room, []
+
+        def need_room(*a):
+            looks.append(a)
+            if not (filled_up_later and len(looks) % 2):
+                real(*a)
+        monkeypatch.setattr(system, "_need_room", need_room)
+        before, (main, wal) = restore.db.read_bytes(), map(len, in_two_parts)
+        said = set()
+        for disk.room in range(main, main + 2 * wal, 4096 * 4):
+            looks.clear()
+            output = restore("latest", "--no-copy", "--even-if-damaged", exit_code=None if filled_up_later else 1)
+            if "Database restored." in output:
+                break  # there was just enough
+            said |= {len(looks)} if "free some space" in output else set()
+            assert restore.db.read_bytes() == before and "was not replaced" in output
+        assert said == ({2} if filled_up_later else {1})
+        looks.clear()
+        disk.room = main + 2 * wal + (1 << 16)
+        assert "is damaged" in restore("latest", "--no-copy", "--even-if-damaged")
+        with contextlib.closing(sqlite3.connect(restore.db)) as conn:
+            conn.execute("PRAGMA writable_schema=ON")
+            assert conn.execute("SELECT COUNT(*) FROM issues NOT INDEXED").fetchone() == (600,)
+
+    @pytest.mark.parametrize("damage", ["not a database", "unsupported file format"])
+    @pytest.mark.parametrize("force", [False, True])
+    def test_a_wal_that_cannot_be_read_is_said(self, restore, in_two_parts, damage, force):
+        """A file cut in half, with one page of it in the -wal."""
+        wal = system._sidecars(restore.backup)[0]
+        with contextlib.closing(sqlite3.connect(restore.backup)) as writer, contextlib.closing(sqlite3.connect(restore.backup)):
+            writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            writer.execute("UPDATE issues SET title = 'x' WHERE id = 5")
+            writer.commit()
+            whole, page = restore.backup.read_bytes(), wal.read_bytes()
+        main = bytearray(whole[:len(whole) // 2])
+        if damage == "not a database":
+            main[:100] = b"x" * 100
+        else:
+            main[44:48] = (99).to_bytes(4, "big")  # the format its schema is in
+        restore.backup.write_bytes(main)
+        wal.write_bytes(page)
+        output = restore("latest", "--no-copy", *["--even-if-damaged"] * force, exit_code=0 if force else 1)
+        assert "damaged" in output and "space" not in output
+        assert (f"{wal.name} could not be read" in output) is force
+        assert (restore.db.read_bytes() == main) is force
+        assert not list(restore.db.parent.glob("*.restoring*"))
+
+    def test_a_read_only_backup(self, restore, in_two_parts):
+        for path in (restore.backup, system._sidecars(restore.backup)[0]):
+            path.chmod(0o440)
+        if os.access(restore.backup, os.W_OK):
+            pytest.skip("root may write to it all the same")
+        restore()
+        assert _count(restore.db) == 600
+
+    def test_a_name_in_the_error_is_not_the_disk(self, restore, monkeypatch):
+        real = system._copy_database
+        monkeypatch.setattr(system, "_copy_database", lambda *a: real(*a) or "malformed database schema (ix_blocked_disk is full)")
+        restore("latest", "--even-if-damaged")
+        assert _count(restore.db) == 50
+
+    def test_a_file_that_lacks_its_wal_is_not_whole(self, restore, monkeypatch):
+        """Even if nothing is wrong with what it has."""
+        real = system._copy_database
+        monkeypatch.setattr(system, "_copy_database", lambda *a: real(*a) or "malformed database schema")
+        assert "is damaged" in restore("latest", "--no-copy", exit_code=1)
+        assert _count(restore.db) == 1
+
+    @pytest.mark.parametrize("alone", [True, False])
+    def test_what_it_puts_back_can_be_written_to(self, restore, in_two_parts, alone):
+        wal = system._sidecars(restore.backup)[0]
+        if alone:
+            wal.unlink()
+        else:
+            wal.chmod(0o440)
+        restore.backup.chmod(0o440)
+        restore()
+        assert restore.db.stat().st_mode & 0o777 == 0o640
+
+    def test_once_it_is_replaced_the_kept_copy_stays(self, restore, monkeypatch):
+        """Whatever fails after that."""
+        real = system._remove_database
+
+        def remove(path):
+            if path.name.endswith(".restoring") and self._kept():
+                raise OSError("I/O error")
+            real(path)
+        monkeypatch.setattr(system, "_remove_database", remove)
+        output = restore()
+        assert "was not replaced" not in output and "is kept in" in output
+        assert _count(restore.db) == 50 and len(self._kept()) == 1
+
+    def test_an_empty_file_beside_the_copy_is_cleared_away(self, restore, monkeypatch):
+        monkeypatch.setattr(system, "_keep_bucket_files_longer",
+                            lambda path: path.with_name(f"{path.name}-wal").touch())
+        restore("latest", "--no-copy")
+        assert _count(restore.db) == 50 and not list(restore.db.parent.glob("*.restoring*"))
+
+    def test_nothing_half_written_takes_its_place(self, restore, monkeypatch):
+        """Something is written to the copy after it was made."""
+        monkeypatch.setattr(system, "_keep_bucket_files_longer",
+                            lambda path: path.with_name(f"{path.name}-journal").write_bytes(b"pages"))
+        assert "could not finish writing it" in restore("latest", "--no-copy", exit_code=1)
+        assert _count(restore.db) == 1 and not list(restore.db.parent.glob("*.restoring*"))
 
     def test_a_wal_that_could_not_be_folded_in_goes_back_too(self, restore, monkeypatch):
         restore()

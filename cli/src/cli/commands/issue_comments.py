@@ -27,6 +27,7 @@ from .shared import (
     console,
     fetch_all_comments,
     resolve_content_value,
+    resolve_said_value,
     size_text,
 )
 
@@ -126,7 +127,7 @@ def register(issue):
 
     @issue.command("comment")
     @click.argument("identifier")
-    @click.argument("content")
+    @click.argument("content", callback=resolve_said_value)
     @click.option("--note", "--notes", help="Additional context appended to the comment (e.g., commit hash)", callback=resolve_content_value)
     @click.option("--assign-to", help="Also assign the issue (use 'me', a user ID, or name/email)")
     @click.option("--attach", "attach_paths", multiple=True, metavar="FILE",
@@ -136,6 +137,10 @@ def register(issue):
     @_main().handle_error
     def issue_comment(identifier, content, note, assign_to, attach_paths):
         """Add a comment to an issue.
+
+        CONTENT is the text itself, or @FILE to post what a file says, or -
+        for standard input. A text that begins with an @mention is posted as
+        it is.
 
         With --attach, the files are uploaded first and the comment ends
         with a line linking each one. If a file is refused, nothing is
@@ -221,11 +226,14 @@ def register(issue):
     @issue.command("comment-edit")
     @click.argument("identifier")
     @click.argument("comment_id")
-    @click.argument("content")
+    @click.argument("content", callback=resolve_said_value)
     @_main().require_auth
     @_main().handle_error
     def issue_comment_edit(identifier, comment_id, content):
-        """Edit a comment on an issue."""
+        """Edit a comment on an issue.
+
+        CONTENT is the text itself, or @FILE, or - for standard input.
+        """
         iss = _client().get_issue_by_identifier(identifier)
         comment = _client().update_comment(iss["id"], comment_id, content)
         console.print(f"[green]Comment updated on {esc(identifier)}.[/green]")

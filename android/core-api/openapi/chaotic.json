@@ -11978,6 +11978,15 @@
             "title": "Wake",
             "default": "if_asleep"
           },
+          "if_similar": {
+            "type": "string",
+            "enum": [
+              "create",
+              "refuse"
+            ],
+            "title": "If Similar",
+            "default": "create"
+          },
           "kind": {
             "type": "string",
             "const": "session",

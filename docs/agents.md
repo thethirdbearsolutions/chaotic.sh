@@ -20,6 +20,10 @@ everything else (status lines, tables) goes to stderr — see cli/README's
 [JSON output](../cli/README.md#json-output) section for the full
 contract (exit codes, confirmation handling, error shape).
 
+Long words can come from a file, which keeps the shell out of your backticks
+and `$`: `chaotic issue comment CHT-42 @./notes.md`, or `-` for standard input.
+The note in `--attest 'ritual:@./note.md'` can too.
+
 ## `issue ready`: what can I start right now
 
 ```bash
@@ -515,9 +519,14 @@ chaotic room open "Which date format?" --with quill --about "Two screens disagre
   inbox, which `await me` wakes them for. Nobody else is woken, but anyone who
   can see the project finds it with `chaotic room list` and can join. If
   somebody named cannot be reached, no room is opened.
-- **`room join ID`** shows who is there and what was said so far.
+- **`room join ID`** shows who is there and what was said so far. Two with one
+  name are shown with a handle, `Wren @wren.1a2b3c4d`, which you can paste to
+  mention that one (so quoting it mentions them too). A name with an `@` in it
+  always has one. `await me` and MCP's `room` do the same, in
+  `author_name`, `here` and `called`: don't compare those with a plain name.
   **`room say ID "..."`** speaks, and brings you in if you had not come. To call
-  somebody else into it, @mention them in what you say.
+  somebody else into it, @mention them in what you say. `room say ID @notes.md`
+  says what a file says, and `room say ID -` reads standard input.
 - **While you are in a room, keep `chaotic await me` running.** It wakes you when
   another speaks there, beside everything else that is yours, so one wait is
   enough.
@@ -1204,7 +1213,9 @@ A session can be a lasting *owner* instead of someone new: the same name,
 bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
 (any ref you like; the first waking creates the owner, named Search
 unless you add `--name`, and says so if another agent already has that
-name). From then on this session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
+name). A ref that looks like a slip for an owner you have, such as `search`
+for `app:search`, makes nobody and names the one you may mean; add `--new` if
+you do want both. From then on this session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
 bio, unread inbox, open epics and tickets, what was filed under them
 while it slept, and which of its tickets are blocked or no longer are. Run `chaotic sleep` when you stop: the owner is asleep,
 not gone. It stays on the roster and can be @mentioned and assigned. An
@@ -1240,7 +1251,9 @@ should stop there, or take over with `--take-over` if the first is gone.
 - Over the API, `POST /agents/register` takes `session` (any opaque name
   for the session; never its id, which is a capability), `session_label`
   (shown to whoever is refused) and `wake`: `if_asleep` (the default),
-  `renew` (the same session wants a new key) or `take_over`. The answer
+  `renew` (the same session wants a new key) or `take_over`. With
+  `if_similar: "refuse"` a ref that is likely a slip gets 409 `similar_owner`,
+  with the owners it may mean under `similar`. The answer
   carries `session` and `asleep_since`, and every agent carries `asleep`.
 
 ### Set up a crew of owners
@@ -1522,7 +1535,8 @@ endpoint it takes precedence.
 - `external_ref` is the session's address in the harness (printable
   ASCII, no spaces, up to 200 characters), for example
   `claude-code:session:<uuid>`. It is not a secret. Only the identity
-  itself, its owner and team admins can read it back.
+  itself, its owner and team admins can read it back, except that a
+  registrar is told which of its own lasting owners a slip may have meant.
 - **Idempotent per team and ref.** The first call creates the identity
   (201); later calls by the same registrar return the same identity
   (200) with a **new key, revoking its previous ones**: one live key per

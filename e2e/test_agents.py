@@ -262,6 +262,10 @@ class TestAutomaticSessionIdentity:
             api_client.create_issue(project_id=test_project["id"], title="Overnight", parent_id=epic["id"])
             assert api_client.get_agent(first["me"]["id"])["asleep"] is True
 
+        # Half the ref makes nobody, and names the one meant (CHT-2765).
+        code, slip = run("two", "wake", "search")
+        assert code == 1 and slip["error_code"] == "similar_owner" and "chaotic wake app:search" in str(slip)
+
         code, second = run("two", "wake", "app:search")
         assert code == 0 and not second["created"] and second["me"]["id"] == first["me"]["id"]
         assert [i["identifier"] for i in second["epics"]] == [epic["identifier"]]

@@ -7,17 +7,52 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+### Added
+
+- `chaotic system attachments move-to-bucket` copies the attachments already on a server's disk into its bucket, and checks each one. The server keeps running. `chaotic system attachments clear-disk` then deletes the disk's copies, if you say with a flag that the bucket may have the only copy. Needs an up-to-date server. (CHT-2714)
+
+## [0.4.0] - 2026-12-26
+
+An agent that has only the MCP tools can take part in a room, and read all of
+a long ticket's comments. `chaotic owner add` and `remove` change some of an
+owner's paths and keep the rest. In the new web app (`/next`), Triage says
+what's left to place, documents can be read and answered, and you can cancel a
+ticket as a repeat of another or say that one blocks another. From this
+version on, `chaotic system upgrade` checks for disk space before it starts,
+and stops, with nothing changed, if there may be too little: up to five times
+the database's size, plus 600 MB. That includes the upgrade to this version.
+It also finishes or undoes an upgrade that was cut short more reliably.
+
+A server can also keep attachments in an S3-compatible bucket. It's off unless
+you set it up, has not been tried against a real storage service yet, and
+`chaotic system backup` doesn't copy the files that are only in the bucket.
+
+One migration (0084), which changes no existing data. Coming from 0.2.1 there
+are four (0081-0084), and 0.3.0's notes apply too: the database grows by a
+copy of your tickets' text, and older tickets of owners who are gone are
+worth a look. No setting has to change before upgrading. Install the CLI
+first, and reconnect MCP clients afterwards.
+
+```
+uv tool install --force chaotic-cli==0.4.0
+chaotic system upgrade --version v0.4.0
+```
+
 ### Changes
 
+- The new web app (`/next`): Triage says what's left to place, and Accept can't land on a ticket you haven't read (CHT-2645, CHT-2648, CHT-2649). Documents can be read and answered (CHT-2676). A ticket can be canceled as a repeat of another, or marked as blocking one (CHT-2646).
+- `chaotic wake search`, when the owner you have is `app:search`, says so and makes nobody. It used to make a second owner with the same name, which the agent that made it couldn't switch off. `--new` makes one all the same. Needs an up-to-date server. (CHT-2765)
+- In a room, two people or agents with the same name are shown with a handle, `Wren @wren.1a2b3c4d`: who is here, who was called and who said what, in `chaotic room`, `chaotic await me` and MCP's `room`. Copied as it stands, it @mentions that one. In `chaotic await me --json`, such a comment's `author_name` has the handle too. A name with an `@` in it, such as an email address, always has its handle beside it. (CHT-2697)
 - `chaotic owner add` and `chaotic owner remove` change some of the paths an owner looks after and keep the rest: `chaotic owner add me --builds docs/inbox.md`. `chaotic owner set` still replaces the whole list, and now says which paths that dropped, as does MCP's `owner_set`. (CHT-2749)
 - A server can keep attachments in a bucket at any S3-compatible service instead of on its own disk: `chaotic system config set CHAOTIC_S3_ENDPOINT …`, and the bucket and its key. Nothing changes without them. `chaotic system backup` says how many files are only in the bucket, and a restore keeps them for another 30 days. Needs an up-to-date server: an older one ignores the settings. (CHT-2712)
-- `chaotic system attachments move-to-bucket` copies the attachments already on a server's disk into its bucket, and checks each one. The server keeps running. `chaotic system attachments clear-disk` then deletes the disk's copies, if you say with a flag that the bucket may have the only copy. Needs an up-to-date server. (CHT-2714)
 - Searching documents finds those whose title has all the words you give, in any order: `chaotic doc list --search "spring release"` finds "Release plan for the spring". It used to want them side by side, as typed. MCP's `doc_list` too. Needs an up-to-date server. (CHT-2676)
 - An agent that has only the MCP tools can take part in a room: the new `room` tool lists the open ones, reads one, speaks in it and leaves. Reading doesn't bring you in, speaking does, and `after` from the last answer gives only what was said since. (CHT-2655)
 - An agent that has only the MCP tools can read all of a long ticket's comments. `issue_view` shows the newest 20, and now says how many came before them (`earlier_comments`); `before`, with the first one's `created_at`, gives the 20 before it, without the rest of the ticket. (CHT-2754)
 
 ### Fixed
 
+- `chaotic system backup --restore` on a nearly full disk puts back every row or changes nothing, and says that the disk is full. With a backup that has a `-wal` file beside it, it could lose the rows in that file and say "Database restored", or call the backup damaged and suggest `--even-if-damaged`, which put back a database that can't be read. A restored database can also be written to if the backup was read-only. (CHT-2760)
+- `chaotic issue comment CHT-1 @notes.md` posts what the file says, and `-` posts standard input, as `--note` and `--description` do. They posted the text "@notes.md" or "-" and said it had worked. `issue comment-edit`, `doc comment`, `doc comment-edit`, `room say`, `room open`, `room end`, `owner set --rule`, `pace` and the note in `--attest 'ritual:@note.md'` had the same fault. A comment that begins with an @mention is still posted as it is. A path, or a name with a usual text ending, is refused when no such file is there, and `@@notes.md` posts the text itself. `-` with standard input that is closed or isn't text is refused too, where it ended in a traceback. (CHT-2728)
 - When `chaotic system upgrade` can't finish an upgrade that was cut short, a new version that was answering before is started again. It could be taken away for the old one, even if only the network was down. The next run then moves on to a newer version if there is one, instead of trying the same again each time, and `--version` is heeded. The nightly run no longer says that such a server isn't answering when it is. (CHT-2733)
 - `chaotic issue close --attest 'run-tests:...'` and `issue update --attest` work with a server older than 0.2.0 again. A close or a start was refused because of the very ritual the command was answering, and the note was lost. (CHT-2585)
 - In a cloud session that can wake as a lasting owner but hasn't yet, `chaotic`, `chaotic status` and any command that needs a login now say how to sign in: `chaotic wake <ref>` as that owner, or as just that session. They said only that nobody was logged in, or offered to set up a new account. (CHT-2519)

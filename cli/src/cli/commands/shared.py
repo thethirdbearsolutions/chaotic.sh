@@ -5,6 +5,7 @@ lookups), display helpers, and other shared utilities. Decorators and resolvers
 that call config functions (get_current_team, get_token, etc.) remain in
 cli.main because existing tests patch those via the cli.main namespace.
 """
+import os
 import re
 import sys
 
@@ -149,7 +150,7 @@ def parse_attest_specs(attest_specs):
     ``ritual-name:note text`` into (name, note) pairs. Split on the
     FIRST colon so notes may contain colons; both halves must be
     non-empty (attesting without a note is what the note_required gate
-    exists to prevent)."""
+    exists to prevent). A note may be @FILE or - (CHT-2728)."""
     parsed = []
     for spec in attest_specs or ():
         name, sep, note = spec.partition(":")
@@ -159,7 +160,7 @@ def parse_attest_specs(attest_specs):
                 f"Invalid --attest value {spec!r}. "
                 "Use --attest 'ritual-name:note text' (the note is required)."
             )
-        parsed.append((name, note))
+        parsed.append((name, resolve_said_value(None, None, note)))
     return parsed
 
 
@@ -223,6 +224,19 @@ def print_ritual_prompt(prompt):
 # ── Click parameter callbacks ────────────────────────────────────────────────
 
 
+def _read_stdin() -> str:
+    if sys.stdin is None:
+        raise click.UsageError("Could not read standard input: it is closed")
+    try:
+        text = sys.stdin.read()
+        # In some locales Python lets bytes that aren't text through, as
+        # surrogates that nothing can send.
+        text.encode("utf-8")
+    except UnicodeError as exc:
+        raise click.UsageError(f"Could not read standard input: not valid UTF-8 text ({exc})") from exc
+    return text
+
+
 def resolve_content_value(ctx, param, value):
     """Click callback: resolve a long-text option value via curl-style conventions.
 
@@ -241,7 +255,7 @@ def resolve_content_value(ctx, param, value):
         return value
     if value == "-":
         require_profile_choice()  # Not after the text is used up.
-        return sys.stdin.read()
+        return _read_stdin()
     if value.startswith("@@"):
         return "@" + value[2:]
     if value.startswith("@"):
@@ -263,6 +277,66 @@ def resolve_content_value(ctx, param, value):
                 f"Could not read content from {path!r}: {exc.strerror or exc}"
             )
     return value
+
+
+# Endings that make `@name.md` a file, there or not. A handle may hold a dot
+# too (`@ada.smith`, `@quill.1a2b3c4d`), so not every dot does.
+_FILE_ENDINGS = tuple("""
+    .md .mdx .markdown .txt .text .rst .adoc .org .log .out .err .json .jsonl .yaml .yml .toml .ini .cfg .csv
+    .tsv .xml .html .htm .css .patch .diff .sql .sh .py .js .ts .tsx .jsx .rs .go .java .kt .c .h .cpp .rb
+""".split())
+
+# `/`, `./`, `../`, `~/`, or the same on Windows: only a path begins so.
+_PATH_START = re.compile(r"(\.{0,2}|~|[A-Za-z]:)[/\\]")
+
+
+def _names_a_file(path: str) -> bool:
+    """Whether `@PATH`, all that somebody said, is a file's name. The file
+    need not be there: then it is a slip, to be refused and not sent."""
+    if "\n" in path:
+        return False
+    if _PATH_START.match(path) or path.lower().endswith(_FILE_ENDINGS) and not re.search(r"\s", path):
+        return True
+    if not re.search(r"[/\\]", path) and not re.search(r"\s", path):
+        return False  # A mention.
+    # `docs/notes`, `my notes.md`: with a space it is a file only if it is
+    # there, for "@quill see src/main.py" is not one.
+    return not re.search(r"\s", path) or os.path.isfile(path)
+
+
+def resolve_said_value(ctx, param, value):
+    """Click callback: `resolve_content_value` for words that may well begin
+    with an @mention (CHT-2728). The rules are in the README, under
+    "Long-text values from a file or stdin".
+
+    What could be either is refused, never guessed: a wrong guess sends a
+    file nobody meant to, or a file's name in place of what it says.
+    """
+    if not value:
+        return value
+    if value in ("-", "@-"):
+        text, source = resolve_content_value(ctx, param, "-"), "standard input"
+    elif value.startswith("@@"):
+        rest = value[2:]
+        # Not a pasted diff's "@@ -1 +1 @@".
+        return value[1:] if rest and (not re.search(r"\s", rest) or _names_a_file(rest)) else value
+    elif value.startswith("@") and _names_a_file(value[1:]):
+        try:
+            text, source = resolve_content_value(ctx, param, value), repr(value[1:])
+        except click.UsageError as exc:
+            raise click.UsageError(f"{exc.format_message()}. Nothing was sent. To send it as it stands, write @{value}")
+    else:
+        # A handle with a dot in it, and a file called just that.
+        if value.startswith("@") and "." in value and not re.search(r"\s", value) and os.path.isfile(value[1:]):
+            raise click.UsageError(
+                f"{value} may be a mention or the file here. Nothing was sent. "
+                f"Write @./{value[1:]} for the file, or @{value} for the text."
+            )
+        return value
+    if not text.strip():
+        once = " It can be read only once in a command." if source == "standard input" else ""
+        raise click.UsageError(f"Nothing was sent: {source} has no text in it.{once}")
+    return text.rstrip("\r\n")
 
 
 def status_color_markup(status: str) -> str:
