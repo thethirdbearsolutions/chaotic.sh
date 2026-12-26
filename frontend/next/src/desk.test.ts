@@ -77,6 +77,8 @@ describe('what needs you', () => {
     it('has nothing for somebody who may not approve, and doesn’t call the one who waits quiet', () => {
         const i = issue({ status: 'in_progress', assignee_id: 'wren', updated_at: h(9) });
         expect(desk(world([i], { waiting: new Map([[i.id, [approval('Wren')]]]) }))).toEqual([]);
+        // The server says which one it was: whoever else has that name isn't asked about.
+        expect(desk(world([i], { approvals: new Map([[i.id, [approval('Rook', { requested_by: 'rook-2' })]]]) }))[0].who).toBe('rook-2');
         expect(desk(world([i]))).toMatchObject([{ kind: 'quiet' }]);
     });
     it('takes a person who mentions you at their word, question mark or not', () => {

@@ -758,6 +758,7 @@ class TestInbox:
         assert first["kind"] == "review_requested" and first["issue_id"] == test_issue.id
         work = first["claimed_work"]
         assert work["status"] == "in_progress" and work["claimed_by_name"] == "Lane" and work["since"]
+        assert work["claimed_by"] == work["claimer"]["id"] == agent.id and work["claimer"]["is_agent"]
         assert work["comments"] == 2 and work["last_comment"] == "Tests pass now"
         assert all(e["claimed_work"] is None for e in entries[1:])
 

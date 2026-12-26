@@ -492,7 +492,8 @@ async def test_awaiting_human_lists_review_and_gate_rituals(
         (gated["identifier"], "gate_close", "gate"),
     }
     for a in row["awaiting_human"]:
-        assert a["requested_by_name"] == test_user.name
+        assert a["requested_by_name"] == a["requester"]["name"] == test_user.name
+        assert a["requested_by"] == test_user.id
         assert a["since"] is not None
     [untracked] = data["untracked"]
     assert [a["identifier"] for a in untracked["awaiting_human"]] == [loose["identifier"]]
@@ -586,6 +587,7 @@ async def test_epic_overview_covers_the_whole_tree(client, interactive_headers, 
     assert full["Task"]["description"] is None
     assert "priority" in full["Task"] and "labels" in full["Task"]
     docs = {d["title"]: d["linked_to"] for d in data["documents"]}
+    assert all(d["author_id"] and d["author"]["id"] == d["author_id"] for d in data["documents"])
     assert docs == {"Plan": [goal["identifier"], leaf["identifier"]], "Spec": [leaf["identifier"]]}
     issues_seen = {a["issue_id"] for a in data["activities"]}
     assert leaf["id"] in issues_seen and goal["id"] in issues_seen

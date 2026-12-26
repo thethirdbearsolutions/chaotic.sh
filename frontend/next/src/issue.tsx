@@ -30,7 +30,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
     const same = born.current;
     const scroller = useRef<HTMLDivElement>(null);
     const kids = [...childrenOf(i.id)].sort((a, b) => statusRank[a.status] - statusRank[b.status] || priorityRank[a.priority] - priorityRank[b.priority]);
-    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && byName(data, wants.requested_by_name, i.assignee_id);
+    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && (wants.requested_by ?? byName(data, wants.requested_by_name, i.assignee_id));
     const over = kids.filter((k) => !isOpen(k)).length;
     useLayoutEffect(() => { land(scroller.current!); }, [same]);
     const whole = useRef<HTMLElement>(null);

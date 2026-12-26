@@ -158,7 +158,7 @@ export function desk(w: World): Line[] {
     for (const [id, [a]] of w.approvals) {
         const issue = w.issues.get(id), entries = by.get(id) ?? [], e = entries.find((x) => x.ritual_id === a?.ritual_id && x.source_user_id);
         if (!issue || !a) continue;
-        const who = e?.source_user_id ?? byName(w, a.requested_by_name, issue.assignee_id);
+        const who = e?.source_user_id ?? a.requested_by ?? byName(w, a.requested_by_name, issue.assignee_id);
         add({ id, part: 'needs', kind: 'approve', issue, entries, who, at: a.requested_at ?? e?.created_at ?? issue.updated_at, title: issue.title, line: idle(who) ? `${a.requested_by_name} asks for your approval, with nothing else on` : `${a.requested_by_name} asks for your approval` });
     }
     for (const [id, entries] of by) {

@@ -7,6 +7,7 @@ from app.schemas.epic import EpicOverviewResponse, OverviewDocument
 from app.services import activity_feed
 from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
 from app.services.issue_responses import issues_to_responses
+from app.services.principals import fill_principals
 from app.utils import ensure_utc
 
 
@@ -45,7 +46,7 @@ async def of(viewer, issue, project, skip: int, limit: int) -> EpicOverviewRespo
     documents = [
         OverviewDocument(
             id=doc.id, title=doc.title, icon=doc.icon,
-            author_name=doc.author and doc.author.name, updated_at=ensure_utc(doc.updated_at),
+            author_id=doc.author and doc.author.id, author_name=doc.author and doc.author.name, updated_at=ensure_utc(doc.updated_at),
             linked_to=[identifiers[i] for i in linked[doc.id] if i in identifiers],
         )
         for doc in docs
@@ -57,7 +58,7 @@ async def of(viewer, issue, project, skip: int, limit: int) -> EpicOverviewRespo
     position = {a: n for n, a in enumerate(page)}
     rows.sort(key=lambda a: position[a.id])
     return EpicOverviewResponse(
-        tickets=tickets, issues=issues, documents=documents,
+        tickets=tickets, issues=issues, documents=await fill_principals(documents),
         activities=await activity_feed.of_issues(viewer, rows),
         more_activity=len(page) > limit,
     )

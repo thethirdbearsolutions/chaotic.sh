@@ -13077,6 +13077,17 @@
             ],
             "title": "Since"
           },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
           "requested_by_name": {
             "anyOf": [
               {
@@ -13087,6 +13098,16 @@
               }
             ],
             "title": "Requested By Name"
+          },
+          "requester": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -13280,6 +13301,17 @@
           "status": {
             "$ref": "#/components/schemas/IssueStatus"
           },
+          "claimed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claimed By"
+          },
           "claimed_by_name": {
             "anyOf": [
               {
@@ -13290,6 +13322,16 @@
               }
             ],
             "title": "Claimed By Name"
+          },
+          "claimer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "comments": {
             "type": "integer",
@@ -18990,6 +19032,17 @@
             ],
             "title": "Icon"
           },
+          "author_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Id"
+          },
           "author_name": {
             "anyOf": [
               {
@@ -19000,6 +19053,16 @@
               }
             ],
             "title": "Author Name"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "anyOf": [
@@ -19494,9 +19557,30 @@
             ],
             "title": "Limbo Type"
           },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
           "requested_by_name": {
             "type": "string",
             "title": "Requested By Name"
+          },
+          "requester": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "requested_at": {
             "anyOf": [
@@ -19520,6 +19604,17 @@
             ],
             "title": "Attestation Note"
           },
+          "rejected_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejected By"
+          },
           "rejected_by_name": {
             "anyOf": [
               {
@@ -19530,6 +19625,16 @@
               }
             ],
             "title": "Rejected By Name"
+          },
+          "rejecter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rejected_at": {
             "anyOf": [
@@ -19649,9 +19754,30 @@
             "type": "string",
             "title": "Limbo Type"
           },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
           "requested_by_name": {
             "type": "string",
             "title": "Requested By Name"
+          },
+          "requester": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "requested_at": {
             "anyOf": [

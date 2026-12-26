@@ -5606,6 +5606,8 @@ class TestPendingGatesAPISuccessPaths:
         issue_data = next((i for i in data if i["issue_id"] == issue.id), None)
         assert issue_data is not None
         assert issue_data["title"] == "Gated Issue"
+        [gate] = issue_data["pending_gates"]
+        assert gate["requested_by"] == gate["requester"]["id"] == test_user.id
 
     async def test_get_issues_with_pending_gates_empty(
         self, client, auth_headers, test_project
