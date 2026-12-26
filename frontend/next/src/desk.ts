@@ -3,7 +3,7 @@
  * can skip. All the judging is here, in functions of the data alone.
  */
 import type { Activity, Approval, Comment, Entry, Issue, Person, Principal, Project, Sprint } from './types.ts';
-import { count, lasting, plain, points, priorityRank, when } from './words.ts';
+import { count, lasting, plain, points, priorityRank, statusName, when } from './words.ts';
 
 export interface World {
     me: string; projects: Project[]; people: ReadonlyMap<string, Person>; /** Those no longer on the roster too. */ known: ReadonlyMap<string, { name: string; is_agent: boolean }>; issues: ReadonlyMap<string, Issue>; sprints: Sprint[];
@@ -54,6 +54,13 @@ export function asks(text: string | null) {
 /** Does it speak to somebody, and not to you? */
 const elsewhere = (w: World, text: string) => { const to = [...text.matchAll(/(?<![\w.])@([\w.:-]*\w)/g)].map((m) => m[1].toLowerCase()), me = w.people.get(w.me)?.mention_handle?.toLowerCase(); return to.length > 0 && !(me && to.includes(me)); };
 export const unplaced = (i: Issue) => i.status === 'backlog' && i.priority === 'no_priority' && !i.assignee_id && i.issue_type !== 'epic';
+/** What a row in triage says of a ticket: nothing while it's new. Thrown away or finished isn't placed. */
+export const markOf = (i: Issue) => (unplaced(i) ? null : i.status === 'backlog' ? 'Placed' : statusName[i.status]);
+/** How many are left to place, of those shown and of them all. */
+export function leftToPlace(shown: Issue[], all: number, filtered: boolean) {
+    const n = shown.filter(unplaced).length;
+    return filtered ? `${n} of ${all} to place` : all ? `${all} to place` : shown.length ? 'None left to place' : '';
+}
 
 // ---- did the work go where you asked? ----------------------------------------------
 export interface Report { asked: Issue[]; unasked: Issue[]; doing: Issue[]; goals: { epic: Issue; done: number; doing: number }[]; drifting: boolean }
@@ -152,7 +159,7 @@ export function desk(w: World): Line[] {
         const issue = w.issues.get(id), entries = by.get(id) ?? [], e = entries.find((x) => x.ritual_id === a?.ritual_id && x.source_user_id);
         if (!issue || !a) continue;
         const who = e?.source_user_id ?? byName(w, a.requested_by_name, issue.assignee_id);
-        add({ id, part: 'needs', kind: 'approve', issue, entries, who, at: a.requested_at ?? e?.created_at ?? issue.updated_at, title: issue.title, line: idle(who) ? `${a.requested_by_name} is stopped until you decide` : `${a.requested_by_name} asks for your approval` });
+        add({ id, part: 'needs', kind: 'approve', issue, entries, who, at: a.requested_at ?? e?.created_at ?? issue.updated_at, title: issue.title, line: idle(who) ? `${a.requested_by_name} asks for your approval, with nothing else on` : `${a.requested_by_name} asks for your approval` });
     }
     for (const [id, entries] of by) {
         if (had.has(id)) continue;

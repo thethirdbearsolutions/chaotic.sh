@@ -66,6 +66,9 @@ class Unfinished:
     # Versions that have run here (migrations, or the server) and have not
     # been shown to work.
     failed: list[str] = field(default_factory=list)
+    # How often in a row finishing it has failed. The next run may then try a
+    # newer version instead, and the one after that this one again (CHT-2733).
+    finish_failed: int = 0
     # Nothing answered when find() asked, so do not wait for it again.
     # About this moment only, so not written down.
     silent: bool = False
@@ -114,18 +117,20 @@ def _to_disk(fd: int) -> None:
 
 
 def begin(from_commit: str | None, to_commit: str, backup: Path | None, *, fresh: bool = True,
-          service: dict | None = None, earlier: Unfinished | None = None) -> None:
+          service: dict | None = None, earlier: Unfinished | None = None, earlier_failed: bool = True) -> None:
     """The upgrade is about to change the server. Raises OSError when that
     cannot be written down (a full disk): nothing has been changed then.
     `fresh`: `backup` holds all that is in the database now. Finishing an
-    upgrade, it does not, and whether it may go back is as it was."""
+    upgrade, it does not, and whether it may go back is as it was.
+    `earlier_failed`: the version of `earlier` does not work."""
     if not from_commit:
         return
     before = read()
     kept = _as_json(earlier) if earlier else before.earlier if before else None
-    failed = [*(before.failed if before else []), *([earlier.to_commit] if earlier else [])]
+    failed = [*(before.failed if before else []), *([earlier.to_commit] if earlier and earlier_failed else [])]
     try:
-        _write(Unfinished(from_commit, to_commit, backup, CHANGING, time.time(), service, kept, failed))
+        _write(Unfinished(from_commit, to_commit, backup, CHANGING, time.time(), service, kept, failed,
+                          finish_failed=before.finish_failed if before and not earlier else 0))
         if fresh:
             not_served_yet()
     except OSError:
@@ -149,6 +154,17 @@ def tried() -> None:
     entry = read()
     if entry is not None and entry.to_commit not in entry.failed:
         _update(failed=[*entry.failed, entry.to_commit])
+
+
+def finish_failed() -> None:
+    entry = read()
+    if entry is not None:
+        _update(finish_failed=entry.finish_failed + 1)
+
+
+def its_turn_next() -> None:
+    """To be finished, whatever newer version there is."""
+    _update(finish_failed=0)
 
 
 def not_its_fault() -> None:
@@ -270,7 +286,7 @@ def _parse(data) -> Unfinished | None:
     try:
         entry = Unfinished(data["from_commit"], data["to_commit"], Path(data["backup"]) if data["backup"] else None,
                            data["phase"], float(data["at"]), data.get("service"), data.get("earlier"),
-                           [c for c in data.get("failed") or [] if isinstance(c, str)])
+                           [c for c in data.get("failed") or [] if isinstance(c, str)], int(data.get("finish_failed") or 0))
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
     commits = all(isinstance(c, str) and _system.validate_git_ref(c) for c in (entry.from_commit, entry.to_commit))
@@ -344,11 +360,11 @@ def should_undo(ops: ServerOps, entry: Unfinished) -> bool:
     is the nightly run and the new version was already running (its migrations,
     then itself) when an earlier one died, so it may be what killed it. Never
     if it works now."""
-    return not _works(ops, entry) and (
+    return not works(ops, entry) and (
         entry.phase in (ROLLING_BACK, ROLLED_BACK) or (auto_upgrade.unattended() and _failed(entry)))
 
 
-def _works(ops: ServerOps, entry: Unfinished) -> bool:
+def works(ops: ServerOps, entry: Unfinished) -> bool:
     """The new version is up. Waits for an answer once, not each time."""
     entry.silent = entry.silent or not _is_up(ops)
     return not entry.silent and auto_upgrade._answers_as(ops, entry.to_commit)
@@ -361,7 +377,7 @@ def _failed(entry: Unfinished) -> bool:
 def is_stuck(ops: ServerOps, entry: Unfinished, current_commit: str | None) -> bool:
     """The new version is in place, has not been shown to work, and going
     back would lose data. A newer one may be the cure."""
-    return (current_commit == entry.to_commit and _failed(entry) and not _works(ops, entry)
+    return (current_commit == entry.to_commit and _failed(entry) and not works(ops, entry)
             and isinstance(way_back(ops, entry), str))
 
 

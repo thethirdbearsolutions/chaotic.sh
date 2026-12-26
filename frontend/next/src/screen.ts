@@ -1,5 +1,7 @@
 /** What is on the screen: where you are, what is open over it, and what each list remembers. */
-import { changed, changes, data, isNew, issueOf, toast } from './data.ts';
+import { changes, data, isNew, issueOf } from './data.ts';
+import { changed } from './redraw.ts';
+import { toast } from './toasts.ts';
 import type { Line } from './desk.ts';
 import type { Issue, Patch } from './types.ts';
 
@@ -9,14 +11,14 @@ export type Ordering = 'match' | 'priority' | 'created' | 'updated';
 export interface Origin { path: string; list: { path: string; ids: string[]; title: string } | null }
 export interface Filter { field: string; label: string; not: boolean; values: { id: string; label: string }[] }
 /** Everything a list needs to be exactly as you left it. */
-export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; /** Triage: those you've changed since you came, and how you left them. */ mine: Map<string, Set<string>>; /** The selection as you made it, and what a filter has left of it. */ whole?: [all: Set<string>, left: Set<string>]; /** Search: the order it found them in, which stays while you work on them. */ ids: string[]; /** Search: it holds what the server found as well, or what you opened, which nothing joins. */ /** The server couldn't be asked. */ unheard?: boolean; asked?: boolean; /** Search: where Escape goes. */ origin?: Origin; /** The filters the selection was made under. */ under?: Filter[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was, and what you'd done by then. */ last?: Line | null; acts?: number }
+export interface Place { focus: string | null; at: number; picked: Set<string>; from: string | null; scroll: number; shut: Set<string>; filters: Filter[]; group?: Grouping; order?: Ordering; stay: Set<string>; /** Triage: those you've changed since you came, and how you left them. */ mine: Map<string, Set<string>>; /** The selection as you made it, and what a filter has left of it. */ whole?: [all: Set<string>, left: Set<string>]; /** Search: the order it found them in, which stays while you work on them. */ ids: string[]; /** Search: it holds what the server found as well, or what you opened, which nothing joins. */ /** The server couldn't be asked. */ unheard?: boolean; asked?: boolean; /** Search: where Escape goes. */ origin?: Origin; /** The filters the selection was made under. */ under?: Filter[]; /** The ticket you've been writing on: it stays open though it has left the list, until you go on. */ hold?: string | null; /** The desk: the line you're on as it last was. */ last?: Line | null; /** The desk and triage: how much you had done by then. */ acts?: number; /** The list when what you're on was last in it, and how that was then. */ was?: { ids: string[]; at: number; id: string | null; name?: string; status?: Issue['status']; /** By you, and it's only still here because it's selected. */ dealt?: boolean } }
 
 export interface Item {
     id: string; label: string; icon?: React.ReactNode; note?: string; /** Under the label: the line that matched. */ why?: string; keys?: string; section?: string; checked?: boolean | 'some'; words?: string;
     run: () => MenuSpec | void;
 }
 export interface MenuSpec {
-    hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean; /** What to say when nothing matches. */ none?: (q: string) => string | undefined;
+    hint: string; items: (q: string) => Item[]; about?: string; at?: DOMRect | null; many?: boolean; /** Opens with no line chosen. */ unsure?: boolean; wide?: boolean; numbers?: number; back?: MenuSpec; ranked?: boolean; /** What to say when nothing matches. */ none?: (q: string) => string | undefined;
     /** What it found is a list too: Shift+Enter opens it, and Shift+Down with the item you're on and the next one selected. `count`: how many there are. */
     list?: { count: (q: string) => number; open: (q: string, from?: string) => void };
 }
@@ -40,6 +42,9 @@ export function place(key: string): Place {
     // What was made a moment ago has its real name by now.
     if (p.focus) p.focus = changes.real(p.focus);
     if ([...p.picked].some(isNew)) p.picked = new Set([...p.picked].map(changes.real));
+    if ([...p.stay].some(isNew)) p.stay = new Set([...p.stay].map(changes.real));
+    if ([...p.mine.keys()].some(isNew)) p.mine = new Map([...p.mine].map(([id, v]) => [changes.real(id), v]));
+    if (p.was?.id) p.was.id = changes.real(p.was.id);
     return p;
 }
 
@@ -84,7 +89,7 @@ export function land(el: HTMLElement) {
 const MOVES = ['wheel', 'keydown', 'pointerdown', 'touchstart'];
 export function arrive(back = false) {
     const before = where(screen.path);
-    const was = screen.path;
+    const was = screen.path, from = screen.list;
     screen.path = location.pathname.replace(/\/$/, '') || '/next';
     // The page is also here when its data has loaded, and what you opened meanwhile stays open.
     if (was !== screen.path) {
@@ -100,7 +105,9 @@ export function arrive(back = false) {
         const p = place(listKey(w)), told = history.state?.origin;
         if (p.origin) { if (told !== p.origin.path) history.replaceState({ ...history.state, origin: p.origin.path }, ''); } else if (told) p.origin = toldFrom();
     }
-    if (w.view === 'triage' && before.view !== 'triage') { const p = place(listKey(w)); p.stay.clear(); p.mine.clear(); }
+    // A look at one on its own page isn't leaving.
+    const looked = before.view === 'issue' && !!from && listKey(where(from.path)) === listKey(w);
+    if (w.view === 'triage' && listKey(before) !== listKey(w) && !looked) { const p = place(listKey(w)); p.stay.clear(); p.mine.clear(); p.hold = null; p.acts = undefined; }
     if (w.project) screen.project = w.project;
     if (w.view === 'issue') { const i = issueOf(w.key!); if (i) screen.project = data.projects.find((p) => p.id === i.project_id)?.key ?? screen.project; }
     changed();
