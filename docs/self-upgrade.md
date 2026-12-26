@@ -134,7 +134,13 @@ chaotic system start
   puts the old version and its data back if the new one does not work. The
   next nightly run does the same, except that it does not start a version
   again that was already running when the last run died, unless it answers
-  by now: it goes back. If you put the old version and its backup back by hand
+  by now: it goes back. If finishing fails, a new version that was answering
+  before is started again, and left only if it no longer answers. From then on
+  the runs take turns: one moves on to a newer version, if there is one that
+  may be installed, the next tries again to finish this one. (One that doesn't
+  answer is tried twice first.) Each try to finish takes the server down for a
+  moment. By hand, `--version` then decides, also for the old version, with
+  `--allow-downgrade`. If you put the old version and its backup back by hand
   instead, `status` says nothing more once that server works.
 - **Nothing written after such a cut is thrown away.** The server may start by
   itself and be used before anyone repairs it. A server removes
