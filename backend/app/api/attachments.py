@@ -7,10 +7,12 @@ cannot see answers exactly like a missing one. The bytes are served
 only with a credential: there is no public or signed address.
 """
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, Response
 
 from app.api.deps import CurrentUser, body_of
@@ -34,6 +36,7 @@ from app.services.attachment_service import (
     TEXT_TYPE,
     AttachmentRefused,
     AttachmentService,
+    StagedBlob,
     attachment_url,
     too_large,
 )
@@ -108,6 +111,49 @@ def _fields(a) -> dict:
     }
 
 
+def _allowed(current_user, issue_id: str, comment_id: str | None):
+    """Whether this caller may attach a file there: asked before the bytes
+    are received, and again when the row is saved."""
+    async def allowed():
+        issue, project = await visible_issue(current_user, issue_id)
+        await authorize("attachment.create", issue)
+        if comment_id is not None:
+            comment = await issue_comments.get_comment_by_id(comment_id)
+            if comment is None or comment.issue_id != issue.id:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+            # A file under someone else's comment would read as their evidence.
+            if comment.author_id != current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail="Can only attach files to your own comments",
+                )
+        return issue, project
+
+    return allowed
+
+
+# The file a keyed upload received, on request.state.
+_RECEIVED = "received_file"
+
+
+@asynccontextmanager
+async def _receive_first(request: Request, user) -> AsyncIterator[None]:
+    """A keyed upload runs in one transaction, and everybody else who
+    writes waits for that: receive the file before it (CHT-2712)."""
+    # FastAPI answers a query it does not accept only after this.
+    if len(name := request.query_params.get("filename", "")) > _FILENAME_QUERY_MAX:
+        raise RequestValidationError([{
+            "type": "string_too_long", "loc": ("query", "filename"), "input": name,
+            "msg": f"String should have at most {_FILENAME_QUERY_MAX} characters", "ctx": {"max_length": _FILENAME_QUERY_MAX},
+        }])
+    allowed = _allowed(user, request.path_params["issue_id"], request.query_params.get("comment_id"))
+    try:
+        async with AttachmentService().received(body_of(request), allowed=allowed) as staged:
+            setattr(request.state, _RECEIVED, staged)
+            yield
+    except AttachmentRefused as refused:
+        raise _refusal(refused) from refused
+
+
 @issue_router.post(
     "/{issue_id}/attachments",
     response_model=AttachmentCreated,
@@ -115,7 +161,7 @@ def _fields(a) -> dict:
     dependencies=[Depends(_refuse_oversized_body)],
 )
 @writes("attachment.create")
-@idempotent
+@idempotent(before=_receive_first)
 async def upload_attachment(
     issue_id: str,
     request: Request,
@@ -131,6 +177,9 @@ async def upload_attachment(
     comment of the caller's on this issue the file belongs to; without it the file is
     attached to the issue alone. Honours ``Idempotency-Key``: a resend
     stores the file once. When the project's attachment space is nearly full, ``warnings`` says so."""
+    staged = getattr(request.state, _RECEIVED, None)
+    if staged is not None:
+        return await _attach(staged, issue_id, current_user, filename, comment_id)
     return await attach_file(issue_id, current_user, body_of(request), filename=filename, comment_id=comment_id)
 
 
@@ -146,34 +195,26 @@ async def attach_file(
     has the bytes some other way: the in-process MCP server, whose
     ``issue_attach`` takes them as base64 (CHT-1996). The same checks,
     in the same order."""
-    project = None  # as it is when last asked
+    try:
+        async with AttachmentService().received(chunks, allowed=_allowed(current_user, issue_id, comment_id)) as staged:
+            return await _attach(staged, issue_id, current_user, filename, comment_id)
+    except AttachmentRefused as refused:
+        raise _refusal(refused) from refused
 
-    async def allowed():
-        nonlocal project
-        issue, project = await visible_issue(current_user, issue_id)
-        await authorize("attachment.create", issue)
-        if comment_id is not None:
-            comment = await issue_comments.get_comment_by_id(comment_id)
-            if comment is None or comment.issue_id != issue.id:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
-            # A file under someone else's comment would read as their evidence.
-            if comment.author_id != current_user.id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN, detail="Can only attach files to your own comments",
-                )
-        return issue, project
 
-    issue, _ = await allowed()
+async def _attach(
+    staged: StagedBlob, issue_id: str, current_user, filename: str | None, comment_id: str | None,
+) -> AttachmentCreated:
     service = AttachmentService()
     try:
-        attachment = await service.upload(
-            issue=issue, project_id=project.id, uploader_id=current_user.id, allowed=allowed,
-            chunks=chunks, filename=filename, comment_id=comment_id,
+        attachment, project_id = await service.attach(
+            staged, uploader_id=current_user.id, filename=filename, comment_id=comment_id,
+            allowed=_allowed(current_user, issue_id, comment_id),
         )
     except AttachmentRefused as refused:
         raise _refusal(refused) from refused
     (response,) = await fill_principals([
-        AttachmentCreated(**_fields(attachment), warnings=await service.space_warnings(project.id)),
+        AttachmentCreated(**_fields(attachment), warnings=await service.space_warnings(project_id)),
     ])
     return response
 

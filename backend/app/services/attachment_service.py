@@ -57,6 +57,7 @@ import time
 import unicodedata
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -280,7 +281,12 @@ class BlobStore:
 
     @staticmethod
     def discard(staged: StagedBlob) -> None:
-        staged.temp_path.unlink(missing_ok=True)
+        """Whatever became of the upload is done by now, so a file that
+        will not go is left for the sweep."""
+        try:
+            staged.temp_path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("could not delete an upload's temporary file")
 
     def blobs_older_than(self, cutoff: float) -> list[tuple[str, Path]]:
         """``(sha256, path)`` of every blob last written before ``cutoff``
@@ -587,38 +593,46 @@ class AttachmentService:
                     break
         return found
 
-    async def upload(
-        self, *, issue, project_id: str, uploader_id: str, chunks: AsyncIterator[bytes],
-        filename: str | None, comment_id: str | None, allowed: Callable[[], Awaitable[tuple]],
-    ) -> OxydeAttachment:
-        """Store ``chunks`` as a file attached to ``issue``. The caller
-        has checked the issue (and comment) are the uploader's to see.
-        ``allowed`` is that check: it raises, or returns the issue and its
-        project as they are now, and is asked again when the row is saved
-        (CHT-2579)."""
-        settings = get_settings()
+    @asynccontextmanager
+    async def received(
+        self, chunks: AsyncIterator[bytes], *, allowed: Callable[[], Awaitable[tuple]],
+    ) -> AsyncIterator[StagedBlob]:
+        """``chunks`` as a checked file, ready to ``attach``, and gone
+        afterwards unless it was. ``allowed`` raises, or returns the issue
+        the file is for and its project. Slow, and done outside a
+        transaction, where every other writer would wait for it."""
+        _issue, project = await allowed()
         # Refuse a project already at its quota before reading the body.
-        await self.check_quota(project_id)
-        staged = await self.store.stage(chunks, settings.attachment_max_bytes)
+        await self.check_quota(project.id)
+        staged = await self.store.stage(chunks, get_settings().attachment_max_bytes)
         try:
-            async with atomic():
-                # The writer lock first, so the quota read and the insert
-                # are one step: two uploads at once cannot both fit.
-                await take_writer_lock()
-                issue, project = await allowed()
-                await self.check_quota(project.id, staged.size)
-                # Into place before the row: a row whose blob failed to
-                # land would answer 410, a blob whose row rolled back is
-                # only an orphan for the sweep.
-                self.store.commit(staged)
-                attachment = await OxydeAttachment.objects.create(
-                    issue_id=issue.id, comment_id=comment_id, uploader_id=uploader_id,
-                    sha256=staged.sha256, size=staged.size, content_type=staged.content_type,
-                    filename=clean_filename(filename),
-                )
+            yield staged
         finally:
             self.store.discard(staged)
-        return attachment
+
+    async def attach(
+        self, staged: StagedBlob, *, uploader_id: str, filename: str | None, comment_id: str | None,
+        allowed: Callable[[], Awaitable[tuple]],
+    ) -> tuple[OxydeAttachment, str]:
+        """Save the row for a ``received`` file; the row, and the id of the
+        project it went to. ``allowed`` is asked again: things may have
+        changed while the bytes came in (CHT-2579)."""
+        async with atomic():
+            # The writer lock first, so the quota read and the insert
+            # are one step: two uploads at once cannot both fit.
+            await take_writer_lock()
+            issue, project = await allowed()
+            await self.check_quota(project.id, staged.size)
+            # Into place before the row: a row whose blob failed to
+            # land would answer 410, a blob whose row rolled back is
+            # only an orphan for the sweep.
+            self.store.commit(staged)
+            attachment = await OxydeAttachment.objects.create(
+                issue_id=issue.id, comment_id=comment_id, uploader_id=uploader_id,
+                sha256=staged.sha256, size=staged.size, content_type=staged.content_type,
+                filename=clean_filename(filename),
+            )
+        return attachment, project.id
 
     @staticmethod
     async def list_for_issue(issue_id: str) -> list[OxydeAttachment]:

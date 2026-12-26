@@ -175,12 +175,12 @@ class TestNotifyGatePending:
         from unittest.mock import patch
 
         await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.ADMIN)
-        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         await OxydeInboxEntry.objects.filter(
             issue_id=test_issue.id, recipient_user_id=test_user2.id,
         ).update(read_at=datetime.now(timezone.utc))
         with patch.object(InboxService, "push") as push:
-            await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
+            await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         pushed = push.call_args.args[0]
         assert [e.recipient_user_id for e in pushed] == [test_user2.id]
         rows = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).all()
@@ -210,7 +210,7 @@ class TestNotifyGatePending:
         reopen wins: the row stays settled and read, and nothing is sent."""
         from datetime import datetime, timezone
 
-        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id, carried=True))
+        await tell(GateRequested(ritual=gate_close_ritual, issue=test_issue, team_id=test_project.team_id))
         now = datetime.now(timezone.utc)
         await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).update(read_at=now)
         stale = await OxydeInboxEntry.objects.filter(issue_id=test_issue.id).first()
