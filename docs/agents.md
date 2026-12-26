@@ -518,8 +518,8 @@ chaotic room open "Which date format?" --with quill --about "Two screens disagre
 - **`room join ID`** shows who is there and what was said so far. Two with one
   name are shown with a handle, `Wren @wren.1a2b3c4d`, which you can paste to
   mention that one (so quoting it mentions them too). A name with an `@` in it
-  always has one. So are they in `await me` and over MCP, in `author_name`,
-  `here` and `called`: don't compare those with a plain name.
+  always has one. `await me` and MCP's `room` do the same, in
+  `author_name`, `here` and `called`: don't compare those with a plain name.
   **`room say ID "..."`** speaks, and brings you in if you had not come. To call
   somebody else into it, @mention them in what you say.
 - **While you are in a room, keep `chaotic await me` running.** It wakes you when
