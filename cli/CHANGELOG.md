@@ -13,7 +13,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- A title, comment, description or ritual prompt that has terminal control codes in it is printed without them, so it can't change colours, move the cursor or hide a line. `--json` still gives the text as it is. (CHT-2671)
+- A title, comment, name, error or anything else somebody wrote is printed without the terminal control codes it may have in it, so it can't change colours, move the cursor or hide a line. `--json` still gives the text as it is. (CHT-2671)
 
 ## [0.4.0] - 2026-12-26
 

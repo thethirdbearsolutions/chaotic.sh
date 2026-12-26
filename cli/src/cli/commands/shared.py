@@ -14,7 +14,7 @@ from chaotic_mcp_tools import lookup
 from chaotic_mcp_tools.estimates import off_scale_warning
 from chaotic_mcp_tools.shapes import with_budget_state
 from ..config import require_profile_choice
-from ..markup import LineConsole, esc
+from ..markup import LineConsole, esc, plain
 from ..output import Fail
 
 
@@ -667,7 +667,7 @@ def _warn_off_scale_estimate(project_id, estimate):
         return
     warning = off_scale_warning(estimate, scale)
     if warning:
-        click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
+        click.echo(click.style(f"Warning: {plain(warning)}", fg="yellow"), err=True)
 
 
 def print_warnings(result) -> None:
@@ -675,7 +675,7 @@ def print_warnings(result) -> None:
     ``warnings``: an @handle that reached nobody (CHT-2270), a ticket that
     did not move when its last ritual was answered (CHT-2425)."""
     for warning in (result or {}).get("warnings") or []:
-        click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
+        click.echo(click.style(f"Warning: {plain(warning)}", fg="yellow"), err=True)
 
 
 def _report_close_followups(result) -> None:
@@ -689,7 +689,7 @@ def _report_close_followups(result) -> None:
     prompt = result.get("parent_prompt")
     if prompt:
         ident = prompt.get("identifier", "")
-        click.echo(click.style(prompt.get("message", ""), fg="cyan"), err=True)
+        click.echo(click.style(plain(prompt.get("message", "")), fg="cyan"), err=True)
         click.echo(
             f"  Close it:  chaotic issue close {ident}\n"
             f"  Add more:  chaotic issue create \"...\" --parent {ident}",
@@ -697,7 +697,7 @@ def _report_close_followups(result) -> None:
         )
     warning = result.get("open_children")
     if warning:
-        click.echo(click.style(f"Warning: {warning.get('message', '')}", fg="yellow"), err=True)
+        click.echo(click.style(f"Warning: {plain(warning.get('message', ''))}", fg="yellow"), err=True)
 
 
 def page_hint(command: str, flags: list[str], rows: list, limit: int, before: str | None) -> str | None:

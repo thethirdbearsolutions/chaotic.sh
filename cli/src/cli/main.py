@@ -35,7 +35,7 @@ from chaotic_mcp_tools.errors import code_for
 from . import __version__, scope as _scope
 from .client import client, APIError
 from .system import system
-from .markup import esc, link_text
+from .markup import esc, link_text, plain
 from .output import (  # noqa: F401 - also the command modules', through cli.main
     Fail, asks_for_json, give_every_command_json, is_json_output, json_result, needs_yes, output_json,
 )
@@ -74,7 +74,7 @@ def confirm_action(prompt: str, **kwargs) -> bool:
     if is_json_output():
         raise needs_yes(prompt)
     kwargs.setdefault("err", True)
-    return click.confirm(prompt, **kwargs)
+    return click.confirm(plain(prompt), **kwargs)
 
 
 def sanitize_text_input(value: str, max_len: int = 255) -> str:
@@ -295,9 +295,11 @@ def handle_error(f):
             return f(*args, **kwargs)
         except (APIError, httpx.HTTPError) as e:
             failure = Reported(error_fields(e))
+            failure.message = plain(failure.message)
             failure.quiet_json = True
             raise failure from e
         except click.ClickException as e:
+            e.message = plain(e.message)  # it may name a teammate or a ticket (CHT-2671)
             e.quiet_json = True
             raise
     return wrapper

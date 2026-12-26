@@ -55,3 +55,48 @@ def test_ritual_pending_prints_a_prompt_without_them(capsys):
     shared.print_ritual_prompt(f"What did we learn?\n\n- {NASTY}")
     out = capsys.readouterr().out
     assert "What did we learn?" in out and "\x1b" not in out and "\x9b" not in out
+
+
+def _clean(text):
+    return not [c for c in text if ord(c) < 0x20 and c != "\n" or 0x7F <= ord(c) < 0xA0]
+
+
+def test_a_waited_for_event_prints_plain_words():
+    from cli.commands.await_events import _render_event_line
+
+    line = _render_event_line({
+        "activity_type": "commented", "issue_identifier": "ENG-1", "issue_title": NASTY,
+        "user_name": NASTY, "new_value": NASTY,
+    })
+    assert line.count(PLAIN) == 2 and not set("\x07\x9b\r\x00") & set(line)
+
+
+def test_a_question_and_an_error_say_plain_words(monkeypatch):
+    import click
+
+    from cli import main
+    from cli.client import APIError
+
+    asked = []
+    monkeypatch.setattr(click, "confirm", lambda prompt, **_: asked.append(prompt) or True)
+    assert main.confirm_action(f"Remove {NASTY}?")
+    assert asked == [f"Remove {PLAIN}?"]
+
+    @main.handle_error
+    def fails(error):
+        raise error
+
+    for error in (click.ClickException(f"No {NASTY}\nTry again."), APIError(f"No {NASTY}\nTry again.")):
+        with pytest.raises(click.ClickException) as raised:
+            fails(error)
+        assert _clean(raised.value.message) and PLAIN in raised.value.message
+
+
+def test_warnings_from_the_server_are_plain(capsys):
+    from cli.commands import shared
+
+    shared.print_warnings({"warnings": [NASTY]})
+    shared._report_close_followups({
+        "parent_prompt": {"identifier": "ENG-1", "message": NASTY}, "open_children": {"message": NASTY}})
+    err = capsys.readouterr().err
+    assert err.count(PLAIN) == 3 and "\x07" not in err and "\x9b" not in err
