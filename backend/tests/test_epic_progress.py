@@ -2,6 +2,7 @@
 import pytest
 
 from app.enums import SprintStatus
+from app.oxyde_models.document import OxydeDocument
 
 
 async def _create(client, headers, project_id, **fields):
@@ -492,7 +493,8 @@ async def test_awaiting_human_lists_review_and_gate_rituals(
         (gated["identifier"], "gate_close", "gate"),
     }
     for a in row["awaiting_human"]:
-        assert a["requested_by_name"] == test_user.name
+        assert a["requested_by_name"] == a["requester"]["name"] == test_user.name
+        assert a["requested_by"] == test_user.id
         assert a["since"] is not None
     [untracked] = data["untracked"]
     assert [a["identifier"] for a in untracked["awaiting_human"]] == [loose["identifier"]]
@@ -586,6 +588,7 @@ async def test_epic_overview_covers_the_whole_tree(client, interactive_headers, 
     assert full["Task"]["description"] is None
     assert "priority" in full["Task"] and "labels" in full["Task"]
     docs = {d["title"]: d["linked_to"] for d in data["documents"]}
+    assert all(d["author_id"] and d["author"]["id"] == d["author_id"] for d in data["documents"])
     assert docs == {"Plan": [goal["identifier"], leaf["identifier"]], "Spec": [leaf["identifier"]]}
     issues_seen = {a["issue_id"] for a in data["activities"]}
     assert leaf["id"] in issues_seen and goal["id"] in issues_seen
@@ -638,3 +641,7 @@ async def test_epic_overview_leaves_out_documents_the_caller_cannot_open(
     monkeypatch.setattr(epic_overview, "can_access_document", deny_hidden)
     data = (await client.get(f"/api/issues/{goal['id']}/epic-overview", headers=h)).json()
     assert [d["title"] for d in data["documents"]] == ["Open"]
+    # Whoever wrote it may have deleted their account.
+    await OxydeDocument.objects.filter(id=ids[0]).update(author_id=None)
+    [doc] = (await client.get(f"/api/issues/{goal['id']}/epic-overview", headers=h)).json()["documents"]
+    assert doc["author_id"] is doc["author"] is doc["author_name"] is None

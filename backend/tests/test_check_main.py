@@ -118,7 +118,11 @@ def test_a_red_run_says_what_failed_until_a_later_one_is_green(repo):
 
 def test_a_slow_run_on_an_older_main_does_not_hide_a_red_one(repo):
     """Somebody else's run started later, on a newer main, and ended first."""
+    # `just ci` doesn't inherit the fixture's name and email, and CI's machine has none.
     repo.ci(f"""
+        set -e
+        export GIT_AUTHOR_NAME=Ada GIT_AUTHOR_EMAIL=ada@example.com
+        export GIT_COMMITTER_NAME=Ada GIT_COMMITTER_EMAIL=ada@example.com
         cd {repo.at}/theirs
         git commit -q --allow-empty -m breaks && git push -q origin main
         git push -q origin "$(git commit-tree -m "red $(git rev-parse HEAD)" "$(git mktree </dev/null)"):refs/heads/main-runs"

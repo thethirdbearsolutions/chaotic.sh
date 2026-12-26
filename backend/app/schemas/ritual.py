@@ -605,15 +605,19 @@ class RitualAttestationHistoryItem(HasPrincipals, HasWebLink, BaseModel):
     rejecter: PrincipalSummary | None = None
 
 
-class PendingGateRitualInfo(BaseModel):
+class PendingGateRitualInfo(HasPrincipals, BaseModel):
     """Info about a pending GATE ritual on an issue in limbo."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"requester": "requested_by"}
 
     ritual_id: str
     ritual_name: str
     ritual_prompt: str
     trigger: str  # ticket_close or ticket_claim
     limbo_type: str  # claim or close
-    requested_by_name: str  # Who is waiting for approval
+    requested_by: str | None = None  # Who is waiting for approval
+    requested_by_name: str
+    requester: PrincipalSummary | None = None
     requested_at: str | None  # ISO timestamp of when they tried
 
 
@@ -633,8 +637,10 @@ class PendingGateIssueResponse(HasWebLink, BaseModel):
     pending_gates: list[PendingGateRitualInfo]
 
 
-class PendingApprovalRitualInfo(BaseModel):
+class PendingApprovalRitualInfo(HasPrincipals, BaseModel):
     """Info about a pending approval (GATE or REVIEW) on an issue."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"requester": "requested_by", "rejecter": "rejected_by"}
 
     ritual_id: str
     ritual_name: str
@@ -642,13 +648,17 @@ class PendingApprovalRitualInfo(BaseModel):
     trigger: str  # ticket_close or ticket_claim
     approval_mode: str  # gate or review
     limbo_type: str | None  # claim or close (GATE only)
-    requested_by_name: str  # Who is waiting (GATE: who tried, REVIEW: who attested)
+    requested_by: str | None = None  # Who is waiting (GATE: who tried, REVIEW: who attested)
+    requested_by_name: str
+    requester: PrincipalSummary | None = None
     requested_at: str | None  # ISO timestamp
     attestation_note: str | None  # The attestation content (REVIEW only)
     # GATE only (CHT-1606): an outstanding rejection of this request. The
     # gate stays listed (a human may still complete it), marked as sent
     # back until the requester asks again.
+    rejected_by: str | None = None
     rejected_by_name: str | None = None
+    rejecter: PrincipalSummary | None = None
     rejected_at: str | None = None
     rejection_note: str | None = None
 

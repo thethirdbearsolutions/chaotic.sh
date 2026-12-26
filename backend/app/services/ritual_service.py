@@ -2074,6 +2074,7 @@ class RitualService:
                 "ritual_prompt": ritual.prompt,
                 "trigger": ritual.trigger.value,
                 "limbo_type": limbo.limbo_type.value,
+                "requested_by": requested_by.id if requested_by else None,
                 "requested_by_name": requested_by.name if requested_by else "Unknown",
                 "requested_at": limbo.requested_at.isoformat() if limbo.requested_at else None,
             })
@@ -2186,6 +2187,7 @@ class RitualService:
                 if rejection and rejection.rejected_by_id else None
             )
             issues_map[issue.id]["pending_approvals"].append({
+                "rejected_by": rejecter.id if rejecter else None,
                 "rejected_by_name": (rejecter.name if rejecter else "Unknown") if rejection else None,
                 "rejected_at": rejection.rejected_at.isoformat() if rejection else None,
                 "rejection_note": rejection.note if rejection else None,
@@ -2195,6 +2197,7 @@ class RitualService:
                 "trigger": ritual.trigger.value,
                 "approval_mode": "gate",
                 "limbo_type": limbo.limbo_type.value,
+                "requested_by": requested_by.id if requested_by else None,
                 "requested_by_name": requested_by.name if requested_by else "Unknown",
                 "requested_at": limbo.requested_at.isoformat() if limbo.requested_at else None,
                 "attestation_note": None,
@@ -2230,6 +2233,7 @@ class RitualService:
                     "trigger": ritual.trigger.value,
                     "approval_mode": "review",
                     "limbo_type": None,
+                    "requested_by": attester.id if attester else None,
                     "requested_by_name": attester.name if attester else "Unknown",
                     "requested_at": att.attested_at.isoformat() if att.attested_at else None,
                     "attestation_note": att.note,

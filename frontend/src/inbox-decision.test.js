@@ -808,6 +808,7 @@ describe('sprint close rituals (CHT-2032)', () => {
             ...REVIEW, id: 'e-claimed', created_at: '2020-01-01T00:00:00Z',
             claimed_work: {
                 since: new Date(Date.now() - 3 * 3600e3).toISOString(), status: 'in_review', claimed_by_name: 'Lane',
+                claimed_by: 'lane', claimer: { id: 'lane', name: 'Lane', is_agent: true },
                 comments: 2, last_comment: 'Tests <pass>', last_comment_at: new Date().toISOString(),
             },
         };
@@ -817,7 +818,7 @@ describe('sprint close rituals (CHT-2032)', () => {
         expect(section.querySelector('h3').textContent).toBe('Work already started 1');
         expect([...document.querySelectorAll('.inbox-row')].map(r => r.dataset.entryId)).toEqual(['e-claimed', REVIEW.id]);
         const progress = section.querySelector('.inbox-row-claimed-work').textContent;
-        expect(progress).toMatch(/^Lane started .+ · now in review · 2 comments sinceLatest: Tests <pass>$/);
+        expect(progress).toMatch(/^Lane \(agent\) started .+ · now in review · 2 comments sinceLatest: Tests <pass>$/);
         expect(document.querySelectorAll('.inbox-row-claimed-work').length).toBe(1);
     });
 
