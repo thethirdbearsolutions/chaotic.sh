@@ -150,7 +150,7 @@ def parse_attest_specs(attest_specs):
     ``ritual-name:note text`` into (name, note) pairs. Split on the
     FIRST colon so notes may contain colons; both halves must be
     non-empty (attesting without a note is what the note_required gate
-    exists to prevent)."""
+    exists to prevent). A note may be @FILE or - (CHT-2728)."""
     parsed = []
     for spec in attest_specs or ():
         name, sep, note = spec.partition(":")
@@ -160,7 +160,7 @@ def parse_attest_specs(attest_specs):
                 f"Invalid --attest value {spec!r}. "
                 "Use --attest 'ritual-name:note text' (the note is required)."
             )
-        parsed.append((name, note))
+        parsed.append((name, resolve_said_value(None, None, note)))
     return parsed
 
 
@@ -283,7 +283,7 @@ def _names_a_file(value: str) -> bool:
 
 
 def resolve_said_value(ctx, param, value):
-    """Click callback: `resolve_content_value` for words that are posted,
+    """Click callback: `resolve_content_value` for words that are sent as they are,
     where a text may well begin with an @mention (CHT-2728).
 
       ``-``           read stdin to EOF
@@ -305,10 +305,10 @@ def resolve_said_value(ctx, param, value):
     try:
         text = resolve_content_value(ctx, param, value)
     except click.UsageError as exc:
-        raise click.UsageError(f"{exc.format_message()}. Nothing was posted. To post it as it stands, type @{value}")
+        raise click.UsageError(f"{exc.format_message()}. Nothing was sent. To send it as it stands, write @{value}")
     if not text.strip():
         source = "standard input" if value == "-" else repr(value[1:])
-        raise click.UsageError(f"Nothing was posted: {source} has no text in it.")
+        raise click.UsageError(f"Nothing was sent: {source} has no text in it.")
     return text.rstrip("\r\n")
 
 

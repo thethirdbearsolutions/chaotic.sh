@@ -121,7 +121,7 @@ def register(issue):
     @click.argument("identifier")
     @click.option("--attest", "attest_specs", multiple=True, metavar="RITUAL:NOTE",
                   help="Attest a pending ticket ritual with a note before closing "
-                       "(repeatable), e.g. --attest 'close-gate:ADR written'. "
+                       "(repeatable), e.g. --attest 'close-gate:ADR written'. The note may be @FILE, or - for stdin. "
                        "Lets non-interactive callers satisfy note-required close "
                        "rituals instead of stranding a blocked intent (CHT-1326).")
     @_main().require_auth

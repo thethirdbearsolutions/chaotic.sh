@@ -7,7 +7,7 @@ import click
 from ..output import Fail, yes_option
 from ..markup import esc
 
-from .shared import _client, _named, conditions_text, console, resolve_content_value
+from .shared import _client, _named, conditions_text, console, resolve_content_value, resolve_said_value
 
 
 def _main():
@@ -80,7 +80,7 @@ def register(ritual):
 
     @ritual.command("create")
     @click.argument("name")
-    @click.argument("ritual_prompt", required=False)
+    @click.argument("ritual_prompt", required=False, callback=resolve_said_value)
     @click.option("--prompt-file", "prompt_file", metavar="PATH",
                   help="Read the prompt from PATH (- for stdin) instead of RITUAL_PROMPT: safe for `backticks` and $VARS")
     @click.option("--mode", default="auto", type=click.Choice(["auto", "review", "gate"]),
@@ -119,8 +119,8 @@ def register(ritual):
 
         \b
         Prompt text:
-          Give the prompt as RITUAL_PROMPT, or with --prompt-file PATH
-          (--prompt-file - reads stdin). Use the file when the prompt has
+          Give the prompt as RITUAL_PROMPT (@FILE reads a file, - reads
+          stdin), or with --prompt-file PATH (- for stdin). Use the file when the prompt has
           `backticks` or $VARIABLES: inside "double quotes" the shell runs
           `...` as a command and expands $VARIABLES before chaotic sees
           them. Single quotes work for a prompt without an apostrophe.

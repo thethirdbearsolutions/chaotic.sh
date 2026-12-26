@@ -261,8 +261,8 @@ def test_said_leaves_other_text_alone(said, value):
 def test_said_refuses_a_path_with_nothing_there(said, value):
     with pytest.raises(click.UsageError) as exc:
         said(value)
-    assert "Nothing was posted" in str(exc.value)
-    assert f"type @{value}" in str(exc.value)
+    assert "Nothing was sent" in str(exc.value)
+    assert f"write @{value}" in str(exc.value)
 
 
 def test_said_reads_stdin_and_refuses_an_empty_one(said, monkeypatch):
@@ -281,6 +281,7 @@ SAYING = [
     ("doc", "comment", "content"), ("doc", "comment-edit", "content"),
     ("room", "say", "text"), ("room", "end", "outcome"),
     ("room", "open", "reason"), ("room", "open", "about"),
+    ("ritual", "create", "ritual_prompt"), ("owner", "set", "said"),
 ]
 
 
@@ -311,5 +312,39 @@ def test_issue_comment_with_a_missing_file_posts_nothing(patched_for_integration
     client.create_comment = MagicMock()
     result = runner.invoke(cli, ["issue", "comment", "ENG-1", "@./gone.md"])
     assert result.exit_code == 2
-    assert "Nothing was posted" in result.output
+    assert "Nothing was sent" in result.output
     client.create_comment.assert_not_called()
+
+
+def test_an_attest_note_can_come_from_a_file_or_stdin(said, monkeypatch):
+    from cli.commands.shared import parse_attest_specs
+    monkeypatch.setattr("sys.stdin", io.StringIO("piped\n"))
+    assert parse_attest_specs(["run-tests:@notes.md", "docs:-", "seen:@quill has it"]) == [
+        ("run-tests", "From the file.\n\nTwo parts."), ("docs", "piped"), ("seen", "@quill has it")]
+    with pytest.raises(click.UsageError, match="Nothing was sent"):
+        parse_attest_specs(["run-tests:@./gone.md"])
+
+
+def _params(command, path=()):
+    if isinstance(command, click.Group):
+        for name, sub in command.commands.items():
+            yield from _params(sub, (*path, name))
+    else:
+        yield from ((" ".join(path), param) for param in command.params)
+
+
+# What a parameter that holds somebody's words tends to be called.
+WORDS = {"about", "bio", "body", "comment", "content", "description", "message", "new_prompt",
+         "note", "outcome", "prompt", "reason", "ritual_prompt", "rule", "said", "text"}
+
+
+def test_every_command_that_takes_words_reads_a_file():
+    """Nobody should find the next one by losing what they wrote (CHT-2728)."""
+    from cli.main import cli
+    readers = {"resolve_content_value", "resolve_said_value"}
+    found = [(path, p) for path, p in _params(cli)
+             if p.name in WORDS and isinstance(p.type, click.types.StringParamType)]
+    assert len(found) > 20
+    missing = {f"{path} {p.name}" for path, p in found if getattr(p.callback, "__name__", "") not in readers}
+    # `sprint create` ignores what it is given, and says so.
+    assert missing == {"sprint create description"}

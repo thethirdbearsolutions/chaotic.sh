@@ -241,7 +241,9 @@ chaotic room say ROOM_ID - < notes.md
 What you say may begin with an @mention, so there `@` means a file only when
 that file exists. `@alice, please look` is posted as it is. A path to a file
 that isn't there (`@./nots.md`) is refused, and so is a file with no text in
-it. To post such a path itself, write `@@./notes.md`.
+it. To post such a path itself, write `@@./notes.md`. The same goes for the note in
+`--attest 'ritual:@./note.md'`, the prompt in `ritual create`, and
+`owner set --rule`.
 
 ## Which team and project a command is for
 
