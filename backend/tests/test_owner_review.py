@@ -1575,3 +1575,47 @@ async def test_deleting_one_with_many_under_it(epic, under, client, auth_headers
         creator_id=test_user.id, parent_id=between.id)).id for n in range(502)}
     assert (await client.delete(f"/api/issues/{between.id}", headers=auth_headers)).status_code == 204
     assert set(await owner_review._under(epic.id)) == ids
+
+
+@pytest.mark.parametrize("what", ["ticket", "project"])
+async def test_too_much_to_write_down_waits_for_an_admin(
+        epic, under, change, monkeypatch, client, auth_headers, test_team, test_user, crew, ritual, what):
+    """Deleting a lot is no way round the rule (CHT-2777)."""
+    between = await under(epic)
+    for _ in range(3):
+        await change(await under(between), parent_id=None)
+    gone = f"issues/{between.id}"
+    if what == "project":
+        other = (await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
+        r = await client.post(f"/api/issues/{between.id}/move", headers=auth_headers, json={"project_id": other["id"]})
+        assert r.status_code == 200, r.text
+        gone = f"projects/{other['id']}"
+    monkeypatch.setattr(owner_review, "_MOST_WRITTEN", 2)
+    assert (await client.delete(f"/api/{gone}", headers=auth_headers)).status_code == 204
+    [kept] = await OxydeIssueFormerParent.objects.all()
+    assert kept.issue_id == kept.parent_id == epic.id
+    asked = await _asked(epic)
+    assert set(asked) == {test_user.id} and "too many tickets are under it" in asked[test_user.id].body
+    assert (await _approve(client, ritual, epic, crew["Post"])).status_code == 403
+    # Whatever it is put under waits too, also once it is gone itself.
+    goal = await under(epic)
+    await change(goal, parent_id=None)
+    assert await owner_review._under(goal.id) == []
+    await change(epic, parent_id=goal.id)
+    assert await owner_review._under(goal.id) is None
+    monkeypatch.undo()
+    assert (await client.delete(f"/api/issues/{epic.id}", headers=auth_headers)).status_code == 204
+    assert await owner_review._under(goal.id) is None
+
+
+async def test_what_goes_with_a_project_is_not_counted(under, epic, monkeypatch, client, auth_headers, test_team):
+    """Its own tickets under each other are no reason to give up."""
+    outer = await under(epic)
+    for _ in range(4):
+        await under(outer)
+    other = (await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
+    r = await client.post(f"/api/issues/{outer.id}/move", headers=auth_headers, json={"project_id": other["id"], "with_children": True})
+    assert r.status_code == 200, r.text
+    monkeypatch.setattr(owner_review, "_MOST_WRITTEN", 2)
+    assert (await client.delete(f"/api/projects/{other['id']}", headers=auth_headers)).status_code == 204
+    assert await owner_review._under(epic.id) == []

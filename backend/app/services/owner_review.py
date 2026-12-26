@@ -110,11 +110,14 @@ def _workers(issue, ritual, history, attested_by: str | None) -> set[str]:
 
 #: More tickets than this under one, and a team admin answers.
 _MOST_UNDER = 2000
+#: More former parents than this to write down when something is deleted,
+#: and it is only marked that there were (CHT-2777).
+_MOST_WRITTEN = 2000
 
 
-async def _under(issue_id: str) -> list[str]:
-    """Every ticket that is or was under it, one more than ``_MOST_UNDER``
-    at most."""
+async def _under(issue_id: str) -> list[str] | None:
+    """Every ticket that is or was under it. None if that is too many, or
+    ``deleting`` could not write them all down."""
     # raw: a recursive CTE
     rows = await execute_raw(
         "WITH RECURSIVE under(id) AS (SELECT ? "
@@ -122,8 +125,11 @@ async def _under(issue_id: str) -> list[str]:
         "UNION SELECT a.issue_id FROM under u JOIN issue_activities a "
         "ON a.old_value = u.id AND a.field_name = 'parent_id' "
         "UNION SELECT f.issue_id FROM under u JOIN issue_former_parents f ON f.parent_id = u.id) "
-        "SELECT id FROM under WHERE id != ? LIMIT ?", [issue_id, issue_id, _MOST_UNDER + 1])
-    return [r["id"] for r in rows]
+        "SELECT id, EXISTS (SELECT 1 FROM issue_former_parents f WHERE f.issue_id = u.id AND f.parent_id = u.id) AS lost "
+        "FROM under u LIMIT ?", [issue_id, _MOST_UNDER + 2])
+    if len(rows) > _MOST_UNDER + 1 or any(r["lost"] for r in rows):
+        return None
+    return [r["id"] for r in rows if r["id"] != issue_id]
 
 
 async def _above(of: str, but: str, key: str) -> list[tuple[str, str]]:
@@ -152,26 +158,38 @@ async def above_project(project_id: str) -> list[tuple[str, str]]:
 async def deleting(*, issue_id: str | None = None, project_id: str | None = None) -> None:
     """In the transaction that deletes a ticket, or a project with all of
     its: what is or was under one was under whatever that is or was under,
-    and could be found through it no more."""
-    # CROSS: from the few in `up` to the tickets, not the other way round.
+    and could be found through it no more.
+
+    That can be every ticket under every other. Past ``_MOST_WRITTEN`` each
+    ticket above gets one row instead, that it was under itself, and a team
+    admin answers its reviews and those of whatever it is under."""
+    key = issue_id or project_id
     gone = f"(SELECT id FROM issues WHERE {'id' if issue_id else 'project_id'} = ?)"
     # raw: a recursive CTE
-    rows = await execute_raw(
+    query = (
         "WITH RECURSIVE up(child, parent) AS ("
-        f"SELECT id, parent_id FROM issues WHERE parent_id IN {gone} "
-        f"UNION SELECT issue_id, old_value FROM issue_activities WHERE field_name = 'parent_id' AND old_value IN {gone} "
-        f"UNION SELECT issue_id, parent_id FROM issue_former_parents WHERE parent_id IN {gone} "
+        f"SELECT id, parent_id FROM issues WHERE parent_id IN {gone} AND id NOT IN {gone} "
+        "UNION SELECT issue_id, old_value FROM issue_activities "
+        f"WHERE field_name = 'parent_id' AND old_value IN {gone} AND issue_id NOT IN {gone} "
+        f"UNION SELECT issue_id, parent_id FROM issue_former_parents WHERE parent_id IN {gone} AND issue_id NOT IN {gone} "
         f"UNION SELECT u.child, i.parent_id FROM up u JOIN issues i ON i.id = u.parent WHERE i.id IN {gone} "
         "UNION SELECT u.child, a.old_value FROM up u JOIN issue_activities a "
         f"ON a.issue_id = u.parent AND a.field_name = 'parent_id' WHERE a.issue_id IN {gone} "
         "UNION SELECT u.child, f.parent_id FROM up u JOIN issue_former_parents f "
-        f"ON f.issue_id = u.parent WHERE f.issue_id IN {gone}) "
-        "SELECT child, parent FROM up CROSS JOIN issues p ON p.id = up.parent "
-        f"WHERE child != parent AND child NOT IN {gone} AND parent NOT IN {gone} AND NOT EXISTS "
-        "(SELECT 1 FROM issue_former_parents f WHERE f.issue_id = child AND f.parent_id = parent)", [issue_id or project_id] * 8)
-    if rows:
+        f"ON f.issue_id = u.parent WHERE f.issue_id IN {gone} LIMIT {_MOST_WRITTEN + 1}) "
+        "SELECT child, parent, child != parent AND parent NOT IN "
+        f"{gone} AND EXISTS (SELECT 1 FROM issues p WHERE p.id = parent) AND NOT EXISTS "
+        "(SELECT 1 FROM issue_former_parents f WHERE f.issue_id = child AND f.parent_id = parent) AS new FROM up")
+    # raw: a recursive CTE
+    rows = await execute_raw(query, [key] * query.count("?"))
+    write = [(r["child"], r["parent"]) for r in rows if r["new"]]
+    # raw: compares two columns
+    lost = await execute_raw(f"SELECT 1 FROM issue_former_parents WHERE issue_id = parent_id AND issue_id IN {gone} LIMIT 1", [key])
+    if lost or len(rows) > _MOST_WRITTEN:
+        write = [(i, i) for i, _ in await (above(issue_id) if issue_id else above_project(project_id))]
+    if write:
         await OxydeIssueFormerParent.objects.bulk_create(
-            [OxydeIssueFormerParent(issue_id=r["child"], parent_id=r["parent"]) for r in rows], batch_size=500)
+            [OxydeIssueFormerParent(issue_id=child, parent_id=parent) for child, parent in write], batch_size=500)
 
 
 async def _workers_under(ids: list[str], ritual) -> set[str]:
@@ -251,7 +269,7 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
     if not owner.set_by_admin:
         return Answers(why_nobody=f"no team admin has confirmed what {name} looks after")
     under = await _under(issue.id)
-    if len(under) > _MOST_UNDER:
+    if under is None:
         return Answers(why_nobody="too many tickets are under it to tell who worked on them")
     worked_under = await _workers_under(under, ritual)
     worked_here = _workers(issue, ritual, history, attested_by) | {
