@@ -1288,6 +1288,38 @@ describe('quietly', () => {
         const step = app.act('both', [{ kind: 'note', ref: 'a', set: { mood: 'glad' } }, { kind: 'note', ref: 'b', set: { mood: 'glad' } }])!;
         expect([step.changes.length, step.left.map((l) => [l.reason, l.change.ref])]).toEqual([1, [['gone', 'b']]]);
     });
+    /** Two notes in one line, all of it or none, as canceling a ticket and linking it are. */
+    const both = () => app.act('both', [{ kind: 'note', ref: 'a', set: { mood: 'glad' }, line: 'x', whole: true }, { kind: 'note', make: { mood: 'new' }, line: 'x', whole: true }])!;
+    const there = () => [server.notes.get('a')!.mood, server.notes.size, shown()!.mood];
+    it('puts back what was done for the sake of something refused', async () => {
+        server.script = [{}, { refuse: no() }]; const step = both(); await after(300);
+        expect(there()).toEqual(['calm', 2, 'calm']);
+        expect([left().map((l) => [l.reason, l.back?.map((c) => c.ref)]), step.changes, app.undo()]).toEqual([[['refused', ['a']]], [], null]);
+    });
+    it('puts it back though the page was closed in between', async () => {
+        server.script = [{}, { drop: 'before' }]; both(); await after(15); expect(server.notes.get('a')!.mood).toBe('glad');
+        server.down = true; await after(1500); const was = JSON.parse(disk) as Change[]; expect(was.map((c) => c.past?.length)).toEqual([1]);
+        server.down = false; server.script = [{ refuse: no() }]; app = page(); app.take('note', structuredClone(server.notes.get('a')!)); app.adopt(was); await after(500);
+        expect(there()).toEqual(['calm', 2, 'calm']);
+    });
+    it('leaves alone what somebody else has changed by then', async () => {
+        server.script = [{}, { to: 2000, refuse: no() }]; both(); await after(100); server.other('a', { mood: 'cross' }); await after(3000);
+        expect(there()).toEqual(['cross', 2, 'cross']);
+    });
+    it('doesn’t do the rest when somebody else has got there first', async () => {
+        server.down = true; both(); await after(); server.other('a', { mood: 'cross' }); await after(12_000);
+        server.down = false; app.resume(); await after(500);
+        expect([...there(), left().map((l) => [l.reason, l.after?.length])]).toEqual(['cross', 2, 'cross', [['overtaken', 1]]]);
+    });
+    it('undoes all of it or none', async () => {
+        both(); await after(); expect(there()).toEqual(['glad', 3, 'glad']);
+        server.script = [{}, { refuse: no() }]; app.undo(); await after(500);
+        expect(there()).toEqual(['glad', 3, 'glad']);
+    });
+    it('does all of it again or none', async () => {
+        both(); await after(); app.undo(); await after(300); app.take('note', server.other('a', { mood: 'cross' })); app.redo(); await after(300);
+        expect(there()).toEqual(['cross', 2, 'cross']);
+    });
     it('knows a stranger’s token for what it is, and its own again', async () => {
         let kept = '';
         vi.stubGlobal('localStorage', { getItem: () => kept, setItem: (_: string, v: string) => { kept = v; } });

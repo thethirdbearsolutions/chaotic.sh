@@ -15,8 +15,8 @@ import { each, later as soon } from './later.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
 import { createOutbox } from './outbox.ts';
 import { api, orNull, stillMe, token } from './server.ts';
-import { count, turned } from './words.ts';
-import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Sprint, Said, FileOn, Paper } from './types.ts';
+import { count, statusName, turned } from './words.ts';
+import type { Activity, Approval, Aside, Comment, Decision, Entry, Issue, Label, Patch, Person, Project, Relation, Tie, Sprint, Status, Said, FileOn, Paper } from './types.ts';
 
 export { Refusal, api, token };
 
@@ -160,6 +160,56 @@ const answer: Kind = {
         return null;
     },
 };
+/** Told from whichever end was asked. */
+const tied = (r: Relation): Tie => {
+    const back = r.direction === 'incoming';
+    return { id: r.id, from: back ? r.related_issue_id : r.issue_id, to: back ? r.issue_id : r.related_issue_id, type: r.relation_type === 'blocked_by' ? 'blocks' : r.relation_type as Tie['type'] };
+};
+const SAYS: Record<How, string> = { blocked_by: 'blocked by', blocks: 'blocking', duplicates: 'a repeat of', duplicated_by: 'repeated by', relates_to: 'related to' };
+const linksOf = async (id: string) => (await api<Relation[]>('GET', `/issues/${id}/relations`)).map(tied);
+const joins = (t: { from: string; to: string }, a: unknown, b: unknown) => (t.from === a && t.to === b) || (t.from === b && t.to === a);
+/** All a ticket is linked to. A list knows only of blockers until somebody asks. */
+export async function loadTies(id: string) {
+    if (isNew(id)) return;
+    const asked = changes.ask();
+    changes.takeAll('tie', await linksOf(id), asked, (t: Tie) => t.from === id || t.to === id);
+}
+const tie: Kind<Tie> = {
+    // Asked twice for the same one, the server answers with the one it has.
+    once: true, read: null,
+    // The same link may say something else by now: somebody made more of it.
+    async touched(ref, { from, type }) { const now = (await linksOf(from as string)).find((t) => t.id === ref); if (now && now.type !== type) changes.take('tie', now); return now && now.type !== type ? 'Somebody' : null; },
+    draft: (ref, body) => ({ ...body, id: ref }) as Tie,
+    twin: (t, body) => t.from === body.from && t.to === body.to && t.type === body.type,
+    /**
+     * Two tickets have one link. We may not know of the one they have, so look: a plain one is what the server
+     * makes more of, and undoing puts it back (`over`); one just like this isn't ours to undo (`had`); any other stays.
+     */
+    async send(c, { from, to, type }, again) {
+        const at = `/issues/${from}/relations`, make = (x: { from: string; to: string }, relation_type: unknown, key: string) => api<Relation>('POST', `/issues/${x.from}/relations`, { related_issue_id: x.to, relation_type }, { key });
+        if (c.does === 'drop') {
+            const { over, had } = c.to as { over?: { from: string; to: string }; had?: boolean };
+            if (!had) await api('DELETE', `${at}/${c.ref}`).catch((e) => { if (!over) throw e; return orNull(e); });
+            if (over) await make(over, 'relates_to', `${c.key}:over`);
+            if (over || had) later(`ties${from}`, () => loadTies(from as string));
+            return null;
+        }
+        const asked = changes.ask(), there = again ? [] : (await linksOf(from as string)).filter((t) => joins(t, from, to));
+        const same = there.find((t) => t.type === type && (type === 'relates_to' || t.from === from)), other = there.find((t) => t !== same && t.type !== 'relates_to');
+        if (other) {
+            changes.takeAll('tie', there, asked, (t: Tie) => joins(t, from, to));
+            throw new Refusal(`${nameOf(other.from)} is ${SAYS[other.type]} ${nameOf(other.to)} already.`, 409, 'linked');
+        }
+        if (!again) { delete c.to.had; delete c.to.over; }
+        if (same) c.to.had = true; else if (there[0]) c.to.over = { from: there[0].from, to: there[0].to };
+        const now = tied(await make({ from: from as string, to: to as string }, type, c.key).catch((e) => {
+            if (e instanceof Refusal && /blocking cycle$/.test(e.message)) e.message = `They would wait for each other in a circle: ${nameOf(from as string)} already waits for ${nameOf(to as string)}.`;
+            throw e;
+        }));
+        for (const t of there) if (t.id !== now.id) changes.lose('tie', t.id);
+        return now;
+    },
+};
 const entry: Kind<Entry> = {
     once: true, read: null, touched: null, hold: (to) => ('archived_at' in to ? HOLD : 0),
     send: (c, body) => api('POST', `/inbox/${c.ref}/${body.archived_at ? 'archive' : 'read'}`, undefined, { key: c.key }),
@@ -185,7 +235,7 @@ const now = () => new Date().toISOString();
 
 let outbox: ReturnType<typeof createOutbox> | undefined;
 export const changes = createChanges({
-    kinds: { issue, comment, decision, answer, entry, sprint, aside },
+    kinds: { issue, comment, decision, answer, entry, sprint, aside, tie },
     changed: learned, news,
     save: (log, closing) => void outbox?.save(log, closing), taken: () => outbox?.taken() ?? null,
     // Every kind here that can be looked at is one the server tells us about.
@@ -193,9 +243,17 @@ export const changes = createChanges({
 });
 const views = {
     issue: changes.of<Issue>('issue'), comment: changes.of<Comment>('comment'), decision: changes.of<Decision>('decision'),
-    entry: changes.of<Entry>('entry'), sprint: changes.of<Sprint>('sprint'), aside: changes.of<Aside>('aside'),
+    entry: changes.of<Entry>('entry'), sprint: changes.of<Sprint>('sprint'), aside: changes.of<Aside>('aside'), tie: changes.of<Tie>('tie'),
 };
 
+export type How = Tie['type'] | 'blocked_by' | 'duplicated_by';
+function endsOf(all: Iterable<Tie>) {
+    const ends = new Map<string, { how: How; other: string }[]>(), put = (id: string, how: How, other: string) => (ends.get(id) ?? ends.set(id, []).get(id)!).push({ how, other });
+    const list = [...all], more = new Set(list.filter((t) => t.type !== 'relates_to').flatMap((t) => [`${t.from} ${t.to}`, `${t.to} ${t.from}`]));
+    // While the server makes more of a plain link, there are two for a moment.
+    for (const t of list) if (t.type !== 'relates_to' || !more.has(`${t.from} ${t.to}`)) { put(t.from, t.type, t.to); put(t.to, t.type === 'blocks' ? 'blocked_by' : t.type === 'duplicates' ? 'duplicated_by' : t.type, t.from); }
+    return ends;
+}
 /** Everybody met on this visit, in this team. */
 const met = { team: '', who: new Map<string, Known>(), of(team: string, all: (before: Map<string, Known>) => Map<string, Known>) { return met.who = all(met.team === team ? met.who : (met.team = team, new Map())); } };
 
@@ -205,13 +263,15 @@ export const data = {
     /** Goes up each time everything has been asked for again. */
     caught: 0, /** Threads that could not be loaded. */ unread: new Set<string>(), me: '', team: { id: '', name: '' }, teams: [] as { id: string; name: string }[],
     projects: [] as Project[], people: new Map<string, Person>(), labels: [] as Label[],
-    blockers: new Map<string, string[]>(), activity: new Map<string, Activity[]>(), /** Files on a ticket; null when they couldn't be asked for. */ files: new Map<string, FileOn[] | null>(), relations: new Map<string, Relation[]>(),
+    activity: new Map<string, Activity[]>(), /** Files on a ticket; null when they couldn't be asked for. */ files: new Map<string, FileOn[] | null>(),
     issues: views.issue.view,
     /** Everybody to show by name, those no longer on the roster too. */
     get known() { return derive('known', () => met.of(data.team.id, (before) => everybody(data.people, { issues: views.issue.view.values(), comments: views.comment.view.values(), activity: data.activity.values(), entries: views.entry.view.values() }, before))); },
     /** Those opened since the page loaded; null when it isn't there, or isn't yours to see. */ papers: new Map<string, Paper | null>(), /** The tickets a document is linked to. */ linked: new Map<string, string[]>(),
     /** What was said on a document, oldest first. */
     get remarks() { return derive('remarks', () => groupBy([...views.comment.view.values()].sort((a, b) => a.created_at.localeCompare(b.created_at)), (c) => c.document_id ?? null)); },
+    /** What each ticket has to do with others, from its own end. */
+    get ties() { return derive('ties', () => endsOf(views.tie.view.values())); },
     get byKey() { return derive('byKey', () => new Map([...views.issue.view.values()].map((i) => [i.identifier, i.id]))); },
     get sprints() { return derive('sprints', () => [...views.sprint.view.values()]); },
     get comments() { return derive('comments', () => groupBy(views.comment.view.values(), (c) => c.issue_id)); },
@@ -246,7 +306,9 @@ export const activeSprint = (project: string) => data.sprints.find((s) => s.proj
 export const issueOf = (key: string) => data.issues.get(data.byKey.get(key) ?? changes.real(key));
 export const childrenOf = (id: string) => derive('children', () => groupBy(data.issues.values(), (i) => i.parent_id)).get(id) ?? [];
 export const isOpen = (i: Issue) => i.status !== 'done' && i.status !== 'canceled';
-export const openBlockers = (id: string) => (data.blockers.get(id) ?? []).filter((b) => { const i = data.issues.get(b); return i && isOpen(i); });
+export const openBlockers = (id: string) => [...new Set(tiesOf(id, 'blocked_by'))].filter((b) => { const i = data.issues.get(b); return i && isOpen(i); });
+/** The tickets it's `how` to. */
+export const tiesOf = (id: string, how: How) => (data.ties.get(id) ?? []).filter((t) => t.how === how).map((t) => t.other);
 /** What was last decided about it, while that's news. Not approved yet while more of it waits. */
 export function decided(i: Issue): Said | null {
     const mine = data.said.get(i.id), was = i.last_decision;
@@ -257,7 +319,7 @@ export function decided(i: Issue): Said | null {
 export const isNew = (id: string) => id.startsWith('new:');
 
 // ---- asking the server ------------------------------------------------------------
-const load = {
+export const load = {
     async issues() {
         const asked = changes.ask();
         changes.takeAll('issue', await api<Issue[]>('GET', `/issues?team_id=${data.team.id}&limit=20000`), asked, () => true);
@@ -279,12 +341,14 @@ const load = {
         changes.takeAll('sprint', (await Promise.all(data.projects.map((p) => api<Sprint[]>('GET', `/projects/${p.id}/sprints`)))).flat(), asked, () => true);
     },
     async blockers() {
+        const asked = changes.ask();
         const q = await api<{ issues: Issue[] }>('GET', `/teams/${data.team.id}/issues/query?limit=500&where=${encodeURIComponent('status!=done,canceled blocked_by!=')}`);
         const pairs = await Promise.all(q.issues.map(async (i) => {
-            const rel = await api<Relation[]>('GET', `/issues/${i.id}/relations`);
-            return [i.id, rel.filter((r) => r.relation_type === 'blocked_by').map((r) => (r.issue_id === i.id ? r.related_issue_id : r.issue_id))] as const;
+            return (await api<Relation[]>('GET', `/issues/${i.id}/relations`)).filter((r) => r.relation_type === 'blocked_by').map(tied);
         }));
-        data.blockers = new Map(pairs);
+        // Only what this would have told us of: the rest comes with each ticket.
+        const open = (id: string) => { const i = data.issues.get(id); return !!i && isOpen(i); };
+        changes.takeAll('tie', pairs.flat(), asked, (t: Tie) => q.issues.length < 500 && t.type === 'blocks' && open(t.from) && open(t.to));
     },
     /** The newest words in the team, so the desk can quote them without asking. */
     async talk() {
@@ -323,7 +387,7 @@ async function threadOf(id: string) {
     ]);
     changes.takeAll('comment', comments, asked, (c: Comment) => c.issue_id === id);
     data.activity.set(id, activity.sort((a, b) => a.created_at.localeCompare(b.created_at)));
-    data.relations.set(id, relations);
+    changes.takeAll('tie', relations.map(tied), asked, (t: Tie) => t.from === id || t.to === id);
     data.unread.delete(id);
     learned();
     // Apart: the thread is worth reading without them.
@@ -533,7 +597,12 @@ function hear(m: { type: string; entity: string; data: any }) {
     } else if (entity === 'activity' && d.issue_id) {
         if (data.activity.has(d.issue_id)) later(`thread${d.issue_id}`, () => loadThread(d.issue_id));
         refresh('needs');
-    } else if (entity === 'relation') refresh('blockers');
+    } else if (entity === 'relation') {
+        refresh('blockers');
+        // Blockers tell of open tickets only, and this may be about others.
+        if (type === 'deleted' && [...views.tie.truth.values()].some((t) => joins(t, d.source_issue_id, d.target_issue_id))) later(`ties${d.source_issue_id}`, () => loadTies(d.source_issue_id));
+        for (const id of [d.source_issue_id, d.target_issue_id]) if (data.activity.has(id)) later(`thread${id}`, () => loadThread(id));
+    }
     else if (entity === 'inbox') refresh('needs');
     else if (entity === 'sprint') refresh('sprints');
     else if (entity === 'label') refresh('labels');
@@ -647,19 +716,21 @@ export function about(c: Change): { what: string; issue: string | null; paper?: 
             return { what: c.does === 'drop' ? `Taking back your comment on ${on}` : `Your comment on ${on}`, issue: of, text: s('content') };
         case 'decision': return { what: `Your decision on ${on}`, issue: of, text: s('note') };
         case 'answer': return { what: `Your answer on ${on} for ${s('ritual')}`, issue: of, text: s('note') };
+        case 'tie': return { what: `The link between ${nameOf(s('from'))} and ${nameOf(s('to'))}`, issue: s('from'), text: '' };
         case 'entry': case 'aside': return { what: 'Putting it away', issue: null, text: '' };
         default: return { what: 'Closing the sprint', issue: null, text: '' };
     }
 }
 function whyNot(l: Left): string {
-    const { what } = about(l.change), why = readable(l.why ?? '');
-    if (l.reason === 'refused') return why;
+    const { what } = about(l.change), why = readable(l.why ?? ''), open = l.back?.find((c) => c.kind === 'issue' && c.to.status);
+    if (l.reason === 'refused') return `${why}${open ? ` So ${nameOf(open.ref)} is ${statusName[open.was.status as Status]} again.` : unlinked(l)}`;
     if (l.reason === 'final') return `${what} had already gone out, and can’t be taken back.`;
     if (l.reason === 'elsewhere') return `${what} is being saved by another open page.`;
     if (l.reason === 'gone') return `${what}: it isn’t there any more.`;
     if (!l.fields?.length) return `${l.by ?? 'Somebody'} has worked on it since, so it stays.`;
-    return `${what} was changed by ${l.by ?? 'somebody else'} since, so it stays as they left it.`;
+    return `${what} was changed by ${l.by ?? 'somebody else'} since, so it stays as they left it.${unlinked(l)}`;
 }
+const unlinked = (l: Left) => (l.change.kind === 'issue' && l.after?.some((c) => c.kind === 'tie') ? ' The link wasn’t made either.' : '');
 /** Why some of it didn't happen, each reason once, with the tickets it's about unless it's about every one. */
 function reasons(left: Left[], all: boolean): string[] {
     const by = new Map<string, string[]>();
@@ -682,7 +753,9 @@ function news(step: Step) {
     if (held && step.changes.length && !asksLater.has(step)) { asksLater.add(step); void step.settled.then(() => { if (step.left.length === 1 && changes.stands(step)) news(step); }); }
     else if (held) { dismiss(step.id); if (gate.ask?.(held.change.ref, (held.detail as any)?.pending_rituals ?? [], (rite, note) => {
         const issue_id = held.change.ref, on = `issue:${issue_id}`;
-        act(ofOnly(label, [issue_id]), [{ kind: 'answer', make: { issue_id, ritual_id: rite.id, ritual: rite.name, mode: rite.approval_mode, note }, line: on }, { kind: 'issue', ref: issue_id, set: held.change.to }]);
+        act(ofOnly(label, [issue_id]), [{ kind: 'answer', make: { issue_id, ritual_id: rite.id, ritual: rite.name, mode: rite.approval_mode, note }, line: on }, { kind: 'issue', ref: issue_id, set: held.change.to, whole: held.change.whole },
+            // What was to go with it still does.
+            ...(held.after ?? []).map((c) => ({ kind: c.kind, whole: c.whole, line: on, ...(c.does === 'drop' ? { ref: c.ref, drop: c.to } : { make: c.to }) }))]);
     })) return; }
     if (turn === 'undid' || turn === 'redid') {
         const none = !step.changes.length;
@@ -734,6 +807,37 @@ export function change(ids: string[], make: Patch | ((i: Issue) => Patch), label
     }
     const moves = parts.filter((p) => 'set' in p && data.issues.has(p.ref) && Object.entries(p.set).some(([f, v]) => JSON.stringify(v) !== JSON.stringify(issue.get!(data.issues.get(p.ref)!, f))));
     return act(`${named(moves.map((p) => (p as { ref: string }).ref))} ${label}`, was ? parts : moves, say || moves.length > 1 || moves.some((p) => 'set' in p && ['done', 'canceled'].includes(p.set.status as string)), detail);
+}
+
+/**
+ * Say what tickets have to do with another, or, if all of them have it already, that they don't.
+ * A repeat is canceled too, so never one the other is a repeat of: nothing open would be left for the work. (Through a third ticket the server refuses it, and knows better.) Two tickets have one thing to do with each other: the new one takes the old one's place.
+ */
+export function relate(ids: string[], how: 'blocks' | 'blocked_by' | 'duplicates' | 'relates_to', other: string) {
+    const parts: Part[] = [], names: string[] = [], type = how === 'blocked_by' ? 'blocks' : how;
+    const all = ids.map(changes.real).filter((id) => id !== other && data.issues.has(id));
+    if (!data.issues.has(other) || !ids.some((id) => data.issues.has(changes.real(id)))) { toast(`${data.issues.has(other) ? named(ids) : nameOf(other)} isn’t there any more`, { bad: true }); return null; }
+    const between = (id: string) => [...views.tie.view.values()].filter((t) => joins(t, id, other));
+    const is = (id: string) => tiesOf(id, how).includes(other), closes = (id: string) => how === 'duplicates' && isOpen(data.issues.get(id)!);
+    const over = all.every((id) => is(id) && !closes(id)), kept = how === 'duplicates' && !over ? all.filter((id) => tiesOf(other, how).includes(id)) : [];
+    const rest = all.filter((id) => !kept.includes(id)), closed = rest.filter(closes).length;
+    const keys = some(kept.map(nameOf)), why = kept.length ? `${nameOf(other)} is a repeat of ${keys} already, so ${keys} ${kept.length > 1 ? 'stay as they are' : 'stays as it is'}.` : '';
+    if (kept.length && !rest.some((id) => !is(id) || closes(id))) { toast(why, { bad: true, detail: `If that’s the wrong way round, ${isOpen(data.issues.get(other)!) ? '' : `reopen ${nameOf(other)} and `}take that link off first.` }); return null; }
+    for (const id of rest) {
+        const on = { line: `issue:${id}`, whole: true }, has = is(id);
+        if (!over && has && !closes(id)) continue;
+        names.push(id);
+        // Canceling first: that's what is refused most.
+        if (closes(id)) parts.push({ kind: 'issue', ref: id, set: { status: 'canceled' }, ...on });
+        if (!over && has) continue;
+        // A plain link is the server's to make more of, in one go.
+        for (const { id: ref, ...body } of between(id)) if (over ? body.type === type && (how === 'relates_to' || (how === 'blocked_by' ? body.to : body.from) === id) : body.type !== 'relates_to') parts.push({ kind: 'tie', ref, drop: body, ...on });
+        if (!over) parts.push({ kind: 'tie', make: how === 'blocked_by' ? { from: other, to: id, type } : { from: id, to: other, type }, ...on });
+    }
+    const shut = names.filter((id) => data.issues.get(id)!.status === 'canceled').map(nameOf), says = `${SAYS[how]} ${nameOf(other)}`, many = names.length > 1, it = data.issues.get(other)!;
+    const done = over ? `no longer ${says}` : how !== 'duplicates' ? `${many ? 'are' : 'is'} ${says}` : `${closed === names.length ? 'canceled' : 'marked'} as ${says}`;
+    const notes = [closed && closed < names.length ? `${closed} of them ${closed === 1 ? 'was' : 'were'} still open, and ${closed === 1 ? 'is' : 'are'} canceled now` : '', how === 'duplicates' && !over && it.status === 'canceled' ? `${it.identifier} is canceled itself` : '', over && how === 'duplicates' && shut.length ? `${some(shut)} ${shut.length > 1 ? 'are' : 'is'} still canceled` : '', why].filter(Boolean).join('\n');
+    return parts.length ? act(`${named(names)} ${done}`, parts, true, notes || undefined) : null;
 }
 
 export function create(project: string, fields: Patch & { title: string }) {

@@ -3,7 +3,7 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
+import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, isOpen, issueOf, loadTies, markRead, nameOf, redo, relate, signOut, tiesOf, toast, undo, until } from './data.ts';
 import { movedTo, unplaced } from './desk.ts';
 import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
 import { plainly, recaller, type Hit } from './recall.ts';
@@ -77,6 +77,36 @@ export const pickEpic = picker('epic', 'Set epic…', (s) => [
 ]);
 
 const issueItem = (i: Issue, run: () => void, section?: string): Item => ({ id: i.id, label: i.title, note: i.identifier, icon: <StatusIcon is={i.status} />, section, run });
+/** What shares the most words with these titles, the rarer the better: likely what they repeat. */
+export function alike(of: Issue[]) {
+    const mine = new Set(of.flatMap((i) => wordsOf(i.title.replace(/[^\p{L}\p{N}]+/gu, ' ')).filter((w) => w.length > 3))), seen = new Map<string, number>();
+    const has = [...data.issues.values()].map((i) => { const words = new Set(wordsOf(i.title.replace(/[^\p{L}\p{N}]+/gu, ' '))), hits = [...mine].filter((w) => words.has(w)); for (const w of hits) seen.set(w, (seen.get(w) ?? 0) + 1); return { i, hits }; });
+    const score = (hits: string[]) => hits.reduce((n, w) => n + 1 / seen.get(w)!, 0);
+    // One word that half the tickets have says nothing.
+    return has.filter((x) => x.hits.length > 1 || x.hits.some((w) => seen.get(w)! < 4)).map((x) => ({ i: x.i, s: score(x.hits) })).sort((a, b) => b.s - a.s || b.i.updated_at.localeCompare(a.i.updated_at)).map((x) => x.i);
+}
+/** Which ticket these have this to do with. Those they have it to do with already are ticked, and picking one takes it off. */
+export const pickTie = (how: 'blocks' | 'blocked_by' | 'duplicates' | 'relates_to', hint: string, s = subject()): MenuSpec => {
+    recalled.forget();
+    const was = s.issues.map((i) => i.id), near = alike(s.issues), back = (i: Issue) => how === 'duplicates' && tiesOf(i.id, how).some((id) => was.map(changes.real).includes(id));
+    // A list knows of open blockers only. What else there is joins, and gets its tick.
+    void Promise.all(was.slice(0, 30).map(loadTies)).then(changed, () => {});
+    // Nothing looks like it: then Enter doesn't choose for you.
+    return { hint, about: about(s), wide: true, ranked: true, none: looking, unsure: how === 'duplicates' && !near.some((i) => !was.includes(i.id) && !back(i)), items: (q) => {
+        // It may have got its number since.
+        const ids = was.map(changes.real), mine = new Set(ids), has = (id: string) => ids.filter((i) => tiesOf(i, how).includes(id)).length, now = [...new Set(ids.flatMap((i) => tiesOf(i, how)))];
+        const item = (i: Issue, section?: string): Item => ({ ...issueItem(i, () => {
+            const p = at();
+            p.whole = undefined;
+            if (relate(ids, how, i.id) && how === 'duplicates' && where().view === 'triage') p.picked = new Set(ids.filter((id) => data.issues.has(id) && isOpen(data.issues.get(id)!)));
+        }, section), checked: has(i.id) === ids.length });
+        const list = (all: Issue[], section?: string) => all.filter((i) => !mine.has(i.id)).map((i) => item(i, section));
+        if (q.trim()) return [...list(find(q)), ...list((further(q) ?? []).map((x) => x.issue), 'Shares some of the words')];
+        const ticked = now.flatMap((id) => data.issues.get(id) ?? []), rest = (all: Issue[]) => all.filter((i) => !now.includes(i.id)), like = rest(near).filter((i) => !mine.has(i.id) && !back(i)).slice(0, 6);
+        return [...list(ticked, 'Now'), ...list(like, 'Alike'), ...list(rest(find('')).filter((i) => !like.includes(i)), 'Recently changed')];
+    } };
+};
+export const pickRepeat = (on?: Issue) => pickTie('duplicates', 'Cancel as a repeat of…', on && real([on.id]));
 /** What was found just now: the same key asks what to show and how many there are. */
 let just: { q: string; hits: Issue[] } | null = null;
 const wordsOf = (q: string) => q.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -284,7 +314,7 @@ const triaging = () => where().view === 'triage' && targets().length > 0;
 
 const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode): Command => ({ id, title, keys: [key], section: 'Go to', icon, run: () => (data.projects.length || !path().includes('undefined') ? go(path()) : void toast('There are no projects here yet', { detail: 'Make one in the current app first.' })) });
 const here = (view: string) => () => `/next/${project()?.key}/${view}`;
-const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void): Command => ({ id, title, keys, section: 'Issue', icon, when: some, run });
+const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void): Command => ({ id, title, keys, section: 'Issue', icon, when: keys[0].startsWith('m ') ? () => !current.draft && some() : some, run });
 
 export const COMMANDS: Command[] = [
     { id: 'first', title: 'Approve or accept', keys: ['1'], section: 'Decide', icon: <Icon is="check" />, when: () => !!decision() || triaging() || stopped(), run: () => first() },
@@ -296,6 +326,10 @@ export const COMMANDS: Command[] = [
     prop('labels', 'Change labels…', ['l'], <Icon is="tag" />, pickLabels),
     prop('estimate', 'Change estimate…', ['shift+e'], <Icon is="point" />, pickEstimate),
     prop('epic', 'Set epic…', ['mod+shift+p'], <Icon is="parent" />, pickEpic),
+    prop('repeat', 'Cancel as a repeat of…', ['m m'], <Icon is="twice" />, () => pickRepeat()),
+    prop('blockedby', 'Blocked by…', ['m b'], <Icon is="blocked" />, () => pickTie('blocked_by', 'Blocked by…')),
+    prop('blocking', 'Blocks…', ['m x'], <Icon is="blocked" />, () => pickTie('blocks', 'Blocks…')),
+    prop('related', 'Related to…', ['m r'], <Icon is="link" />, () => pickTie('relates_to', 'Related to…')),
     prop('sprint', 'Move to sprint…', ['shift+c'], <Icon is="sprint" />, pickSprint),
     prop('kind', 'Change type…', ['shift+t'], <Icon is="kind" />, pickKind),
     { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => (!!only() || (onPaper() && !!document.querySelector('.issue .reply'))) && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
@@ -512,7 +546,7 @@ export function onKey(e: KeyboardEvent) {
     chord = '';
     clearTimeout(chordTimer);
     const fits = (k: string) => COMMANDS.find((c) => c.keys?.includes(k) && (!c.when || c.when()) && (!screen.draft || (c.section === 'Issue' && !['edit', 'describe', 'reply'].includes(c.id)) || c.id === 'menu') && (!typing || c.typing || !!screen.draft));
-    if (!typing && !screen.draft && full === 'g') { chord = 'g'; chordTimer = window.setTimeout(() => { chord = ''; }, 1500); e.preventDefault(); return; }
+    if (!typing && !screen.draft && (full === 'g' || full === 'm')) { chord = full; chordTimer = window.setTimeout(() => { chord = ''; }, 1500); e.preventDefault(); return; }
     const c = fits(full);
     if (!c) {
         // It's a key somewhere, so say why it does nothing here.

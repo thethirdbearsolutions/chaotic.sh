@@ -35,7 +35,7 @@ const LINES = {
     down: 'm4 6 4 4 4-4', up: 'm4 10 4-4 4 4', right: 'm6 4 4 4-4 4', check: 'm3.5 8.5 3 3 6-7', plus: 'M8 3v10M3 8h10', x: 'm4 4 8 8m0-8-8 8', filter: 'M2.5 4.5h11M4.5 8h7M6.5 11.5h3',
     sliders: 'M2.5 5h6M12 5h1.5M2.5 11H4M7.5 11h6M10.3 6.7a1.7 1.7 0 1 0 0-3.4 1.7 1.7 0 0 0 0 3.4ZM5.7 12.7a1.7 1.7 0 1 0 0-3.4 1.7 1.7 0 0 0 0 3.4Z', side: 'M4.3 2.5h7.4c1 0 1.8.8 1.8 1.8v7.4c0 1-.8 1.8-1.8 1.8H4.3c-1 0-1.8-.8-1.8-1.8V4.3c0-1 .8-1.8 1.8-1.8ZM10 2.5v11',
     tag: 'M2.5 3.8v3.7L8 13.2c.6.6 1.5.6 2 0l3.2-3.2c.6-.5.6-1.4 0-2L7.5 2.5H3.8c-.7 0-1.3.6-1.3 1.3ZM5.5 5.5h.01', point: 'M8 3 13.5 12.5h-11Z', parent: 'M4 2.5v6c0 1.4 1.1 2.5 2.5 2.5H13M10.5 8.5 13 11l-2.5 2.5',
-    kind: 'M8 2 14 8 8 14 2 8Z', blocked: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM5 8h6', link: 'M6.5 9.5 9.5 6.5M7 4.5l1.3-1.3a3 3 0 0 1 4.3 4.3L11.5 9M9 11.5l-1.3 1.3a3 3 0 0 1-4.3-4.3L4.5 7', undo: 'M5.5 3 2.5 6l3 3M2.5 6h7a4 4 0 0 1 0 8H7', reply: 'M6 4 2.5 7.5 6 11M2.5 7.5H9c2.5 0 4.5 1.8 4.5 4.5', theme: 'M8 13.5a5.5 5.5 0 0 0 0-11v11Z M8 13.5a5.5 5.5 0 0 1 0-11', keys: 'M2 5h12v7H2ZM4.5 7.5h.01M8 7.5h.01M11.5 7.5h.01M5.5 9.7h5', hand: 'M3.5 8.5 6.5 11.5 12.5 4.5', trash: 'M3 4.5h10M6.5 4.5v-2h3v2M4.5 4.5l.5 9h6l.5-9', bell: 'M4 7a4 4 0 0 1 8 0c0 3 1.5 4 1.5 4h-11S4 10 4 7ZM7 13.5h2',
+    twice: 'M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3', kind: 'M8 2 14 8 8 14 2 8Z', blocked: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM5 8h6', link: 'M6.5 9.5 9.5 6.5M7 4.5l1.3-1.3a3 3 0 0 1 4.3 4.3L11.5 9M9 11.5l-1.3 1.3a3 3 0 0 1-4.3-4.3L4.5 7', undo: 'M5.5 3 2.5 6l3 3M2.5 6h7a4 4 0 0 1 0 8H7', reply: 'M6 4 2.5 7.5 6 11M2.5 7.5H9c2.5 0 4.5 1.8 4.5 4.5', theme: 'M8 13.5a5.5 5.5 0 0 0 0-11v11Z M8 13.5a5.5 5.5 0 0 1 0-11', keys: 'M2 5h12v7H2ZM4.5 7.5h.01M8 7.5h.01M11.5 7.5h.01M5.5 9.7h5', hand: 'M3.5 8.5 6.5 11.5 12.5 4.5', trash: 'M3 4.5h10M6.5 4.5v-2h3v2M4.5 4.5l.5 9h6l.5-9', bell: 'M4 7a4 4 0 0 1 8 0c0 3 1.5 4 1.5 4h-11S4 10 4 7ZM7 13.5h2',
 };
 export const Icon = ({ is, c }: { is: keyof typeof LINES; c?: string }) => <Svg c={c}><path d={LINES[is]} /></Svg>;
 
@@ -130,7 +130,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
         const was = document.activeElement as HTMLElement | null, on = () => was?.closest<HTMLElement>('.issue')?.dataset.what, then = on();
         return () => queueMicrotask(() => { if (was?.isConnected && document.activeElement === document.body && on() === then) was.focus(); });
     }, []);
-    useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(Math.max(0, on)); }, [spec.hint, spec.about]);
+    useLayoutEffect(() => { setQ(''); input.current!.focus(); const on = spec.many ? -1 : spec.items('').findIndex((i) => i.checked); setAt(spec.unsure && on < 0 ? -1 : Math.max(0, on)); }, [spec.hint, spec.about]);
     // Only when you move: lines that join don't pull you back from where you've scrolled.
     useLayoutEffect(() => { box.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }); }, [at, q, spec]);
     // Whatever joins, above or below, you stay on your line; and what slid under your mouse a moment ago isn't what you clicked.
@@ -154,7 +154,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
         if (next) show({ ...next, back: spec }); else changed();
     };
     const key = (e: React.KeyboardEvent) => {
-        const move = (d: number) => { setAt((n) => (n + d + items.length) % Math.max(1, items.length)); e.preventDefault(); };
+        const move = (d: number) => { setAt((n) => (Math.max(n, d < 0 ? 0 : -1) + d + items.length) % Math.max(1, items.length)); e.preventDefault(); };
         e.stopPropagation(); e.nativeEvent.stopImmediatePropagation();
         if (e.nativeEvent.isComposing) return;
         if (found && e.shiftKey && (e.key === 'Enter' || e.key === 'ArrowDown')) { e.preventDefault(); spec.list!.open(q, e.key === 'Enter' ? undefined : items[at]?.id); }
@@ -181,7 +181,7 @@ export function Menu({ spec, version }: { spec: MenuSpec; version: number }) {
                         return (
                             <div key={item.id}>
                                 {head && <div className="head">{head}</div>}
-                                <div className="item" id={`item-${n}`} role="option" aria-selected={n === at} data-on={n === at || undefined} data-why={!!item.why || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => { if (!slid()) pick(item); }}>
+                                <div className="item" id={`item-${n}`} role="option" aria-selected={n === at} aria-checked={item.checked === undefined ? undefined : item.checked === 'some' ? 'mixed' : item.checked} data-on={n === at || undefined} data-why={!!item.why || undefined} onMouseMove={() => n !== at && setAt(n)} onClick={() => { if (!slid()) pick(item); }}>
                                     {spec.many && <span className="tick" data-checked={item.checked || undefined}>{item.checked === 'some' ? '–' : item.checked ? <Icon is="check" /> : null}</span>}
                                     {item.icon}<span className="label">{item.label}{item.why && <small>{item.why}</small>}</span>
                                     {item.note && <span className="note">{item.note}</span>}

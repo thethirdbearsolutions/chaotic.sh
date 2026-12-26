@@ -86,6 +86,10 @@ What follows from that, each with its tests:
   thing (`live`). What stands together (a reply, then a change) goes one part
   at a time, so the rest waits too.
   Otherwise they wait for the next page.
+- **All of a line, or none.** Parts in one line go out in order, and when one is
+  refused the rest don't go. Marked `whole`, what had already happened is put
+  back too, so a ticket isn't left canceled as a repeat of nothing. What had
+  happened is written down with the part that's next, so a later page can do it.
 - **Done once.** Each change has an `Idempotency-Key`. Not every route on the
   server knows about those, so each kind says whether its own do (`once`).
   Where they don't, and there's no way to look, a change whose answer was lost
