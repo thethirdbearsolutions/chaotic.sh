@@ -12,6 +12,7 @@ from chaotic_mcp_tools import owners as rule
 from chaotic_mcp_tools.names import is_ambiguous
 
 from ..output import Fail
+from .shared import resolve_said_value
 
 #: What the lists of paths are called to a reader.
 _LIST = {"builds": "what they build", "reviews": "what they review", "always_review": "what they always review"}
@@ -382,7 +383,7 @@ def register(cli):
 
     @owner.command("set")
     @click.argument("who")
-    @click.option("--rule", "said", help='The one thing they decide, such as "who gets told, and how". Empty clears it.')
+    @click.option("--rule", "said", help='The one thing they decide, such as "who gets told, and how". Empty clears it; @FILE reads a file, - reads stdin.', callback=resolve_said_value)
     @path_options("; replaces the list")
     @project_option
     @m.require_auth

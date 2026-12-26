@@ -215,7 +215,7 @@ Body content with `backticks`, $vars, em-dashes — all fine.
 EOF
 
 # Literal "@" prefix (escape with @@)
-chaotic issue comment CHT-11 --note @@alice
+chaotic issue comment CHT-11 "Done" --note @@alice
 ```
 
 Resolution rules:
@@ -229,6 +229,34 @@ Resolution rules:
 
 Stdin can only be consumed once per command; if multiple flags pass `-`,
 the second sees EOF.
+
+The commands that post what you say (`issue comment`, `doc comment`, their
+`comment-edit`, and `room open`, `say` and `end`) take `-` and `@FILE` too:
+
+```bash
+chaotic issue comment CHT-11 @./notes.md
+chaotic room say ROOM_ID - < notes.md
+```
+
+What you say may begin with an @mention, so there not every `@` is a file:
+
+| What you say                        | What is sent                              |
+|-------------------------------------|-------------------------------------------|
+| `@notes.md`, `@./notes`, `@/tmp/x`  | what the file says; refused if it isn't there or has no text |
+| `-` or `@-`                         | standard input; refused if it's empty     |
+| `@alice`, `@alice, please look`     | the words themselves, even where a file is called `alice` (`@./alice` reads that) |
+| `@ada.smith`, and a file is called that | nothing: it's refused, and says how to write either |
+| `@@./notes.md`, `@@alice`           | the text `@./notes.md`, `@alice`          |
+
+A name with a space in it (`@my notes.md`) is a file only when the file is
+there; write `@./my notes.md`, and a slip is refused. So is a slip in a name with a
+usual text ending, such as `.md`, `.txt` or `.json`. Any other name that isn't
+there (`@notes.pdf`) is sent as it stands. To send text you didn't
+write yourself, whatever it says, pipe it to `-`.
+
+The same goes for the note in `--attest 'ritual:@./note.md'`, for
+`owner set --rule` and for `pace`. `ritual create` takes its prompt from a file
+with `--prompt-file`, and its RITUAL_PROMPT is always the text itself.
 
 ## Which team and project a command is for
 

@@ -1,10 +1,13 @@
 """The `room` tool, on the hosted server (CHT-2655)."""
 import pytest
 
+from app.enums import InboxEntryKind
 from app.mcp_server import tools
 from app.oxyde_models.document import OxydeDocumentComment
+from app.oxyde_models.inbox import OxydeInboxEntry
 from app.schemas.room import RoomOpen
 from app.services import room_service
+from app.services.mention_handles import id_handle
 
 from .mcp_principal import api_key_principal, bind, unbind
 
@@ -59,6 +62,49 @@ async def test_a_conversation(open_room, test_user, bob):
         left = await tools.room(room=open_room, leave=True)
         assert (left["you_are_in"], left["here"]) == (False, [test_user.name])
         assert "comments" not in left
+
+
+async def test_two_with_one_name_are_told_apart(open_room, test_user, bob):
+    """CHT-2697: and the handle is one that reaches them."""
+    bob.name = test_user.name
+    await bob.save(update_fields={"name"})
+    with _as(test_user):
+        await tools.room(room=open_room, say="ISO?")
+    with _as(bob):
+        spoke = await tools.room(room=open_room, say="Yes.")
+        read = await tools.room(room=open_room)
+    ours, theirs = (f"{u.name} @{id_handle(u)}" for u in (test_user, bob))
+    assert spoke["here"] == read["here"] == [ours, theirs]
+    assert [c["author_name"] for c in read["comments"]] == [ours, theirs]
+    # As shown, it is a mention: nothing else needs typing.
+    with _as(test_user):
+        assert "warnings" not in await tools.room(room=open_room, say=f"{theirs}, can you?")
+    assert await OxydeInboxEntry.objects.filter(recipient_user_id=bob.id, kind=InboxEntryKind.MENTION).count() == 1
+
+
+async def test_one_answer_calls_each_by_one_name(open_room, test_user, bob):
+    """A namesake who only commented counts for who is here too, and one
+    who was called and hasn't come is named the same way."""
+    await OxydeDocumentComment.objects.create(document_id=open_room, author_id=bob.id, content="From outside")
+    await OxydeDocumentComment.objects.create(document_id=open_room, content="Gone since")
+    bob.name = test_user.name
+    await bob.save(update_fields={"name"})
+    ours, theirs = (f"{u.name} @{id_handle(u)}" for u in (test_user, bob))
+    with _as(test_user):
+        read = await tools.room(room=open_room)
+        assert read["here"] == [ours]
+        assert [c["author_name"] for c in read["comments"]] == [theirs, "Deleted user"]
+        assert (await tools.room(room=open_room, after=read["after"]))["here"] == [ours]
+
+
+async def test_whoever_is_called_is_told_apart(test_user, bob, test_project):
+    bob.name = test_user.name
+    await bob.save(update_fields={"name"})
+    called = await room_service.open_room(test_user, test_project, RoomOpen(reason="Who?", wanted=[id_handle(bob)]))
+    with _as(test_user):
+        [listed] = (await tools.room())["rooms"]
+        assert listed["called"] == [f"{bob.name} @{id_handle(bob)}"]
+        assert listed["here"] == [f"{test_user.name} @{id_handle(test_user)}"] and called.id == listed["id"]
 
 
 async def test_say_and_leave_at_once(open_room, bob):
