@@ -72,25 +72,48 @@ def named_files(paths: tuple[str, ...]) -> list[str]:
     if top is None:
         return [_clean(p) for p in paths]
     prefix = subprocess.run(["git", "rev-parse", "--show-prefix"], capture_output=True, encoding="utf-8").stdout.rstrip("\n")
-    found = []
+    found, missing = [], []
     for path in paths:
         tracked = _git("--literal-pathspecs", "ls-files", "-z", "--full-name", "--", path)
         if not tracked and (name := _clean(_from_top(prefix, path, top))) != "**":
             tracked = [name]
-            if not os.path.lexists(path):
-                _not_here(name, path, top)
+            # As typed, or as it is kept: `cli/**` is the folder cli.
+            if not os.path.lexists(path) and not os.path.lexists(os.path.join(top, name)):
+                missing.append((name, path))
         found += tracked
+    _not_here(missing, top)
     return found
 
 
-def _not_here(name: str, path: str, top: str) -> None:
-    """On stderr, as --json has stdout: no such file, and what to type for
-    the one there is from the top of the checkout."""
-    said = f"There is no {name} in this checkout."
+def _not_here(missing: list[tuple[str, str]], top: str) -> None:
+    """Of paths that aren't here, as (name from the top, as typed): that
+    they aren't, and what to type for those that are there from the top.
+    On stderr, and not with --json, which promises nothing beside it."""
+    if not missing or _main().is_json_output():
+        return
+    if len(missing) == 1:
+        _say(f"There is no {missing[0][0]} in this checkout.", err=True)
+    else:
+        _say(f"These {len(missing)} are not in this checkout: {_some([name for name, _ in missing])}", err=True)
+    if meant := [there for _, path in missing if (there := _at_the_top(path, top))]:
+        _say("Paths are read from the folder you are in. For the one at the top, type: "
+             f"{_some([shlex.quote(p) for p in meant], ' ')}", err=True)
+
+
+def _some(names: list[str], between: str = ", ") -> str:
+    more = len(names) - SHOWN
+    return between.join(names[:SHOWN]) + (f" (and {more} more)" if more > 0 else "")
+
+
+def _at_the_top(path: str, top: str) -> str | None:
+    """How to type from here what ``path`` names from the top, if git or
+    the disk has it."""
     meant = os.path.normpath(os.path.join(top, path))
-    if os.path.lexists(meant) and not os.path.relpath(meant, top).startswith(".."):
-        said += f" Paths are read from the folder you are in. For the one at the top, type: {shlex.quote(os.path.relpath(meant))}"
-    _say(said, err=True)
+    if os.path.relpath(meant, top).split(os.sep)[0] == os.pardir:
+        return None
+    if os.path.lexists(meant) or _git("--literal-pathspecs", "ls-files", "-z", "--", meant):
+        return os.path.relpath(meant)
+    return None
 
 
 def _from_top(prefix: str, path: str, top: str) -> str:

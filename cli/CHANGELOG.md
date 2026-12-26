@@ -13,7 +13,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- `chaotic owner for` and `owner tell` say so when a path you name isn't in the checkout, and what to type if you meant the one at the top of it. Before, a path typed from a subfolder sounded like a file nobody looks after. (CHT-2768)
+- `chaotic owner for` and `owner tell` say so when a path you name isn't in the checkout, and what to type if you meant the one at the top of it (not with `--json`). Before, a path typed from a subfolder sounded like a file nobody looks after. (CHT-2768)
 
 ## [0.4.0] - 2026-12-26
 
