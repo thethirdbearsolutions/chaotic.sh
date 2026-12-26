@@ -78,7 +78,7 @@ class UnattendedRun:
         self.blame = False  # the new version ran, so a failure is its own
         self.intact = True  # the old version and its data are as they were
         self.answering = True
-        self.stayed_on: str | None = None  # the new version, kept though finishing it failed
+        self.finishing: str | None = None  # the version of an earlier upgrade, which may stay
         # What earlier runs left, read before this one writes anything.
         before = read_record()
         self.failed = {key: before.get(key) for key in ("failed_commit", "failed_at", "failed_step")}
@@ -157,9 +157,9 @@ def rolled_back(complete: bool) -> None:
         _run.intact = complete
 
 
-def stayed_on(commit: str) -> None:
+def finishing(commit: str) -> None:
     if _run is not None:
-        _run.intact, _run.stayed_on = False, commit
+        _run.finishing = commit
 
 
 def frontend(ok: bool, message: str) -> None:
@@ -561,9 +561,9 @@ def _finish(ops: ServerOps, run: UnattendedRun, code: int) -> int:
 def _state_after(ops: ServerOps, run: UnattendedRun) -> str:
     """What is running now that a stopped upgrade failed, checked rather
     than assumed."""
-    if run.stayed_on and _answers_as(ops, run.stayed_on):
+    if run.finishing and _answers_as(ops, run.finishing):
         run.down = False
-        return f"The server is still running {run.stayed_on[:8]}, and answers. The next run tries again."
+        return f"The server is still running {run.finishing[:8]}, and answers. The next run tries again."
     short = (run.from_commit or "")[:8]
     back = _answers_as(ops, run.from_commit)
     # One that was dead before, and was put back whole, is as this run found

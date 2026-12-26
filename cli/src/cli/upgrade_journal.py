@@ -66,9 +66,9 @@ class Unfinished:
     # Versions that have run here (migrations, or the server) and have not
     # been shown to work.
     failed: list[str] = field(default_factory=list)
-    # The last run tried to finish it, and that failed: the next may try a
+    # How often in a row finishing it has failed. The next run may then try a
     # newer version instead, and the one after that this one again (CHT-2733).
-    finish_failed: bool = False
+    finish_failed: int = 0
     # Nothing answered when find() asked, so do not wait for it again.
     # About this moment only, so not written down.
     silent: bool = False
@@ -130,7 +130,7 @@ def begin(from_commit: str | None, to_commit: str, backup: Path | None, *, fresh
     failed = [*(before.failed if before else []), *([earlier.to_commit] if earlier and earlier_failed else [])]
     try:
         _write(Unfinished(from_commit, to_commit, backup, CHANGING, time.time(), service, kept, failed,
-                          finish_failed=bool(before and not earlier and before.finish_failed)))
+                          finish_failed=before.finish_failed if before and not earlier else 0))
         if fresh:
             not_served_yet()
     except OSError:
@@ -156,8 +156,15 @@ def tried() -> None:
         _update(failed=[*entry.failed, entry.to_commit])
 
 
-def finish_failed(yes: bool = True) -> None:
-    _update(finish_failed=yes)
+def finish_failed() -> None:
+    entry = read()
+    if entry is not None:
+        _update(finish_failed=entry.finish_failed + 1)
+
+
+def its_turn_next() -> None:
+    """To be finished, whatever newer version there is."""
+    _update(finish_failed=0)
 
 
 def not_its_fault() -> None:
@@ -279,7 +286,7 @@ def _parse(data) -> Unfinished | None:
     try:
         entry = Unfinished(data["from_commit"], data["to_commit"], Path(data["backup"]) if data["backup"] else None,
                            data["phase"], float(data["at"]), data.get("service"), data.get("earlier"),
-                           [c for c in data.get("failed") or [] if isinstance(c, str)], data.get("finish_failed") is True)
+                           [c for c in data.get("failed") or [] if isinstance(c, str)], int(data.get("finish_failed") or 0))
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
     commits = all(isinstance(c, str) and _system.validate_git_ref(c) for c in (entry.from_commit, entry.to_commit))

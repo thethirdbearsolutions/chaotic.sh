@@ -810,7 +810,7 @@ class TestAFinishThatFails:
     def _is_kept(self, m):
         assert OLD not in _checkouts(m)
         m["restore_backup"].assert_not_called()
-        assert (upgrade_journal.read().to_commit, upgrade_journal.read().finish_failed) == (NEW, True)
+        assert (upgrade_journal.read().to_commit, upgrade_journal.read().finish_failed) == (NEW, 1)
 
     def test_leaves_the_version_that_answered(self, database, backup, same_migrations):
         result, m = self._run(database, backup, migrated=False)
@@ -836,10 +836,30 @@ class TestAFinishThatFails:
             window.unwind()
         assert not window.going_back
 
-    @pytest.mark.parametrize("started", [False, True])
-    def test_the_database_goes_back_once_a_migration_began(self, backup, started):
+    def test_the_nightly_record_says_what_runs_if_nothing_was_changed(self, database, backup):
+        record, _ = self._run(database, backup, tonight=True, create_backup=dict(side_effect=system.BackupError("no")))
+        assert f"The server is still running {NEW[:8]}, and answers." in record["reason"] and record["down"] is False
+
+    def test_a_named_version_is_heeded_until_it_is_there(self, database, backup):
+        self._run(database, backup)
+        for _ in range(2):
+            result, m = self._run(database, backup, journal=False, args=["--version", "origin/main"],
+                                  prepare_release=dict(side_effect=KeyboardInterrupt))
+            assert "Moving on to a newer one" in _flat(result.output) and _checkouts(m) == []
+
+    @pytest.mark.parametrize("before, hint", [(OLD, f"--version {OLD} --allow-downgrade"), ("newest", "--version newest")])
+    def test_it_says_how_to_go_to_the_version_before(self, database, backup, same_migrations, before, hint):
+        database("0001")
+        _killed(CHANGING, backup, served=True)
+        upgrade_journal._write(replace(upgrade_journal.read(), from_commit=before))
+        result, _ = self._run(database, backup, migrated=False, journal=False)
+        said = _flat(result.output)
+        assert hint in said and ("--allow-downgrade" in said) is ("--allow-downgrade" in hint)
+
+    @pytest.mark.parametrize("step, started", [(upgrade.MIGRATE, False), (upgrade.MIGRATE, True), (upgrade.UNDO, True)])
+    def test_the_database_goes_back_once_a_migration_began(self, backup, step, started):
         window = upgrade._Window(MagicMock(), 1, "h", True, OLD, backup=backup, finishing=True, fits_both=True,
-                                 begun=[upgrade.MIGRATE], progress={"migrate_started": started})
+                                 begun=[step], progress={"migrate_started": step == upgrade.MIGRATE and started})
         assert window.restore == (backup if started else None)
 
     def test_a_rollback_after_it_is_called_one(self):
@@ -888,7 +908,7 @@ class TestAFinishThatFails:
         assert result.exit_code == 0, result.output
         assert _checkouts(m) == ["newest"]
         assert "could not be finished. Moving on to a newer one" in _flat(result.output)
-        assert (seen[0].from_commit, seen[0].earlier["to_commit"], seen[0].finish_failed) == (NEW, NEW, False)
+        assert (seen[0].from_commit, seen[0].earlier["to_commit"], seen[0].finish_failed) == (NEW, NEW, 0)
         assert upgrade_journal.read() is None
 
     def test_and_if_that_fails_too_all_is_as_it_was(self, database, backup):
@@ -896,7 +916,7 @@ class TestAFinishThatFails:
         before = upgrade_journal.read()
         _, m = self._run(database, backup, journal=False)
         assert _checkouts(m) == ["newest", NEW]
-        assert upgrade_journal.read() == replace(before, finish_failed=False)  # finishing it is still open, and next
+        assert upgrade_journal.read() == replace(before, finish_failed=0)  # finishing it is still open, and next
         assert backup in upgrade_journal.backups_needed()
         _, m = self._run(database, backup, journal=False, sync=True)
         assert _checkouts(m) == [NEW]
@@ -920,9 +940,13 @@ class TestAFinishThatFails:
         """Whatever a newer one needs first: this may be all it takes."""
         down = dict(health_check=dict(return_value=False))
         self._run(database, backup, tonight=tonight, **down)
-        assert upgrade_journal.read().finish_failed
-        _, m = self._run(database, backup, tonight=tonight, journal=False, **down)
-        assert _checkouts(m) == [NEW]
+        went_to = []
+        with patch.object(auto_upgrade, "check_holds"):
+            for _ in range(4):
+                _, m = self._run(database, backup, tonight=tonight, journal=False, **down)
+                went_to.append(_checkouts(m)[0])
+        # but if that fails again, the newer one gets its turn
+        assert went_to[:2] == [NEW, "newest"] and went_to[2] == NEW
 
     def test_a_version_named_by_hand_is_heeded_then(self, database, backup):
         down = dict(health_check=dict(return_value=False))
@@ -953,14 +977,16 @@ class TestAFinishThatFails:
             _, m = self._run(database, backup, tonight=True, journal=False, sync=True)
         assert _checkouts(m) == [NEW]
 
-    def test_handed_over_it_goes_where_the_installed_command_was_going(self, database, backup, monkeypatch):
+    @pytest.mark.parametrize("answers", [True, False])
+    def test_handed_over_it_goes_where_the_installed_command_was_going(self, database, backup, monkeypatch, answers):
         """The installed command chose the newer one, and wrote down whose turn is next."""
         self._run(database, backup)
-        upgrade_journal.finish_failed(False)
+        upgrade_journal.its_turn_next()
         monkeypatch.setenv(auto_upgrade.HANDED_OVER_ENV, "newest")
         with patch.object(auto_upgrade, "check_holds"):
-            _, m = self._run(database, backup, tonight=True, journal=False, sync=True)
-        assert _checkouts(m) == ["newest"]
+            _, m = self._run(database, backup, tonight=True, journal=False, sync=True,
+                             health_check=dict(return_value=answers))
+        assert _checkouts(m)[0] == "newest"
 
     @pytest.mark.parametrize("newer", [
         dict(resolve_commit=dict(side_effect=lambda ref: NEW)),
@@ -971,7 +997,7 @@ class TestAFinishThatFails:
         result, m = self._run(database, backup, journal=False, run_migrations=dict(
             side_effect=lambda **k: seen.append(upgrade_journal.read().finish_failed) or (True, "ok")), **newer)
         assert result.exit_code == 0, result.output
-        assert seen == [True]  # also if this run is killed
+        assert seen == [1]  # also if this run is killed
         assert _checkouts(m) == [NEW]
         assert upgrade_journal.read() is None
 

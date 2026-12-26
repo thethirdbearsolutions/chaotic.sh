@@ -265,7 +265,7 @@ def _leave_new_version(ops: ServerOps, unfinished: "upgrade_journal.Unfinished",
     """Finishing a killed upgrade failed, and going back would lose data:
     start what is there and say what a person can do. The journal stays,
     so the next run tries again."""
-    auto_upgrade.stayed_on(unfinished.to_commit)
+    auto_upgrade.rolled_back(False)
     console.print(f"[red]The old version is not put back: {esc(why)}.[/red]")
     if unfinished.backup is not None and unfinished.backup.exists():
         console.print(
@@ -417,12 +417,12 @@ class _Window:
         console.print("The new version was answering before this, so it is started again, not taken away.")
         self.restarting = True
         if self.ops.service.start_service() and auto_upgrade._answers_as(self.ops, self.worked):
-            auto_upgrade.stayed_on(self.worked)
             console.print("Server is RUNNING and answering /health. The next 'chaotic system upgrade' moves on to a "
                           "newer version if there is one, or tries again to finish this.")
             if self.commit:
-                console.print("To go back to the old version instead: "
-                              f"chaotic system upgrade --version {esc(self.commit)} --allow-downgrade")
+                back = _system.upgrade_direction(self.ops, self.worked, self.commit) != "forward"
+                console.print("To go to the version before it instead: "
+                              f"chaotic system upgrade --version {esc(self.commit)}{' --allow-downgrade' if back else ''}")
             return True
         self.restarting = False
         console.print("[yellow]It does not answer now.[/yellow]")
@@ -741,12 +741,14 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             auto_upgrade.it_answers()
         stuck = upgrade_journal.is_stuck(ops, unfinished, current_commit)
         # Finishing it failed the last time (CHT-2733). By hand, --version is
-        # then heeded. Else only from a version that answers: one that does
-        # not is repaired first, and the newer one may be held back.
+        # then heeded. Else only an upgrade, not a downgrade, is left. One that
+        # does not answer is tried twice: that may be all it takes.
         chosen = target_version is not None and not auto_upgrade.unattended()
-        failed = unfinished.finish_failed or auto_upgrade.handed_over_to() not in (None, unfinished.to_commit)
-        leave = failed and current_commit == unfinished.to_commit and (chosen or (
-            works and _system.upgrade_direction(ops, unfinished.from_commit, unfinished.to_commit) == "forward"))
+        decided = auto_upgrade.handed_over_to() not in (None, unfinished.to_commit)  # by the installed command
+        times = unfinished.finish_failed
+        leave = (times or decided) and current_commit == unfinished.to_commit and (chosen or (
+            (works or decided or times > 1)
+            and _system.upgrade_direction(ops, unfinished.from_commit, unfinished.to_commit) == "forward"))
         if stuck or leave:
             newer = None
             if auto_upgrade.fetch(ops, target_version):
@@ -757,8 +759,10 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
                 console.print(f"[yellow]An earlier upgrade to {esc(ops.git.describe_commit(unfinished.to_commit))} was cut "
                               f"short, and {'that version does not work' if stuck else 'could not be finished'}. "
                               f"{'Moving on to a newer one' if wanted == ('forward',) else f'Going to {esc(target_version)} instead'}.[/yellow]")
-                upgrade_journal.finish_failed(False)  # if this comes to nothing, that one's turn is next
-                superseded, unfinished = replace(unfinished, finish_failed=False), None
+                if not chosen:  # if this comes to nothing
+                    upgrade_journal.its_turn_next()
+                    unfinished = replace(unfinished, finish_failed=0)
+                superseded, unfinished = unfinished, None
             elif stuck:
                 auto_upgrade.nothing_newer()
     if unfinished is not None:
@@ -1030,6 +1034,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         window.commit, window.finishing = unfinished.from_commit, True
         if upgrade_journal.works(ops, unfinished):
             window.worked = target_commit
+        auto_upgrade.finishing(target_commit)
         auto_upgrade.phase("finishing an earlier upgrade", from_commit=window.commit)
     auto_upgrade.phase("stopping the server", stopped=must_stop)
     try:
