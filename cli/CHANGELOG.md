@@ -17,7 +17,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - `chaotic owner add` and `owner remove` keep what somebody else changed in the same list at the same moment. With a server up to 0.4.0, the last change still wins. (CHT-2761)
 - A title, comment, name, error or anything else somebody wrote is printed without the terminal control codes it may have in it, so it can't change colours, move the cursor or hide a line. `--json` still gives the text as it is. (CHT-2671)
 - `chaotic owner for` and `owner tell` say so when a path you name isn't in the checkout, and what to type if you meant the one at the top of it (not with `--json`). Before, a path typed from a subfolder sounded like a file nobody looks after. (CHT-2768)
-- In the web app, a person's or agent's profile picture or emoji now shows wherever they are named, not just a letter: "Created by" and the assignee on a ticket, the board, the issue list, comments on tickets and documents, and the inbox. A picture saved as a pasted-in `data:` URL, not an upload, still shows as a letter there. (CHT-2147)
+- In the web app, a person's or agent's profile picture or emoji now shows wherever they are named: "Created by" and the assignee on a ticket, the board, the issue list, comments on tickets and documents, and the inbox. A picture saved as a pasted-in `data:` URL, not an upload, still shows as a letter there. (CHT-2147)
 
 ## [0.4.0] - 2026-12-26
 
