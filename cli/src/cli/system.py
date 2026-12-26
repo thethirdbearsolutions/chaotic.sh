@@ -4638,7 +4638,7 @@ def _forget_local_server(port: int | None) -> None:
         config.pop(key, None)
     save_global_config(config)
     console.print("Signed the chaotic command out of it. With no address set it uses the default, "
-                  f"http://localhost:{DEFAULT_PORT}/api: `chaotic config set-url URL` points it elsewhere.")
+                  f"http://localhost:{esc(DEFAULT_PORT)}/api: `chaotic config set-url URL` points it elsewhere.")
 
 
 def _mark_stopped_by_hand() -> None:
