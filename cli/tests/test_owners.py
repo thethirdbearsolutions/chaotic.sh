@@ -243,7 +243,7 @@ def _run(cli_runner, *args, code=0):
 
     result = cli_runner.invoke(cli, ["owner", *args])
     assert result.exit_code == code, result.output
-    return result.output
+    return result.stdout if "--json" in args else result.output
 
 
 class TestCommands:
@@ -340,9 +340,33 @@ class TestCommands:
         assert {r["name"]: r["paths"] for r in found["builds"]} == {"Ada": ["cli/system.py"], "Cable": ["cli/new.py"]}
         assert found["nobody"] == ["docs/a b.md", "docs/c.md", "docs/main.py"]
 
+    def test_a_path_that_is_not_here_is_said(self, cli_runner, client, repo, monkeypatch):
+        """Typed from the top, in a subfolder: it sounded like a file nobody has (CHT-2768)."""
+        monkeypatch.chdir(repo / "cli")
+        out = _run(cli_runner, "for", "docs/a b.md")
+        assert out.startswith("There is no cli/docs/a b.md in this checkout.")
+        assert "type: '../docs/a b.md'\n" in out and "Cable builds 1 file" in out
+        assert "type: ../docs\n" in _run(cli_runner, "for", "docs/")
+        self._tell(client)
+        assert _run(cli_runner, "tell", "ENG-4", "web/x.js").startswith("There is no cli/web/x.js")
+        # Not there from the top either, or only above it.
+        (repo.parent / "outside").touch()
+        for path in ("gone.py", "../outside"):
+            out = _run(cli_runner, "for", path)
+            assert out.startswith("There is no ") and "type:" not in out, path
+
+    def test_a_path_that_is_here_or_was_is_not_remarked_on(self, cli_runner, client, repo, monkeypatch):
+        (repo / "cli" / "untracked.py").touch()
+        (repo / "cli" / "system.py").unlink()
+        (repo / "cli" / "dangling").symlink_to("nowhere")
+        monkeypatch.chdir(repo / "cli")
+        for args in (["untracked.py", "system.py", "dangling", ".."], ["--range", "HEAD~1..HEAD"], ["--all"]):
+            assert "There is no" not in _run(cli_runner, "for", *args)
+
     def test_outside_a_checkout_paths_are_as_typed(self, cli_runner, client, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        assert "Cable builds 1 file" in _run(cli_runner, "for", "./cli/x.py")
+        out = _run(cli_runner, "for", "./cli/x.py")
+        assert "Cable builds 1 file" in out and "There is no" not in out
         assert "not one" in _run(cli_runner, "for", "--all", code=2)
 
     def test_one_way_to_say_which_files(self, cli_runner, client):

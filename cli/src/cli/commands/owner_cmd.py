@@ -1,6 +1,7 @@
 """`chaotic owner`: who looks after which part of a project (CHT-2454)."""
 from __future__ import annotations
 
+import os.path
 import shlex
 import subprocess
 import sys
@@ -26,10 +27,10 @@ def _main():
     return sys.modules['cli.main']
 
 
-def _say(line: str = "") -> None:
+def _say(line: str = "", err: bool = False) -> None:
     """One plain line. Rules and file names are other people's text, so no
     control character in them reaches the terminal."""
-    click.echo("".join(c for c in line if unicodedata.category(c) != "Cc"))
+    click.echo("".join(c for c in line if unicodedata.category(c) != "Cc"), err=err)
 
 
 def _git(*args: str, cwd: str | None = None) -> list[str]:
@@ -64,8 +65,9 @@ def changed_files(commits: str) -> list[str]:
 
 def named_files(paths: tuple[str, ...]) -> list[str]:
     """PATHs as typed here, from the top of the checkout: a folder is its
-    tracked files, and a path git does not track is itself. Outside a
-    checkout, as they are."""
+    tracked files, and a path git does not track is itself. One that isn't
+    here at all may be about to be, or be gone, so it counts, and is said.
+    Outside a checkout, as they are."""
     top = _top()
     if top is None:
         return [_clean(p) for p in paths]
@@ -75,13 +77,23 @@ def named_files(paths: tuple[str, ...]) -> list[str]:
         tracked = _git("--literal-pathspecs", "ls-files", "-z", "--full-name", "--", path)
         if not tracked and (name := _clean(_from_top(prefix, path, top))) != "**":
             tracked = [name]
+            if not os.path.lexists(path):
+                _not_here(name, path, top)
         found += tracked
     return found
 
 
-def _from_top(prefix: str, path: str, top: str) -> str:
-    import os.path
+def _not_here(name: str, path: str, top: str) -> None:
+    """On stderr, as --json has stdout: no such file, and what to type for
+    the one there is from the top of the checkout."""
+    said = f"There is no {name} in this checkout."
+    meant = os.path.normpath(os.path.join(top, path))
+    if os.path.lexists(meant) and not os.path.relpath(meant, top).startswith(".."):
+        said += f" Paths are read from the folder you are in. For the one at the top, type: {shlex.quote(os.path.relpath(meant))}"
+    _say(said, err=True)
 
+
+def _from_top(prefix: str, path: str, top: str) -> str:
     full = os.path.normpath(os.path.join(top, prefix, path))
     if os.path.isabs(path):  # git's `top` has no symlink in it; this may
         full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
