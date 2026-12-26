@@ -1286,7 +1286,7 @@ async def test_too_many_to_look_through_waits_for_an_admin(epic, crew, under, mo
     monkeypatch.setattr(owner_review, "_MOST_UNDER", 1)
     await under(epic)
     asked = await _asked(epic)
-    assert set(asked) == {test_user.id} and "too many tickets are under it" in asked[test_user.id].body
+    assert set(asked) == {test_user.id} and "too many tickets are or were under it" in asked[test_user.id].body
     assert (await _approve(client, ritual, epic, crew["Post"])).status_code == 403
 
 
@@ -1583,3 +1583,143 @@ async def test_deleting_one_with_many_under_it(epic, under, client, auth_headers
         creator_id=test_user.id, parent_id=between.id)).id for n in range(502)}
     assert (await client.delete(f"/api/issues/{between.id}", headers=auth_headers)).status_code == 204
     assert set(await owner_review._under(epic.id)) == ids
+
+
+@pytest.mark.parametrize("what", ["ticket", "project"])
+async def test_too_much_to_write_down_waits_for_an_admin(
+        epic, under, change, monkeypatch, client, auth_headers, test_team, test_user, crew, ritual, what):
+    """Deleting a lot is no way round the rule (CHT-2777)."""
+    between = await under(epic)
+    for _ in range(3):
+        await change(await under(between), parent_id=None)
+    gone = f"issues/{between.id}"
+    if what == "project":
+        other = (await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
+        r = await client.post(f"/api/issues/{between.id}/move", headers=auth_headers, json={"project_id": other["id"]})
+        assert r.status_code == 200, r.text
+        gone = f"projects/{other['id']}"
+    monkeypatch.setattr(owner_review, "_MOST_PAIRS", 2)
+    assert (await client.delete(f"/api/{gone}", headers=auth_headers)).status_code == 204
+    [kept] = await OxydeIssueFormerParent.objects.all()
+    assert kept.issue_id == kept.parent_id == epic.id
+    asked = await _asked(epic)
+    assert set(asked) == {test_user.id} and "too many tickets are or were under it" in asked[test_user.id].body
+    assert (await _approve(client, ritual, epic, crew["Post"])).status_code == 403
+    # Whatever it is put under waits too, also once it is gone itself.
+    goal = await under(epic)
+    await change(goal, parent_id=None)
+    assert await owner_review._under(goal.id) == []
+    await change(epic, parent_id=goal.id)
+    assert await owner_review._under(goal.id) is None
+    monkeypatch.undo()
+    assert (await client.delete(f"/api/issues/{epic.id}", headers=auth_headers)).status_code == 204
+    assert await owner_review._under(goal.id) is None
+
+
+async def test_what_goes_with_a_project_is_not_counted(under, epic, monkeypatch, client, auth_headers, test_team):
+    """Its own tickets under each other are no reason to give up."""
+    outer = await under(epic)
+    for _ in range(4):
+        await under(outer)
+    other = (await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
+    r = await client.post(f"/api/issues/{outer.id}/move", headers=auth_headers, json={"project_id": other["id"], "with_children": True})
+    assert r.status_code == 200, r.text
+    monkeypatch.setattr(owner_review, "_MOST_PAIRS", 2)
+    assert (await client.delete(f"/api/projects/{other['id']}", headers=auth_headers)).status_code == 204
+    assert await owner_review._under(epic.id) == []
+
+
+async def test_a_mark_goes_on_when_its_project_is_deleted_and_is_there_once(
+        epic, under, change, monkeypatch, client, auth_headers, test_team):
+    """Moving a marked ticket away and deleting the project hides nothing."""
+    between = await under(epic)
+    for _ in range(2):
+        gone = await under(between)
+        await under(gone)
+        with monkeypatch.context() as m:
+            m.setattr(owner_review, "_MOST_PAIRS", 1)
+            assert (await client.delete(f"/api/issues/{gone.id}", headers=auth_headers)).status_code == 204
+        marks = [(k.issue_id, k.parent_id) for k in await OxydeIssueFormerParent.objects.all()]
+        assert sorted(marks) == sorted([(between.id, between.id), (epic.id, epic.id)])
+    goal = await under(epic)
+    await change(goal, parent_id=None)
+    await change(between, parent_id=goal.id)
+    other = (await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
+    r = await client.post(f"/api/issues/{between.id}/move", headers=auth_headers, json={"project_id": other["id"]})
+    assert r.status_code == 200, r.text
+    await change(between, parent_id=None)
+    assert (await client.delete(f"/api/projects/{other['id']}", headers=auth_headers)).status_code == 204
+    assert await owner_review._under(goal.id) is None
+
+
+@pytest.mark.asks_by_hand("it calls deleting() and deletes nothing")
+@pytest.mark.parametrize("most,under_it_still", [(5, True), (6, True), (6, False)])
+async def test_the_limit_is_on_the_pairs_it_looks_at(epic, under, change, monkeypatch, most, under_it_still):
+    """Three tickets, each under the deleted one and the epic: six."""
+    between = await under(epic)
+    await change(between, parent_id=None)
+    await change(between, parent_id=epic.id)  # that it was under nothing is no pair
+    left = {(await under(between)).id for _ in range(3)}
+    if not under_it_still:
+        await change(between, parent_id=None)
+    looked, real = [], owner_review.execute_raw
+
+    async def counted(sql, params):
+        rows = await real(sql, params)
+        looked.append(len(rows))
+        return rows
+    monkeypatch.setattr(owner_review, "execute_raw", counted)
+    monkeypatch.setattr(owner_review, "_MOST_PAIRS", most)
+    await owner_review.deleting(issue_id=between.id)
+    assert looked[0] == 6
+    kept = {(k.issue_id, k.parent_id) for k in await OxydeIssueFormerParent.objects.all()}
+    assert kept == ({(epic.id, epic.id)} if most == 5 else {(i, epic.id) for i in left})
+    if most == 5:
+        monkeypatch.setattr(owner_review, "_MOST_PAIRS", 2)
+        looked.clear()
+        await owner_review.deleting(issue_id=between.id)
+        assert looked[0] == 3, "the search itself stops there"
+
+
+async def test_deleting_an_epic_of_many_tickets_is_nothing_special(epic, under, change, client, auth_headers, test_project, test_user):
+    """With the real limit; the epic was put under its goal later."""
+    gone = await under(epic)
+    await change(gone, parent_id=None)
+    await change(gone, parent_id=epic.id)
+    await OxydeIssue.objects.bulk_create([
+        OxydeIssue(
+            project_id=test_project.id, identifier=f"{test_project.key}-{9000 + n}", number=9000 + n, title="T",
+            creator_id=test_user.id, parent_id=gone.id)
+        for n in range(1500)], batch_size=200)
+    assert (await client.delete(f"/api/issues/{gone.id}", headers=auth_headers)).status_code == 204
+    assert len(await owner_review._under(epic.id)) == 1500
+
+
+@pytest.mark.parametrize("was", ["in its history", "through one deleted before"])
+async def test_what_goes_too_is_not_counted_by_its_past(under, epic, change, monkeypatch, client, auth_headers, test_team, was):
+    outer = await under(epic)
+    other = (await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
+    middle = await under(outer)
+    for _ in range(3):
+        one = await under(outer if was == "in its history" else middle)
+        await change(one, parent_id=None)
+        r = await client.post(f"/api/issues/{one.id}/move", headers=auth_headers, json={"project_id": other["id"]})
+        assert r.status_code == 200, r.text
+    assert (await client.delete(f"/api/issues/{middle.id}", headers=auth_headers)).status_code == 204
+    r = await client.post(f"/api/issues/{outer.id}/move", headers=auth_headers, json={"project_id": other["id"]})
+    assert r.status_code == 200, r.text
+    await OxydeIssueFormerParent.objects.filter(parent_id=epic.id).delete()  # not what this is about
+    monkeypatch.setattr(owner_review, "_MOST_PAIRS", 2)
+    assert (await client.delete(f"/api/projects/{other['id']}", headers=auth_headers)).status_code == 204
+    assert await owner_review._under(epic.id) is not None
+
+
+async def test_what_it_was_under_may_be_gone_already(epic, under, change, client, auth_headers):
+    """The history still names it."""
+    first, between = await under(epic), await under(epic)
+    await change(between, parent_id=first.id)
+    await change(between, parent_id=epic.id)
+    ticket = await under(between)
+    for gone in (first, between):
+        assert (await client.delete(f"/api/issues/{gone.id}", headers=auth_headers)).status_code == 204
+    assert await owner_review._under(epic.id) == [ticket.id]
