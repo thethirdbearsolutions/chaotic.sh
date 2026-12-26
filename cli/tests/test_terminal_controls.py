@@ -66,9 +66,9 @@ def test_a_waited_for_event_prints_plain_words():
 
     line = _render_event_line({
         "activity_type": "commented", "issue_identifier": "ENG-1", "issue_title": NASTY,
-        "user_name": NASTY, "new_value": NASTY,
+        "user_name": f"{NASTY}\nand more", "new_value": NASTY,
     })
-    assert line.count(PLAIN) == 2 and not set("\x07\x9b\r\x00") & set(line)
+    assert line.count(PLAIN.replace("threefour", "three four")) == 3 and "\n" not in line and not set("\x07\x9b\r\x00") & set(line)
 
 
 def test_a_question_and_an_error_say_plain_words(monkeypatch):
@@ -100,3 +100,26 @@ def test_warnings_from_the_server_are_plain(capsys):
         "parent_prompt": {"identifier": "ENG-1", "message": NASTY}, "open_children": {"message": NASTY}})
     err = capsys.readouterr().err
     assert err.count(PLAIN) == 3 and "\x07" not in err and "\x9b" not in err
+
+
+def test_what_await_says_on_stderr_is_plain(capsys):
+    from cli.commands.await_poll import _stderr
+
+    _stderr(f"await: no project. Available: {NASTY}")
+    assert capsys.readouterr().err == f"await: no project. Available: {PLAIN}\n"
+
+
+def test_a_json_error_keeps_the_text_as_it_is(monkeypatch):
+    import click
+
+    from cli import main
+
+    monkeypatch.setattr(main, "is_json_output", lambda: True)
+
+    @main.handle_error
+    def fails():
+        raise click.ClickException(NASTY)
+
+    with pytest.raises(click.ClickException) as raised:
+        fails()
+    assert raised.value.message == NASTY

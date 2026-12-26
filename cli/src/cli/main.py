@@ -299,7 +299,8 @@ def handle_error(f):
             failure.quiet_json = True
             raise failure from e
         except click.ClickException as e:
-            e.message = plain(e.message)  # it may name a teammate or a ticket (CHT-2671)
+            if not is_json_output():  # JSON gives the text as it is
+                e.message = plain(e.message)  # it may name a teammate or a ticket (CHT-2671)
             e.quiet_json = True
             raise
     return wrapper
