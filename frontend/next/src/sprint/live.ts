@@ -74,7 +74,7 @@ export function goalOf(project: string, id: string | null | undefined): Goal {
 }
 export const piecesOf = (s: Sprint): Piece[] => [...(live.paid.get(s.id) ?? [])].reverse().map((t) => {
     const i = data.issues.get(t.issue_id ?? '');
-    return { id: t.issue_id ?? t.id, key: t.issue_identifier, title: t.issue_title, points: t.points, size: sizeOf(s.project_id, i?.estimate), by: t.user_id, byName: t.user?.name ?? 'Somebody', asked: i?.creator_id ?? null, goal: goalOf(s.project_id, i?.parent_id), at: Date.parse(t.created_at) };
+    return { id: t.issue_id ?? t.id, key: t.issue_identifier, title: t.issue_title, points: t.points, size: s.budget === null ? '' : sizeOf(s.project_id, i?.estimate), by: t.user_id, byName: t.user?.name ?? 'Somebody', asked: i?.creator_id ?? null, goal: goalOf(s.project_id, i?.parent_id), at: Date.parse(t.created_at) };
 });
 /** The one that's running, or that everybody has stopped to look at. */
 export const nowOf = (p: string) => live.sprints.get(p)?.find((s) => s.status === 'active');
