@@ -971,6 +971,45 @@ async def test_nobody_is_asked_before_the_change_is_saved(monkeypatch, db):
     assert asked == ["p1"]
 
 
+@pytest.mark.parametrize("how", ["set", "cleared"])
+async def test_others_may_write_between_the_tickets_of_a_project(
+    part, crew, ritual, ticket, client, auth_headers, test_project, test_user, monkeypatch, how,
+):
+    """One transaction for a few tickets, after the change's own (CHT-2662)."""
+    from app.db.transactions import active
+    from app.oxyde_models.ritual import OxydeRitualAttestation
+
+    for n in range(4):
+        one = await OxydeIssue.objects.create(
+            project_id=test_project.id, identifier=f"{test_project.key}-{900 + n}", number=900 + n, title="T",
+            creator_id=test_user.id, owner_id=crew["Post"].id)
+        await OxydeRitualAttestation.objects.create(ritual_id=ritual.id, issue_id=one.id, attested_by=crew["Ada"].id, note="x")
+    monkeypatch.setattr(who_is_asked, "AT_ONCE", 2)
+    begun, correct, atomic = [], who_is_asked.correct, who_is_asked.atomic
+
+    def counted():
+        begun.append(active())
+        return atomic()
+
+    async def seen(waits):
+        begun.append(len(waits))
+        await correct(waits)
+    monkeypatch.setattr(who_is_asked, "atomic", counted)
+    monkeypatch.setattr(who_is_asked, "correct", seen)
+    url = f"/api/projects/{test_project.id}/owners/{crew['Post'].id}"
+    if how == "set":
+        assert (await client.patch(url, headers=auth_headers, json={"builds": ["src"]})).status_code == 200
+    else:
+        assert (await client.delete(url, headers=auth_headers)).status_code == 204
+    assert begun == [False, 2, False, 2]
+    asked = await OxydeInboxEntry.objects.filter(ritual_id=ritual.id, resolved_at=None).all()
+    assert len(asked) == 4 and {e.recipient_user_id for e in asked} == {crew["Post"].id if how == "set" else test_user.id}
+    if how == "set":  # and whoever was asked no longer is, on each of them
+        assert (await client.delete(url, headers=auth_headers)).status_code == 204
+        asked = await OxydeInboxEntry.objects.filter(ritual_id=ritual.id, resolved_at=None).all()
+        assert [e.recipient_user_id for e in asked] == [test_user.id] * 4
+
+
 async def test_looking_up_their_projects_may_fail(crew, client, auth_headers, monkeypatch):
     from app.services import owner_service
 

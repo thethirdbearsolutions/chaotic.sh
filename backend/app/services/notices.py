@@ -295,16 +295,19 @@ async def correct(
     any more, and whoever wasn't asked is. Those who were are not told again:
     their entry takes the new words and stays read, or put away. A client
     sees those at its next sync or refetch. In the transaction that makes the
-    change. The entries are read at once, however many wait.
+    change. The entries are read at once, however many wait: those of
+    these tickets if they are few, else all of the rituals'.
 
     ``only``: where nobody has been asked at all, as of a review older than
     the inbox, nobody else is now. ``asleep_as_asked``: the change is no
     reason to look again whether a ticket's owner is asleep, so the admins
     are asked beside them only where the entries say so."""
     entries = defaultdict(list)
+    tickets = {issue.id if (issue := getattr(wait, "issue", None)) else None for wait in waits}
+    few = {"issue_id__in": list(tickets)} if None not in tickets and len(tickets) <= 100 else {}
     for chunk in in_chunks({wait.ritual.id for wait in waits}):
         for e in await OxydeInboxEntry.objects.filter(
-            ritual_id__in=chunk, kind__in=[*ASKS, InboxEntryKind.SPRINT_RITUAL], resolved_at=None,
+            ritual_id__in=chunk, kind__in=[*ASKS, InboxEntryKind.SPRINT_RITUAL], resolved_at=None, **few,
         ).all():
             entries[e.kind, e.issue_id, e.ritual_id].append(e)
     for wait in waits:
