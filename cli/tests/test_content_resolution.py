@@ -257,6 +257,13 @@ def test_said_leaves_other_text_alone(said, value):
     assert said(value) == value
 
 
+def test_a_plain_name_is_a_mention_even_where_a_file_is_called_that(said, tmp_path):
+    (tmp_path / "quill").write_text("SECRET")
+    assert said("@quill") == "@quill"
+    assert said("@@quill") == "@@quill"
+    assert said("@./quill") == "SECRET"
+
+
 @pytest.mark.parametrize("value", ["@gone.md", "@./gone", "@/tmp/no/such/file", "@docs/"])
 def test_said_refuses_a_path_with_nothing_there(said, value):
     with pytest.raises(click.UsageError) as exc:
@@ -281,7 +288,7 @@ SAYING = [
     ("doc", "comment", "content"), ("doc", "comment-edit", "content"),
     ("room", "say", "text"), ("room", "end", "outcome"),
     ("room", "open", "reason"), ("room", "open", "about"),
-    ("ritual", "create", "ritual_prompt"), ("owner", "set", "said"),
+    ("owner", "set", "said"),
 ]
 
 
@@ -346,5 +353,6 @@ def test_every_command_that_takes_words_reads_a_file():
              if p.name in WORDS and isinstance(p.type, click.types.StringParamType)]
     assert len(found) > 20
     missing = {f"{path} {p.name}" for path, p in found if getattr(p.callback, "__name__", "") not in readers}
-    # `sprint create` ignores what it is given, and says so.
-    assert missing == {"sprint create description"}
+    # `sprint create` ignores what it is given, and says so. `ritual create`
+    # has --prompt-file, and its help says that the argument is the text itself.
+    assert missing == {"sprint create description", "ritual create ritual_prompt"}

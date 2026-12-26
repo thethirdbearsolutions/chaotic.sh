@@ -276,6 +276,10 @@ def _names_a_file(value: str) -> bool:
     path = value[1:]
     if not value.startswith("@") or not path or "\n" in path:
         return False
+    if not re.search(r"[./\\]", path):
+        # A plain name is a mention, even where a file is called the same:
+        # nobody should post a file they did not mean to. `@./name` reads it.
+        return False
     if os.path.exists(path) and not os.path.isdir(path):
         return True
     # A mention has no slash in it, so this is a path with a slip in it.
@@ -287,7 +291,8 @@ def resolve_said_value(ctx, param, value):
     where a text may well begin with an @mention (CHT-2728).
 
       ``-``           read stdin to EOF
-      ``@<path>``     read that file, when it is there; one word that can only
+      ``@<path>``     read that file, when it is there and the path has a dot
+                      or a slash in it (``@name`` is a mention); one word that can only
                       be a path (a slash, or an ending like .md) is refused
                       when it is not
       ``@@<path>``    post ``@<path>`` itself, where that would be read or refused
