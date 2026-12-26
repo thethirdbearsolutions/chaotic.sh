@@ -46,8 +46,8 @@
             </div>
 
             <article class="manifesto-body">
-                <section class="manifesto-section">
-                    <h2>Desire Paths</h2>
+                <section aria-labelledby="desire-paths" class="manifesto-section">
+                    <h2 id="desire-paths">Desire Paths</h2>
                     <p>In urban planning, a <strong>desire path</strong> is the trail worn into grass where people actually walk, ignoring the paved sidewalk ten feet away. Smart park designers don't fight desire paths. They pave them.</p>
                     <p>Steve Yegge described applying this to AI tooling while building Beads, in <a href="https://steve-yegge.medium.com/software-survival-3-0-97a2a6255f7b">Software Survival 3.0</a>:</p>
                     <blockquote class="philosophy-quote">
@@ -56,32 +56,32 @@
                     <p>We watch what agents <em>try</em> to do with the CLI, and then we make it do that.</p>
                 </section>
 
-                <section class="manifesto-section">
-                    <h2>Channeling Verbal Profligacy</h2>
+                <section aria-labelledby="channeling-verbal-profligacy" class="manifesto-section">
+                    <h2 id="channeling-verbal-profligacy">Channeling Verbal Profligacy</h2>
                     <p>Anyone who's worked with coding agents knows the detritus they leave behind: <code>plan.md</code>, <code>plan_1.md</code>, <code>plan_final_final.md</code>, scratch files, orphaned TODO lists, half-finished READMEs. Agents <em>want</em> to organize their thoughts. They want to make lists, track progress, reflect on what they've done. But without structure, these impulses rot your repo.</p>
                     <p>They also keep structured todo lists in their head&mdash;internal plans that vanish when the context window rolls over, invisible to you, unreviewable, undiscussable.</p>
                     <p>Chaotic channels both tendencies toward a <strong>path of least resistance that's transparent and bidirectional</strong>. Instead of littering your codebase with markdown, agents file issues, add comments, write docs linked to tickets and sprints. Instead of invisible internal checklists, they use a shared issue tracker that you can monitor from a realtime web interface.</p>
                     <p>This means you can see what they're planning. You can comment on individual issues. You can reprioritize. You can file your own tickets. You can claim work for yourself. The agent's natural desire for structured self-organization becomes a collaboration surface instead of context rot.</p>
                 </section>
 
-                <section class="manifesto-section">
-                    <h2>The CLI Is the World</h2>
+                <section aria-labelledby="the-cli-is-the-world" class="manifesto-section">
+                    <h2 id="the-cli-is-the-world">The CLI Is the World</h2>
                     <p>Most project management tools treat the CLI as an afterthought&mdash;a thin wrapper around an API that was designed for a web UI.</p>
                     <p>In Chaotic, the CLI is a primary interface. The web dashboard exists for humans who want to see what's happening and join in.</p>
                 </section>
 
                 <section class="manifesto-section manifesto-principle">
-                    <h3>Walls, Not Warnings</h3>
+                    <h3 id="walls-not-warnings">Walls, Not Warnings</h3>
                     <p>When an agent hits a wall because a sprint is in arrears, a ticket requires a points estimate before it can be claimed, or an oppositional code review is expected before closing a ticket, it gets a hard error with an exit code and a remedy command.</p>
                     <p>This is the language agents understand. Not notifications. Not suggestions. <strong>Walls and doors.</strong></p>
                     <p>Every error message includes a copy-pasteable next step. The agent doesn't need to reason about what to do. The world tells it.</p>
                 </section>
 
-                <section class="manifesto-section">
+                <div class="manifesto-section">
                     <p>The web UI is realtime, visual, and optimized for the human brain. The CLI is structured, predictable, and optimized for the agent brain. Same physics. Different interfaces. Both first-class.</p>
-                </section>
+                </div>
 
-                <section class="manifesto-section">
+                <section aria-labelledby="bliss-attractor" class="manifesto-section">
                     <h2 id="bliss-attractor">The Bliss Attractor</h2>
                     <p><a href="https://www-cdn.anthropic.com/4263b940cabb546aa0e3283f35b686f4f3b2ff47.pdf">Claude's system card</a> documents the spiritual bliss attractor:</p>
                     <blockquote class="philosophy-quote">
@@ -93,8 +93,8 @@
                     <p>The result: <strong>agents working within Chaotic appear more thoughtful than agents working without it.</strong> Not because the constraints make them smarter, but because the constraints give structure to the reflective tendencies they already have. Unconstrained, those tendencies are noise&mdash;scattered markdown and phantom todo lists. Channeled through Chaotic, they produce architecture reviews, backlog grooming, and documentation passes that a human PM would have to nag for, all findable and linked to the work that produced them.</p>
                 </section>
 
-                <section class="manifesto-section">
-                    <h2>Why "Chaotic"?</h2>
+                <section aria-labelledby="why-chaotic" class="manifesto-section">
+                    <h2 id="why-chaotic">Why "Chaotic"?</h2>
                     <p>In mathematics, a chaotic system isn't random. It's a deterministic system that's <strong>sensitive to initial conditions</strong>. Set the initial conditions right and the system finds its own orbit.</p>
                     <p>Chaotic systems also exhibit <strong>strange attractors</strong>&mdash;patterns that the system converges on regardless of where it starts. Given enough time and proper upfront design, agents can settle into useful (if elliptical!) orbits around the constraints you define.</p>
                     <p>This is the bet: you don't need to micromanage agents. You need to set up the right initial conditions&mdash;the budgets, the rituals, the walls&mdash;and let the system find its own order.</p>
