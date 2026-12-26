@@ -9,7 +9,7 @@ from ..output import yes_option
 from ..markup import Table, esc, markup
 
 from ..principals import principal_markup
-from .shared import _client, console, status_color_markup, resolve_content_value, list_documents_or_own_project
+from .shared import _client, console, status_color_markup, resolve_content_value, resolve_said_value, list_documents_or_own_project
 
 
 # Characters escaped in a markdown link's text. The same set as
@@ -321,11 +321,14 @@ def register(cli):
 
     @doc.command("comment")
     @click.argument("document_id")
-    @click.argument("content")
+    @click.argument("content", callback=resolve_said_value)
     @_main().require_team
     @_main().handle_error
     def doc_comment(document_id, content):
         """Add a comment to a document.
+
+        CONTENT is the text itself, or @FILE to post what a file says, or -
+        for standard input.
 
         DOCUMENT_ID can be a full ID, title, or a prefix.
         """
@@ -339,11 +342,13 @@ def register(cli):
     @doc.command("comment-edit")
     @click.argument("document_id")
     @click.argument("comment_id")
-    @click.argument("content")
+    @click.argument("content", callback=resolve_said_value)
     @_main().require_team
     @_main().handle_error
     def doc_comment_edit(document_id, comment_id, content):
         """Edit a comment on a document.
+
+        CONTENT is the text itself, or @FILE, or - for standard input.
 
         DOCUMENT_ID can be a full ID, title, or a prefix.
         """
