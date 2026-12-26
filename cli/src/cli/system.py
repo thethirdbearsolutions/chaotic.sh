@@ -1,10 +1,10 @@
 """System commands for self-hosted server management.
 
 The system commands manage the lifecycle of a local Chaotic server installation:
-install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, attachments, audit.
+install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, attachments, audit, uninstall.
 
 There is no standalone `migrate` command -- migrations run automatically
-inside install/upgrade -- and no `uninstall` command.
+inside install/upgrade.
 
 These commands orchestrate existing tools (git, systemd/launchd, just, uv)
 rather than bundling the server.
@@ -42,7 +42,7 @@ from rich.markup import escape
 from .markup import LineConsole, esc
 from .output import is_json_output, needs_yes
 
-from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, require_profile_choice, set_api_url
+from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, load_global_config, require_profile_choice, save_global_config, set_api_url
 from . import auto_upgrade, server_ops, server_settings, upgrade, upgrade_journal
 from .system_audit import system_audit
 from .server_ops import ServerOps
@@ -4439,6 +4439,128 @@ def system_stop():
         if up or service_state() not in _STOPPED_STATES:
             raise SystemExit(1)
     _mark_stopped_by_hand()
+
+
+@system.command("uninstall")
+@click.option("--keep-data/--delete-data", "keep_data", default=None,
+              help="Keep or delete the database, attachments and backups in ~/.chaotic/data. "
+                   "Asked if not given; required with --yes or --json.")
+@click.option("--yes", "-y", is_flag=True, help="Skip the confirmation prompt")
+@click.pass_context
+@_releases_upgrade_lock
+def system_uninstall(ctx, keep_data, yes):
+    """Remove the local server: stop it, take away its service and
+    auto-upgrade timer, and delete its code and logs.
+
+    The database, attachments and backups go too only if you say so:
+    --delete-data, or yes when asked. Kept, a later `chaotic system
+    install` picks them up again. The `chaotic` command itself stays
+    (`pipx uninstall` or `uv tool uninstall chaotic-cli` removes it)."""
+    service_path = _service_file_or_none()
+    if not is_server_installed() and service_path is None and not SERVER_DIR.exists():
+        console.print("Chaotic server is not installed here. Nothing to remove.")
+        if DATA_DIR.exists():
+            console.print(f"Its data is still in {esc(DATA_DIR)}.")
+        return
+
+    if yes:
+        ctx.ensure_object(dict)["yes"] = True
+    unattended = bool(ctx.obj and ctx.obj.get("yes")) or is_json_output()
+    if keep_data is None and unattended and DATA_DIR.exists():
+        # Deleting the data deletes its backups too: never by default.
+        console.print("[red]Say what to do with the data: --keep-data or --delete-data.[/red]")
+        console.print(f"{esc(DATA_DIR)} holds the database, attachments and backups. Nothing was changed.")
+        raise SystemExit(2)
+
+    console.print("This removes the local Chaotic server:")
+    if service_path is not None:
+        console.print(f"  the service ({esc(service_path)}), stopped first")
+    console.print(f"  its code ({esc(SERVER_DIR)}) and logs ({esc(LOGS_DIR)})")
+    if not _confirm_action("Remove the server?", default=False):
+        console.print("Nothing was changed.")
+        return
+    if keep_data is None:
+        keep_data = not DATA_DIR.exists() or not click.confirm(
+            f"Also delete its data ({DATA_DIR}): the database, attachments and every backup? "
+            "This cannot be undone", default=False)
+
+    # Not while an upgrade, backup or another system command is at work.
+    _refuse_if_upgrade_locked("uninstall")
+    port = load_server_json().get("port", DEFAULT_PORT)
+
+    if get_os() == "linux" and any((auto_upgrade._units_dir() / unit).exists() for unit in (auto_upgrade.TIMER, auto_upgrade.SERVICE)):
+        if not auto_upgrade._remove_units():
+            console.print(f"[red]The auto-upgrade timer is still running. Stop it with: "
+                          f"systemctl --user stop {esc(auto_upgrade.TIMER)}[/red]")
+            console.print("Nothing else was changed.")
+            raise SystemExit(1)
+        console.print("Auto-upgrade timer removed.")
+
+    if service_path is not None:
+        if (is_service_running() or _socket_active()) and not stop_service():
+            console.print("[red]The server did not stop, so nothing was removed.[/red]")
+            console.print("Check with: chaotic system status")
+            raise SystemExit(1)
+        _remove_service_file(service_path)
+        console.print("Service stopped and removed.")
+
+    for path in (SERVER_DIR, LOGS_DIR, SERVICE_BACKUP_DIR, STAGING_DIR):
+        shutil.rmtree(path, ignore_errors=True)
+    for path in (DEPLOY_HOLD, DEPLOY_GATE, STOPPED_BY_HAND, UPGRADE_JOURNAL):
+        path.unlink(missing_ok=True)
+    console.print("Server code and logs removed.")
+
+    if keep_data:
+        if DATA_DIR.exists():
+            console.print(f"Kept the data in {esc(DATA_DIR)} and {esc(SERVER_JSON)}.")
+    else:
+        shutil.rmtree(DATA_DIR, ignore_errors=True)
+        SERVER_JSON.unlink(missing_ok=True)
+        console.print("Data removed.")
+
+    _forget_local_server(port, signed_out=not keep_data)
+    console.print("[green]The local Chaotic server is uninstalled.[/green]")
+
+
+def _service_file_or_none() -> Path | None:
+    """The service file install wrote, if it is there; None on an OS
+    without one."""
+    try:
+        path = get_service_file_path()
+    except RuntimeError:
+        return None
+    return path if path.exists() else None
+
+
+def _remove_service_file(path: Path) -> None:
+    """Disable and delete the service file (and chaotic.socket), already
+    stopped. On Linux the enable link goes with `disable`, and by hand in
+    case systemd could not be reached."""
+    if get_os() == "linux":
+        try:
+            run_command(["systemctl", "--user", "disable", SYSTEMD_SERVICE], check=False, timeout=30)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        _remove_socket_file()
+        (get_systemd_user_dir() / "default.target.wants" / SYSTEMD_SERVICE).unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        _daemon_reload()
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _forget_local_server(port, signed_out: bool) -> None:
+    """The CLI stops pointing at the server it no longer has: install set
+    api_url to it. A token for it goes too when its accounts were deleted."""
+    config = load_global_config()
+    if config.get("api_url") != f"http://localhost:{port}/api":
+        return
+    config.pop("api_url", None)
+    if signed_out:
+        config.pop("token", None)
+    save_global_config(config)
+    console.print("The chaotic command no longer points at it: "
+                  "`chaotic config set-url URL` points it at another server.")
 
 
 def _mark_stopped_by_hand() -> None:

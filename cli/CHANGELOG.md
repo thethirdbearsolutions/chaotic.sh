@@ -9,6 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
+- `chaotic system uninstall` removes a server you installed with `chaotic system install`: it stops it and takes away its service, auto-upgrade timer, code and logs. The database, attachments and backups stay unless you say `--delete-data` (or yes when asked); `--keep-data` keeps them for a later install. (CHT-179)
 - `chaotic system attachments move-to-bucket` copies the attachments already on a server's disk into its bucket, and checks each one. The server keeps running. `chaotic system attachments clear-disk` then deletes the disk's copies, if you say with a flag that the bucket may have the only copy. Needs an up-to-date server. (CHT-2714)
 
 ### Fixed

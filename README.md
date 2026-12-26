@@ -87,6 +87,11 @@ running this on a box you plan to reach over a network, read
 `chaotic system upgrade` moves the server to the newest release. On Linux it can
 also upgrade itself each night: see [docs/self-upgrade.md](docs/self-upgrade.md).
 
+`chaotic system uninstall` stops the server and removes its service, code
+and logs. Your data (the database, attachments and backups in
+`~/.chaotic/data`) goes too only with `--delete-data`; `--keep-data` keeps
+it for a later `chaotic system install`.
+
 ### Talking to your tracker from an agent
 
 `chaotic mcp` gives any local MCP-speaking harness (Claude Code, etc.)
