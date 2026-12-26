@@ -130,7 +130,7 @@ class ScreenshotsTest {
         SprintCard(
             "p3", "t1", "Field Guide", "FG", "s3", "Sprint 12", budget = 10, pointsSpent = 10, limbo = true,
             pendingRituals = listOf(
-                "retro: Wren is answering it",
+                "retro: Wren is answering it until 14:30 on 1 Oct",
                 "changelog: anyone on the team can answer, agent or person",
             ),
         ),

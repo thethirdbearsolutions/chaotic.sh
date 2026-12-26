@@ -269,18 +269,23 @@ class ApiRemoteTest {
                 """{"in_limbo": true, "sprint_id": "s1", "completed_rituals": [], "pending_rituals": [
                     ${ritual("retro", "auto", """"who_may_answer": "anyone can answer"""")},
                     ${ritual("demo", "auto", claim)},
-                    ${ritual("report", "review", answered)},
+                    ${ritual("notes", "auto", """"claim": {"user_id": "u3", "expires_at": "2026-10-01T00:30:00Z"}""")},
+                    ${ritual("poll", "auto", answered)},
+                    ${ritual("report", "review", "$answered, $claim")},
                     ${ritual("sign-off", "gate", answered)}]}""",
             )
         }
 
+        val until = localTime(Timestamps.millis("2026-10-01T00:30:00Z"))
         assertEquals(
             Remote.Ok(
                 LimboInfo(
                     true,
                     listOf(
                         "retro: anyone can answer",
-                        "demo: Wren is answering it",
+                        "demo: Wren is answering it until $until",
+                        "notes: somebody is answering it until $until",
+                        "poll: answered",
                         "report: answered; a team admin approves it next",
                         "sign-off: answered; a team admin completes it next",
                     ),

@@ -16,6 +16,10 @@ import sh.chaotic.api.models.PrincipalSummary
 import sh.chaotic.api.models.ProjectResponse
 import sh.chaotic.api.models.SprintResponse
 import sh.chaotic.api.models.TeamResponse
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 // From the generated API models to the cache's own records.
 
@@ -106,17 +110,26 @@ internal fun LimboStatusResponse.toLimboInfo() =
  * words where it sends some: an older one doesn't say who may answer.
  */
 private fun PendingRitualResponse.waitsFor(): String {
-    val holder = claim
+    val holder = claim?.user?.name?.ifBlank { null } ?: "somebody"
+    val held = claim?.let { "$holder is answering it until ${localTime(Timestamps.millis(it.expiresAt))}" }
     // Answered as a review, it may have been made a gate since.
     val next = if (approvalMode == ApprovalMode.gate) "completes" else "approves"
+    // Nobody decides after an auto ritual's answer: it was given as the list was read.
+    val nobodyDecides = approvalMode == ApprovalMode.auto
     val need =
         when {
+            attestation != null && nobodyDecides -> "answered"
             attestation != null -> "answered; a team admin $next it next"
-            holder != null -> "${holder.user?.name ?: "somebody"} is answering it"
+            held != null -> held
             else -> whoMayAnswer
         }
     return if (need == null) name else "$name: $need"
 }
+
+/** With its day: a card may be read long after it was fetched, and a claim holds for half an hour. */
+internal fun localTime(millis: Long): String =
+    DateTimeFormatter.ofPattern("HH:mm 'on' d MMM", Locale.ENGLISH)
+        .format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
 
 internal fun IssueResponse.toIssue(teamId: String) = Issue(
     id = id,
