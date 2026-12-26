@@ -828,8 +828,11 @@ describe('handleAvatarError', () => {
 describe('initAvatarFallback', () => {
     it('catches a real error event in the capture phase, once installed', async () => {
         const { initAvatarFallback } = await import('./utils.js');
+        const spy = vi.spyOn(document, 'addEventListener');
         initAvatarFallback();
         initAvatarFallback(); // twice installs one listener
+        expect(spy.mock.calls.filter(([type, , capture]) => type === 'error' && capture === true)).toHaveLength(1);
+        spy.mockRestore();
         const box = document.createElement('div');
         box.className = 'inbox-row-avatar';
         box.innerHTML = '<img class="avatar-img" src="https://x.invalid/a.png" alt="" data-initial="Q">';
