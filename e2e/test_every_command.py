@@ -225,6 +225,8 @@ team transfer-ownership Bob --yes
 team leave --yes
 team create Other OTH
 auth change-password --current-password 'a strong password' --new-password 'another strong one'
+auth logout
+auth login --email ada2@example.com --password 'another strong one'
 auth set-key ck_0123456789abcdef0123456789abcdef
 auth clear-key
 """
