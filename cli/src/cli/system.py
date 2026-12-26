@@ -5087,7 +5087,7 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
         store = attachments_dir()
         in_bucket = _files_in_bucket(backup_path)
         if in_bucket and time.time() - _made_at(backup_path) > _BUCKET_KEEPS_DAYS * 86400:
-            console.print(f"[yellow]This backup is more than {_BUCKET_KEEPS_DAYS} days old. Attachments deleted since "
+            console.print(f"[yellow]This backup is more than {esc(_BUCKET_KEEPS_DAYS)} days old. Attachments deleted since "
                           "may be gone from the bucket for good; those answer 410.[/yellow]")
         if archive.exists() and _configured_attachments_dir() and not store.is_dir():
             # A moved store that is not there is a typo or an unmounted
@@ -5240,7 +5240,7 @@ def system_backup(list_mode, restore_timestamp, no_copy, even_if_damaged):
             console.print(f"[green]Attachments archived: {esc(archive.name)} ({files_mb:.1f} MB) "
                           f"from {esc(store)}[/green]")
         if in_bucket := _files_in_bucket(backup_path):
-            console.print(f"[yellow]Not in this backup: {in_bucket} attachment file(s) in the bucket. "
+            console.print(f"[yellow]Not in this backup: {esc(in_bucket)} attachment file(s) in the bucket. "
                           "The bucket has the only copy.[/yellow]")
         cleanup_old_backups()
         if store_missing:
