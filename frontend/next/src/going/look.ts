@@ -15,10 +15,12 @@ export interface Piece { /** The epic's id, or a name for what has none. */ id: 
 export interface Bar { from: number; to: number; asked: Issue[]; found: Issue[] }
 export type Verdict = 'yours' | 'half' | 'drift' | 'quiet';
 export interface Look {
+    /** Points, or only how many things: where nothing has a budget, nobody has to say how big a thing is. */ sized: boolean;
+    /** There are epics, so there's something to say it was asked for. Without them there's only who filed it, and agents file what they were told to: too little to call it drifting. */ goals: boolean;
     span: Span; from: number; now: number; asked: Issue[]; found: Issue[]; verdict: Verdict; /** How much of it was asked for, 0 to 1. */ share: number;
     /** What was finished last, whenever that was. */ last?: Issue; pieces: Piece[]; bars: Bar[]; doing: Issue[]; /** You asked for it, it matters, and nobody has begun. */ waiting: Piece[]; /** Urgent, and nobody has it. Oldest first. */ urgent: Issue[];
 }
-interface World { issues: Iterable<Issue>; isAgent: (id: string | null, as?: Principal | null) => boolean; /** What you've said yes to since. */ adopted: ReadonlySet<string>; now: number }
+interface World { issues: Iterable<Issue>; isAgent: (id: string | null, as?: Principal | null) => boolean; /** What you've said yes to since. */ adopted: ReadonlySet<string>; now: number; sized?: boolean }
 
 /** The stretches where nothing was finished, if they're long enough to wonder about: a quarter of the span. */
 export function gaps(l: Look): [number, number][] {
@@ -42,7 +44,7 @@ export function lookAt(w: World, project: string, span: Span): Look {
     const byPerson = (i: Issue) => !w.isAgent(i.creator_id, i.creator), yours = (e: Issue) => byPerson(e) || w.adopted.has(e.id);
     const askedFor = (i: Issue) => { const e = i.parent_id && epics.get(i.parent_id); return byPerson(i) || (!!e && yours(e)); };
     const { hours, bar } = SPANS[span], from = w.now - hours * HOUR, at = (i: Issue) => Date.parse(i.completed_at ?? i.updated_at);
-    const work = all.filter((i) => i.issue_type !== 'epic'), finished = work.filter((i) => i.status === 'done').sort((a, b) => at(b) - at(a)), over = finished.filter((i) => at(i) >= from);
+    const sized = w.sized ?? true, work = all.filter((i) => i.issue_type !== 'epic').map((i) => (sized ? i : { ...i, estimate: 1 })), finished = work.filter((i) => i.status === 'done').sort((a, b) => at(b) - at(a)), over = finished.filter((i) => at(i) >= from);
     const asked = over.filter(askedFor), found = over.filter((i) => !askedFor(i)), doing = work.filter((i) => i.status === 'in_progress' || i.status === 'in_review');
     const pieces = new Map<string, Piece>();
     for (const i of work) {
@@ -58,5 +60,5 @@ export function lookAt(w: World, project: string, span: Span): Look {
     for (const [list, side] of [[asked, 'asked'], [found, 'found']] as const) for (const i of list) bars[Math.min(bars.length - 1, Math.floor((at(i) - from) / (bar * HOUR)))]?.[side].push(i);
     const total = sum(over), share = total ? sum(asked) / total : 0;
     const urgent = work.filter((i) => i.priority === 'urgent' && !i.assignee_id && (i.status === 'todo' || i.status === 'backlog')).sort((a, b) => a.created_at.localeCompare(b.created_at));
-    return { urgent, span, from, now: w.now, asked, found, share, verdict: !over.length ? 'quiet' : share >= 2 / 3 ? 'yours' : share >= 0.5 ? 'half' : 'drift', last: finished[0], pieces: shown, bars, doing, waiting: shown.filter((p) => open(p) && !p.doing.length && !p.done.length && !p.before) };
+    return { sized, goals: epics.size > 0, urgent, span, from, now: w.now, asked, found, share, verdict: !over.length ? 'quiet' : share >= 2 / 3 ? 'yours' : share >= 0.5 ? 'half' : 'drift', last: finished[0], pieces: shown, bars, doing, waiting: shown.filter((p) => open(p) && !p.doing.length && !p.done.length && !p.before) };
 }

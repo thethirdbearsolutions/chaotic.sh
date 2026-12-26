@@ -2,7 +2,7 @@
 import { changed, data, derive } from '../data.ts';
 import { api } from '../server.ts';
 import type { Activity } from '../types.ts';
-import { byCrew, byPart, standings, type Crew, type Floor, type Group, type Owner, type Seen, type Stand } from './stand.ts';
+import { byCrew, byPart, byStanding, standings, type Crew, type Floor, type Group, type Owner, type Seen, type Stand } from './stand.ts';
 
 export const floor: Floor & { ready: boolean } = { ready: false, seen: new Map(), owners: [], crews: [], ranOut: [] };
 let asked = false, tick = 0;
@@ -25,7 +25,7 @@ export function watch() { if (asked || !data.ready) return; asked = true; void l
 export const everyone = (): Map<string, Stand> => derive(`crew:${tick}`, () => standings({ people: data.people.values(), issues: data.issues, comments: data.comments, needs: data.desk.filter((l) => l.part === 'needs'), floor, now: Date.now() }));
 const PART = 'chaotic_next_crew_by';
 export const by = { get: () => (floor.crews.length && localStorage.getItem(PART) !== 'part' ? 'crew' : 'part'), set: (v: 'crew' | 'part') => { localStorage.setItem(PART, v); changed(); } };
-export const groups = (): Group[] => (by.get() === 'crew' ? byCrew(everyone(), floor) : byPart(everyone(), floor, data.projects));
+export const groups = (): Group[] => (!floor.crews.length && !floor.owners.length ? byStanding(everyone()) : by.get() === 'crew' ? byCrew(everyone(), floor) : byPart(everyone(), floor, data.projects));
 /** Everybody once, in the order they're shown, those with something to say first in each group. */
 export const inOrder = () => { const seen = new Set<string>(); return groups().flatMap((g) => g.people).filter((s) => !seen.has(s.id) && seen.add(s.id)); };
 /** Those who want your eye, longest wait first. */

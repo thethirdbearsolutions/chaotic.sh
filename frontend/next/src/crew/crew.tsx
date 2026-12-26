@@ -8,7 +8,7 @@ import { go, openIssue, openPaper, screen, show, where, type MenuSpec } from '..
 import { Face, Icon, Keys, StatusIcon } from '../ui.tsx';
 import { ago, lasting, plain, when } from '../words.ts';
 import { by, everyone, floor, groups, inOrder, wanting, watch } from './floor.ts';
-import type { Group, Stand } from './stand.ts';
+import { FEW, type Group, type Stand } from './stand.ts';
 
 const NUMBER = ['Nobody', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 export const worded = (n: number) => NUMBER[n] ?? String(n);
@@ -24,7 +24,12 @@ export function Who({ s, size = 18 }: { s: Stand; size?: number }) {
 /** What they're saying, asking or doing, in one line. */
 function words(s: Stand) {
     if (s.is === 'asks') { const text = s.ask!.words?.text ?? s.said?.content ?? s.ask!.title; return s.ask!.kind === 'approve' ? `Wants your approval: ${s.issue!.title}` : plain(text); }
-    return s.is === 'stopped' ? `Stopped halfway, and nobody has it now: ${s.issue!.title}` : s.is === 'told' ? `Has your answer: ${s.issue!.title}` : s.is === 'works' ? s.issue!.title : '';
+    return s.is === 'stopped' ? `Stopped halfway, and nobody has it now: ${s.issue!.title}` : s.is === 'told' ? `Has your answer: ${s.issue!.title}` : s.is === 'works' ? s.issue!.title : lately(s);
+}
+/** Resting, and what they did last. */
+function lately(s: Stand) {
+    const last = [...data.issues.values()].filter((i) => i.assignee_id === s.id && i.status === 'done' && i.completed_at).sort((a, b) => b.completed_at!.localeCompare(a.completed_at!))[0];
+    return last ? `Resting. Finished “${last.title}” ${ago(last.completed_at!) === 'now' ? 'just now' : `${lasting(last.completed_at!)} ago`}` : 'Resting';
 }
 
 // ---- down the side ------------------------------------------------------------
@@ -33,20 +38,22 @@ const WHOLE = 'chaotic_next_crew_whole';
 export function CrewSide() {
     useData();
     useEffect(watch, [data.ready]);
-    if (!floor.ready) return null;
+    if (!floor.ready || !everyone().size) return null;
     const on = where().view === 'crew' ? person()?.id : undefined;
-    const whole = !!localStorage.getItem(WHOLE), resting = [...everyone().values()].filter((s) => s.is === 'rests').length;
-    const row = (s: Stand) => <button key={s.id} data-is={s.is} aria-current={s.id === on || undefined} title={words(s)} onClick={() => openPerson(s.id)}><Who s={s} size={16} /><b>{s.name}</b><span>{s.is === 'asks' ? `waiting on you${s.wants! > 1 ? (s.wants === 2 ? ', twice' : `, ${s.wants} times`) : ''}` : s.is === 'stopped' ? 'stopped halfway' : s.is === 'told' ? 'has your answer' : s.issue!.title}</span></button>;
+    const whole = !!localStorage.getItem(WHOLE), all = [...everyone().values()], resting = all.filter((s) => s.is === 'rests').length;
+    // A handful all fit. So many at work would push everything else off the side.
+    const small = all.length <= FEW, busy = all.filter((s) => s.is === 'works' || s.is === 'told').sort((a, b) => a.name.localeCompare(b.name)), crowd = busy.length > 8;
+    const row = (s: Stand) => <button key={s.id} data-is={s.is} aria-current={s.id === on || undefined} title={words(s)} onClick={() => openPerson(s.id)}><Who s={s} size={16} /><b>{s.name}</b><span>{s.is === 'asks' ? `waiting on you${s.wants! > 1 ? (s.wants === 2 ? ', twice' : `, ${s.wants} times`) : ''}` : s.is === 'stopped' ? 'stopped halfway' : s.is === 'told' ? 'has your answer' : s.is === 'rests' ? 'resting' : s.issue!.title}</span></button>;
     return (
         <section className="crewside" aria-label="Crew">
             <a href="/next/crew" title={`Crew: ${keyOf('crew')?.toUpperCase().replace(' ', ' then ')}`} aria-current={(where().view === 'crew' && !where().key) || undefined} onClick={(e) => { e.preventDefault(); go('/next/crew'); }}><Icon is="person" /><span>Crew</span>{prefix.on && <em><Keys k={keyOf('crew')!.slice(2)} /></em>}</a>
-            {!whole && <div role="group" aria-label="Who needs you, and who’s at work">{[...wanting(), ...[...everyone().values()].filter((s) => s.is === 'works' || s.is === 'told').sort((a, b) => a.name.localeCompare(b.name))].map(row)}</div>}
-            {whole && groups().map((g) => { const awake = g.people.filter((s) => s.is !== 'rests'), rest = g.people.filter((s) => s.is === 'rests'); return (
+            {(small || !whole) && <div role="group" aria-label="Who needs you, and who’s at work">{[...wanting(), ...(crowd ? [] : busy), ...(small ? all.filter((s) => s.is === 'rests') : [])].map(row)}</div>}
+            {whole && !small && groups().map((g) => { const awake = g.people.filter((s) => s.is !== 'rests'), rest = g.people.filter((s) => s.is === 'rests'); return (
                 <div key={g.id} role="group" aria-label={g.name}>
                     <p><span>{g.name}</span><span className="faces" title={rest.length ? `Resting: ${rest.map((s) => s.name).join(', ')}` : undefined}>{rest.slice(0, 8).map((s) => <Who key={s.id} s={s} size={13} />)}</span></p>
                     {awake.map(row)}
                 </div>); })}
-            <button className="fold" aria-expanded={whole} onClick={() => { localStorage.setItem(WHOLE, whole ? '' : 'yes'); changed(); }}><Icon is="right" />{whole ? 'Only who needs you, or is at work' : `${resting} resting`}</button>
+            {!small && <button className="fold" aria-expanded={whole} onClick={() => { localStorage.setItem(WHOLE, whole ? '' : 'yes'); changed(); }}><Icon is="right" />{whole ? (crowd ? 'Only who needs you' : 'Only who needs you, or is at work') : `${crowd ? `${busy.length} more at work, ` : ''}${resting} resting`}</button>}
         </section>
     );
 }
@@ -57,12 +64,12 @@ const Names = ({ all }: { all: Stand[] }) => <>{all.map((s, n) => <Fragment key=
 export function CrewPage() {
     useData();
     useEffect(watch, [data.ready]);
-    const all = [...everyone().values()], some = (is: Stand['is']) => all.filter((s) => s.is === is), eye = wanting(), asks = eye.filter((s) => s.is === 'asks'), half = eye.filter((s) => s.is === 'stopped');
+    const all = [...everyone().values()], some = (is: Stand['is']) => all.filter((s) => s.is === is), working = all.filter((s) => s.on), eye = wanting(), asks = eye.filter((s) => s.is === 'asks'), half = eye.filter((s) => s.is === 'stopped');
     const on = person(), list = inOrder(), box = useRef<HTMLDivElement>(null);
     current.ids = on?.issue ? [on.issue.id] : []; current.title = 'Crew';
     current.move = (d) => { const n = list.findIndex((s) => s.id === on?.id), to = list[Math.max(0, Math.min(list.length - 1, n + d))]; if (to) openPerson(to.id, true); };
     current.stride = jump;
-    useLayoutEffect(() => { box.current?.querySelector('[data-focus]')?.scrollIntoView({ block: 'nearest' }); }, [on?.id]);
+    useLayoutEffect(() => { if (where().key) box.current?.querySelector('[data-focus]')?.scrollIntoView({ block: 'nearest' }); }, [on?.id]);
     if (!floor.ready) return <main className="panel"><Bar title="Crew" /></main>;
     return (
         <main className="panel">
@@ -70,7 +77,7 @@ export function CrewPage() {
             <div className="body">
                 <div className="floor" ref={box}>
                     <h2>{asks.length ? <><Names all={asks} /> {asks.length === 1 ? 'is' : 'are'} waiting on you.</> : 'Nobody is waiting on you.'}{half.length > 0 && <> <Names all={half} /> stopped halfway.</>}</h2>
-                    <p className="note">{worded(some('works').length)} {some('works').length === 1 ? 'agent' : 'agents'} at work.{some('told').length > 0 && ` ${worded(some('told').length)} ${some('told').length === 1 ? 'has' : 'have'} your answer to start on.`} {some('rests').length} resting, with nothing to do.</p>
+                    <p className="note">{!all.length ? 'There are no agents here yet.' : !working.length ? 'Nobody is at work.' : `${worded(working.length)} ${working.length === 1 ? 'agent' : 'agents'} at work.`}{some('told').length > 0 && ` ${worded(some('told').length)} ${some('told').length === 1 ? 'has' : 'have'} your answer to start on.`}{some('rests').length > 0 && ` ${worded(some('rests').length)} resting, with nothing to do.`}</p>
                     {groups().map((g) => <Bunch key={g.id} g={g} on={on?.id} />)}
                 </div>
                 {on ? <Person key={on.id} s={on} /> : <div className="person" />}
@@ -79,13 +86,14 @@ export function CrewPage() {
     );
 }
 function Bunch({ g, on }: { g: Group; on?: string }) {
-    const awake = g.people.filter((s) => s.is !== 'rests'), rest = g.people.filter((s) => s.is === 'rests');
+    // Nameless is the whole crew, few enough that everybody gets a line.
+    const awake = g.people.filter((s) => !g.name || s.is !== 'rests'), rest = g.people.filter((s) => g.name && s.is === 'rests');
     return (
-        <section className="bunch" aria-label={g.name}>
-            <h3>{g.name}<span className="note">{g.people.length}</span></h3>
+        <section className="bunch" aria-label={g.name || 'Everybody'}>
+            {g.name && <h3>{g.name}<span className="note">{g.people.length}</span></h3>}
             {awake.map((s) => (
                 <button key={s.id} className="line" data-is={s.is} data-focus={s.id === on || undefined} onClick={() => openPerson(s.id, true)}>
-                    <Who s={s} size={26} /><b>{s.name}</b><span className="says">{words(s)}</span><time>{s.is === 'asks' ? `waiting ${ago(s.at!) === 'now' ? '' : ago(s.at!)}` : ago(s.at!) === 'now' || !/^\d/.test(ago(s.at!)) ? ago(s.at!) : `${ago(s.at!)} ago`}</time>
+                    <Who s={s} size={26} /><b>{s.name}</b><span className="says">{words(s)}</span><time>{s.is === 'rests' ? '' : s.is === 'asks' ? `waiting ${ago(s.at!) === 'now' ? '' : ago(s.at!)}` : ago(s.at!) === 'now' || !/^\d/.test(ago(s.at!)) ? ago(s.at!) : `${ago(s.at!)} ago`}</time>
                 </button>))}
             {rest.length > 0 && <div className="resting" aria-label="Resting">{rest.map((s) => <button key={s.id} data-focus={s.id === on || undefined} onClick={() => openPerson(s.id, true)}><Who s={s} size={18} />{s.name}</button>)}</div>}
         </section>
@@ -125,6 +133,7 @@ function Person({ s }: { s: Stand }) {
             <header><Who s={s} size={40} /><div><h2>{s.name}</h2><p className="note">{[crews.map((c) => c.name).join(', '), p.owner_name && `${p.owner_name === data.people.get(data.me)?.name ? 'yours' : `of ${p.owner_name}`}`].filter(Boolean).join(' · ')}</p></div></header>
             <p className="state" data-is={s.is}>{state}</p>
             {i && <button className="onto" onClick={() => openIssue(i.id)}><StatusIcon is={i.status} /><span><b>{i.title}</b><small>{i.identifier}{epic && ` · for ${epic.title}`}</small></span></button>}
+            {s.on && s.on !== i && <p className="why">Meanwhile, at work on <button className="name-of" onClick={() => openIssue(s.on!.id)}>{s.on.title}</button></p>}
             {s.is === 'stopped' && <p className="why">They started it, then went quiet. Their claim ran out {when(s.at!)}, and nobody has picked it up since.</p>}
             {quote && <blockquote><Prose md={quote.text} /><footer>{s.name}, {ago(quote.at) === 'now' ? 'just now' : `${lasting(quote.at)} ago`}{s.is === 'rests' && s.said && <> on <button className="name-of" onClick={() => openIssue(s.said!.issue_id)}>{data.issues.get(s.said.issue_id)?.title}</button></>}</footer></blockquote>}
             {mine && s.is !== 'asks' && <blockquote data-mine><Prose md={mine.content} /><footer>You, {ago(mine.created_at) === 'now' ? 'just now' : `${lasting(mine.created_at)} ago`}</footer></blockquote>}

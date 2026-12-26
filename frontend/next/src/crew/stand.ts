@@ -19,7 +19,7 @@ export interface World {
 }
 export interface Stand {
     id: string; name: string; is: Standing; /** Will they hear you? */ hears: 'now' | 'later' | 'asleep';
-    issue?: Issue; ask?: Line; /** How many things they want from you. */ wants?: number; /** Since when. */ at?: string; said?: Comment;
+    issue?: Issue; /** What they're working on, even while they wait on you for something else. */ on?: Issue; ask?: Line; /** How many things they want from you. */ wants?: number; /** Since when. */ at?: string; said?: Comment;
 }
 const FRESH = 3 * 60e3;
 export const RANK: Record<Standing, number> = { asks: 0, stopped: 1, works: 2, told: 3, rests: 4 };
@@ -47,7 +47,7 @@ export function standings(w: World): Map<string, Stand> {
         if (!p.is_agent || p.kind === 'service') continue;
         const id = p.user_id, ask = asks.get(id), half = halfway.get(id), on = doing.get(id), seen = w.floor.seen.get(id);
         const hears = seen && w.now - Date.parse(seen.seen_at) < FRESH ? 'now' : p.asleep ? 'asleep' : 'later';
-        const base = { id, name: p.name, hears, said: said.get(id) } as const;
+        const base = { id, name: p.name, hears, said: said.get(id), ...(on && { on }) } as const;
         out.set(id, ask ? { ...base, is: 'asks', ask, wants: wants.get(id), issue: ask.issue, at: ask.at }
             : half && !on ? { ...base, is: 'stopped', issue: half.issue, at: half.at }
             : on ? { ...base, is: 'works', issue: on, at: said.get(id)?.issue_id === on.id ? said.get(id)!.created_at : on.updated_at }
@@ -70,4 +70,12 @@ export function byPart(all: Map<string, Stand>, f: Floor, projects: { id: string
     const of = new Map(f.owners.map((o) => [o.user_id, o.project_id]));
     const group = (id: string, name: string, some: Stand[]) => (some.length ? [{ id, name, people: some.sort(order) }] : []);
     return [...projects.flatMap((p) => group(p.id, p.name, [...all.values()].filter((s) => of.get(s.id) === p.id))), ...group('none', 'Everything else', [...all.values()].filter((s) => !of.has(s.id)))];
+}
+/** With no crews and nobody looking after anything there's nothing to group by: a few are one list with no name, and many go by how they stand. */
+export const FEW = 8;
+const HOW: [Standing[], string][] = [[['asks'], 'Waiting on you'], [['stopped'], 'Stopped halfway'], [['works'], 'At work'], [['told'], 'Has your answer'], [['rests'], 'Resting']];
+export function byStanding(all: Map<string, Stand>): Group[] {
+    const some = [...all.values()].sort(order);
+    if (some.length <= FEW) return some.length ? [{ id: 'all', name: '', people: some }] : [];
+    return HOW.map(([is, name]) => ({ id: is[0], name, people: some.filter((s) => is.includes(s.is)) })).filter((g) => g.people.length);
 }
