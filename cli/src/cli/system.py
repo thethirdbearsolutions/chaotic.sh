@@ -2365,10 +2365,12 @@ def _keep_bucket_files_longer(database: Path) -> None:
 
 
 def _files_in_bucket(database: Path) -> int:
-    """How many files a database that nothing has open has in a bucket."""
+    """How many files that attachments use a database has in a bucket.
+    Nothing may have the database open."""
     try:
         with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
-            return conn.execute("SELECT COUNT(*) FROM stored_files").fetchone()[0]
+            return conn.execute("SELECT COUNT(*) FROM stored_files f WHERE EXISTS "
+                                "(SELECT 1 FROM attachments a WHERE a.sha256 = f.sha256)").fetchone()[0]
     except sqlite3.Error:  # no such table: from before there were buckets
         return 0
 

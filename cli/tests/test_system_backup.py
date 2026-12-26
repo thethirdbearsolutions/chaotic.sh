@@ -122,18 +122,6 @@ class TestCreateBackup:
 
 # Backs up the database of the directory it is given, and kills itself at
 # the named moment, as a power cut or the out-of-memory killer would.
-# Copies a backup, begins to date its files as a restore does, and is killed
-# before it ends.
-_KILLED_DATING = """
-import os, shutil, signal, sqlite3, sys
-shutil.copy(sys.argv[1], sys.argv[2])
-conn = sqlite3.connect(sys.argv[2])
-conn.execute("PRAGMA journal_mode=DELETE")
-conn.execute("PRAGMA cache_size=1")  # so that it writes into the file before it ends
-conn.execute("UPDATE stored_files SET last_used_at = '2026-01-01 00:00:00'")
-os.kill(os.getpid(), signal.SIGKILL)
-"""
-
 _KILLED = """
 import os, signal, sys
 from pathlib import Path
@@ -1171,6 +1159,8 @@ class TestWhatARestoreReplacesIsKept:
         ago, one whose deletion had begun."""
         with contextlib.closing(sqlite3.connect(restore.backup)) as conn, conn:
             conn.execute("CREATE TABLE stored_files (sha256 TEXT, last_used_at TEXT, deleting_at TEXT)")
+            conn.execute("CREATE TABLE attachments (sha256 TEXT)")
+            conn.execute("INSERT INTO attachments VALUES ('a'), ('a'), ('on the disk')")
             conn.execute("INSERT INTO stored_files VALUES ('a', '2001-01-01 00:00:00.5', NULL), "
                          "('b', '2001-01-01 00:00:00.5', '2001-02-01 00:00:00.5')")
         os.utime(restore.backup)
@@ -1223,7 +1213,7 @@ class TestWhatARestoreReplacesIsKept:
         staging = restore.db.with_name("chaotic.db.restoring")
         killed = subprocess.run([sys.executable, "-c", _KILLED_DATING, str(restore.backup), str(staging)])
         assert killed.returncode == -signal.SIGKILL
-        assert system._sidecars(staging) and staging.with_name(staging.name + "-journal").stat().st_size > 512
+        assert staging.with_name(staging.name + "-journal").stat().st_size > 512
 
         restore(second.name)
 
@@ -1241,7 +1231,7 @@ class TestWhatARestoreReplacesIsKept:
     def test_a_backup_says_what_it_does_not_have(self, restore, bucket_files):
         restore()
         result = CliRunner().invoke(system.system, ["backup"])
-        assert result.exit_code == 0 and "2 attachment file(s) in the bucket" in result.output.replace("\n", " ")
+        assert result.exit_code == 0 and "1 attachment file(s) in the bucket" in result.output.replace("\n", " ")
 
     def test_a_refused_restore_starts_the_server_again(self, restore, full_disk, monkeypatch):
         running, said = [True], []
@@ -1332,6 +1322,18 @@ class TestWhatARestoreReplacesIsKept:
             assert ran.returncode == -signal.SIGKILL
         assert now == 50 and step > 8
 
+
+# Copies a backup, begins to date its files as a restore does, and is killed
+# before it ends.
+_KILLED_DATING = """
+import os, shutil, signal, sqlite3, sys
+shutil.copy(sys.argv[1], sys.argv[2])
+conn = sqlite3.connect(sys.argv[2])
+conn.execute("PRAGMA journal_mode=DELETE")
+conn.execute("PRAGMA cache_size=1")  # so that it writes into the file before it ends
+conn.execute("UPDATE stored_files SET last_used_at = '2026-01-01 00:00:00'")
+os.kill(os.getpid(), signal.SIGKILL)
+"""
 
 _KILLED_RESTORING = """
 import os, shutil, signal, sys

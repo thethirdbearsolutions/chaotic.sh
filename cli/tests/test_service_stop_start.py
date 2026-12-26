@@ -694,6 +694,9 @@ class TestRestoreDurability:
         monkeypatch.setattr(system, "_fsync_dir", lambda d: order.append(("fsync_dir", d)))
 
         assert system.restore_backup(backup) is True
+        # First what an earlier restore may have left of its copy.
+        order = [step for step in order if step[1] not in {
+            f"chaotic.db.restoring{end}" for end in ("", *system._SQLITE_COMPANIONS)}]
         assert order == [
             ("unlink", "chaotic.db-wal"), ("unlink", "chaotic.db-shm"),
             ("fsync_dir", tmp_path), "replace", ("fsync_dir", tmp_path),

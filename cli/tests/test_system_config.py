@@ -1424,7 +1424,7 @@ class TestAttachmentsInABucket:
 
     @pytest.mark.parametrize("value", [
         "s3.example.com", "https://s3.example.com/files", f"https://id:{PASSWORD}@s3.example.com",
-        "https://s3.example.com:99999", "ftp://s3.example.com", "https://", "https://[", "https://é.example.com",
+        "https://s3.example.com:99999", "https://s3.example.com?", "https://s3.example.com/#", "ftp://s3.example.com", "https://", "https://[", "https://é.example.com",
     ])
     def test_an_endpoint_the_server_would_refuse(self, value):
         problem = ss.normalize("CHAOTIC_S3_ENDPOINT", value)[1]
@@ -1437,6 +1437,17 @@ class TestAttachmentsInABucket:
     def test_others_the_server_would_refuse(self, name, value):
         problem = ss.normalize(name, value)[1]
         assert name in problem and (value not in problem or not ss.is_secret(name))
+
+    @pytest.mark.parametrize("name", ["CHAOTIC_S3_BUCKET", "CHAOTIC_S3_ACCESS_KEY_ID", "CHAOTIC_S3_REGION"])
+    def test_a_secret_pasted_into_the_wrong_one_is_not_shown(self, name):
+        problem = ss.normalize(name, f"{PASSWORD}/%")[1]
+        assert problem and PASSWORD not in problem
+
+    def test_what_was_written_by_hand_reaches_the_server_as_it_reads_it(self):
+        settings = {"CHAOTIC_S3_REGION": "", "CHAOTIC_ATTACHMENT_CACHE_BYTES": "1GiB",
+                    "CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES": "5 MB", "OAUTH_ENABLED": "True"}
+        assert ss.valid_settings({"settings": settings}) == {
+            "CHAOTIC_S3_REGION": "auto", "CHAOTIC_ATTACHMENT_CACHE_BYTES": str(1 << 30), "OAUTH_ENABLED": "True"}
 
     def test_an_empty_region_is_the_default(self):
         """The server does not start with an empty one."""

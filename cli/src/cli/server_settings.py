@@ -376,7 +376,7 @@ def _s3_endpoint_ok(value: str) -> bool:
     except ValueError:
         return False
     return (value.isascii() and value.isprintable() and url.scheme in ("http", "https") and bool(url.hostname)
-            and url.username is None and not (url.path.strip("/") or url.query or url.fragment))
+            and url.username is None and not url.path.strip("/") and not set("?#") & set(value))
 
 
 def normalize(name: str, value: str) -> tuple[str, str | None]:
@@ -385,7 +385,8 @@ def normalize(name: str, value: str) -> tuple[str, str | None]:
     kind = KNOWN[name].kind if name in KNOWN else "text"
     if not _encodable(value):  # before anything prints or parses it
         return value, f"{name}: the value is not valid UTF-8 text"
-    shown = "the value" if is_secret(name) else repr(value)
+    # Those of the storage are not secret, but its secret is pasted beside them.
+    shown = "the value" if is_secret(name) or kind in ("s3", "bucket", "ascii") else repr(value)
     if kind == "bool":
         lowered = value.strip().lower()
         if lowered in _TRUE:
@@ -424,7 +425,7 @@ def normalize(name: str, value: str) -> tuple[str, str | None]:
     elif kind == "bucket":
         value = value.strip()
         if value and not _BUCKET.fullmatch(value):
-            return value, f"{name} must be a bucket's name, not {shown}"
+            return value, f"{name} must be a bucket's name"
     elif kind == "ascii":
         value = value.strip() or KNOWN[name].default
         if not value.isascii():
@@ -525,7 +526,17 @@ def valid_settings(server_info: dict) -> dict[str, str]:
     reconfigure and install write, so a bad hand-edit can never break
     a service file or stop a server from starting over one entry."""
     bad = set(invalid_settings(server_info))
-    return {name: value for name, value in stored_settings(server_info).items() if name not in bad}
+    return {name: _as_the_server_reads_it(name, value)
+            for name, value in stored_settings(server_info).items() if name not in bad}
+
+
+def _as_the_server_reads_it(name: str, value: str) -> str:
+    """A size or a region written by hand into server.json as `set` would
+    have stored it: the server does not start with "1GiB", nor with an
+    empty region. Everything else it reads as it is."""
+    if name in KNOWN and KNOWN[name].kind in ("bytes", "ascii"):
+        return normalize(name, value)[0]
+    return value
 
 
 def check(server_info: dict, combination: bool = True) -> tuple[list[str], list[str]]:
