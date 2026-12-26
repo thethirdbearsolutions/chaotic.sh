@@ -197,12 +197,21 @@ def describe(teammate: Teammate, everyone: list[Teammate]) -> str:
     return f"{teammate.name or teammate.email or 'unnamed'} ({', '.join(parts)})"
 
 
+def _looks(name: str) -> str:
+    """The form in which two names that look the same are equal, close to
+    the server's ``normalize_name``: no invisible characters, no spaces."""
+    plain = unicodedata.normalize("NFKC", name)
+    return "".join(c for c in plain if not c.isspace() and unicodedata.category(c) not in ("Cc", "Cf")).casefold()
+
+
 def told_apart(who: Iterable[tuple[str | None, str | None]]) -> dict[str, str]:
     """What to call each of `who`, (id, name) pairs shown together: the
-    name, and where two of them share it, also the @handle that reaches
-    only that one (CHT-2697). Whoever has no id or no name is left out."""
+    name, and where two of them look the same, also the @handle that never
+    means the other (CHT-2697), as ``Wren @wren.1a2b3c4d``: a mention needs
+    the space before it, so this can be pasted. A name with an @ in it gets
+    one too, as it may imitate that. Whoever has no id or no name is left out."""
     names = {i: " ".join(name.split()) for i, name in who if i and name and name.strip()}
-    shared = Counter(map(fold_name, names.values()))
+    shared = Counter(map(_looks, names.values()))
     starts = Counter(_hex(i)[:SHOWN_ID_LEN] for i in names)
 
     def handle(i: str) -> str:
@@ -211,7 +220,9 @@ def told_apart(who: Iterable[tuple[str | None, str | None]]) -> dict[str, str]:
         word = folded_handle(names[i].split()[0]) or "agent"
         return f"{word}.{start if starts[start] == 1 else _hex(i)}"
 
-    return {i: f"{name} (@{handle(i)})" if shared[fold_name(name)] > 1 else name for i, name in names.items()}
+    return {
+        i: f"{name} @{handle(i)}" if shared[_looks(name)] > 1 or "@" in name else name for i, name in names.items()
+    }
 
 
 def told_apart_in(room: dict, comments: Iterable[dict] = ()) -> dict[str, str]:

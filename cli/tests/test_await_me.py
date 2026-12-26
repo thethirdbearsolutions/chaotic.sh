@@ -393,7 +393,15 @@ def test_a_speaker_with_my_name_is_told_apart(run):
             return {**super()._room(*args, **kw), "people": [{"user_id": "me", "user": {"id": "me", "name": "Wren"}}]}
 
     [room] = json.loads(run(Namesakes({"comments": [ONE]}), "--json").stdout)["rooms"]
-    assert [c["author_name"] for c in room["comments"]] == ["Wren (@wren.wren)"]
+    assert [c["author_name"] for c in room["comments"]] == ["Wren @wren.wren"]
+
+
+def test_a_speaker_told_before_counts_too_and_a_deleted_one_keeps_their_label(run):
+    run(Rooms({"comments": [ONE]}))
+    gone = {**said(9, "10:00:30"), "author_id": None, "author_name": "Deleted user"}
+    other = {**said(8, "10:00:25", "0a0a0000-1"), "author_name": "Wren"}
+    [room] = json.loads(run(Rooms({"comments": [ONE, other, gone]}), "--json").stdout)["rooms"]
+    assert [c["author_name"] for c in room["comments"]] == ["Wren @wren.0a0a0000", "Deleted user"]
 
 
 def test_what_others_say_in_my_room_wakes_me_once(run):

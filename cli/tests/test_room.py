@@ -76,10 +76,10 @@ def test_two_with_one_name_are_told_apart(run, server):
              {"id": "c2", "author_id": None, "author_name": "Deleted user", "content": "Hm.", "created_at": "2026-01-01T10:00:01Z"}]
     server.join_room.return_value, server.get_document_comments.return_value = room, words
     out = run("join", "r1")
-    assert "Here: Wren (@wren.0c0c0000), Tern\nCalled, not here yet: Wren (@wren.ca11ed00)\n" in out
-    assert "Wren (@wren.0c0c0000): ISO.\nDeleted user: Hm.\n" in out
+    assert "Here: Wren @wren.0c0c0000, Tern\nCalled, not here yet: Wren @wren.ca11ed00\n" in out
+    assert "Wren @wren.0c0c0000: ISO.\nDeleted user: Hm.\n" in out
     server.get_rooms.return_value = [room]
-    assert "Here: Wren (@wren.0c0c0000), Tern\n" in run("list")
+    assert "Here: Wren @wren.0c0c0000, Tern\n" in run("list")
 
 
 def test_a_speaker_who_never_came_counts_too(run, server):
@@ -87,7 +87,7 @@ def test_a_speaker_who_never_came_counts_too(run, server):
         {"id": "c1", "author_id": "fa500000-1", "author_name": "wren", "content": "Hi.", "created_at": "2026-01-01T10:00:00Z"}]
     server.join_room.return_value = {**ROOM, "said": 1}
     out = run("join", "r1")
-    assert "Here: Wren (@wren.wren)\n" in out and "\nwren (@wren.fa500000): Hi.\n" in out
+    assert "Here: Wren @wren.wren\n" in out and "\nwren @wren.fa500000: Hi.\n" in out
 
 
 def test_say_comes_in_first(run, server):
