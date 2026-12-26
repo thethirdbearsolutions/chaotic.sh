@@ -1,6 +1,7 @@
 """`chaotic wake` and `chaotic sleep`: be a lasting owner for a while (CHT-2358)."""
 import click
 
+from ..markup import plain
 from .. import owner_life, session_identity
 from ..client import APIError
 from . import await_me
@@ -51,9 +52,9 @@ def register(cli):
                 "still_awake": record["still_awake"], "same_name": namesakes, **owner_life.summary(life),
             })
             return
-        click.echo(f"You are {life['me']['name'] or ref}.")
+        click.echo(f"You are {plain(life['me']['name'] or ref)}.")
         if namesakes:
-            handles = ", ".join(f"@{n['handle']}" for n in namesakes if n["handle"])
+            handles = ", ".join(f"@{plain(n['handle'])}" for n in namesakes if n["handle"])
             click.echo(
                 f"Another agent here has that name too{f' ({handles})' if handles else ''}, so people can't tell you apart. "
                 "Rename yourself: `chaotic auth rename <name>`."

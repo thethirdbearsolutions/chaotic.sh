@@ -17,7 +17,7 @@ from app.enums import (
 )
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeTicketLimbo
-from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
+from app.oxyde_models.ritual import OxydeRitual, OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.schemas.issue import IssueUpdate
@@ -409,6 +409,24 @@ class TestRejectGate:
         resp = await _reject(client, auth_headers, gate_close_ritual, test_issue)
         assert resp.status_code == 404
         assert "no request to reject" in resp.json()["detail"]
+
+    async def test_an_answer_to_what_is_a_gate_now_can_be_sent_back(
+        self, client, auth_headers, test_issue, agent, gate_close_ritual,
+    ):
+        """CHT-2670: attested as a review, though nobody asked to close."""
+        async def switch(mode):
+            url = f"/api/rituals/{gate_close_ritual.id}"
+            assert (await client.patch(url, json={"approval_mode": mode}, headers=auth_headers)).status_code == 200
+
+        await switch("review")
+        review = await OxydeRitual.objects.get(id=gate_close_ritual.id)
+        await RitualService().attest_for_issue(review, test_issue.id, agent.id, note="All read.")
+        await switch("gate")
+        resp = await _reject(client, auth_headers, gate_close_ritual, test_issue)
+        assert resp.status_code == 200, resp.text
+        assert await RitualService().get_issue_attestation(gate_close_ritual.id, test_issue.id) is None
+        rejection = await RitualService().outstanding_rejection(gate_close_ritual.id, test_issue.id)
+        assert (rejection.attested_by_id, rejection.attestation_note) == (agent.id, "All read.")
 
     async def test_reject_broadcasts(self, client, auth_headers, test_issue, agent, gate_close_ritual, captured_broadcasts):
         await self._requested(test_issue, agent)
