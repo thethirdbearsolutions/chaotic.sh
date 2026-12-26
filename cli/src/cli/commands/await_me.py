@@ -24,6 +24,7 @@ import httpx
 
 from . import await_cmd as a, await_events as events, await_poll as waiting
 from chaotic_mcp_tools.limbo import ONE_ANSWER, one_line as _plain, who_may_answer
+from chaotic_mcp_tools.names import told_apart_in
 
 from .. import session_identity
 from ..client import APIError
@@ -254,9 +255,13 @@ def _room_news(me_id: str, team_id: str, told: dict) -> tuple[list[dict], dict]:
         new = [c for c in _new_entries(comments, mark) if c.get("author_id") != me_id]
         after[room["id"]] = _room_mark(room, comments, mark)
         if new:
+            names = told_apart_in(room, comments)
             news.append({
                 "room_id": room["id"], "reason": room["reason"], "ended": room["ended_at"] is not None, "earlier": earlier,
-                "comments": [{k: c.get(k) for k in ("id", "author_name", "content", "created_at")} for c in new],
+                "comments": [
+                    {"id": c["id"], "author_name": names.get(c.get("author_id")) or c.get("author_name"),
+                     "content": c.get("content"), "created_at": c["created_at"]} for c in new
+                ],
             })
     return news, after
 

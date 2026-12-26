@@ -2,7 +2,14 @@ import '@fontsource-variable/inter/wght.css';
 import './style.css';
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Refusal, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, toast, token, useData, write } from './data.ts';
+import { create } from './acts.ts';
+import { Refusal } from './changes.ts';
+import { changes, data, isNew, isOpen, issueOf } from './data.ts';
+import { changed, useData } from './redraw.ts';
+import { token } from './server.ts';
+import { toast } from './toasts.ts';
+import { forget, start } from './visit.ts';
+import { drafts, write } from './writing.ts';
 import { COMMANDS, matter, current, draft, keepDraft, onKey, onPointer, onRelease, targets } from './commands.tsx';
 import { Writing } from './editor.tsx';
 import { Desk } from './desk.tsx';
@@ -117,7 +124,7 @@ function Create() {
                 <textarea ref={title} className="name" rows={1} placeholder="Issue title" aria-label="Title" value={d.title} onChange={(e) => set({ title: e.target.value.replace(/\n/g, ' ') })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault(); (document.querySelector('.draft .prose') as HTMLElement)?.focus(); } }} />
                 <Writing key={again} value={d.description ?? ''} label="Description" hint="Add a description…" onChange={(md) => set({ description: md })} onSend={(how) => send(how === 'send+')} onEscape={shut} />
                 <div className="props"><Properties issue={d} on={subject} /></div>
-                <footer><span className="note">Tab past the text, then <Keys k="p" /> <Keys k="a" /> <Keys k="l" /> as anywhere, or <Keys k="mod+k" /></span><span className="gap" /><button className="main" onClick={() => send(false)}>Create issue <Keys k="mod+enter" /></button></footer>
+                <footer><span className="note"><Keys k="mod+k" /> and say it: “high bug”</span><span className="gap" /><button className="main" onClick={() => send(false)}>Create issue <Keys k="mod+enter" /></button></footer>
             </section>
         </div>
     );
