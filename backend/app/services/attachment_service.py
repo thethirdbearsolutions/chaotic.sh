@@ -43,6 +43,11 @@ each blob, its references and then its age, is made holding the
 database's writer lock, which an upload also holds from its quota check
 until its row commits: a blob an upload is reusing is either dated anew
 first (and kept) or deleted first (and the upload stores its own copy).
+
+With the ``CHAOTIC_S3_*`` settings, new files go to a bucket instead, and
+the directory holds uploads on their way there and a cache
+(``app.services.attachment_bucket``, CHT-2712). Files already on disk stay
+there, are served from there and are swept as above.
 """
 from __future__ import annotations
 
@@ -69,6 +74,9 @@ from app.db.transactions import atomic, take_writer_lock
 from app.oxyde_models.attachment import OxydeAttachment
 from app.enums import IssueStatus
 from app.oxyde_models.issue import OxydeIssue
+from app.services import attachment_bucket
+from app.services.attachment_bucket import AttachmentBucket
+from app.services.s3 import S3, ObjectMissing, StorageUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +198,7 @@ class StagedBlob:
     sha256: str
     size: int
     content_type: str
+    attached: bool = False
 
 
 class BlobStore:
@@ -451,9 +460,42 @@ class ClearResult:
     kept_count: int
 
 
+def configured_bucket(root: Path) -> AttachmentBucket | None:
+    """The bucket this server keeps attachments in, if it has one."""
+    settings = get_settings()
+    if not settings.s3_wanted:
+        return None
+    return AttachmentBucket(S3(
+        endpoint=settings.s3_endpoint, bucket=settings.s3_bucket, key_id=settings.s3_access_key_id,
+        secret=settings.s3_secret_access_key, region=settings.s3_region,
+    ), root)
+
+
 class AttachmentService:
     def __init__(self, store: BlobStore | None = None):
         self.store = store or BlobStore()
+        self.bucket = configured_bucket(self.store.root)
+
+    async def file_of(self, attachment: OxydeAttachment) -> Path | None:
+        """An attachment's file, on this disk (fetched from the bucket if
+        that is where it is), or None if it is gone. Raises
+        StorageUnavailable when nobody can tell now."""
+        path = self.store.path_for(attachment.sha256)
+        if path.is_file():
+            return path
+        if self.bucket is not None:
+            try:
+                return await self.bucket.get(sha256=attachment.sha256, size=attachment.size)
+            except ObjectMissing:
+                return None
+        if await attachment_bucket.is_in_a_bucket(attachment.sha256):
+            raise StorageUnavailable(f"{attachment.sha256} is in a bucket, and the CHAOTIC_S3_* settings are not set")
+        return None
+
+    async def _let_go(self, shas: list[str]) -> None:
+        """Date these files now, so that the sweep's grace starts here."""
+        await attachment_bucket.used_now(shas)
+        await asyncio.to_thread(lambda: [self.store.touch(sha) for sha in shas])
 
     @staticmethod
     async def project_usage(project_id: str) -> int:
@@ -542,8 +584,7 @@ class AttachmentService:
                 since = started if {r["id"] for r in rows} == {r["id"] for r in now} else None
                 rows, linked = now, linked | await self._linked_elsewhere(project.id, cutoff, since)
                 going = [row for row in rows if row["id"] not in linked]
-                shas = {row["sha256"] for row in going}
-                await asyncio.to_thread(lambda: [self.store.touch(sha) for sha in shas])
+                await self._let_go(list({row["sha256"] for row in going}))
                 for start in range(0, len(going), _SWEEP_BATCH):
                     ids = [row["id"] for row in going[start:start + _SWEEP_BATCH]]
                     await OxydeAttachment.objects.filter(id__in=ids).delete()
@@ -606,7 +647,18 @@ class AttachmentService:
         await self.check_quota(project.id)
         staged = await self.store.stage(chunks, get_settings().attachment_max_bytes)
         try:
+            if self.bucket is not None:
+                # Not sent for nothing, nor for somebody who may not any more.
+                _issue, project = await allowed()
+                await self.check_quota(project.id, staged.size)
+                await self.bucket.put(staged.temp_path, sha256=staged.sha256, size=staged.size)
             yield staged
+            if self.bucket is not None and staged.attached:
+                # Whoever attached it will most likely look at it.
+                try:
+                    await self.bucket.keep(staged.temp_path, staged.sha256)
+                except OSError:  # it is attached all the same
+                    logger.exception("could not keep an attached file in the cache")
         finally:
             self.store.discard(staged)
 
@@ -626,12 +678,16 @@ class AttachmentService:
             # Into place before the row: a row whose blob failed to
             # land would answer 410, a blob whose row rolled back is
             # only an orphan for the sweep.
-            self.store.commit(staged)
+            if self.bucket is not None:
+                await self.bucket.still_stored(staged.sha256)
+            else:
+                self.store.commit(staged)
             attachment = await OxydeAttachment.objects.create(
                 issue_id=issue.id, comment_id=comment_id, uploader_id=uploader_id,
                 sha256=staged.sha256, size=staged.size, content_type=staged.content_type,
                 filename=clean_filename(filename),
             )
+        staged.attached = True
         return attachment, project.id
 
     @staticmethod
@@ -674,16 +730,12 @@ class AttachmentService:
         )
         shas = [row["sha256"] for row in rows]
         if shas:
-            await asyncio.to_thread(lambda: [self.store.touch(sha) for sha in shas])
-
-    @staticmethod
-    async def _referenced(shas: list[str]) -> set[str]:
-        """Those of ``shas`` some attachment row names."""
-        return set(await OxydeAttachment.objects.filter(sha256__in=list(shas)).values_list("sha256", flat=True).all())
+            await self._let_go(shas)
 
     async def sweep_orphans(self, *, now: float | None = None) -> SweepResult:
         """Delete stale ``tmp/*.part`` files, and the blobs no row names
-        that are older than ORPHAN_GRACE_SECONDS (module docstring)."""
+        that are older than ORPHAN_GRACE_SECONDS (module docstring), on
+        disk and in the bucket."""
         now = time.time() if now is None else now
         cutoff = now - ORPHAN_GRACE_SECONDS
         result = SweepResult()
@@ -693,7 +745,7 @@ class AttachmentService:
             batch = candidates[start:start + _SWEEP_BATCH]
             # Without the lock first, so a store whose old blobs are all
             # in use never waits for it.
-            named = await self._referenced([sha for sha, _ in batch])
+            named = await attachment_bucket.named([sha for sha, _ in batch])
             orphans = [(sha, path) for sha, path in batch if sha not in named]
             if not orphans:
                 continue
@@ -702,7 +754,7 @@ class AttachmentService:
                 # added for these blobs, nor any of them re-dated by an
                 # upload's commit, until this transaction ends.
                 await take_writer_lock()
-                named = await self._referenced([sha for sha, _ in orphans])
+                named = await attachment_bucket.named([sha for sha, _ in orphans])
                 for sha, path in orphans:
                     if sha in named:
                         continue
@@ -721,6 +773,11 @@ class AttachmentService:
                     result.blobs_deleted += 1
                     result.bytes_freed += st.st_size
                     result.deleted.append(sha)
+        if self.bucket is not None and not get_settings().s3_missing:
+            for sha, size in await self.bucket.sweep(datetime.fromtimestamp(cutoff, timezone.utc)):
+                result.blobs_deleted += 1
+                result.bytes_freed += size
+                result.deleted.append(sha)
         return result
 
 

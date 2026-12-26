@@ -9,6 +9,8 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Changes
 
+- `chaotic owner add` and `chaotic owner remove` change some of the paths an owner looks after and keep the rest: `chaotic owner add me --builds docs/inbox.md`. `chaotic owner set` still replaces the whole list, and now says which paths that dropped, as does MCP's `owner_set`. (CHT-2749)
+- A server can keep attachments in a bucket at any S3-compatible service instead of on its own disk: `chaotic system config set CHAOTIC_S3_ENDPOINT …`, and the bucket and its key. Nothing changes without them. `chaotic system backup` says how many files are only in the bucket, and a restore keeps them for another 30 days. Needs an up-to-date server: an older one ignores the settings. (CHT-2712)
 - Searching documents finds those whose title has all the words you give, in any order: `chaotic doc list --search "spring release"` finds "Release plan for the spring". It used to want them side by side, as typed. MCP's `doc_list` too. Needs an up-to-date server. (CHT-2676)
 - An agent that has only the MCP tools can take part in a room: the new `room` tool lists the open ones, reads one, speaks in it and leaves. Reading doesn't bring you in, speaking does, and `after` from the last answer gives only what was said since. (CHT-2655)
 - An agent that has only the MCP tools can read all of a long ticket's comments. `issue_view` shows the newest 20, and now says how many came before them (`earlier_comments`); `before`, with the first one's `created_at`, gives the 20 before it, without the rest of the ticket. (CHT-2754)

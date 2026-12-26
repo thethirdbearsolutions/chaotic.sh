@@ -2670,6 +2670,18 @@ class TestOwnerTools:
         [(_, change)] = fake.calls_to("set_owner")
         assert change == {"builds": []}
 
+    def test_set_says_what_it_dropped(self):
+        """CHT-2749: the list is replaced whole."""
+        class Mine(FakeBackend):
+            async def list_owners(self, project_id):
+                ada, _ = await super().list_owners(project_id)
+                mine = {**ada, "user_id": "user-me", "builds": ["billing/a", "docs"], "reviews": ["db"]}
+                return [{**ada, "builds": ["billing", "web"]}, mine]
+
+        said = self._call("owner_set", Mine(), who="me", builds=["docs"])
+        assert said["dropped"]["builds"] == ["billing/a"] and said["overlaps"]
+        assert "dropped" not in self._call("owner_set", Mine(), who="me", rule="x")
+
     @pytest.mark.parametrize("args", [{}, {"clear": True, "rule": "x"}])
     def test_set_says_one_thing(self, args):
         fake = FakeBackend()
