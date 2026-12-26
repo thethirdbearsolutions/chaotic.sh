@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 
 from .shared import console
-from .. import scope as _scope
+from .. import scope as _scope, session_identity
 from ..markup import esc
 
 
@@ -37,8 +37,6 @@ def _me_is_the_keys() -> bool:
     configured registrar key."""
     if not _scope._as_configured():
         return True
-    from cli import session_identity
-
     try:
         return session_identity.active_ref() is None
     except Exception:
@@ -262,8 +260,11 @@ def register(cli):
             if user_error is not None:
                 result["user_error"] = str(user_error)
                 result["user_error_code"] = m.error_fields(user_error)["error_code"]
-            elif not m.has_credential() and (missing := m._quiet(m.missing_profile)):
-                result["user_error"], result["user_error_code"] = str(missing), missing.error_code
+            elif not m.has_credential():
+                if missing := m._quiet(m.missing_profile):
+                    result["user_error"], result["user_error_code"] = str(missing), missing.error_code
+                elif session_identity.could_wake():
+                    result["user_error"], result["user_error_code"] = m.WAKE_TO_SIGN_IN, "not_authenticated"
             # Why the team or project could not be chosen (CHT-1954), with
             # error_fields' code.
             for kind in ("team", "project"):
@@ -301,6 +302,7 @@ def register(cli):
 
         console.print(f"  Server: {m.server_markup()}", soft_wrap=True)
 
+        next_step_said = False
         # Auth status (CHT-478)
         if m.has_credential():
             if user_error is None and user is not None:
@@ -330,6 +332,10 @@ def register(cli):
         else:
             missing = m._quiet(m.missing_profile)
             console.print(f"  [red]✗[/red] {esc(missing or 'Not logged in')}")
+            next_step_said = bool(missing)
+            if not missing and session_identity.could_wake():
+                next_step_said = True
+                console.print(f"    [dim]↳ {esc(m.WAKE_TO_SIGN_IN)}[/dim]", soft_wrap=True)
 
         # Team status
         team_id = scope["team_id"]
@@ -362,8 +368,9 @@ def register(cli):
 
         # CHT-1221: bare `chaotic` already points a zero-state user at quickstart
         # (main.py's no-subcommand branch) -- `status` gave the same information
-        # with no next step. Match it.
-        if not m.has_credential() and not team_id and not project_id:
+        # with no next step. Match it. Not where the line above
+        # already gave one: quickstart would make a new account (CHT-2519).
+        if not next_step_said and not m.has_credential() and not team_id and not project_id:
             console.print()
             console.print("Run [bold cyan]chaotic quickstart[/bold cyan] to get set up.")
 

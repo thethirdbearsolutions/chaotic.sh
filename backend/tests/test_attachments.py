@@ -4,9 +4,11 @@ Out-of-scope callers are probed in test_out_of_scope_is_not_found.py
 (ROUTES); this module covers what is stored, how it is served, and who
 may delete it.
 """
+import asyncio
 import base64
 import hashlib
 import os
+from unittest.mock import patch
 from urllib.parse import quote
 
 import pytest
@@ -22,12 +24,15 @@ from app.oxyde_models.team import OxydeTeamMember
 from app.schemas.agent import AgentCreate
 from app.services import issue_comments
 from app.services.agent_service import AgentService
+from app.api import idempotency
+from app.db import transactions, write_queue
 from app.services.attachment_service import (
     ORPHAN_GRACE_SECONDS,
     STALE_PART_SECONDS,
     AttachmentService,
     BlobStore,
     clean_filename,
+    too_large,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -158,7 +163,6 @@ class TestUpload:
         assert blob.stat().st_mtime > 1_000_000 + 86400
 
     async def test_a_blob_swept_while_it_is_reused_is_stored_again(self, client, auth_headers, test_issue):
-        from unittest.mock import patch
 
         first = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
         blob = BlobStore().path_for(first["sha256"])
@@ -201,7 +205,6 @@ class TestUpload:
         assert uploaded.json()["content_type"] == "application/pdf"
 
     async def test_a_row_that_fails_to_insert_leaves_only_an_orphan_blob(self, client, auth_headers, test_issue):
-        from unittest.mock import patch
 
         from httpx import ASGITransport, AsyncClient
 
@@ -350,8 +353,6 @@ class TestLimits:
     async def test_uploads_at_once_cannot_both_take_the_last_room(
         self, client, auth_headers, test_issue, settings_env,
     ):
-        import asyncio
-        from unittest.mock import patch
 
         from oxyde import AsyncDatabase, PoolSettings
 
@@ -673,6 +674,118 @@ class TestIdempotency:
         assert refused.json()["detail"]["error_code"] == "length_required"
         assert await OxydeIdempotencyRecord.objects.count() == 0
 
+    async def test_others_can_write_while_a_keyed_file_is_received(self, client, auth_headers, test_issue):
+        """CHT-2712: the whole keyed write is one transaction, and the file
+        comes in before it."""
+        receiving, go_on = asyncio.Event(), asyncio.Event()
+        stage = BlobStore.stage
+        locked = []
+
+        async def slow(self, chunks, max_bytes):
+            locked.append(transactions.active())
+            receiving.set()
+            await go_on.wait()
+            return await stage(self, chunks, max_bytes)
+
+        with patch.object(BlobStore, "stage", slow):
+            upload = asyncio.create_task(_upload(client, self._keyed(auth_headers), test_issue.id, PNG))
+            await receiving.wait()
+            comment = await asyncio.wait_for(client.post(
+                f"/api/issues/{test_issue.id}/comments", json={"content": "Meanwhile"}, headers=auth_headers,
+            ), 5)
+            go_on.set()
+            answer = await upload
+
+        assert comment.status_code == answer.status_code == 201
+        assert locked == [False] and _temp_files() == []
+
+    async def test_a_replayed_upload_receives_nothing(self, client, auth_headers, test_issue):
+        await _upload(client, self._keyed(auth_headers), test_issue.id, PNG)
+
+        with patch.object(BlobStore, "stage", side_effect=AssertionError("received again")):
+            again = await _upload(client, self._keyed(auth_headers), test_issue.id, PNG)
+
+        assert again.status_code == 201
+
+    async def test_an_upload_to_a_hidden_issue_receives_nothing(self, client, auth_headers2, test_issue):
+        with patch.object(BlobStore, "stage", side_effect=AssertionError("received")):
+            refused = await _upload(client, self._keyed(auth_headers2), test_issue.id, PNG)
+
+        assert refused.status_code == 404
+
+    async def test_a_full_project_is_not_remembered(self, client, auth_headers, test_issue, settings_env):
+        """A 409 says how things stand now, before the transaction as in it."""
+        await _upload(client, auth_headers, test_issue.id, PNG)
+        settings_env(CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES=len(PNG))
+        refused = await _upload(client, self._keyed(auth_headers), test_issue.id, PNG)
+        settings_env(CHAOTIC_ATTACHMENT_PROJECT_QUOTA_BYTES=10 * len(PNG))
+        again = await _upload(client, self._keyed(auth_headers), test_issue.id, PNG)
+
+        assert refused.status_code == 409 and again.status_code == 201
+
+    @pytest.mark.parametrize("failure", [OSError("disk full"), asyncio.CancelledError()], ids=["error", "cancelled"])
+    async def test_a_failure_while_receiving_frees_the_key(self, client, auth_headers, test_issue, failure):
+        with patch.object(BlobStore, "stage", side_effect=failure), pytest.raises(BaseException):
+            await _upload(client, self._keyed(auth_headers), test_issue.id, PNG)
+
+        assert await OxydeIdempotencyRecord.objects.count() == 0
+        assert (await _upload(client, self._keyed(auth_headers), test_issue.id, PNG)).status_code == 201
+
+    async def test_a_refusal_whose_claim_was_taken_over_is_in_flight(self, client, auth_headers, test_issue):
+        async def taken_over(self, chunks, max_bytes):
+            await OxydeIdempotencyRecord.objects.filter(idempotency_key="upload-1").update(claim_token="another")
+            raise too_large(max_bytes)
+
+        with patch.object(BlobStore, "stage", taken_over):
+            refused = await _upload(client, self._keyed(auth_headers), test_issue.id, PNG)
+
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["error_code"] == "idempotency_in_flight"
+
+    async def test_a_refusal_that_cannot_be_kept_frees_the_key(self, client, auth_headers, test_issue):
+        with patch("app.api.idempotency._settle_refusal", side_effect=write_queue.WriterBusy("busy")):
+            busy = await _upload(client, self._keyed(auth_headers), test_issue.id, b"<svg/>")
+
+        assert busy.status_code == 503 and busy.json()["detail"]["error_code"] == "idempotency_busy"
+        assert await OxydeIdempotencyRecord.objects.count() == 0
+
+    @pytest.mark.parametrize("data", [PNG, b"<svg/>"], ids=["a good file", "a refused one"])
+    async def test_a_name_far_too_long_is_refused_as_without_a_key(self, client, auth_headers, test_issue, data):
+        with patch.object(BlobStore, "stage", side_effect=AssertionError("received")):
+            keyed = await _upload(client, self._keyed(auth_headers), test_issue.id, data, filename="x" * 5000)
+        plain = await _upload(client, auth_headers, test_issue.id, data, filename="x" * 5000)
+
+        assert keyed.status_code == plain.status_code == 422 and keyed.json() == plain.json()
+        assert await OxydeIdempotencyRecord.objects.count() == 0
+
+    @pytest.mark.parametrize("data,answer", [(PNG, 201), (b"<svg/>", 415)], ids=["saved", "refused"])
+    async def test_receiving_is_not_waiting_in_line(
+        self, client, auth_headers, test_issue, monkeypatch, data, answer,
+    ):
+        """A file that took longer than a writer may wait still gets its
+        turn; nor does it wait longer than others for it."""
+        monkeypatch.setattr(write_queue, "MAX_WAIT_SECONDS", 0.6)
+        monkeypatch.setattr(idempotency, "MIN_WAIT_SECONDS", 0.0)
+        waits, atomic, stage = [], idempotency.atomic, BlobStore.stage
+
+        def noted(**kwargs):
+            waits.append(kwargs.get("wait"))
+            return atomic(**kwargs)
+
+        async def slow(self, chunks, max_bytes):
+            waits.clear()
+            await asyncio.sleep(0.8)
+            return await stage(self, chunks, max_bytes)
+
+        monkeypatch.setattr(idempotency, "atomic", noted)
+        monkeypatch.setattr(BlobStore, "stage", slow)
+
+        assert (await _upload(client, self._keyed(auth_headers), test_issue.id, data)).status_code == answer
+        assert 0.2 < waits[0] <= 0.6
+
+    async def test_a_temporary_file_that_will_not_go_fails_nothing(self, client, auth_headers, test_issue):
+        with patch("pathlib.Path.unlink", side_effect=PermissionError("no")):
+            assert (await _upload(client, auth_headers, test_issue.id, PNG)).status_code == 201
 
 
 def _age(path, seconds):
@@ -853,7 +966,6 @@ class TestSweep:
         assert "attachment sweep failed" in caplog.text
 
     async def test_a_database_without_the_table_is_said_once_and_quietly(self, monkeypatch, caplog):
-        import asyncio
 
         from app.services import attachment_service
 
@@ -877,7 +989,6 @@ class TestSweep:
         assert "no attachments table" in records[0].getMessage()
 
     async def test_the_sweeper_repeats_on_its_interval(self, monkeypatch):
-        import asyncio
 
         from app.services import attachment_service
 
