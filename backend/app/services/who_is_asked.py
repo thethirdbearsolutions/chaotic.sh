@@ -6,6 +6,7 @@ below both: it reads tickets and rituals and changes neither, only who has
 been asked. ADR-0011 has the direction, and `test_waiting_move.py` holds it.
 """
 from app.db.transactions import atomic, take_writer_lock
+from app.db.write_queue import WriterBusy
 from app.enums import ApprovalMode, InboxEntryKind, IssueStatus, RitualTrigger
 from app.oxyde_models.inbox import OxydeInboxEntry
 from app.oxyde_models.issue import OxydeIssue, OxydeTicketLimbo, OxydeTicketLimboBlocker
@@ -31,7 +32,8 @@ async def ask_again(
     alone, unless ``of_admins``.
 
     A whole project's take several transactions, so call it once the change
-    is committed (``OwnerService.ask_anew``)."""
+    is committed (``OwnerService.ask_anew``). If one fails the others are
+    still asked about, and then it raises."""
     only = {} if of_admins else {"owner_review__isnull": False}
     by_id = {r.id: r for r in await OxydeRitual.objects.filter(
         project_id=project_id, is_active=True, approval_mode__in=WAITS_ON, **only,
@@ -42,9 +44,17 @@ async def ask_again(
     waiting = OxydeRitualAttestation.objects.filter(ritual_id__in=list(by_id), approved_at__isnull=True, **about)
     # As a rule there are none, and nobody waits for the lock.
     tickets = list(dict.fromkeys([a.issue_id for a in await waiting.all()]))
+    failed = None
     for start in range(0, len(tickets), AT_ONCE):
-        async with atomic():
-            await _ask_about(project_id, list(by_id), tickets[start:start + AT_ONCE])
+        try:
+            async with atomic():
+                await _ask_about(project_id, list(by_id), tickets[start:start + AT_ONCE])
+        except WriterBusy:
+            raise  # each of the others would wait as long
+        except Exception as e:
+            failed = e
+    if failed:
+        raise failed
 
 
 async def _ask_about(project_id: str, ritual_ids: list[str], tickets: list[str]) -> None:
@@ -58,7 +68,7 @@ async def _ask_about(project_id: str, ritual_ids: list[str], tickets: list[str])
         return
     by_id = {r.id: r for r in await OxydeRitual.objects.filter(
         id__in=ritual_ids, is_active=True, approval_mode__in=WAITS_ON,
-    ).all()}
+    ).all() if r.trigger != RitualTrigger.EVERY_SPRINT}
     everyone, admins = await OwnerService().in_project(project), await admins_of(project.team_id)
     waits_now = []
     for attestation in await OxydeRitualAttestation.objects.filter(

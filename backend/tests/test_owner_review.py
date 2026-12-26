@@ -1010,6 +1010,76 @@ async def test_others_may_write_between_the_tickets_of_a_project(
         assert [e.recipient_user_id for e in asked] == [test_user.id] * 4
 
 
+@pytest_asyncio.fixture
+async def between(crew, ritual, client, auth_headers, test_project, test_user, monkeypatch):
+    """Six reviews wait, two at a time, and Post is asked. Clears Post's
+    part with ``what`` done before the second two; answers with who is
+    asked about each, in order."""
+    monkeypatch.setattr(who_is_asked, "AT_ONCE", 2)
+    url = f"/api/projects/{test_project.id}/owners/{crew['Post'].id}"
+    tickets = [await OxydeIssue.objects.create(
+        project_id=test_project.id, identifier=f"{test_project.key}-{900 + n}", number=900 + n, title="T",
+        creator_id=test_user.id, owner_id=crew["Post"].id) for n in range(6)]
+
+    async def call(what):
+        from app.oxyde_models.ritual import OxydeRitualAttestation
+
+        for one in tickets:
+            await OxydeRitualAttestation.objects.create(ritual_id=ritual.id, issue_id=one.id, attested_by=crew["Ada"].id, note="x")
+        assert (await client.patch(url, headers=auth_headers, json={"builds": ["src"]})).status_code == 200
+        ask, seen = who_is_asked._ask_about, []
+
+        async def about(project_id, ritual_ids, some):
+            seen.extend(some)
+            if len(seen) == 4:
+                await what(seen)
+            await ask(project_id, ritual_ids, some)
+        monkeypatch.setattr(who_is_asked, "_ask_about", about)
+        assert (await client.delete(url, headers=auth_headers)).status_code == 204
+        by_id = {t.id: t for t in tickets}
+        return [set(await _asked(by_id[i])) for i in [*seen, *(by_id.keys() - set(seen))]]
+    return call
+
+
+@pytest.mark.asks_by_hand("the asking fails on purpose")
+async def test_a_few_that_fail_leave_the_others_asked(between, crew, test_user):
+    async def fails(_seen):
+        raise RuntimeError("no")
+    post, admin = {crew["Post"].id}, {test_user.id}
+    assert await between(fails) == [admin, admin, post, post, admin, admin]
+
+
+@pytest.mark.asks_by_hand("the asking fails on purpose")
+async def test_it_stops_when_it_gets_no_turn_to_write(between, crew, test_user):
+    from app.db.write_queue import WriterBusy
+
+    async def busy(_seen):
+        raise WriterBusy()
+    post, admin = {crew["Post"].id}, {test_user.id}
+    assert await between(busy) == [admin, admin, post, post, post, post]
+
+
+@pytest.mark.asks_by_hand("the change is made beneath the services")
+@pytest.mark.parametrize("change", [{"trigger": RitualTrigger.EVERY_SPRINT}, {"is_active": False}])
+async def test_a_ritual_that_changes_meanwhile_asks_nobody_more(between, ritual, crew, test_user, change):
+    async def changes(_seen):
+        await OxydeRitual.objects.filter(id=ritual.id).update(**change)
+        await OxydeInboxEntry.objects.filter(ritual_id=ritual.id).delete()
+    assert await between(changes) == [set()] * 6
+
+
+async def test_a_review_approved_meanwhile_asks_nobody(between, ritual, test_user):
+    async def approve(seen):
+        from datetime import datetime, timezone
+
+        from app.oxyde_models.ritual import OxydeRitualAttestation
+
+        await OxydeRitualAttestation.objects.filter(issue_id=seen[-1]).update(approved_at=datetime.now(timezone.utc))
+        await OxydeInboxEntry.objects.filter(issue_id=seen[-1]).delete()
+    admin = {test_user.id}
+    assert await between(approve) == [admin, admin, admin, set(), admin, admin]
+
+
 async def test_looking_up_their_projects_may_fail(crew, client, auth_headers, monkeypatch):
     from app.services import owner_service
 
