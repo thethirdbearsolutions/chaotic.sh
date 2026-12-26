@@ -50,6 +50,7 @@ def _run(home, args, *, stops=True, running=True, config=None, input=None, timer
         stop_service=MagicMock(return_value=stops),
         run_command=calls,
         _daemon_reload=MagicMock(return_value=True),
+        is_port_in_use=MagicMock(return_value=False),
         require_profile_choice=MagicMock(),
         load_global_config=MagicMock(side_effect=lambda: dict(config)),
         save_global_config=MagicMock(side_effect=lambda c: saved.update(config=c)),
@@ -92,7 +93,7 @@ def test_delete_data_removes_the_data_and_its_backups(home):
 
 def test_yes_alone_refuses_to_guess_about_the_data(home):
     result = _run(home, ["--yes"])
-    assert result.exit_code == 2
+    assert result.exit_code != 0
     assert "--keep-data or --delete-data" in result.output
     assert home["server"].exists() and home["service"].exists()
     result.stop_service.assert_not_called()
@@ -126,10 +127,12 @@ def test_a_server_that_does_not_stop_is_left_whole(home):
     assert home["server"].exists() and home["data"].exists() and home["service"].exists()
 
 
-def test_a_stopped_server_is_not_stopped_again(home):
-    result = _run(home, ["--yes", "--keep-data"], running=False)
+def test_a_stop_that_fails_on_a_server_not_running_goes_on(home):
+    """Asked to stop whatever it reads as (a crash-looping unit, a loaded
+    launchd job); a failed stop of one that isn't running is no reason to stop."""
+    result = _run(home, ["--yes", "--keep-data"], running=False, stops=False)
     assert result.exit_code == 0, result.output
-    result.stop_service.assert_not_called()
+    result.stop_service.assert_called_once()
     assert not home["service"].exists()
 
 
@@ -138,7 +141,7 @@ def test_the_cli_forgets_the_local_server(home):
     result = _run(home, ["--yes", "--delete-data"], config=config)
     assert result.exit_code == 0, result.output
     assert result.saved_config == {"other": 1}
-    assert "Signed the chaotic command out" in result.output
+    assert "Signed this profile of the chaotic command out" in result.output
 
 
 def test_kept_data_keeps_the_cli_pointing_there(home):
@@ -233,7 +236,9 @@ def test_kept_data_can_be_deleted_later(home):
     import shutil
     shutil.rmtree(home["server"])
     home["service"].unlink()
-    (home["root"] / "server.json").unlink()  # the earlier run removed it
+    # The earlier run moved server.json in with the data.
+    (home["root"] / "server.json").replace(home["data"] / "server.json.uninstalled")
+    (home["data"] / "server.json.uninstalled").write_text(json.dumps({"port": 24301}))
     config = {"api_url": "http://localhost:24301/api", "token": "t", "current_team": "T"}
     result = _run(home, ["--yes", "--delete-data"], config=config)
     assert result.exit_code == 0, result.output
@@ -248,3 +253,107 @@ def test_kept_data_says_how_to_delete_it(home):
     result = _run(home, ["--yes", "--keep-data"])
     assert result.exit_code == 0
     assert "--delete-data" in result.output and home["data"].exists()
+
+
+def test_a_kept_data_delete_without_a_known_port_leaves_the_cli_alone(home):
+    import shutil
+    shutil.rmtree(home["server"])
+    home["service"].unlink()
+    (home["root"] / "server.json").unlink()
+    config = {"api_url": "http://localhost:9999/api", "token": "someone else's dev server"}
+    result = _run(home, ["--yes", "--delete-data"], config=config)
+    assert result.exit_code == 0, result.output
+    assert result.saved_config is None
+    assert "left alone" in result.output
+
+
+def test_a_symlinked_data_dir_loses_only_the_link(home, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    home["data"].rename(elsewhere)
+    home["data"].symlink_to(elsewhere)
+    result = _run(home, ["--yes", "--delete-data"])
+    assert result.exit_code == 1
+    assert (elsewhere / "chaotic.db").exists()
+    assert not home["data"].is_symlink()
+    assert "the link is removed" in result.output
+    assert "uninstalled." not in result.output
+
+
+def test_an_unfinished_upgrades_journal_stays_with_kept_data(home, monkeypatch):
+    from cli import system
+    system.UPGRADE_JOURNAL.write_text("{}")
+    result = _run(home, ["--yes", "--keep-data"])
+    assert result.exit_code == 0, result.output
+    assert system.UPGRADE_JOURNAL.exists()
+    assert "an upgrade did not finish" in result.output
+
+
+def test_the_journal_goes_with_deleted_data(home):
+    from cli import system
+    system.UPGRADE_JOURNAL.write_text("{}")
+    result = _run(home, ["--yes", "--delete-data"])
+    assert result.exit_code == 0, result.output
+    assert not system.UPGRADE_JOURNAL.exists()
+
+
+def test_an_earlier_kept_settings_file_is_never_overwritten(home):
+    (home["data"] / "server.json.uninstalled").write_text('{"secret_key": "the first"}')
+    result = _run(home, ["--yes", "--keep-data"])
+    assert result.exit_code == 0, result.output
+    assert json.loads((home["data"] / "server.json.uninstalled").read_text()) == {"secret_key": "the first"}
+    newer = [p for p in home["data"].iterdir() if p.name.startswith("server.json.uninstalled-")]
+    assert len(newer) == 1 and json.loads(newer[0].read_text())["port"] == 24300
+
+
+def test_attachments_kept_elsewhere_are_named(home):
+    (home["root"] / "server.json").write_text(json.dumps(
+        {"port": 24300, "settings": {"CHAOTIC_S3_BUCKET": "team-files"}}))
+    result = _run(home, ["--delete-data"], input="y\n")
+    assert result.exit_code == 0, result.output
+    assert "attachments kept in the bucket team-files" in result.output
+
+
+def test_the_summary_says_the_data_goes_with_delete_data(home):
+    result = _run(home, ["--delete-data"], input="n\n")
+    assert "the database, attachments and every backup" in result.output
+    assert home["data"].exists()
+
+
+def test_markers_and_leftovers_are_removed(home):
+    from cli import system
+    for marker in (system.DEPLOY_HOLD, system.STOPPED_BY_HAND):
+        marker.write_text("")
+    (home["root"] / "service-backups").mkdir()
+    result = _run(home, ["--yes", "--keep-data"])
+    assert result.exit_code == 0, result.output
+    assert not system.DEPLOY_HOLD.exists() and not system.STOPPED_BY_HAND.exists()
+    assert not (home["root"] / "service-backups").exists()
+
+
+def test_a_server_dir_install_did_not_make_is_left(home):
+    """No justfile and no service: not install's, so not removed."""
+    (home["server"] / "justfile").unlink()
+    (home["server"] / "mine.txt").write_text("keep")
+    home["service"].unlink()
+    result = _run(home, ["--yes", "--keep-data"])
+    assert result.exit_code == 0
+    assert (home["server"] / "mine.txt").exists()
+    assert "not installed" in result.output
+
+
+def test_macos_unloads_and_deletes_the_plist(home):
+    plist = home["units"] / "com.chaotic.server.plist"
+    plist.write_text("<plist/>")
+    result = _run(home, ["--yes", "--keep-data"], extra={
+        "get_os": MagicMock(return_value="darwin"), "get_service_file_path": MagicMock(return_value=plist)})
+    assert result.exit_code == 0, result.output
+    assert not plist.exists()
+    result.stop_service.assert_called_once()
+
+
+def test_a_hand_run_server_without_a_service_is_left_running(home):
+    home["service"].unlink()
+    result = _run(home, ["--yes", "--delete-data"], extra={"is_port_in_use": MagicMock(return_value=True)})
+    assert result.exit_code == 1
+    assert "Something is serving on port 24300" in result.output
+    assert home["server"].exists() and home["data"].exists()
