@@ -9,7 +9,7 @@ from click.testing import CliRunner
 import cli.main  # noqa: F401 - await looks its helpers up there
 from cli import config, session_identity
 from cli.client import APIError
-from cli.commands import await_cmd, await_me
+from cli.commands import await_cmd, await_me, await_poll
 
 REAL_PROJECTS = await_me._projects
 
@@ -73,7 +73,8 @@ class Client:
 @pytest.fixture
 def run(monkeypatch, tmp_path):
     clock = Clock()
-    monkeypatch.setattr(await_cmd, "time", clock)
+    for module in (await_cmd, await_poll):
+        monkeypatch.setattr(module, "time", clock)
     monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path)
     monkeypatch.setenv(session_identity.SESSION_ENV, "one")
     monkeypatch.setattr(await_cmd, "_require_current_team", lambda: "t1")

@@ -11,7 +11,7 @@ from app.oxyde_models.ritual import OxydeRitual
 from app.oxyde_models.sprint import OxydeSprint
 from app.services import notices, sprint_rotation
 from app.services.inbox_service import InboxService
-from app.services.notices import Deleted, GateRequested, RitualModeChanged, TicketAssigned, tell
+from app.services.notices import Deleted, GateRequested, TicketAssigned, correct, tell
 from app.services.ritual_service import RitualService
 
 from .test_ritual_reject import agent, owner  # noqa: F401 -- fixtures
@@ -72,6 +72,7 @@ async def _entry(kind, user) -> OxydeInboxEntry:
     return entry
 
 
+@pytest.mark.asks_by_hand("it tells of a request nobody made")
 async def test_a_gate_asked_for_again_says_what_it_asks_now(test_issue, test_project, owner, gate):  # noqa: F811
     about = dict(issue=test_issue, team_id=test_project.team_id)
     await tell(GateRequested(ritual=gate, **about))
@@ -81,18 +82,21 @@ async def test_a_gate_asked_for_again_says_what_it_asks_now(test_issue, test_pro
     assert (entry.title, entry.body) == (f"Gate pending: approval on {test_issue.identifier}", "Is it approved?")
 
 
+@pytest.mark.asks_by_hand("it tells of a request nobody made")
 async def test_a_gate_request_is_emailed_with_who_asks(test_issue, test_project, agent, owner, gate, emails):  # noqa: F811
     await tell(GateRequested(ritual=gate, issue=test_issue, team_id=test_project.team_id, by=agent))
     [body] = [body for to, _, body in await emails.arrived() if to == owner.email]
     assert agent.name in body
 
 
-async def test_a_request_that_only_changed_mode_is_not_emailed(test_issue, test_project, owner, gate, emails):  # noqa: F811
-    await tell(RitualModeChanged(ritual=gate, team_id=test_project.team_id, waiting=[(test_issue, None)]))
+@pytest.mark.asks_by_hand("it tells of a request nobody made")
+async def test_whoever_is_asked_late_is_not_emailed(test_issue, test_project, owner, gate, emails):  # noqa: F811
+    await correct([GateRequested(ritual=gate, issue=test_issue, team_id=test_project.team_id)])
     assert await _entry(InboxEntryKind.GATE_PENDING, owner)
     assert await emails.arrived() == []
 
 
+@pytest.mark.asks_by_hand("it tells of a request nobody made")
 async def test_an_email_that_failed_is_in_the_tickets_history(test_issue, test_project, owner, gate, emails):  # noqa: F811
     emails.service.ok = False
     await tell(GateRequested(ritual=gate, issue=test_issue, team_id=test_project.team_id))
@@ -104,6 +108,7 @@ async def test_an_email_that_failed_is_in_the_tickets_history(test_issue, test_p
 
 
 @pytest.mark.parametrize("wake", [True, False])
+@pytest.mark.asks_by_hand("it tells of a request nobody made")
 async def test_a_sender_can_say_it_can_wait(test_issue, test_project, agent, owner, gate, emails, pushed, wake):  # noqa: F811
     await tell(TicketAssigned(issue=test_issue, team_id=test_project.team_id, to=owner.id, by=agent), wake=wake)
     await tell(GateRequested(ritual=gate, issue=test_issue, team_id=test_project.team_id), wake=wake)

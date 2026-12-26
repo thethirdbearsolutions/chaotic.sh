@@ -34,7 +34,7 @@ async def inbox_list(
     # The route caps limit at 200 and the body fetches limit + 1 to detect
     # truncation, so 199 is the largest page that behaves the same on both
     # transports (the REST transport enforces the cap, in-process does not).
-    limit: Annotated[int, Field(description="Maximum number of entries to return.", ge=1, le=199)] = 20,
+    limit: Annotated[int, Field(description="Most entries to return.", ge=1, le=199)] = 20,
     detail: Annotated[
         bool,
         Field(description="Return full inbox rows (every field) instead of the compact projection.")

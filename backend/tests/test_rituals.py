@@ -754,6 +754,7 @@ class TestRitualAttestation:
         assert attestation.approved_by is None
         assert attestation.approved_at is None
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_attest_gate_mode_fails(self, db, test_project, test_user):
         """Test that GATE mode rituals cannot be attested (only completed)."""
         sprint = await OxydeSprint.objects.create(
@@ -3130,6 +3131,7 @@ class TestGateRitualAgentBlocking:
         assert data["ritual_id"] == ritual.id
         assert data["approved_at"] is not None  # GATE completion is immediately approved
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_agent_cannot_complete_sprint_gate_ritual(
         self, client, db, test_project, test_team, test_user
     ):
@@ -3333,6 +3335,7 @@ class TestTicketLimbo:
         assert updated_limbo.cleared_at is not None
         assert updated_limbo.cleared_by_id == test_user.id
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_get_issues_with_pending_gates_returns_limbo_only(
         self, db, test_project, test_user
     ):
@@ -3956,6 +3959,7 @@ class TestSprintRitualAttestationAPI:
         assert "not in limbo" in detail
         assert "sprint close" in detail
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_attest_ritual_api_gate_mode_rejected(self, client, auth_headers, test_project, db):
         """Test that GATE mode rituals cannot be attested via attest endpoint."""
         ritual = await OxydeRitual.objects.create(
@@ -4330,6 +4334,7 @@ class TestForceClearLimboAPI:
 class TestPendingGatesAPI:
     """Tests for pending gates API endpoint."""
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_get_issues_with_pending_gates_api(self, client, auth_headers, test_project, test_issue, db, test_user):
         """Test getting issues with pending GATE rituals via API."""
         from app.oxyde_models.issue import OxydeTicketLimbo
@@ -4852,6 +4857,7 @@ class TestRitualAPIEdgeCases:
         )
         assert response.status_code == 404
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_complete_gate_ritual_api_not_admin(self, client, auth_headers2, test_project, test_user2, db, test_team):
         """Test that non-admins cannot complete GATE rituals."""
         from app.oxyde_models.team import OxydeTeamMember
@@ -4917,6 +4923,7 @@ class TestRitualAPIEdgeCases:
         assert response.status_code == 400
         assert "does not belong to this project" in response.json()["detail"]
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_complete_gate_ritual_api_note_required_enforced(self, client, auth_headers, test_project, db):
         """GATE complete must enforce note_required, like attest does.
         Note_required and approval_mode are orthogonal: GATE means
@@ -5552,6 +5559,7 @@ class TestPendingTicketRitualsAPISuccessPaths:
 class TestPendingGatesAPISuccessPaths:
     """Tests for pending gates API success paths."""
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_get_issues_with_pending_gates_success(
         self, client, auth_headers, test_project, test_user, db
     ):
@@ -5689,6 +5697,7 @@ class TestOrphanedLimboCleanup:
         # cleared_by_id should match the approver, not the requester
         assert limbo.cleared_by_id == approver.id
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_non_orphaned_limbo_not_cleared(
         self, client, auth_headers, test_project, test_user, db
     ):
@@ -5741,6 +5750,7 @@ class TestOrphanedLimboCleanup:
         # Verify the limbo record was NOT cleared
         assert limbo.cleared_at is None
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_unapproved_attestation_does_not_clear_limbo(
         self, client, auth_headers, test_project, test_user, db
     ):
@@ -5794,6 +5804,7 @@ class TestOrphanedLimboCleanup:
         # Verify the limbo record was NOT cleared (attestation not approved)
         assert limbo.cleared_at is None
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_cleanup_failure_does_not_break_pending_gates(
         self, client, auth_headers, test_project, test_user, db
     ):
@@ -5863,6 +5874,7 @@ class TestGetIssuesWithPendingApprovals:
         result = await service.get_issues_with_pending_approvals("00000000-0000-0000-0000-000000000000")
         assert result == []
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_returns_gate_ritual_from_limbo(self, db, test_project, test_issue, test_user):
         """Returns issues with pending GATE ritual limbo records."""
         service = RitualService()
@@ -5896,6 +5908,7 @@ class TestGetIssuesWithPendingApprovals:
         assert approval["limbo_type"] == "close"
         assert approval["requested_by_name"] == test_user.name
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_returns_review_ritual_pending_approval(self, db, test_project, test_issue, test_user):
         """Returns issues with pending REVIEW attestations (unapproved)."""
         service = RitualService()
@@ -5953,6 +5966,7 @@ class TestGetIssuesWithPendingApprovals:
         result = await service.get_issues_with_pending_approvals(test_project.id)
         assert result == []
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_combines_gate_and_review_for_same_issue(self, db, test_project, test_issue, test_user):
         """An issue can have both GATE and REVIEW pending approvals."""
         service = RitualService()
@@ -5996,6 +6010,7 @@ class TestGetIssuesWithPendingApprovals:
         modes = {a["approval_mode"] for a in result[0]["pending_approvals"]}
         assert modes == {"gate", "review"}
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_excludes_done_issues(self, db, test_project, test_user):
         """Pending approvals for DONE issues should not appear."""
         from app.enums import IssueStatus
@@ -6221,6 +6236,7 @@ class TestCleanupOrphanedTicketLimbo:
         limbo = await OxydeTicketLimbo.objects.get(id=limbo.id)
         assert limbo.cleared_at is not None
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_does_not_clear_limbo_without_attestation(self, db, test_project, test_issue, test_user):
         """Limbo records without an approved attestation should NOT be cleared."""
         service = RitualService()

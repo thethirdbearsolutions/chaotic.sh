@@ -85,6 +85,17 @@ async def test_two_sessions_on_one_connector_hear_each_other(open_room, bob):
         await tools.room(room=open_room, say="Two here. I do.")
         heard = await tools.room(room=open_room, after=one["after"])
     assert "Two here. I do." in said(heard)
+    # The name is the same, so the id says which is whose.
+    assert heard["comments"][0]["id"] == one["said_id"]
+
+
+async def test_a_mistyped_time_ahead_does_not_hide_what_comes_later(open_room, bob):
+    with _as(bob):
+        silent = await tools.room(room=open_room, after="2099-01-01")
+        assert said(silent) == []
+        assert silent["after"] == silent["opened_at"]
+        await tools.room(room=open_room, say="Anybody?")
+        assert said(await tools.room(room=open_room, after=silent["after"])) == ["Anybody?"]
 
 
 async def test_who_was_called_and_has_not_come(test_user, test_project, bob):

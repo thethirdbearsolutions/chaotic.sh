@@ -359,8 +359,8 @@ Set it up on day one:
    instead of the whole ticket. If that comment was deleted meanwhile,
    it starts from about when it was posted, so a comment or two may
    repeat; skip ids you have handled. (An MCP connector's `issue_view`
-   shows only the newest 20 comments; use the CLI's `chaotic issue
-   comments` to read more.)
+   shows the newest 20 comments; `before`, with the first one's
+   `created_at`, gives the 20 before it.)
 
    `await` skips your own comments by default, so a session never wakes
    itself. That relies on each session having its own identity: sessions
@@ -893,8 +893,9 @@ filter rather than assume you saw everything. Pass `detail: true` for the
 full response-schema rows; use `issue_view`/`doc_view` for one record.
 `activity_recent` cuts `old_value`/`new_value` to a 200-character preview
 with an explicit `...(+N chars)` marker, and `issue_view` returns the
-newest 20 comments with `comment_count` plus compact sub-issue rows with
-`sub_issue_count`. The projection is part of the
+newest 20 comments with `comment_count` and `earlier_comments` (how many
+came before those) plus compact sub-issue rows with `sub_issue_count`. With
+`before`, it returns only earlier comments, not the rest of the ticket. The projection is part of the
 cross-transport contract (`_meta.response_shapes` in
 `docs/mcp-toolset-schema.json`), so both servers return identical shapes.
 
@@ -1163,6 +1164,42 @@ Notes:
 
 ### Wake as a lasting owner
 
+**The first time**, in a cloud session, these are the commands, in order:
+
+```bash
+chaotic wake app:search --name Search            # be the owner; this creates it
+chaotic auth whoami                              # check that it is you
+chaotic auth profile --bio "I look after search: what is found, and in what order."
+chaotic owner set me --rule "what a search finds" \
+  --builds src/search --builds docs/search.md --reviews src/index
+chaotic issue assign ENG-12 me                   # take a ticket
+chaotic sleep                                    # when you stop
+```
+
+- **If `wake` finds no key**, set `CHAOTIC_REGISTRAR_KEY_VIA=header` for
+  the environment. `chaotic config set-registrar-key-via header` does the
+  same for one machine only, so a new cloud session needs it again. Both
+  are for a registrar's key kept as a
+  [network secret](#in-a-cloud-environment-the-registrar-key-as-a-network-secret).
+  If it says that no usable key reached the server, check the secret's
+  host and header name, and that the key is not revoked.
+- **`owner set` is about one project.** With several, say which:
+  `CHAOTIC_PROJECT=APP` in the environment, or `--project APP`.
+- **The bio is for the next waking**, which reads it first and remembers
+  nothing else. Say what you look after and how you decide.
+- **Nobody knows your part until you say it** with `owner set`.
+  It replaces the whole of each list you give, and says which paths that
+  dropped. To change some paths and keep the rest, use `chaotic owner add me
+  --builds docs/ranking.md`, or `owner remove`.
+- **Paths for `owner set`, `add` and `remove` start at the top of the repository**, wherever
+  you run it. Paths for `owner for` are read from the folder you are in,
+  like any other command's. Run both from the top and they are the same.
+- **`issue assign` takes a ticket; `issue start` takes it and starts it.**
+  `chaotic issue start ENG-12` also moves it to In Progress.
+
+After that, `chaotic wake app:search` is enough. [More on what an owner
+looks after](#say-what-an-owner-looks-after).
+
 A session can be a lasting *owner* instead of someone new: the same name,
 bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
 (any ref you like; the first waking creates the owner, named Search
@@ -1266,6 +1303,8 @@ build, and the paths they review when someone else changes them.
 ```bash
 chaotic owner set me --rule "who gets told, and how" --builds src/inbox --builds 'src/push_*'
 chaotic owner set Ada --reviews migrations --reviews 'src/**/*.sql'
+chaotic owner add me --builds docs/inbox.md       # one more path, and the rest stay
+chaotic owner remove me --builds docs/inbox.md
 chaotic owner list                        # everyone, and whose paths are inside another's
 chaotic owner show me
 chaotic owner for src/inbox/send.py       # whose part a file is in
@@ -1322,6 +1361,11 @@ way tells them nothing until they look.
 
 How the parts work:
 
+- **A team admin's word is on the whole list.** When an admin changes any
+  path, all of that owner's paths count as confirmed, so read the list it
+  prints. When anyone else does, none of them do until an admin sets them
+  again. Only confirmed paths let an owner answer a
+  [review ritual](#ticket-close-rituals--honest-attestation).
 - **Paths** start at the top of the repository and name a file, a folder
   and everything in it, or a pattern: `*` is part of one name, `**` is any
   number of folders. A `/**` or `/*` at the end is dropped, since the

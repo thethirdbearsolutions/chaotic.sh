@@ -858,11 +858,27 @@ class TestIssueViewBody:
     async def test_caps_comments_and_reports_counts(self, fake):
         result = await _tools(fake)["issue_view"]("CHT-1")
         assert result["comment_count"] == 25
+        assert result["earlier_comments"] == 5
         assert len(result["comments"]) == RESPONSE_SHAPES["issue_view_comment_cap"]
         assert result["comments"][-1] == {"id": "c24"}  # newest kept
         assert fake.calls_to("list_comments") == [(("i1", RESPONSE_SHAPES["issue_view_fetch_limit"]), {})]
         assert result["sub_issue_count"] == 1
         assert set(result["sub_issues"][0]) == set(RESPONSE_SHAPES["compact_issue_fields"])
+
+    async def test_comments_of_one_time_stay_on_one_page(self, fake, monkeypatch):
+        """Or `before` that time would skip those the page left out."""
+        stamps = [f"2026-01-01T00:00:{min(n, 8) if n < 12 else n:02}Z" for n in range(30)]  # 8 to 11 alike
+
+        async def comments(issue_id, limit, skip=0):
+            return [{"id": f"c{n}", "created_at": at} for n, at in enumerate(stamps)][skip:skip + limit]
+
+        monkeypatch.setattr(fake, "list_comments", comments)
+        view = _tools(fake)["issue_view"]
+        newest = await view("CHT-1")
+        assert [c["id"] for c in newest["comments"]] == [f"c{n}" for n in range(8, 30)]
+        assert newest["earlier_comments"] == 8
+        rest = await view("CHT-1", before="2026-01-01T02:00:08+02:00")  # the same time, in another zone
+        assert [c["id"] for c in rest["comments"]] == [f"c{n}" for n in range(8)]
 
     async def test_pages_past_the_fetch_limit(self, fake, monkeypatch):
         """Past one page the count and the newest comments stay right
@@ -2654,6 +2670,18 @@ class TestOwnerTools:
         [(_, change)] = fake.calls_to("set_owner")
         assert change == {"builds": []}
 
+    def test_set_says_what_it_dropped(self):
+        """CHT-2749: the list is replaced whole."""
+        class Mine(FakeBackend):
+            async def list_owners(self, project_id):
+                ada, _ = await super().list_owners(project_id)
+                mine = {**ada, "user_id": "user-me", "builds": ["billing/a", "docs"], "reviews": ["db"]}
+                return [{**ada, "builds": ["billing", "web"]}, mine]
+
+        said = self._call("owner_set", Mine(), who="me", builds=["docs"])
+        assert said["dropped"]["builds"] == ["billing/a"] and said["overlaps"]
+        assert "dropped" not in self._call("owner_set", Mine(), who="me", rule="x")
+
     @pytest.mark.parametrize("args", [{}, {"clear": True, "rule": "x"}])
     def test_set_says_one_thing(self, args):
         fake = FakeBackend()
@@ -2728,6 +2756,10 @@ class TestRoom:
         assert (answer["said_id"], answer["you_are_in"], answer["comment_count"]) == ("dc-1", True, 1)
         assert "is posted" in answer["warnings"][0] and "Timed out." in answer["warnings"][0]
         assert "error" in await _tools(fake)["room"](room="room-1", leave=True)
+
+    async def test_why_leaving_failed_is_said_when_only_the_detail_says_it(self):
+        fake = FakeBackend(fail_on={"leave_room": BackendError(None, 503, {"error_code": "busy", "message": "Try again."})})
+        assert "Try again." in (await _tools(fake)["room"](room="room-1", say="hello", leave=True))["warnings"][0]
 
     async def test_no_answer_to_a_comment_is_not_a_refusal(self):
         """It may have landed, so they stay in."""

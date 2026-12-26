@@ -289,12 +289,27 @@ class TeamService:
                     team.id, TeamActivityAction.MEMBER_ADDED, actor_id=actor_id,
                     target_user_id=user.id, role=role,
                 )
+                await self._role_changed(team.id, user.id, None, role)
         except IntegrityError:
             member = await self.get_member(team.id, user.id)
             if member is None:
                 raise
         await member.refresh()
         return member
+
+    @staticmethod
+    async def _role_changed(team_id: str, user_id: str, old: TeamRole | None, new: TeamRole | None) -> None:
+        """Somebody became an admin of the team or stopped being one: what
+        waits on the admins is asked of them now, or no more (CHT-2716).
+        Somebody who is back may look after something still. Inside the
+        transaction that changes it."""
+        from app.services import waits  # they import this module
+        from app.services.owner_service import OwnerService
+
+        if (old in _PRIVILEGED) != (new in _PRIVILEGED):
+            await waits.admin_changed(team_id, user_id)
+        if old is None:
+            await OwnerService().ask_anew(of=[user_id], in_team=team_id)
 
     async def update_member_role(
         self, member: OxydeTeamMember, role: TeamRole, *, actor_id: str | None,
@@ -358,6 +373,7 @@ class TeamService:
                 released = await AgentService().release_after_demotion(
                     member.team_id, member.user_id, heir_id, actor_id=actor_id,
                 )
+            await self._role_changed(member.team_id, member.user_id, old_role, role)
         await member.refresh()
         if released:
             users = UserService()
@@ -418,6 +434,7 @@ class TeamService:
             )
             await self.void_privileged_invitations_sent_by(
                 actor_id, team_id=target.team_id, actor_id=actor_id, roles=[TeamRole.OWNER])
+            await self._role_changed(target.team_id, target.user_id, old_role, TeamRole.OWNER)
         await target.refresh()
         return target
 
@@ -488,6 +505,7 @@ class TeamService:
             )
             await self.void_privileged_invitations_sent_by(
                 member.user_id, team_id=member.team_id, actor_id=actor_id)
+            await self._role_changed(member.team_id, member.user_id, TeamRole[deleted[0]["role"]], None)
         from app.services.owner_service import OwnerService  # it imports this module
 
         await OwnerService().ask_anew(of=[member.user_id])
@@ -694,6 +712,7 @@ class TeamService:
                         invitation.team_id, TeamActivityAction.MEMBER_ADDED, actor_id=user.id,
                         target_user_id=user.id, invitation_id=invitation.id, role=member.role,
                     )
+                    await self._role_changed(invitation.team_id, user.id, None, member.role)
         if refused is not None:
             raise refused
         await member.refresh()
