@@ -124,12 +124,14 @@ class S3:
         async with self._send("PUT", key, sha256=sha256, body=path, size=size):
             pass
 
-    async def get(self, key: str, path: Path | None, *, sha256: str, size: int) -> None:
+    async def get(self, key: str, path: Path | None, *, sha256: str, size: int) -> datetime | None:
         """Write the object to ``path``, checked against its sha256; None
-        only checks it. Raises ObjectMissing if there is none."""
+        only checks it. Raises ObjectMissing if there is none. Returns when
+        it was last written, if the storage says so."""
         digest = hashlib.sha256()
         got = 0
         async with self._send("GET", key) as response:
+            written = _last_modified(response)
             with open(path or os.devnull, "wb") as out:
                 async for piece in response.aiter_raw(_PIECE):
                     got += len(piece)
@@ -139,6 +141,7 @@ class S3:
                     out.write(piece)
         if got != size or digest.hexdigest() != sha256:
             raise OtherBytes(f"GET {key}: the storage sent other bytes than were stored")
+        return written
 
     async def modified_at(self, key: str) -> datetime | None:
         """When the object was last written; None if there is none. By a GET
@@ -146,12 +149,12 @@ class S3:
         is missing or the bucket."""
         try:
             async with self._send("GET", key, extra={"range": "bytes=0-0"}) as response:
-                written = parsedate_to_datetime(response.headers.get("last-modified", ""))
-                return written if written.tzinfo else written.replace(tzinfo=timezone.utc)
+                written = _last_modified(response)
         except ObjectMissing:
             return None
-        except ValueError as exc:
-            raise StorageRefused(f"GET {key}: the storage does not say when it was written") from exc
+        if written is None:
+            raise StorageRefused(f"GET {key}: the storage does not say when it was written")
+        return written
 
     async def delete(self, key: str) -> None:
         """Delete the object, or find that it is not there. Tried once: a
@@ -208,8 +211,19 @@ class S3:
                         return
                     finally:
                         await response.aclose()
-        except (httpx.HTTPError, TimeoutError) as exc:
+        except TimeoutError as exc:
+            limit = self.seconds or TOTAL_SECONDS
+            raise StorageUnavailable(f"{method} {key}: it took longer than {limit:g} seconds") from exc
+        except httpx.HTTPError as exc:
             raise StorageUnavailable(f"{method} {key}: {type(exc).__name__} {exc}".rstrip()) from exc
+
+
+def _last_modified(response: httpx.Response) -> datetime | None:
+    try:
+        written = parsedate_to_datetime(response.headers.get("last-modified", ""))
+    except ValueError:
+        return None
+    return written if written.tzinfo else written.replace(tzinfo=timezone.utc)
 
 
 async def _failure(method: str, key: str, response: httpx.Response) -> Exception:

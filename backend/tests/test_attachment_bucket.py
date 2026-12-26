@@ -346,7 +346,7 @@ class TestOutage:
             await asyncio.sleep(5)
 
         answers(silence)
-        with pytest.raises(StorageUnavailable, match="TimeoutError"):
+        with pytest.raises(StorageUnavailable, match="took longer than 0.05 seconds"):
             await S3("https://s3.example.com", "files", "id", "secret").get(KEY, tmp_path / "x", sha256=SHA, size=1)
 
     @pytest.mark.parametrize("what", ["download", "upload"])
