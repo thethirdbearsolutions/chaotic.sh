@@ -273,7 +273,9 @@ async def is_person_admin(user, team_id: str | None) -> bool:
 async def sees_external_ref(viewer, agent, *, admin: bool | None = None) -> bool:
     """`external_ref` (a harness session address) is shown only to the
     identity itself, the human who owns and holds it, and admins of its
-    team (CHT-1498 review). Other teammates see null."""
+    team (CHT-1498 review). Other teammates see null. One exception: a
+    registrar is told which of its own lasting owners a slip may have
+    meant (``RegistrationService._check_similar``, CHT-2765)."""
     if not agent.external_ref:
         return True
     if viewer.id in (agent.id, agent.parent_user_id):

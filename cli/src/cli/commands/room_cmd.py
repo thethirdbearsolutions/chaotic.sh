@@ -6,9 +6,11 @@ import unicodedata
 
 import click
 
+from chaotic_mcp_tools.names import told_apart_in
+
 from .. import session_identity
 from . import await_me
-from .shared import print_warnings
+from .shared import print_warnings, resolve_said_value
 
 #: Comments shown to somebody who joins, and rooms in a list; the web app has them all.
 SHOWN = 50
@@ -29,13 +31,10 @@ def _line(text) -> str:
     return " ".join(str(text or "").split())
 
 
-def _name(principal) -> str:
-    return _line((principal or {}).get("name")) or "Someone"
-
-
-def _who(room: dict) -> list[str]:
-    here = [_name(p["user"]) for p in room["people"] if p["here"]]
-    expected = [_name(p["user"]) for p in room["people"] if p["wanted"] and not p["joined_at"]]
+def _who(room: dict, comments: list[dict] = ()) -> list[str]:
+    names = told_apart_in(room, comments)
+    here = [names.get(p["user_id"], "Someone") for p in room["people"] if p["here"]]
+    expected = [names.get(p["user_id"], "Someone") for p in room["people"] if p["wanted"] and not p["joined_at"]]
     lines = [f"Here: {', '.join(here)}" if here else "Nobody is here yet."]
     if expected:
         lines.append(f"Called, not here yet: {', '.join(expected)}")
@@ -79,10 +78,10 @@ def register(cli):
         """
 
     @room.command("open")
-    @click.argument("reason")
+    @click.argument("reason", callback=resolve_said_value)
     @click.option("--with", "wanted", multiple=True, metavar="HANDLE",
                   help="Call this person or agent, by their @mention handle. Repeat it for more")
-    @click.option("--about", help="More, in Markdown, for whoever walks in")
+    @click.option("--about", help="More, in Markdown, for whoever walks in; @FILE reads a file, - reads stdin", callback=resolve_said_value)
     @project_option
     @m.require_auth
     @m.handle_error
@@ -91,7 +90,7 @@ def register(cli):
 
         Those called hear it through their inbox (`chaotic await me`).
         Nobody else is woken. If one of them cannot be reached, no room is
-        opened.
+        opened. REASON may be @FILE, or - for standard input.
 
         \b
         Example:
@@ -154,25 +153,28 @@ def register(cli):
             _say()
             _say(joined["about"])
         _say()
-        for line in _who(joined):
+        for line in _who(joined, comments):
             _say(line)
         if joined["said"] > len(comments):
             _say(f"({joined['said'] - len(comments)} earlier comments are on its page.)")
+        names = told_apart_in(joined, comments)
         for c in comments:
-            _say(f"{c.get('author_name') or 'Chaotic'}: {c['content']}")
+            _say(f"{names.get(c.get('author_id')) or c.get('author_name') or 'Chaotic'}: {c['content']}")
         _say()
         _say(f'Talk:   chaotic room say {joined["id"]} "..."')
         _say("Listen: chaotic await me --timeout 25m")
 
     @room.command("say")
     @click.argument("room_id")
-    @click.argument("text")
+    @click.argument("text", callback=resolve_said_value)
     @m.require_auth
     @m.handle_error
     def room_say(room_id, text):
         """Say something in a room; you come in if you had not.
 
         Everyone in it hears. To call somebody who is not, @mention them.
+        TEXT is the words themselves, or @FILE to say what a file says, or -
+        for standard input.
         """
         if not text.strip():
             raise click.UsageError("Say something: TEXT is blank.")
@@ -200,12 +202,13 @@ def register(cli):
 
     @room.command("end")
     @click.argument("room_id")
-    @click.argument("outcome")
+    @click.argument("outcome", callback=resolve_said_value)
     @m.require_auth
     @m.handle_error
     def room_end(room_id, outcome):
         """End a room for everyone; OUTCOME says what was settled.
 
+        OUTCOME is the words themselves, or @FILE, or - for standard input.
         Whoever looks for it later finds that in `chaotic room list
         --ended`. A decision about a ticket belongs on the ticket too. The
         room of a sprint's limbo ends by itself when the next sprint opens.

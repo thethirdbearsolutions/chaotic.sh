@@ -27,16 +27,19 @@ def register(cli):
     @click.option("--take-over", is_flag=True,
                   help="Wake as it even if another session is awake as it. That session stops.")
     @click.option("--name", help="What to call an owner woken for the first time (from REF by default).")
+    @click.option("--new", is_flag=True, help="Make the owner REF even if another's ref or name is much like it.")
     @m.handle_error
-    def wake(ref, take_over, name):
+    def wake(ref, take_over, name, new):
         """Make this Claude Code session the lasting owner REF, such as app:search.
 
         From now on its commands and `chaotic mcp` act as that owner: the
         same name, bio, tickets, claims and inbox as last time. The first
-        waking creates it. Prints what it needs to know, including what
+        waking creates it, unless REF looks like a slip for an owner you have
+        (`search` for app:search): then nothing is made, and you are told
+        which. Prints what it needs to know, including what
         happened while it slept. Run `chaotic sleep` when you stop.
         """
-        record = _said(lambda: session_identity.wake(ref, take_over=take_over, name=name))
+        record = _said(lambda: session_identity.wake(ref, take_over=take_over, name=name, new=new))
         life = owner_life.read(m.client, record.get("asleep_since"), record.get("agent_name"))
         namesakes = owner_life.same_name(m.client, life["me"]) if record.get("created") else []
         if not {"profile", "inbox"} & set(life["unread_parts"]):
