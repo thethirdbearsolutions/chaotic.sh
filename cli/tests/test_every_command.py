@@ -425,7 +425,7 @@ def test_a_notice_await_cannot_say_does_not_end_the_wait(monkeypatch, capsys, cl
     import io
     import sys
 
-    from cli.commands.await_cmd import _stderr
+    from cli.commands.await_poll import _stderr
 
     class Full(io.StringIO):
         def write(self, text):

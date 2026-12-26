@@ -116,6 +116,7 @@ async def claimed(client, agent, design, test_issue):
     return r.json()
 
 
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_what_holds_a_claim(db, test_project, test_user):
     """Every combination of what the rule looks at."""
     now = datetime.now(timezone.utc)
@@ -147,6 +148,7 @@ async def test_what_holds_a_claim(db, test_project, test_user):
 
 
 @pytest.mark.parametrize("status", IssueStatus)
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_what_a_closed_ticket_still_holds(claimed, design, make_ritual, test_issue, status):
     """A canceled one keeps its ritual from being changed, and neither
     comes first in the inbox. Another ritual on the ticket holds nothing."""
@@ -220,6 +222,7 @@ class TestClaim:
         assert r.status_code == 409 and r.json()["detail"]["error_code"] == "intent_in_flight"
         assert (await _row(test_issue)).status == IssueStatus.BACKLOG
 
+    @pytest.mark.asks_by_hand("the attestation is taken away by hand")
     async def test_a_rejection_that_lands_during_the_claim_refuses_it(
         self, client, agent, design, test_issue, monkeypatch,
     ):
@@ -609,8 +612,9 @@ class TestRitualChangesUnderAClaim:
         assert r.status_code == 403 and r.json()["detail"]["error_code"] == "human_session_required"
         assert (await go(web)).status_code in (200, 204)
         # For good: putting the ritual back does not hold the ticket again.
-        await OxydeRitual.objects.filter(id=design.id).update(
-            is_active=True, trigger=RitualTrigger.TICKET_CLAIM, approval_mode=ApprovalMode.REVIEW)
+        r = await client.patch(f"/api/rituals/{design.id}", headers=web, json={
+            "is_active": True, "trigger": "ticket_claim", "approval_mode": "review"})
+        assert r.status_code == 200, r.text
         assert await claim_review.rituals_waiting_on(test_issue.id) == []
 
     async def test_an_agent_admin_changes_it_when_nothing_waits(

@@ -5,15 +5,15 @@ Opening and ending a room stay on the command line.
 from __future__ import annotations
 
 import contextlib
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Annotated
 
 from pydantic import Field
 
 from ..backend import Backend
 from ..constants import TEAM_FIELD_DESC
-from ..errors import BackendError, ToolInputError, TransportError
-from ..shapes import listing
+from ..errors import BackendError, ToolInputError, TransportError, backend_error_payload
+from ..shapes import as_time, listing
 
 # The most comments one answer holds.
 MOST = 50
@@ -23,13 +23,13 @@ _PAGE = 100
 async def room(
     backend: Backend,
     room: Annotated[str | None, Field(description="Room id. Omit to list the open rooms.")] = None,
-    say: Annotated[str | None, Field(description="Comment to post (markdown); brings you in.")] = None,
+    say: Annotated[str | None, Field(description="Markdown to post; brings you in.")] = None,
     after: Annotated[str | None, Field(description="`after` from your last answer: only what was said since.")] = None,
-    leave: Annotated[bool, Field(description="Leave the room, after `say` if given.")] = False,
+    leave: Annotated[bool, Field(description="Leave, after any `say`. Sessions on one connector leave together.")] = False,
     project: Annotated[str | None, Field(description="Whose rooms to list. Default: the current project.")] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Read, or talk in, a room where a crew settles something, such as a sprint's limbo.
+    """Read, or talk in, a room where a crew settles something, like a limbo.
 
     Reading doesn't bring you in: `you_are_in` says if you are. Nothing
     tells you of new comments, so look again with `after`. `earlier`: older
@@ -53,7 +53,7 @@ async def room(
     me = await backend.me_id()
     found = await backend.get_room(room)
     # Read before anything is written, so a failed read has said nothing.
-    read = {} if leave and say is None and since is None else await _read(backend, found, after, since)
+    read = {} if leave and say is None and since is None else await _read(backend, found, since)
     said = {}
     if say is not None:
         was_in = _is_in(found, me)
@@ -73,7 +73,9 @@ async def room(
         except (BackendError, TransportError) as e:
             if not said:
                 raise
-            said["warnings"].append(f"Your comment is posted, but you may still be in the room: {e} Call with `leave` alone.")
+            why = backend_error_payload(e)["message"] if isinstance(e, BackendError) else str(e)
+            said["warnings"].append(
+                f"Your comment is posted, but you may still be in the room. To leave, call with `leave` alone. Why it failed: {why}")
         else:
             found = left
     if said and not said["warnings"]:
@@ -106,15 +108,14 @@ def _shown(found: dict, me: str, about: bool = False) -> dict:
 
 def _time(value: str) -> datetime:
     try:
-        at = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        return as_time(value)
     except ValueError:
         raise ToolInputError(
             f"`after` is a time, as an earlier answer gave it, not '{value}'. Omit it for the latest comments."
         ) from None
-    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
-async def _read(backend: Backend, found: dict, after: str | None, since: datetime | None) -> dict:
+async def _read(backend: Backend, found: dict, since: datetime | None) -> dict:
     """The room's latest comments, or the first ones since a time.
 
     By time, not by how many were read: a comment deleted since would move
@@ -144,9 +145,10 @@ async def _read(backend: Backend, found: dict, after: str | None, since: datetim
     more = len(rows) - len(shown)
     return {
         "comments": [_said(c) for c in shown], **({"more": more} if more else {}),
-        "after": shown[-1]["created_at"] if shown else after,
+        # Not `after` again: a mistyped one, far ahead, would hide all that comes.
+        "after": shown[-1]["created_at"] if shown else found.get("last_said_at") or found["opened_at"],
     }
 
 
 def _said(c: dict) -> dict:
-    return {k: c.get(k) for k in ("author_name", "content", "created_at")}
+    return {k: c.get(k) for k in ("id", "author_name", "content", "created_at")}

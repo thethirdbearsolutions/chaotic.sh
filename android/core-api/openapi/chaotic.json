@@ -4399,7 +4399,7 @@
           "attachments"
         ],
         "summary": "Download Attachment",
-        "description": "An attachment's bytes. Raster images are served ``inline``, so a\npage that fetched them can show them; anything else as an\n``attachment`` to save. 410 ``attachment_blob_missing`` when the row\nis there but its file is not (a database restored without its\nattachments).",
+        "description": "An attachment's bytes. Raster images are served ``inline``, so a\npage that fetched them can show them; anything else as an\n``attachment`` to save. 410 ``attachment_blob_missing`` when the row\nis there but its file is not (a database restored without its\nattachments); 503 ``attachment_storage_unavailable`` when the server\nkeeps its files in a bucket and cannot reach it (CHT-2712).",
         "operationId": "download_attachment_api_attachments__attachment_id__content_get",
         "security": [
           {

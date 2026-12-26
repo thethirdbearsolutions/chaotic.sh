@@ -156,7 +156,7 @@ def test_stdin_from_a_terminal_hints_how_to_end_it_on_stderr(monkeypatch, capsys
     import io
     import sys
 
-    from cli.commands.ritual_cmd import _read_prompt_file
+    from cli.commands.ritual_setup import _read_prompt_file
 
     class TtyStdin(io.StringIO):
         def isatty(self):
@@ -173,7 +173,7 @@ def test_piped_stdin_gets_no_hint(monkeypatch, capsys):
     import io
     import sys
 
-    from cli.commands.ritual_cmd import _read_prompt_file
+    from cli.commands.ritual_setup import _read_prompt_file
 
     monkeypatch.setattr(sys, "stdin", io.StringIO(PROMPT))
     assert _read_prompt_file("-") == PROMPT

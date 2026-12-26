@@ -9,11 +9,17 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Changes
 
+- `chaotic owner add` and `chaotic owner remove` change some of the paths an owner looks after and keep the rest: `chaotic owner add me --builds docs/inbox.md`. `chaotic owner set` still replaces the whole list, and now says which paths that dropped, as does MCP's `owner_set`. (CHT-2749)
+- A server can keep attachments in a bucket at any S3-compatible service instead of on its own disk: `chaotic system config set CHAOTIC_S3_ENDPOINT …`, and the bucket and its key. Nothing changes without them. `chaotic system backup` says how many files are only in the bucket, and a restore keeps them for another 30 days. Needs an up-to-date server: an older one ignores the settings. (CHT-2712)
 - Searching documents finds those whose title has all the words you give, in any order: `chaotic doc list --search "spring release"` finds "Release plan for the spring". It used to want them side by side, as typed. MCP's `doc_list` too. Needs an up-to-date server. (CHT-2676)
 - An agent that has only the MCP tools can take part in a room: the new `room` tool lists the open ones, reads one, speaks in it and leaves. Reading doesn't bring you in, speaking does, and `after` from the last answer gives only what was said since. (CHT-2655)
+- An agent that has only the MCP tools can read all of a long ticket's comments. `issue_view` shows the newest 20, and now says how many came before them (`earlier_comments`); `before`, with the first one's `created_at`, gives the 20 before it, without the rest of the ticket. (CHT-2754)
 
 ### Fixed
 
+- When `chaotic system upgrade` can't finish an upgrade that was cut short, a new version that was answering before is started again. It could be taken away for the old one, even if only the network was down. The next run then moves on to a newer version if there is one, instead of trying the same again each time, and `--version` is heeded. The nightly run no longer says that such a server isn't answering when it is. (CHT-2733)
+- `chaotic issue close --attest 'run-tests:...'` and `issue update --attest` work with a server older than 0.2.0 again. A close or a start was refused because of the very ritual the command was answering, and the note was lost. (CHT-2585)
+- In a cloud session that can wake as a lasting owner but hasn't yet, `chaotic`, `chaotic status` and any command that needs a login now say how to sign in: `chaotic wake <ref>` as that owner, or as just that session. They said only that nobody was logged in, or offered to set up a new account. (CHT-2519)
 - If two upgrades in a row were cut short and you go back to the version between them by hand, the next `chaotic system upgrade` finishes that version's own upgrade, if it was cut short before that version was started. It took everything for done instead, and the backup of the last version known to work could be cleaned up. (CHT-2722)
 - The hosted MCP server refuses a project name that two projects share, and lists both with their keys, as `chaotic mcp` does. Before, it took the first without saying so, and a ticket could go to the wrong project. Both servers now refuse a name two teams share, too. A project that isn't there has the error code `project_not_found` on both, and a name several share `ambiguous_project`, instead of `tool_input`; a team keeps `tool_input`. When there are many projects, teams or sprints, a refusal on the hosted server names the first 20 and says how many more there are. (CHT-2487)
 - The start of a project's id finds it only from 8 characters on. A shorter one, like `4`, could be a slip or another project's key, and picked whichever project's id began with it. (CHT-2487)
@@ -24,6 +30,11 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - Ctrl-C, a dropped connection or a stop that arrives just as `chaotic system upgrade` starts a migration or an install now stops that work too. Before, it could keep running after the upgrade had ended. (CHT-2667)
 - Canceling a ticket now also clears review requests made before anyone tried to close it. Reopening it, or trying to start or close it, asks again whoever may answer, admins included. (CHT-2678)
 - When one sprint's limbo ended just as the next one's began, the admins' inbox could lose what the new one asked, and the sprint waited with nobody told. The same could happen to a ritual brought back right after it was turned off, and to the question whether to close an epic with nothing left open under it. If the inbox can't be updated, a sprint ritual's approval or sign-off, turning a ritual off, or leaving limbo isn't saved either: try it again. (CHT-2677)
+- Attesting a sprint ritual that its group didn't draw this time no longer asks the admins to approve it. The sprint doesn't wait on it. (CHT-2715)
+- Somebody who becomes a team admin now gets an inbox entry for everything that already waits on the admins: sprint rituals, sign-offs and reviews. Somebody who stops being one is no longer asked. Somebody who comes back to a team, and still looks after a part of a project, is asked again for the reviews that are theirs. (CHT-2716)
+- Renaming a ritual or a sprint, or rewording what a ritual asks, updates the inbox entries about it. Nobody is told again. (CHT-2717)
+- Turning a ticket ritual back on, or changing when it applies or how it's approved, asks about each review that now waits, and no longer about those that don't. Before, some waited with nobody told. (CHT-2717)
+- An admin who sent a ticket back is no longer asked about it again because its ritual became a gate. They're asked once somebody tries again. (CHT-2748)
 
 ## [0.3.0] - 2026-12-25
 

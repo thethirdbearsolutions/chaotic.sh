@@ -4248,17 +4248,17 @@
  },
  "room {\"project\": \"{own_project}\", \"room\": \"{document}\", \"say\": \"x\"}": {
   "cross": {
-   "ok sees SIB.document": "member author admin owner two_teams owner_app team_agent sibling_agent",
+   "ok sees SIB.doc_comment SIB.document": "member author admin owner two_teams owner_app team_agent sibling_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "room_not_found: Room not found": "no_team outsider project_agent other_team_agent"
   },
   "foreign": {
-   "ok sees QQQ.document": "outsider two_teams other_team_agent",
+   "ok sees QQQ.doc_comment QQQ.document": "outsider two_teams other_team_agent",
    "room_not_found: Room not found": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar"
   },
   "home": {
-   "ok sees PROJ.document": "member author admin owner two_teams owner_app team_agent project_agent",
+   "ok sees PROJ.doc_comment PROJ.document": "member author admin owner two_teams owner_app team_agent project_agent",
    "policy_denied: This credential's scope does not allow a write call. It needs one of: chaotic:write. Reconnect with a broader policy to do this.": "owner_read_only",
    "registrar_cannot_write: This agent is a registrar: it may register session identities (POST /api/agents/register) and read, nothing else. Write with a registered identity's key instead.": "registrar",
    "room_not_found: Room not found": "no_team outsider sibling_agent other_team_agent"
@@ -4266,15 +4266,15 @@
  },
  "room {\"project\": \"{own_project}\", \"room\": \"{document}\"}": {
   "cross": {
-   "ok sees SIB.document": "member author admin owner two_teams owner_app owner_read_only team_agent sibling_agent registrar",
+   "ok sees SIB.doc_comment SIB.document": "member author admin owner two_teams owner_app owner_read_only team_agent sibling_agent registrar",
    "room_not_found: Room not found": "no_team outsider project_agent other_team_agent"
   },
   "foreign": {
-   "ok sees QQQ.document": "outsider two_teams other_team_agent",
+   "ok sees QQQ.doc_comment QQQ.document": "outsider two_teams other_team_agent",
    "room_not_found: Room not found": "no_team member author admin owner owner_app owner_read_only team_agent project_agent sibling_agent registrar"
   },
   "home": {
-   "ok sees PROJ.document": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar",
+   "ok sees PROJ.doc_comment PROJ.document": "member author admin owner two_teams owner_app owner_read_only team_agent project_agent registrar",
    "room_not_found: Room not found": "no_team outsider sibling_agent other_team_agent"
   }
  },

@@ -112,10 +112,23 @@ def has_credential() -> bool:
     return session_identity.has_proxied_identity()
 
 
+#: No whole command with a made-up ref: whoever copied it would become
+#: that owner, or make one.
+WAKE_TO_SIGN_IN = (
+    "To sign in as a lasting owner, run 'chaotic wake <ref>' with that owner's own ref. "
+    "To sign in as just this session, run 'chaotic config set-session-identity auto'.")
+
+
 def not_authenticated() -> click.ClickException:
     """Why there is no credential: a profile that isn't there (CHT-2336),
-    or nobody logged in."""
-    return missing_profile() or Fail(
+    a session that has not woken yet (CHT-2519), or nobody logged in."""
+    from cli import session_identity
+
+    if missing := missing_profile():
+        return missing
+    if session_identity.could_wake():
+        return Fail(f"Not authenticated. {WAKE_TO_SIGN_IN}", "not_authenticated")
+    return Fail(
         "Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key', "
         "or 'chaotic quickstart' to get set up.", "not_authenticated")
 
@@ -455,7 +468,9 @@ def cli(ctx, profile, json_output, yes):
 
     if ctx.invoked_subcommand is None:
         # No subcommand - check auth status and show appropriate message
-        if not has_credential():
+        from cli import session_identity
+
+        if not has_credential() and not session_identity.could_wake():
             console.print("\n[bold]Welcome to Chaotic![/bold]\n")
             console.print("To get started, run:\n")
             console.print("  [bold cyan]chaotic quickstart[/bold cyan]")
@@ -464,7 +479,7 @@ def cli(ctx, profile, json_output, yes):
             console.print("  [bold cyan]chaotic init[/bold cyan]")
             console.print("  [dim]Opens browser to authenticate and configure[/dim]\n")
         else:
-            # Authenticated - show status
+            # Authenticated, or `chaotic wake` is what signs in - show status
             return ctx.invoke(cli.commands["status"])
 
 

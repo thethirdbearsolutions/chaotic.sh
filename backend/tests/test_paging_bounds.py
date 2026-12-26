@@ -133,6 +133,7 @@ class TestInboxCursor:
         # A cursor entry that is itself read still marks the place.
         assert await self._titles(client, auth_headers, unread=True, before=cursor.id) == ["old-unread"]
 
+    @pytest.mark.asks_by_hand("its entries are written by hand")
     async def test_with_include_archived(self, client, auth_headers, test_team, test_user):
         """PR #654 review M3: an archived decision still waiting comes back
         past the cursor; an archived mention does not."""

@@ -1,6 +1,7 @@
 """`chaotic owner`: who looks after which part of a project (CHT-2454)."""
 from __future__ import annotations
 
+import shlex
 import subprocess
 import sys
 import unicodedata
@@ -11,6 +12,9 @@ from chaotic_mcp_tools import owners as rule
 from chaotic_mcp_tools.names import is_ambiguous
 
 from ..output import Fail
+
+#: What the lists of paths are called to a reader.
+_LIST = {"builds": "what they build", "reviews": "what they review", "always_review": "what they always review"}
 
 #: More files than this for one owner are counted, not listed.
 SHOWN = 20
@@ -175,8 +179,7 @@ def register(cli):
             return
         _part(found)
         if found.get("set_by_admin") is False and found["builds"] + found["reviews"]:  # None: an older server
-            _say("  A team admin has not set these paths, so they can't answer a review ritual yet.")
-            _say("  An admin sets them with `chaotic owner set`, sending the same paths.")
+            _unconfirmed()
         for overlap in rule.overlaps(owners):
             if found["user_id"] in (overlap["user_id"], overlap["inside_user_id"]):
                 _say(f"  {_overlap(overlap)}")
@@ -305,14 +308,82 @@ def register(cli):
             _say(f"Nobody looks after {count}:")
             _listed(told["nobody"])
 
+    def path_options(verb):
+        """--builds, --reviews and --always-review, the same for each command."""
+        def add(f):
+            for name, dest, what in (
+                ("--always-review", "always", "A path whose changes need their review without being asked."),
+                ("--reviews", "reviews", "A path they review when someone else changes it."),
+                ("--builds", "builds", "A path they build."),
+            ):
+                f = click.option(name, dest, multiple=True, metavar="PATH", help=f"{what} Repeat it for more{verb}.")(f)
+            return f
+        return add
+
+    def cleaned(builds, reviews, always) -> dict[str, list[str]]:
+        """The lists that were given, each path as it is kept."""
+        return {
+            name: list(dict.fromkeys(_clean(p) for p in given if p.strip()))
+            for name, given in zip(rule.LISTS, (builds, reviews, always)) if given
+        }
+
+    def user_meant(who, project_id) -> str:
+        try:
+            return m.require_team(m.resolve_assignee_id)(who, None, project_id)
+        except click.ClickException as e:
+            # Nobody here has that name; someone who left may still have a part.
+            if is_ambiguous(e.message):
+                raise
+            found = rule.find_owner(m.client.get_owners(project_id), who)
+            if found is None:
+                raise
+            return found["user_id"]
+
+    def part_of(project_id, user_id) -> dict | None:
+        return next((o for o in m.client.get_owners(project_id) if o["user_id"] == user_id), None)
+
+    def change_part(project_id, user_id, before, change, given=None) -> None:
+        """Send `change`, and say what became of it. `given`: the paths
+        that were typed, when `change` holds more than those."""
+        row = m.client.set_owner(project_id, user_id, **change)
+        gone = rule.dropped(before, row)
+        met = [
+            o for o in (rule.overlaps(m.client.get_owners(project_id)) if change.get("builds") else ())
+            if user_id in (o["user_id"], o["inside_user_id"])
+        ]
+        if m.is_json_output():
+            m.output_json({**row, **({"dropped": gone} if gone else {}), **({"overlaps": met} if met else {})})
+            return
+        _part(row)
+        for overlap in met:
+            _say(f"  {_overlap(overlap)}")
+        for what, paths in gone.items():
+            _say(f"Dropped from {_LIST[what]}: {', '.join(paths)}")
+        if change.keys() & set(rule.LISTS):  # the rule alone leaves an admin's word as it was
+            _confirmation(before or {}, row, change if given is None else given)
+
+    def _confirmation(before, row, given) -> None:
+        """What this did to a team admin's word on the paths, which covers
+        all of them and lets their owner answer review rituals (CHT-2456)."""
+        confirmed = before if before.get("set_by_admin") else {}
+        if row.get("set_by_admin"):
+            also = [p for what in rule.LISTS for p in row.get(what) or ()
+                    if p not in (given.get(what) or ()) and p not in (confirmed.get(what) or ())]
+            if also:
+                _say("You are a team admin, so this also confirms paths you didn't give, and they may answer "
+                     f"review rituals about them: {', '.join(dict.fromkeys(also))}")
+        elif any(p in (row.get(what) or ()) for what in rule.LISTS for p in confirmed.get(what) or ()):
+            _say("A team admin had confirmed these paths, and this undoes it for all of them: "
+                 "they can't answer a review ritual until an admin sets them again with `chaotic owner set`.")
+
+    def _unconfirmed() -> None:
+        _say("  A team admin has not set these paths, so they can't answer a review ritual yet.")
+        _say("  An admin sets them with `chaotic owner set`, sending the same paths.")
+
     @owner.command("set")
     @click.argument("who")
     @click.option("--rule", "said", help='The one thing they decide, such as "who gets told, and how". Empty clears it.')
-    @click.option("--builds", multiple=True, metavar="PATH", help="A path they build. Repeat it for more; replaces the list.")
-    @click.option("--reviews", multiple=True, metavar="PATH",
-                  help="A path they review when someone else changes it. Repeat it for more; replaces the list.")
-    @click.option("--always-review", "always", multiple=True, metavar="PATH",
-                  help="A path whose changes need their review without being asked. Repeat it for more; replaces the list.")
+    @path_options("; replaces the list")
     @project_option
     @m.require_auth
     @m.handle_error
@@ -322,40 +393,100 @@ def register(cli):
         Only the options you pass change. A PATH starts at the top of the
         repository and names a file, a folder and everything in it, or a
         pattern: * is part of one name, ** is any folders. Quote those.
-        An empty PATH ('') empties the list.
+        An empty PATH ('') empties the list. To change some paths and keep
+        the rest: `chaotic owner add` and `chaotic owner remove`.
 
         \b
         Examples: chaotic owner set me --rule "who gets told, and how" --builds src/inbox
                   chaotic owner set Ada --reviews 'src/**/*.sql' --reviews migrations
         """
         change = {} if said is None else {"rule": said}
-        for name, given in (("builds", builds), ("reviews", reviews), ("always_review", always)):
-            if given:
-                change[name] = [_clean(p) for p in given if p.strip()]
+        paths = cleaned(builds, reviews, always)
+        change |= paths
         if not change:
             raise click.UsageError("Say what they look after: --rule, --builds, --reviews or --always-review.")
         project_id = in_project(project)
-        try:
-            user_id = m.require_team(m.resolve_assignee_id)(who, None, project_id)
-        except click.ClickException as e:
-            # Nobody here has that name; someone who left may still have a part.
-            if is_ambiguous(e.message):
-                raise
-            found = rule.find_owner(m.client.get_owners(project_id), who)
-            if found is None:
-                raise
-            user_id = found["user_id"]
-        row = m.client.set_owner(project_id, user_id, **change)
-        met = [
-            o for o in (rule.overlaps(m.client.get_owners(project_id)) if change.get("builds") else ())
-            if user_id in (o["user_id"], o["inside_user_id"])
-        ]
+        user_id = user_meant(who, project_id)
+        change_part(project_id, user_id, part_of(project_id, user_id) if paths else None, change)
+
+    def given_paths(builds, reviews, always) -> dict[str, list[str]]:
+        paths = {what: some for what, some in cleaned(builds, reviews, always).items() if some}
+        if not paths:
+            raise click.UsageError("Say which paths: --builds, --reviews or --always-review.")
+        return paths
+
+    @owner.command("add")
+    @click.argument("who")
+    @path_options("")
+    @project_option
+    @m.require_auth
+    @m.handle_error
+    def owner_add(who, builds, reviews, always, project):
+        """Add paths to what WHO looks after, and keep the rest.
+
+        WHO and PATH are as in `chaotic owner set`. A team admin's word on
+        the paths covers all of them: an admin who adds one confirms the
+        rest, and anyone else who adds one undoes it for the rest. If two
+        people change one list in the same moment, one change can be lost.
+
+        \b
+        Examples: chaotic owner add me --builds docs/inbox.md
+                  chaotic owner add Ada --reviews migrations
+        """
+        paths = given_paths(builds, reviews, always)
+        project_id = in_project(project)
+        user_id = user_meant(who, project_id)
+        before = part_of(project_id, user_id)
+        change = {}
+        for what, some in paths.items():
+            had = (before or {}).get(what) or []
+            if new := [p for p in some if p not in had]:
+                change[what] = [*had, *new]
+        if change:
+            return change_part(project_id, user_id, before, change, given=paths)
+        # Not sent: it would undo a team admin's word on the list for nothing.
         if m.is_json_output():
-            m.output_json({**row, "overlaps": met} if met else row)
-            return
-        _part(row)
-        for overlap in met:
-            _say(f"  {_overlap(overlap)}")
+            return m.output_json(before)
+        _part(before)
+        _say("Nothing to add: they have all of those already.")
+        if before.get("set_by_admin") is False:
+            _unconfirmed()
+
+    @owner.command("remove")
+    @click.argument("who")
+    @path_options("")
+    @project_option
+    @m.require_auth
+    @m.handle_error
+    def owner_remove(who, builds, reviews, always, project):
+        """Take paths out of what WHO looks after, and keep the rest.
+
+        Each PATH must be one that `chaotic owner show` lists: part of a
+        listed folder can't be taken out of it. If one isn't there, nothing
+        changes. `chaotic owner clear` takes out everything. A team admin's
+        word on the paths is given or undone as with `chaotic owner add`,
+        and a change made in the same moment can be lost as it can there.
+
+        \b
+        Example: chaotic owner remove me --builds docs/inbox.md
+        """
+        paths = given_paths(builds, reviews, always)
+        project_id = in_project(project)
+        before = _among(m.client.get_owners(project_id), who)
+        if before is None:
+            raise click.ClickException(f"{who} looks after nothing in this project.")
+        for what, some in paths.items():
+            if missing := [p for p in some if p not in (before.get(what) or ())]:
+                raise click.ClickException(
+                    f"Not in {_LIST[what]}: {', '.join(missing)}. Nothing was changed. "
+                    f"What is there: {', '.join(before.get(what) or ()) or 'nothing'}.")
+        change = {what: [p for p in before[what] if p not in some] for what, some in paths.items()}
+        if not before.get("rule") and not any({**before, **change}.get(what) for what in rule.LISTS):
+            there = f" --project {shlex.quote(project)}" if project else ""
+            raise click.ClickException(
+                f"That is all {rule.name_of(before)} looks after. To take it all out: "
+                f"chaotic owner clear {shlex.quote(who)}{there}")
+        change_part(project_id, before["user_id"], before, change, given={})
 
     @owner.command("clear")
     @click.argument("who")
