@@ -187,6 +187,17 @@ describe('renderTimeline', () => {
         }
     });
 
+    it('shows both of two approvals with the same note, whichever the history has', () => {
+        const note = 'Nobody else looked at this: the ticket has no owner.';
+        const status = { pending_rituals: [], completed_rituals: ['a', 'b'].map(name => (
+            { name, attestation: { note: 'n', attested_at: '2026-11-01T00:00:00Z', approved_at: '2026-11-02T00:00:00Z', approved_by: null, approval_note: note } })) };
+        const line = (name) => ({ activity_type: 'ritual_approved', field_name: note, new_value: name, user_name: 'Nobody', created_at: '2026-11-02T00:00:00Z' });
+        const shown = (...has) => [...dom(renderTimeline({ activities: [created, ...has.map(line)], ritualStatus: status, issueId: 'i1' }, { ...fmt, formatText: a => a.new_value }))
+            .querySelectorAll('.timeline-event')].filter(e => e.querySelector('.timeline-note[open]')).map(e => e.querySelector('.timeline-text').textContent).sort();
+        for (const has of [[], ['a'], ['b'], ['a', 'b']]) expect(shown(...has)).toEqual(['a', 'b']);
+        expect(shown('b', 'before a rename')).toEqual(['b', 'before a rename']);
+    });
+
     it('rebuilds an attestation the activity page left out, so its note is not lost (review I1)', () => {
         const status = { pending_rituals: [], completed_rituals: [
             { name: 'changelog', attestation: { attested_by_name: 'agent', attested_at: '2026-11-01T00:00:00Z', approved_at: '2026-11-01T00:00:00Z', note: 'Old note' } },
