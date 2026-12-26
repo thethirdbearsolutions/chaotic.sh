@@ -1,0 +1,278 @@
+"""Moving attachments from the disk into the bucket (CHT-2714)."""
+import hashlib
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from oxyde import execute_raw
+
+from app.oxyde_models.attachment import OxydeAttachment
+from app.oxyde_models.stored_file import OxydeStoredFile
+from app.services import attachment_move, s3
+from app.services.attachment_move import run
+from app.services.attachment_service import AttachmentService, BlobStore
+from app.services.s3 import S3, StorageUnavailable
+
+from .test_attachment_bucket import (  # noqa: F401 -- the fixtures
+    DAY, GRACE, _begun_long_ago, _content, _down, _storage_is, bucket, settings_env,
+)
+from .test_attachments import JPEG, PNG, _temp_files, _upload
+
+pytestmark = pytest.mark.asyncio
+
+BACKEND = Path(__file__).resolve().parents[1]
+NAMES = ("ENDPOINT", "BUCKET", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _key(data):
+    return f"{_sha(data)[:2]}/{_sha(data)}"
+
+
+def _on_disk(*files):
+    return [BlobStore().path_for(_sha(data)).is_file() for data in files]
+
+
+def _clear_disk():
+    for data in (PNG, JPEG):
+        BlobStore().path_for(_sha(data)).unlink()
+
+
+@pytest_asyncio.fixture
+async def old(client, auth_headers, test_issue, bucket, settings_env):  # noqa: F811
+    """Two files attached before there was a bucket, one of them twice.
+    The settings are on again."""
+    was = {f"CHAOTIC_S3_{name}": os.environ[f"CHAOTIC_S3_{name}"] for name in NAMES}
+    settings_env(**dict.fromkeys(was, ""))
+    files = [(await _upload(client, auth_headers, test_issue.id, data)).json() for data in (PNG, JPEG, PNG)]
+    settings_env(**was)
+    assert bucket.keys() == [] and _on_disk(PNG, JPEG) == [True, True]
+
+    async def opens():
+        """Every attachment, not from the cache."""
+        cache = BlobStore().root / "cache"
+        for path in cache.iterdir() if cache.exists() else []:
+            path.unlink()
+        served = [await _content(client, auth_headers, file) for file in files]
+        assert [s.status_code for s in served] == [200] * 3
+        assert [s.content for s in served] == [PNG, JPEG, PNG]
+    return opens
+
+
+class TestMove:
+    async def test_every_file_is_copied_and_none_deleted(self, old, bucket, capsys):  # noqa: F811
+        assert await run() == 0
+
+        assert bucket.keys() == sorted([_key(PNG), _key(JPEG)]) and bucket.read(_key(PNG)) == PNG
+        assert _on_disk(PNG, JPEG) == [True, True] and _temp_files() == []
+        assert await OxydeStoredFile.objects.count() == 2
+        assert "Copied to the bucket and checked: 2 files" in capsys.readouterr().out
+        await old()
+
+    async def test_again_it_sends_nothing(self, old, monkeypatch, capsys):
+        await run()
+        monkeypatch.setattr(S3, "put", None)
+
+        assert await run() == 0
+        assert "0 files" in (out := capsys.readouterr().out) and "Already there: 2." in out
+
+    async def test_a_damaged_copy_is_sent_again(self, old, bucket):  # noqa: F811
+        await run()
+        bucket.write(_key(PNG), b"x" * len(PNG))
+
+        assert await run() == 0 and bucket.read(_key(PNG)) == PNG
+
+    async def test_a_damaged_file_on_the_disk_is_said_and_not_sent(
+        self, old, bucket, capsys, test_issue,  # noqa: F811
+    ):
+        BlobStore().path_for(_sha(PNG)).write_bytes(b"x" * len(PNG))
+
+        assert await run() == 1
+        assert bucket.keys() == [_key(JPEG)]
+        out = capsys.readouterr().out
+        assert f"{test_issue.identifier}: shot.png, {test_issue.identifier}: shot.png (the file on the disk is damaged" in out
+
+    async def test_a_file_that_is_nowhere_is_named_by_its_ticket(self, old, bucket, capsys, test_issue):  # noqa: F811
+        BlobStore().path_for(_sha(JPEG)).unlink()
+
+        assert await run() == 1
+        out = capsys.readouterr().out
+        assert "Neither on the disk nor in the bucket:" in out and f"{test_issue.identifier}: shot.png" in out
+        assert bucket.keys() == [_key(PNG)]
+
+    async def test_a_file_nobody_uses_is_not_copied(self, old, bucket):  # noqa: F811
+        await OxydeAttachment.objects.filter(sha256=_sha(JPEG)).delete()
+
+        assert await run() == 0 and bucket.keys() == [_key(PNG)]
+
+    async def test_an_outage_stops_it_and_it_can_go_on(self, old, bucket, monkeypatch, capsys):  # noqa: F811
+        monkeypatch.setattr(attachment_move, "_ASK_AFTER", 1)
+        with _storage_is(_down):
+            assert await run() == 1
+        assert "Run this again to go on" in capsys.readouterr().out and _on_disk(PNG, JPEG) == [True, True]
+
+        assert await run() == 0 and len(bucket.keys()) == 2
+
+    async def test_a_row_without_its_object_is_no_copy(self, old, bucket):  # noqa: F811
+        """As when it was killed between the two."""
+        with pytest.raises(StorageUnavailable), _storage_is(_down):
+            await AttachmentService().bucket.put(
+                BlobStore().path_for(_sha(PNG)), sha256=_sha(PNG), size=len(PNG))
+        assert await OxydeStoredFile.objects.count() == 1
+
+        assert await run() == 0 and len(bucket.keys()) == 2
+
+    async def test_a_file_the_database_forgot_is_written_down_again(self, old, bucket):  # noqa: F811
+        """After a backup from before the move was restored."""
+        await run()
+        _clear_disk()
+        await OxydeStoredFile.objects.filter(sha256=_sha(PNG)).delete()
+        await OxydeStoredFile.objects.filter(sha256=_sha(JPEG)).update(bucket="https://s3.example.com/old")
+        await old()
+
+        assert await run() == 0
+        rows = await OxydeStoredFile.objects.all()
+        assert {r.sha256 for r in rows} == {_sha(PNG), _sha(JPEG)}
+        assert {r.bucket for r in rows} == {AttachmentService().bucket.name}
+
+    @pytest.mark.parametrize("missing", [NAMES, NAMES[:1]])
+    async def test_without_a_whole_bucket_it_does_nothing(self, old, settings_env, missing, capsys):  # noqa: F811
+        settings_env(**{f"CHAOTIC_S3_{name}": "" for name in missing})
+
+        assert await run() == 1
+        assert "CHAOTIC_S3" in capsys.readouterr().out and _on_disk(PNG, JPEG) == [True, True]
+
+    async def test_one_the_storage_refuses_to_show_is_not_called_lost(self, old, settings_env, capsys):  # noqa: F811
+        await run()
+        _clear_disk()
+        settings_env(CHAOTIC_S3_SECRET_ACCESS_KEY="wrong")
+        capsys.readouterr()
+
+        assert await run() == 1
+        out = capsys.readouterr().out
+        assert "Neither" not in out and "Failed: 2 files" in out and "403" in out
+
+    async def test_nor_one_in_another_bucket(self, old, bucket, capsys):  # noqa: F811
+        await run()
+        _clear_disk()
+        for data in (PNG, JPEG):
+            bucket.delete(_key(data))
+        await OxydeStoredFile.objects.filter(size__gt=0).update(bucket="https://s3.example.com/old")
+        capsys.readouterr()
+
+        assert await run() == 1
+        out = capsys.readouterr().out
+        assert "Neither" not in out and "in another bucket: https://s3.example.com/old" in out
+
+    async def test_nor_one_that_is_damaged_there(self, old, bucket, capsys):  # noqa: F811
+        await run()
+        _clear_disk()
+        bucket.write(_key(PNG), b"x" * len(PNG))
+        capsys.readouterr()
+
+        assert await run() == 1
+        out = capsys.readouterr().out
+        assert "Neither" not in out and "damaged in the bucket, and not on the disk" in out
+
+    async def test_a_storage_that_loses_what_it_takes(self, old, monkeypatch, capsys):
+        async def take(*args, **kwargs):
+            pass
+
+        monkeypatch.setattr(S3, "put", take)
+
+        assert await run() == 1
+        out = capsys.readouterr().out
+        assert "checked: 0 files" in out and "took it, and then did not have it" in out
+
+    @pytest.mark.parametrize("after", [1, 2])
+    async def test_a_file_that_never_gets_through_does_not_hold_up_the_rest(
+        self, old, bucket, monkeypatch, capsys, after,  # noqa: F811
+    ):
+        monkeypatch.setattr(attachment_move, "_ASK_AFTER", after)
+        first = min(_sha(PNG), _sha(JPEG))
+        real = S3.put
+
+        async def put(self, key, path, *, sha256):
+            if sha256 == first:
+                raise StorageUnavailable("too slow")
+            await real(self, key, path, sha256=sha256)
+
+        monkeypatch.setattr(S3, "put", put)
+
+        assert await run() == 1
+        assert len(bucket.keys()) == 1 and "too slow" in capsys.readouterr().out
+
+    async def test_a_file_gets_longer_than_a_request(self, old, bucket, monkeypatch):  # noqa: F811
+        monkeypatch.setattr(s3, "TOTAL_SECONDS", 0)
+
+        assert await run() == 0 and len(bucket.keys()) == 2
+
+    async def test_it_needs_no_room_on_the_disk(self, old, bucket, monkeypatch):  # noqa: F811
+        def full(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(Path, "mkdir", full)
+        root = BlobStore().root
+        before = sorted(root.rglob("*"))
+
+        assert await run() == 0 and len(bucket.keys()) == 2
+        assert sorted(root.rglob("*")) == before
+
+    async def test_a_database_of_another_version(self, old, bucket):  # noqa: F811
+        """As its own process, which opens the database itself."""
+        await execute_raw("DELETE FROM oxyde_migrations WHERE name = (SELECT MAX(name) FROM oxyde_migrations)")
+
+        ran = subprocess.run([sys.executable, "-m", "app.services.attachment_move", "move"], cwd=BACKEND,
+                             env=os.environ, capture_output=True, text=True)
+
+        assert ran.returncode == 1 and "chaotic system upgrade" in ran.stdout and "Traceback" not in ran.stderr
+        assert bucket.keys() == []
+
+
+_STEPS = """
+import os, signal, sys
+from app.services import attachment_move, attachment_bucket
+from app.services.s3 import S3
+
+step, seen = int(sys.argv[1]), 0
+
+def killed_around(owner, name):
+    real = getattr(owner, name)
+    def count():
+        global seen
+        seen += 1
+        if seen == step:
+            os.kill(os.getpid(), signal.SIGKILL)
+    async def wrapped(*a, **k):
+        count()
+        done = await real(*a, **k)
+        count()
+        return done
+    setattr(owner, name, wrapped)
+
+killed_around(S3, "put")
+killed_around(S3, "get")
+killed_around(attachment_bucket.AttachmentBucket, "_expect")
+attachment_move.command_line(sys.argv[2:])
+"""
+
+
+async def test_killed_at_any_step_every_file_opens_and_it_can_go_on(old, bucket):  # noqa: F811
+    """As a process of its own, killed at each step in turn."""
+    for step in range(1, 100):
+        ran = subprocess.run([sys.executable, "-c", _STEPS, str(step), "move"], cwd=BACKEND, env=os.environ,
+                             capture_output=True, text=True)
+        await old()
+        assert _on_disk(PNG, JPEG) == [True, True]
+        if ran.returncode != -signal.SIGKILL:
+            break
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert step > 5 and len(bucket.keys()) == 2
+    assert "Already there: 2" in ran.stdout

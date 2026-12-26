@@ -13,10 +13,7 @@ from unittest.mock import patch
 import boto3
 import httpx
 import pytest
-from moto import settings as moto_settings
-from moto.core.authorization import ActionAuthenticatorMixin
 from moto.s3.models import s3_backends
-from moto.server import ThreadedMotoServer
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -41,29 +38,6 @@ SHA = hashlib.sha256(PNG).hexdigest()
 KEY = f"{SHA[:2]}/{SHA}"
 DAY = timedelta(days=1)
 GRACE = timedelta(seconds=ORPHAN_GRACE_SECONDS)
-
-
-@pytest.fixture(scope="session")
-def storage():
-    """An S3 server with one user, to whom alone it answers."""
-    server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
-    server.start()
-    url = "http://%s:%s" % server.get_host_and_port()
-    root = {"region_name": "us-east-1", "endpoint_url": url, "aws_access_key_id": "a", "aws_secret_access_key": "b"}
-    iam = boto3.client("iam", **root)
-    iam.create_user(UserName="chaotic")
-    iam.put_user_policy(
-        UserName="chaotic", PolicyName="files",
-        PolicyDocument='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}',
-    )
-    key = iam.create_access_key(UserName="chaotic")["AccessKey"]
-    user = {**root, "aws_access_key_id": key["AccessKeyId"], "aws_secret_access_key": key["SecretAccessKey"]}
-    boto3.client("s3", **root).create_bucket(Bucket="files")
-    ActionAuthenticatorMixin.request_count = 0
-    before, moto_settings.INITIAL_NO_AUTH_ACTION_COUNT = moto_settings.INITIAL_NO_AUTH_ACTION_COUNT, 0
-    yield user
-    moto_settings.INITIAL_NO_AUTH_ACTION_COUNT = before
-    server.stop()
 
 
 class Bucket:

@@ -1,7 +1,7 @@
 """System commands for self-hosted server management.
 
 The system commands manage the lifecycle of a local Chaotic server installation:
-install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, audit.
+install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, attachments, audit.
 
 There is no standalone `migrate` command -- migrations run automatically
 inside install/upgrade -- and no `uninstall` command.
@@ -1205,7 +1205,8 @@ _upgrade_lock_previous_handlers: dict[int, object] = {}
 # `chaotic system `. Read back only if it is one of these, so a garbled
 # or foreign file never ends up in the refusal message.
 UPGRADE_LOCK_LABELS = ("upgrade", "reconfigure", "install", "start", "stop", "backup",
-                       "backup --restore", "config set", "config unset", "config adopt")
+                       "backup --restore", "config set", "config unset", "config adopt",
+                       "attachments move-to-bucket")
 # Holders that can sit at a confirmation prompt, holding the lock.
 _UPGRADE_LOCK_PROMPTING = ("upgrade", "reconfigure", "install")
 # How many times a lock file deleted or replaced between our open and our
@@ -5313,6 +5314,79 @@ def system_backup(list_mode, restore_timestamp, no_copy, even_if_damaged):
     else:
         console.print("[red]Failed to create backup.[/red]")
         raise SystemExit(1)
+
+
+# --- Attachments in a bucket (CHT-2714) -------------------------------------
+
+
+@system.group("attachments")
+def system_attachments():
+    """Move attachments from this machine's disk into the bucket.
+
+    For a server whose CHAOTIC_S3_* settings are set, and which was
+    restarted since. The server keeps running, and every attachment opens
+    before, during and after.
+    """
+
+
+_STOPPING_SEC = 10
+
+
+def _move_attachments(label: str, *args: str) -> None:
+    """Run the backend's side of it, with the environment the server gets."""
+    if not is_server_installed():
+        console.print("[red]Chaotic server is not installed.[/red]")
+        raise SystemExit(1)
+    backend = PROJECT_DIR / "backend"
+    if not (backend / "app" / "services" / "attachment_move.py").exists():
+        console.print("[red]The installed server is too old for this. Upgrade it first: chaotic system upgrade[/red]")
+        raise SystemExit(1)
+    # Not while an upgrade replaces the code or a restore the database.
+    _refuse_if_upgrade_locked(label)
+    server_info = _require_installed()
+    unit = _service_file_env()
+    settings = _setting_env(unit) if unit is not None else server_settings.valid_settings(server_info)
+    # What this shell happens to have set is not the server's, which knows
+    # CHAOTIC_X as X too.
+    env = {k: v for k, v in os.environ.items()
+           if not {k.upper(), f"CHAOTIC_{k.upper()}"} & server_settings.KNOWN.keys()}
+    env.update(settings)
+    env.update(_setting_env({name: value for name, (value, _) in _dropin_env().items()}))
+    env["DATABASE_URL"] = f"sqlite+aiosqlite:///{DATABASE_PATH}"
+    try:
+        proc = subprocess.Popen(
+            ["uv", "run", "--frozen", "--no-sync", "python", "-m", "app.services.attachment_move", *args],
+            cwd=backend, env=env,
+            # It keeps the lock until it ends, even if this is killed.
+            pass_fds=upgrade_lock_pass_fds(),
+        )
+    except OSError as e:
+        console.print(f"[red]Could not run it: {esc(e)}[/red]")
+        raise SystemExit(1)
+    try:
+        code = proc.wait()
+    except KeyboardInterrupt:
+        # Ctrl-C reached it too, and it says so itself; a signal to this
+        # process alone did not. Not back to the prompt before it has ended.
+        try:
+            code = proc.wait(timeout=_STOPPING_SEC)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            proc.terminate()
+            code = proc.wait()
+    raise SystemExit(code if code >= 0 else 128 - code)
+
+
+@system_attachments.command("move-to-bucket")
+@_releases_upgrade_lock
+def system_attachments_move():
+    """Copy the attachments on this disk into the bucket.
+
+    Each file is read back from there and checked. Nothing is deleted from
+    the disk. Stop it whenever you like and run it again: it goes on with
+    what is missing. It also says which attachments have no file in either
+    place.
+    """
+    _move_attachments("attachments move-to-bucket", "move")
 
 
 # --- Server settings (CHT-1592) -------------------------------------------

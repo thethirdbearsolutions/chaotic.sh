@@ -130,13 +130,19 @@ class AttachmentBucket:
         told in time."""
         self.s3.check()
         try:
-            async with asyncio.timeout(s3.TOTAL_SECONDS), _lock(sha256):
+            async with asyncio.timeout(self.s3.seconds or s3.TOTAL_SECONDS), _lock(sha256):
                 elsewhere = await self._expect(sha256, size)
                 await self.s3.put(self._key(sha256), path, sha256=sha256)
                 if elsewhere:  # until now
                     await OxydeStoredFile.objects.filter(sha256=sha256).update(bucket=self.name)
         except TimeoutError as exc:
             raise StorageUnavailable(f"{sha256} was not stored in time") from exc
+
+    async def adopt(self, sha256: str, size: int) -> None:
+        """Write down a file that was found here, though the row does not
+        say so."""
+        if await self._expect(sha256, size):
+            await OxydeStoredFile.objects.filter(sha256=sha256).update(bucket=self.name)
 
     async def _expect(self, sha256: str, size: int) -> bool:
         """Write down that the file will be here, used now. True if so far
@@ -178,6 +184,11 @@ class AttachmentBucket:
             fetching.add_done_callback(lambda task: _fetched(final, task))
         await asyncio.shield(fetching)
         return final
+
+    async def check(self, sha256: str, size: int) -> None:
+        """Read all of the file, and keep nothing. Raises ObjectMissing or
+        OtherBytes if it is not there."""
+        await self.s3.get(self._key(sha256), None, sha256=sha256, size=size)
 
     async def _fetch(self, sha256: str, size: int) -> None:
         part = self.tmp / f"{uuid.uuid4().hex}.part"
