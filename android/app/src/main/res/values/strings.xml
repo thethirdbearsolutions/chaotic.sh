@@ -99,7 +99,7 @@
     <string name="sprint_empty">No sprints to show yet. Pull to refresh.</string>
     <string name="sprint_points">%1$d of %2$d points spent</string>
     <string name="sprint_points_unlimited">%1$d points spent, no budget</string>
-    <string name="sprint_limbo">Closing, waiting on rituals: %1$s</string>
+    <string name="sprint_limbo">Closing, waiting on its rituals.\n%1$s</string>
     <string name="sprint_limbo_unnamed">Closing, waiting on its rituals.</string>
     <string name="sprint_arrears">Over budget by %1$d points. Tickets cannot move to in progress, done or canceled until this sprint is closed.</string>
 
