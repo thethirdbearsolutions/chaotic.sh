@@ -4483,7 +4483,8 @@ def system_uninstall(ctx, keep_data, yes):
     # would keep it broken.
     if UPGRADE_JOURNAL.exists() and keep_data is not False:
         raise Fail("An upgrade did not finish, so the data isn't in a state worth keeping yet.", "upgrade_unfinished",
-                   "Run `chaotic system upgrade` to finish it, then uninstall; or uninstall with --delete-data.")
+                   "Run `chaotic system upgrade` to finish it, then uninstall. To drop the data instead, "
+                   f"copy {DATA_DIR} somewhere safe first: --delete-data deletes it, backups and all.")
 
     # Before the questions, so nobody answers them for nothing: not while
     # an upgrade, backup or another system command is at work.
