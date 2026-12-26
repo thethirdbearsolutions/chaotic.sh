@@ -6,7 +6,7 @@ import { type How } from './kinds.ts';
 import { loadThread } from './load.ts';
 import { flush, renamed, reply } from './writing.ts';
 import { current, decisionOn, first, second, targets, pickAssignee, pickEpic, pickEstimate, pickKind, pickLabels, pickPriority, pickSprint, pickRepeat, pickStatus, real, type Decision } from './commands.tsx';
-import { byName, unplaced, type Line } from './desk.ts';
+import { asker, unplaced, type Line } from './desk.ts';
 import { Prose, Shown, Writing, type Hand } from './editor.tsx';
 import { mark } from './files.ts';
 import { land, listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
@@ -30,7 +30,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
     const same = born.current;
     const scroller = useRef<HTMLDivElement>(null);
     const kids = [...childrenOf(i.id)].sort((a, b) => statusRank[a.status] - statusRank[b.status] || priorityRank[a.priority] - priorityRank[b.priority]);
-    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', asker = wants && (wants.requested_by ?? byName(data, wants.requested_by_name, i.assignee_id));
+    const wants = data.approvals.get(i.id)?.[0], desk = where().view === 'desk', from = wants && asker(data, wants, i);
     const over = kids.filter((k) => !isOpen(k)).length;
     useLayoutEffect(() => { land(scroller.current!); }, [same]);
     const whole = useRef<HTMLElement>(null);
@@ -53,7 +53,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                     {/* What was asked for stays the same field when an approval comes or goes. */}
                     <div className={wants ? 'beside' : undefined}>
                         <section>{wants && <h3>What was asked for</h3>}<Description key={`d${same}`} issue={i} /></section>
-                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{asker && <Face id={asker} />}{wants.requested_by_name}{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}</h3>
+                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{from && <Face id={from} />}{wants.requested_by_name}{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}</h3>
                             {wants.ritual_prompt && <p className="note">“{wants.ritual_name}” asks: {wants.ritual_prompt}</p>}
                             {wants.attestation_note ? <Prose md={wants.attestation_note} /> : <p className="note">Nothing yet. It waits for your word.</p>}</section>}
                     </div>

@@ -74,11 +74,13 @@ describe('what needs you', () => {
         const i = issue({ assignee_id: 'bob' }), w = (x: Partial<Approval>) => world([i], { approvals: new Map([[i.id, [approval('Rook', x)]]]) });
         for (const mode of ['gate', 'review'] as const) expect(at(w({ approval_mode: mode }), i.id)).toMatchObject({ kind: 'approve', who: 'rook', line: 'Rook asks for your approval, with nothing else on' });
     });
+    it('goes by who the server says it was, not by the name or by who sent it back before', () => {
+        const i = issue(), a = approval('Rook', { requested_by: 'rook-2' }), back = entry('gate_rejected', i, 'no tests', { ritual_id: 'r', source_user_id: 'bob' });
+        for (const inbox of [[], [back]]) expect(desk(world([i], { inbox, approvals: new Map([[i.id, [a]]]) }))[0].who).toBe('rook-2');
+    });
     it('has nothing for somebody who may not approve, and doesn’t call the one who waits quiet', () => {
         const i = issue({ status: 'in_progress', assignee_id: 'wren', updated_at: h(9) });
         expect(desk(world([i], { waiting: new Map([[i.id, [approval('Wren')]]]) }))).toEqual([]);
-        // The server says which one it was: whoever else has that name isn't asked about.
-        expect(desk(world([i], { approvals: new Map([[i.id, [approval('Rook', { requested_by: 'rook-2' })]]]) }))[0].who).toBe('rook-2');
         expect(desk(world([i]))).toMatchObject([{ kind: 'quiet' }]);
     });
     it('takes a person who mentions you at their word, question mark or not', () => {

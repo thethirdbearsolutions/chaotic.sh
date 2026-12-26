@@ -2,6 +2,7 @@
 import pytest
 
 from app.enums import SprintStatus
+from app.oxyde_models.document import OxydeDocument
 
 
 async def _create(client, headers, project_id, **fields):
@@ -640,3 +641,7 @@ async def test_epic_overview_leaves_out_documents_the_caller_cannot_open(
     monkeypatch.setattr(epic_overview, "can_access_document", deny_hidden)
     data = (await client.get(f"/api/issues/{goal['id']}/epic-overview", headers=h)).json()
     assert [d["title"] for d in data["documents"]] == ["Open"]
+    # Whoever wrote it may have deleted their account.
+    await OxydeDocument.objects.filter(id=ids[0]).update(author_id=None)
+    [doc] = (await client.get(f"/api/issues/{goal['id']}/epic-overview", headers=h)).json()["documents"]
+    assert doc["author_id"] is doc["author"] is doc["author_name"] is None
