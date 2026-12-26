@@ -64,6 +64,7 @@ class OwnerService:
         """``user_id``: already checked to be someone who may work in the
         project, or to have a part of it."""
         sent = change.model_dump(exclude_unset=True)
+        unless_changed, made_from = "if_updated_at" in sent, sent.pop("if_updated_at", None)
         for paths in ("builds", "reviews", "always_review"):
             if paths in sent:
                 sent[paths] = json.dumps(sent[paths] or [], ensure_ascii=False)
@@ -71,6 +72,10 @@ class OwnerService:
         async with atomic():
             kept = await self._row(project.id, user_id)
             self._check_may_change(kept, actor, admin)
+            if unless_changed and made_from != (kept.updated_at if kept else None):
+                raise HTTPException(409, {
+                    "error_code": "owner_changed",
+                    "message": "What they look after has changed since you read it, so nothing was saved. Read it again first."})
             row = kept or OxydeProjectOwner(project_id=project.id, user_id=user_id)
             reviewed, built = _reviewed(kept), _built(kept)
             for field, value in sent.items():
