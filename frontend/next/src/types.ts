@@ -31,8 +31,6 @@ export interface Entry {
 }
 /** A line on the desk that you have put away, and what it said then. */
 export interface Aside { id: string; away: boolean; at: string; /** When it was last about something new, by the server's clock. */ news?: string }
-/** A sprint's ritual that its pause still waits for (CHT-2669). An older server doesn't say who may answer, or who has it. */
-export interface Owed { id: string; name: string; approval_mode: 'auto' | 'review' | 'gate'; who_may_answer?: string | null; attestation: { approved_at: string | null } | null; claim?: { user?: { name: string } | null } | null }
 export interface Approval {
     ritual_id: string; ritual_name: string; ritual_prompt: string; trigger: string; approval_mode: 'review' | 'gate';
     /** An older server gives only the name. */ requested_by?: string | null; requester?: Principal | null; requested_by_name: string; requested_at: string | null; attestation_note: string | null; rejected_at: string | null;

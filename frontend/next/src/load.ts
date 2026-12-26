@@ -6,7 +6,7 @@ import { later as soon } from './later.ts';
 import { changed, learned } from './redraw.ts';
 import { api, orNull } from './server.ts';
 import { shelf } from './shelf.ts';
-import type { Activity, Approval, Comment, Entry, FileOn, Issue, Label, Owed, Paper, Person, Project, Relation, Sprint, Tie } from './types.ts';
+import type { Activity, Approval, Comment, Entry, FileOn, Issue, Label, Paper, Person, Project, Relation, Sprint, Tie } from './types.ts';
 
 export const load = {
     async issues() {
@@ -27,11 +27,7 @@ export const load = {
     },
     async sprints() {
         const asked = changes.ask();
-        const all = (await Promise.all(data.projects.map((p) => api<Sprint[]>('GET', `/projects/${p.id}/sprints`)))).flat();
-        // Only of a project that's in limbo. Without an answer, the sprints are still true.
-        data.owed = new Map(await Promise.all(all.filter((s) => s.limbo).map(async (s): Promise<[string, Owed[]]> =>
-            [s.project_id, (await api<{ pending_rituals: Owed[] }>('GET', `/rituals/limbo?project_id=${s.project_id}`).catch(() => null))?.pending_rituals ?? data.owed.get(s.project_id) ?? []])));
-        changes.takeAll('sprint', all, asked, () => true);
+        changes.takeAll('sprint', (await Promise.all(data.projects.map((p) => api<Sprint[]>('GET', `/projects/${p.id}/sprints`)))).flat(), asked, () => true);
     },
     async blockers() {
         const asked = changes.ask();

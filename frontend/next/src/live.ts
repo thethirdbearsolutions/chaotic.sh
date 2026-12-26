@@ -123,7 +123,5 @@ function hear(m: { type: string; entity: string; data: any }) {
     else if (entity === 'inbox') refresh('needs');
     else if (entity === 'sprint') refresh('sprints');
     else if (entity === 'label') refresh('labels');
-    // One of a sprint's own: somebody has it, or has answered it.
-    else if (entity === 'attestation' && d.sprint_id) refresh('needs', 'sprints');
     else if (entity === 'ritual' || entity === 'attestation') refresh('needs');
 }

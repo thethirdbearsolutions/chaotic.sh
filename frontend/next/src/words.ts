@@ -1,5 +1,5 @@
 /** What things are called, in one place, in the order people read them. */
-import type { Issue, Kind, Owed, Priority, Status } from './types.ts';
+import type { Issue, Kind, Priority, Status } from './types.ts';
 
 /** What to say when a step was taken back, or done again: all of it, part of it (`some`), or none. */
 export const turned = (undid: boolean, did: 'all' | 'some' | 'none') => (undid ? { all: 'Undone', some: 'Only partly undone', none: 'Could not undo' } : { all: 'Done again', some: 'Only partly done again', none: 'Could not do again' })[did];
@@ -58,10 +58,4 @@ export function match(i: Issue, words: string[]) {
         else return 0;
     }
     return score + (i.status === 'done' || i.status === 'canceled' ? 0 : 4) + 3 * Math.max(0, 1 - (Date.now() - +new Date(i.updated_at)) / 864e5 / 120);
-}
-
-/** What a ritual of a sprint in limbo still needs, and from whom (CHT-2669). */
-export function needed(r: Owed): string {
-    if (r.attestation) return r.approval_mode === 'gate' ? 'answered; a team admin completes it next' : 'answered; a team admin approves it next';
-    return r.claim ? `${r.claim.user?.name ?? 'somebody'} is answering it` : r.who_may_answer ?? 'not answered yet';
 }
