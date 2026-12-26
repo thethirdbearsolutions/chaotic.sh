@@ -612,17 +612,21 @@ def likely_meant(ref: str, other_ref: str, other_name: str | None) -> bool:
     or extra prefix, or that owner's name? Two different prefixes
     (`web:search`, `app:search`) are two owners on purpose, and so are two
     numbers (`w:1-11`, `w:11-1`)."""
-    (*prefix, last), (*other_prefix, other_last) = (list(map(_plain, r.split(":"))) for r in (ref, other_ref))
-    short, long = sorted((prefix, other_prefix), key=len)
-    if _plain(ref) == _plain(other_ref) != "":
+    parts, other = ([p for p in map(_plain, r.split(":")) if p] for r in (ref, other_ref))
+    if not parts or not other:
+        return False
+    # `app-search` for `app:search`; but `a:b-c` and `a-b:c` are two.
+    if 1 in (len(parts), len(other)) and _plain(ref) == _plain(other_ref):
         return True
+    (*prefix, last), (*other_prefix, other_last) = parts, other
+    short, long = sorted((prefix, other_prefix), key=len)
     # A prefix agrees with none at all, or when it is the end of the other.
-    return last != "" and long[len(long) - len(short):] == short and last in (other_last, _plain(other_name or ""))
+    return long[len(long) - len(short):] == short and last in (other_last, _plain(other_name or ""))
 
 
 def _plain(text: str) -> str:
     """Without case or separators, but for one that keeps two numbers apart."""
-    return re.sub(r"[-_:]+", "-", re.sub(r"(?<!\d)[-_:]+|[-_:]+(?!\d)", "", normalize_name(text)))
+    return re.sub(r"(?<!\d)-|-(?!\d)", "", normalize_name(re.sub(r"[-_:\s]+", "-", text)))
 
 
 def without_ref_tail(name: str, external_ref: str) -> str:

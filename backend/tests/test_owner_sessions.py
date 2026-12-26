@@ -271,6 +271,11 @@ async def test_only_an_owner_the_caller_could_wake_is_named(client, key, auth_he
     ("w:1-11", "w:11-1", None, False),
     ("w:1-11", "w:1_11", None, True),
     ("v1-1", "v11", None, False),
+    ("app:v11", "app:v1-1", "V1 1", False),
+    ("shop-admin:api", "shop:admin-api", "Admin Api", False),
+    (":search", "app:search", "Search", True),
+    ("w:1--2", "w:12", None, False),
+    ("w:1--2", "w:1-2", None, True),
 ])
 def test_what_is_likely_a_slip(ref, other, name, likely):
     assert likely_meant(ref, other, name) is likely
