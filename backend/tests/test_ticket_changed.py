@@ -101,7 +101,9 @@ async def test_an_epic_that_follows_its_children(told, test_issue, test_user):
     await OxydeIssue.objects.filter(id=test_issue.id).update(parent_id=epic.id)
     await IssueService().update(
         await OxydeIssue.objects.get(id=test_issue.id), IssueUpdate(status=IssueStatus.TODO), user_id=test_user.id)
-    assert told == [*_followed(epic), *_followed(test_issue)]
+    asked, *shown = _followed(test_issue)
+    # The epic's reviewers once, because of the ticket: that it follows changes nothing for them (CHT-2653).
+    assert told == [*_followed(epic, reviewers=False), asked, ("reviewers", epic.project_id, epic.id), *shown]
 
 
 async def test_a_move_to_another_project(told, test_issue, test_project, test_user):

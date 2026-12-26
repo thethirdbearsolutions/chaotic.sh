@@ -344,6 +344,11 @@ async def _apply(issues, plan, source, target, start, old_parent_id, open_intent
                 raise
             if i.id == issues[0].id and old_parent_id:
                 await OxydeIssue.objects.filter(id=i.id).update(parent_id=None)
+                # What was under a ticket still says who worked on that (CHT-2653).
+                await OxydeIssueActivity.objects.create(
+                    issue_id=i.id, user_id=user_id, activity_type=ActivityType.UPDATED,
+                    field_name="parent_id", old_value=old_parent_id,
+                )
 
             await OxydeIssueActivity.objects.create(
                 issue_id=i.id,
