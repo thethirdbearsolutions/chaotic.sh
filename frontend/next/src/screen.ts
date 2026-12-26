@@ -1,5 +1,7 @@
 /** What is on the screen: where you are, what is open over it, and what each list remembers. */
-import { changed, changes, data, isNew, issueOf, toast } from './data.ts';
+import { changes, data, isNew, issueOf } from './data.ts';
+import { changed } from './redraw.ts';
+import { toast } from './toasts.ts';
 import type { Line } from './desk.ts';
 import type { Issue, Patch } from './types.ts';
 

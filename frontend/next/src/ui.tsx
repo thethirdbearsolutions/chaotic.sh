@@ -1,6 +1,9 @@
 /** The few parts everything is made of. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { changed, data, dismiss, gate, toasts, undo, useData } from './data.ts';
+import { gate, undo } from './acts.ts';
+import { data } from './data.ts';
+import { changed, useData } from './redraw.ts';
+import { dismiss, toasts } from './toasts.ts';
 import { called } from './known.ts';
 import { screen, show, type Item, type MenuSpec } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';

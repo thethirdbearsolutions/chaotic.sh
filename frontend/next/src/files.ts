@@ -6,7 +6,7 @@
  */
 import { data } from './data.ts';
 import { file } from './server.ts';
-import { toast } from './data.ts';
+import { toast } from './toasts.ts';
 
 /** What may be shown on the page. Anything else is saved, never opened here. */
 const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];

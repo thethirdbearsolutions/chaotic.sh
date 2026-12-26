@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from 'vitest';
-import { about, changes, data, loadPaper, remarkOn } from './data.ts';
+import { remarkOn } from './acts.ts';
+import { changes, data } from './data.ts';
+import { loadPaper } from './load.ts';
+import { about } from './news.ts';
 import type { Comment, Entry, Paper } from './types.ts';
 
 const settle = async () => { for (let n = 0; n < 20; n++) await Promise.resolve(); await new Promise((r) => setTimeout(r)); };

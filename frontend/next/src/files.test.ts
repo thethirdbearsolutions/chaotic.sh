@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const file = vi.hoisted(() => vi.fn());
 vi.mock('./server.ts', async (real) => ({ ...(await real<object>()), file }));
-vi.mock('./data.ts', () => ({ data: { files: new Map() }, toast: vi.fn() }));
+vi.mock('./data.ts', () => ({ data: { files: new Map() } }));
+vi.mock('./toasts.ts', () => ({ toast: vi.fn() }));
 import { again, fileOf, mark, open, show } from './files.ts';
 
 const A = '11111111-2222-3333-4444-555555555555', at = (id: string) => `/api/attachments/${id}/content`;

@@ -55,6 +55,27 @@ the same request, which is refused if somebody has changed the labels meanwhile,
 and then asked again with theirs kept. What the server refused is named, with the
 reason, and a button selects just those.
 
+## Where the data lives
+
+Each file is built only on those above it (`src/circles.test.ts`):
+
+| | |
+|---|---|
+| `redraw.ts` | tells the page something is different |
+| `toasts.ts` | the line that says what just happened |
+| `kinds.ts` | what each kind of thing is: how it's sent, read and undone |
+| `data.ts` | what's held, and what a screen may ask of it |
+| `shelf.ts` | yesterday's copy, kept in the browser |
+| `load.ts` | asks the server, and asks again when things may have changed |
+| `writing.ts` | what is being written, until it's sent |
+| `live.ts` | the open line: what others do, as they do it; and which team it's for |
+| `acts.ts` | every way a screen may change something |
+| `news.ts` | puts into words what was undone or refused, and why; asks what a ritual wants |
+| `visit.ts` | opening the page, being away, closing it, signing out |
+
+`data.ts` is made of the kinds, and they need the data, so it hands itself to
+them. What's further down is told through `tell`.
+
 ## Every change goes through one place
 
 `src/changes.ts` keeps three things apart, for any kind of thing:
