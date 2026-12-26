@@ -1050,6 +1050,22 @@ async def test_a_few_that_fail_leave_the_others_asked(between, crew, test_user):
 
 
 @pytest.mark.asks_by_hand("the asking fails on purpose")
+async def test_a_request_is_not_saved_when_the_asking_fails(part, crew, ticket, attest, monkeypatch):
+    from app.db.transactions import atomic
+    from app.services import ticket_changed
+
+    async def fails(_waits):
+        raise RuntimeError("no")
+    await attest(crew["Ada"])
+    monkeypatch.setattr(who_is_asked, "correct", fails)
+    with pytest.raises(RuntimeError, match="no"):
+        async with atomic():
+            await OxydeIssue.objects.filter(id=ticket.id).update(title="Changed")
+            await ticket_changed.ask_though_canceled(ticket)
+    assert (await OxydeIssue.objects.get(id=ticket.id)).title != "Changed"
+
+
+@pytest.mark.asks_by_hand("the asking fails on purpose")
 async def test_it_stops_when_it_gets_no_turn_to_write(between, crew, test_user):
     from app.db.write_queue import WriterBusy
 
