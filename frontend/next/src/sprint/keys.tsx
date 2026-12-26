@@ -8,7 +8,7 @@ import { live, tell, type Question } from './live.ts';
 import { look, roomPath, stop, type Look } from './parts.tsx';
 
 /** The place to type, in whatever room is on the screen. */
-export const talkBox = { focus: () => {} };
+export const talkBox = { focus: () => {}, /** You were asked for a yes, and haven't said it. */ why: false };
 /** The question you're writing the answer to, and the words so far. */
 export const answering = { id: null as string | null, words: new Map<string, string>() };
 /** Take it, if nobody has, and start writing. */

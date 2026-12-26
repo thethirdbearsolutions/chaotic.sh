@@ -66,7 +66,7 @@ function Side({ version: _ }: { version: number }) {
                     {item(`/next/${x.key}/going`, 'How it’s going', <Icon is="going" />, w.view === 'going', undefined, 'going')}
                     {item(`/next/${x.key}/triage`, 'Triage', <Icon is="triage" />, w.view === 'triage', news, 'triage')}
                     {item(`/next/${x.key}/active`, 'Issues', <Icon is="list" />, ['active', 'backlog', 'all', 'issue'].includes(w.view), undefined, 'active')}
-                    {item(`/next/${x.key}/sprint`, 'Sprint', <Icon is="sprint" />, w.view === 'sprint', undefined, 'current')}
+                    {item(`/next/${x.key}/sprint`, data.sprints.find((s) => s.project_id === x.id && s.status === 'active')?.budget === null ? 'Finished' : 'Sprint', <Icon is="sprint" />, w.view === 'sprint', undefined, 'current')}
                 </>}
                 <OpenRooms project={x.id} />
             </section>)}

@@ -63,6 +63,8 @@ export const paint = (g: Goal) => (g.hue === null ? 'var(--upkeep)' : `oklch(var
 const epicsOf = (project: string) => [...data.issues.values()].filter((i) => i.project_id === project && i.issue_type === 'epic').sort((a, b) => a.number - b.number);
 const SHIRTS: Record<number, string> = { 1: 'XS', 2: 'S', 3: 'M', 5: 'L', 8: 'XL' };
 export const sizeOf = (project: string, n: number | null | undefined) => (n == null ? '' : data.projects.find((p) => p.id === project)?.estimate_scale === 'tshirt' ? SHIRTS[n] ?? points(n) : points(n));
+/** The same where there's a budget to spend, so that what it cost is never left to guess: a letter says how many points, and no size is one. */
+export const costOf = (project: string, n: number | null | undefined) => { const s = sizeOf(project, n); return !s ? 'no size, 1 point' : s === points(n!) ? s : `${s}, ${points(n!)}`; };
 /** Each epic in the project keeps its colour, whatever the sprint. */
 export function goalOf(project: string, id: string | null | undefined): Goal {
     const all = epicsOf(project);
@@ -98,7 +100,7 @@ export const dayName = (at: number) => { const d = (x: number) => new Date(x).to
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' });
 export const things = (n: number) => `${n} ${n === 1 ? 'thing' : 'things'}`;
 const HOUR = 3600e3;
-export const span = (ms: number) => { const h = ms / HOUR; return h < 1 ? `${Math.max(1, Math.round(ms / 6e4))} minutes` : h < 36 ? `${Math.round(h)} ${Math.round(h) === 1 ? 'hour' : 'hours'}` : `${Math.round(h / 24)} days`; };
+export const span = (ms: number) => { const h = ms / HOUR; return h < 1 ? `${Math.max(1, Math.round(ms / 6e4))} ${ms < 9e4 ? 'minute' : 'minutes'}` : h < 36 ? `${Math.round(h)} ${Math.round(h) === 1 ? 'hour' : 'hours'}` : `${Math.round(h / 24)} days`; };
 /** How it has gone, in a sentence: bursts, and the quiet between them. */
 export function pace(all: Piece[], budget = true): string {
     if (!all.length) return 'Nothing has been finished in it yet.';

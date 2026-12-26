@@ -33,10 +33,10 @@ export function Talk({ room, asked = [] }: { room: Room; /** The pause's questio
         if (stuck.current) toEnd(); else if (more > 0) setBelow((n) => n + more);
         if (said.length) live.read.set(room.id, said.at(-1)!.created_at);
     }, [lines.length]);
-    useEffect(() => { talkBox.focus = () => field.current?.focus(); return () => { talkBox.focus = () => {}; }; }, []);
+    useEffect(() => { talkBox.focus = () => field.current?.focus(); return () => { talkBox.focus = () => {}; talkBox.why = false; }; }, []);
     const send = async () => {
         const say = text.trim(); if (!say) return;
-        setText(''); words.delete(room.id); stuck.current = true;
+        setText(''); talkBox.why = false; words.delete(room.id); stuck.current = true;
         // What you were told of it is dealt with then, as on a document. Only what you've had in front of you.
         const read = new Set(said.map((c) => c.id)), told = data.inbox.filter((e) => e.document_id === room.id && e.kind === 'mention' && (!e.comment_id || read.has(e.comment_id)));
         try { await tell('POST', `/documents/${room.id}/comments`, { content: say }); for (const e of told) void tell('POST', `/inbox/${e.id}/archive`).catch(() => {}); } catch (e) { setText(say); toast('That wasn’t said', { detail: (e as Error).message, bad: true }); }
@@ -70,7 +70,7 @@ export function Talk({ room, asked = [] }: { room: Room; /** The pause's questio
             {over ? <p className="shut note">This room has ended. What was said stays here.</p> : (
                 <form className="mouth" onSubmit={(e) => { e.preventDefault(); void send(); }}>
                     <Face id={data.me} size={26} />
-                    <textarea ref={field} rows={1} value={text} aria-label="Say something" placeholder={inIt ? 'Say something…' : 'Say something, and you’re in the room…'} onChange={(e) => { setText(e.target.value); words.set(room.id, e.target.value); }}
+                    <textarea ref={field} rows={1} value={text} aria-label="Say something" placeholder={talkBox.why ? 'What has to change before you say yes? It waits until you do…' : inIt ? 'Say something…' : 'Say something, and you’re in the room…'} onChange={(e) => { setText(e.target.value); words.set(room.id, e.target.value); }}
                         onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); field.current!.blur(); } }} />
                     {text.trim() ? <button className="main">Say it <Keys of="sayit" /></button> : <Keys of="speak" />}
                 </form>
@@ -95,9 +95,9 @@ export function Questions({ asked, next, room }: { room?: Room; asked: Question[
                     {!a && q.approval_mode !== 'auto' && <p>{q.approval_mode === 'review' ? 'Once it’s answered, a person has to say yes to it.' : 'Only a person can answer it.'}</p>}
                     {waits && a!.attested_by === data.me && <p>That’s your answer. This question always needs a person’s yes as well, and you can give it yourself.</p>}
                     {waits && <><div className="answered"><Face id={a!.attested_by} size={18} /><Prose md={a!.note ?? ''} /></div>
-                        <span className="pair"><button className="main" onClick={() => go('POST', `/rituals/${q.id}/approve`, {})}>{last ? `Say yes, and open ${next}` : 'Say yes'} <Keys of="agree" /></button>{room && <button className="take" onClick={() => talkBox.focus()}>Not yet: say why</button>}</span></>}
+                        <span className="pair"><button className="main" onClick={() => go('POST', `/rituals/${q.id}/approve`, {})}>{last ? `Say yes, and open ${next}` : 'Say yes'} <Keys of="agree" /></button>{room && <button className="take" onClick={() => { talkBox.why = true; changed(); talkBox.focus(); }}>Not yet: say why</button>}</span></>}
                     {!a && !q.claim && <button className="take" onClick={() => answer(q)}>I’ll answer it{q === free && <Keys of="take" />}</button>}
-                    {!a && mine && (writing === q.id ? <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) { void go('POST', `/rituals/${q.id}/attest`, { note: text.trim() }); answering.words.delete(q.id); setWriting(null); } }}><textarea autoFocus onFocus={(e) => { const t = e.currentTarget; t.setSelectionRange(t.value.length, t.value.length); }} rows={4} value={text} aria-label={`Answer ${plainName(q)}`} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setWriting(null); } if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form!.requestSubmit(); } }} /><button className="main" disabled={!text.trim()}>{last && q.approval_mode === 'auto' ? `Answer, and open ${next}` : 'Answer for all of us'} <Keys of="answer" /></button></form>
+                    {!a && mine && (writing === q.id ? <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) { void go('POST', `/rituals/${q.id}/attest`, { note: text.trim() }); answering.words.delete(q.id); setWriting(null); } }}><textarea autoFocus onFocus={(e) => { const t = e.currentTarget; t.setSelectionRange(t.value.length, t.value.length); }} rows={4} value={text} aria-label={`Answer ${plainName(q)}`} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setWriting(null); } if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form!.requestSubmit(); } }} /><span className="pair"><button className="main" disabled={!text.trim()}>{last && q.approval_mode === 'auto' ? `Answer, and open ${next}` : 'Answer for all of us'} <Keys of="answer" /></button><button type="button" className="take" onClick={() => { setWriting(null); void go('DELETE', `/rituals/${q.id}/claim`); }}>Let it go</button></span></form>
                         : <span className="pair"><button className="main" onClick={() => answer(q)}>{answering.words.get(q.id) ? 'Go on writing' : 'Write it'} {q === free && <Keys of="take" />}</button><button className="take" onClick={() => go('DELETE', `/rituals/${q.id}/claim`)}>Let it go</button></span>)}
                 </li>
             );

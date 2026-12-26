@@ -63,6 +63,8 @@
   // The moments there are, as this project is set up: with no budget nothing fills, and with no rituals nothing pauses.
   const MOMENTS = T.budget === null ? ['filling'] : STEPS.filter((s) => s === 'pause' ? rituals.length : s === 'settled' ? rituals.some((r) => r.approval_mode === 'review') : true);
   const live = D.sprints.find((s) => s.id === current.id), after = D.sprints[0], coming = T.sprints.at(-1).next.map(([points, title, by, g]) => ({ i: Object.assign(named(title) ?? file(title, { status: 'in_progress', assignee_id: idOf(by) }), { parent_id: goal(g), estimate: points }), points, by: idOf(by), was: { ...named(title) } }));
+  for (const c of coming) if (c.i.status === 'in_progress') c.i.assignee_id = c.was.assignee_id = c.by; // Whoever has it is who finishes it.
+  const map = named('Show the delivery map on the order page'); let dropped = null;
   const base = { spent: spent.length, said: said.length, answered: answered.length, rooms: rooms.length, live: { ...live }, after: { ...after }, number };
   const mended = T.pause.mend.flatMap(([t]) => (named(t) ? [[named(t), { ...named(t) }]] : []));
   const pauseId = uid(); // The same room each time you go back to it.
@@ -96,6 +98,8 @@
     at = 5; Object.assign(live, { limbo: false, status: 'completed', closed_at: now() }); Object.assign(after, { status: 'active', activated_at: now() });
     const s = sprint({ id: uid(), name: `Sprint ${+after.name.replace(/\D/g, '') + 1}`, status: 'planned', activated_at: null, created_at: now(), updated_at: now() }); spend(s, 0); D.sprints.unshift(s);
     for (const [t, w] of T.pause.mend) { const i = named(t) ?? file(t, { creator_id: idOf(w), estimate: 5 }); Object.assign(i, { assignee_id: idOf(w), sprint_id: after.id }); tell('issue', full(i)); }
+    // They decided against the map, so nobody's yes is waited for.
+    if (T.pause.mend.some(([t]) => /leave the map out/.test(t)) && map?.status === 'in_review') { dropped = { was: { ...map }, asks: D.asks.filter((a) => a.issue_id === map.id), inbox: D.inbox.filter((e) => e.issue_id === map.id) }; map.status = 'canceled'; D.asks = D.asks.filter((a) => a.issue_id !== map.id); D.inbox = D.inbox.filter((e) => e.issue_id !== map.id); tell('issue', full(map)); tell('inbox'); tell('attestation', { issue_id: map.id }); }
     if (pause) Object.assign(pause, { ended_at: now(), outcome: outcome(T.pause.line, T.pause.mend), people: pause.people.map((p) => ({ ...p, here: false })) });
     if (pause) tell('comment', talk(say(pause, idOf('Heron'), `**This room has ended.** ${pause.outcome}`)), 'created'); tell('sprint', after); dispatchEvent(new Event('story'));
   }
@@ -122,6 +126,7 @@
     while (D.sprints[0].id !== after.id) D.sprints.shift();
     Object.assign(live, base.live); Object.assign(after, base.after);
     for (const [i, was] of mended) Object.assign(i, was);
+    if (dropped) { Object.assign(map, dropped.was); D.asks.push(...dropped.asks); D.inbox.push(...dropped.inbox); dropped = null; tell('issue', full(map)); tell('inbox'); tell('attestation', { issue_id: map.id }); }
     for (const c of coming) { Object.assign(c.i, c.was); tell('issue', full(c.i)); }
     coming.slice(0, n >= 2 ? coming.length : n ? coming.length - 1 : 0).forEach((c, k, all) => finish(c, ago((all.length - k) * 0.25 + (n > 2 ? T.pause.since / 60 : 0))));
     if (n >= 3) shut(true);

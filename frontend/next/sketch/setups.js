@@ -117,8 +117,8 @@
     const says = [['Four of the seven stock counts are read every minute. The checkout is in three more languages.', 'Receipts printed twice for an hour. Mended the same day.'], ['Every step of the checkout says what went wrong. Search forgives a wrong letter in six more departments.', 'The size picker lost its smallest size. It’s back.'], ['The basket, the menu and the filters work by keyboard. Two more shops reserve stock.', 'Nothing that a customer saw.']];
     says.forEach((notes, k) => { S.sprints[k].answers = notes; });
     // Nobody waits for a person: they answer it, and the next sprint opens.
-    S.pause = { since: 1, come: {}, called: [], before: [[0.5, 'Kestrel', null, 'claim', 'what-changed']], line: '', mend: [], after: [
-      [14, 'Badger', null, 'claim', 'what-broke'], [10, 'Kestrel', 'Prices are local in four more places, and the harbour shop warns when it runs low.', 'answer', 'what-changed'],
+    S.pause = { since: 1, come: {}, called: [], before: [[0.5, 'Ibis', null, 'claim', 'what-changed']], line: '', mend: [], after: [
+      [14, 'Badger', null, 'claim', 'what-broke'], [10, 'Ibis', 'Prices are local in four more places, and the harbour shop warns when it runs low.', 'answer', 'what-changed'],
       [16, 'Badger', 'The voucher box refused good vouchers for twenty minutes. Mended, with a test.', 'answer', 'what-broke']] };
   }
 })();

@@ -33,8 +33,8 @@ export function explain(l: Look): string {
     if (l.stopped) return answered(l) ? `${waiting(l) ? 'Your yes ends the pause and opens' : 'That opens'} ${l.next}. Until then nobody starts or finishes anything${l.room ? ', so there’s time to say more' : ''}.`
         : `Nobody starts or finishes anything until ${l.asked.length === 1 ? 'this question is' : `these ${l.asked.length} questions are`} answered${l.asked.some((q) => q.approval_mode === 'review') ? ', and a person has said yes where one is needed' : ''}. Then ${l.next} opens. ${l.room ? 'Take a question, or just talk in the room: talking doesn’t end the pause.' : 'Agents can answer by themselves, so it may be over before you’ve read this.'}`;
     if (l.budget === null) return 'This project has no budget, so nothing fills up and nobody has to stop.';
-    if (l.over) return l.rites.length ? `Nobody can start or finish anything until everybody has stopped to look: ${asksWhat(l)} to answer${needsYes(l) ? ', and a person’s yes' : ''}, and then ${l.next} opens.` : `Nobody can start or finish anything until this sprint is closed. ${l.next} opens at once.`;
-    return `Each thing we finish uses some of the sprint’s ${l.budget} points. When it goes over, ${l.rites.length ? `everybody stops to answer ${asksWhat(l)} before doing more.` : `it has to be closed before anybody does more. ${l.next} opens at once.`}`;
+    if (l.over) return l.rites.length ? `Nobody can start or finish anything until everybody has stopped to look: ${asksWhat(l)} to answer${needsYes(l) ? ', and a person’s yes' : ''}, and then ${l.next} opens.` : `Nobody can start or finish anything until somebody closes this sprint. That opens ${l.next}.`;
+    return `Each thing we finish uses some of the sprint’s ${l.budget} points. When it goes over, ${l.rites.length ? `everybody stops to answer ${asksWhat(l)} before doing more.` : `nobody can start or finish anything until somebody closes it and opens ${l.next}.`}`;
 }
 /** The button that ends it, in the words of what it does here. */
 export function Ender({ l }: { l: Look }) {
@@ -42,7 +42,7 @@ export function Ender({ l }: { l: Look }) {
     if (l.stopped || l.budget === null) return null;
     if (l.over) return <button className="main" onClick={() => stop(l)}>{l.rites.length ? 'Stop and look' : `Close it, and open ${l.next}`} <Keys of="agree" /></button>;
     if (!l.pieces.length) return null;
-    return sure ? <span className="sure"><button onClick={() => { setSure(false); void stop(l); }}>{l.rites.length ? 'Stop everybody' : 'Close it'} at {l.spent} of {l.budget}</button><button className="quiet" onClick={() => setSure(false)}>Carry on</button></span>
+    return sure ? <span className="sure" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSure(false); } }}><button autoFocus onClick={() => { setSure(false); void stop(l); }}>{l.rites.length ? 'Stop everybody' : 'Close it'} at {l.spent} of {l.budget}</button><button className="quiet" onClick={() => setSure(false)}>Carry on</button></span>
         : <button className="quiet" onClick={() => setSure(true)}>{l.rites.length ? 'Stop early…' : 'Close early…'}</button>;
 }
 export const Head = ({ l }: { l: Look }) => <header className="s-head" data-full={l.over || undefined}><div><h1>{headline(l)}</h1><p>{explain(l)}</p></div><Ender l={l} /></header>;

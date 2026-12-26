@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { changed, data } from '../data.ts';
 import { Face } from '../ui.tsx';
 import { points } from '../words.ts';
-import { at, clock, dayName, paint, span, things, type Piece } from './live.ts';
+import { at, clock, costOf, dayName, paint, span, things, type Piece } from './live.ts';
 import { Answers, Ender, Legend, Promise_, enter, explain, focusOn, headline, openPiece, type Look, type Past } from './parts.tsx';
 import { Here, Questions, Talk } from './talk.tsx';
 
@@ -37,9 +37,10 @@ function Lately({ l }: { l: Look }) {
     return <div><h1>{!last ? 'Nothing is finished yet' : week.length ? `${cap(things(week.length))} finished in the last 7 days` : 'Nothing finished in the last 7 days'}</h1>
         <p>{last ? <>{week.length ? `By ${names}. ` : ''}The last was “{last.title}”, {span(Date.now() - last.at)} ago.</> : 'What gets finished is listed here, day by day.'}</p></div>;
 }
+/** What's under way and would still fit, taken in order. */
+const fits = (l: Look) => { let up = l.spent; return l.stopped || l.budget === null ? [] : l.coming.flatMap((i) => { const k = i.estimate ?? 1; if (up + k > l.budget!) return []; up += k; return [{ i, k }]; }); };
 function Meter({ l, on }: { l: Look; on: string | null }) {
-    const budget = l.budget!, whole = Math.max(budget, l.spent), pc = (n: number) => `${(n / whole) * 100}%`; let up = l.spent;
-    const soon = l.stopped ? [] : l.coming.flatMap((i) => { const k = i.estimate ?? 1; if (up + k > budget) return []; up += k; return [{ i, k }]; });
+    const budget = l.budget!, whole = Math.max(budget, l.spent), pc = (n: number) => `${(n / whole) * 100}%`, soon = fits(l);
     return (
         <div className="gauge" data-over={l.over || undefined}>
             <div className="fill">{l.pieces.map((p) => <button key={p.id} aria-label={p.title} data-on={p.id === at().focus || undefined} data-off={(on !== null && on !== p.goal.id) || undefined} style={{ width: pc(p.points), background: paint(p.goal) }} onMouseEnter={() => { focusOn(p.id); changed(); }} onClick={() => openPiece(p.id)} />)}
@@ -50,9 +51,10 @@ function Meter({ l, on }: { l: Look; on: string | null }) {
     );
 }
 function Doing({ l }: { l: Look }) {
-    const [all, setAll] = useState(false), show = all ? l.coming : l.coming.slice(0, FEW);
-    if (!l.coming.length || l.stopped) return null;
-    return <section className="oneday"><header><b>Under way</b><span>{things(l.coming.length)}</span></header><div><ul>{show.map((i) => <li key={i.id}><button onClick={() => openPiece(i.id)}><Face id={i.assignee_id} size={18} /><b>{i.title}</b><small>{l.meant.has(i.id) ? 'we said we’d fix this first' : i.status === 'in_review' ? (data.waiting.get(i.id)?.length ? 'waiting for approval' : 'being looked over') : ''}</small></button></li>)}</ul>
+    const [all, setAll] = useState(false), show = all ? l.coming : l.coming.slice(0, FEW), fit = new Set(fits(l).map((x) => x.i.id));
+    const held = l.stopped || l.over, note = (i: Look['coming'][number]) => [l.meant.has(i.id) ? 'we said we’d fix this first' : i.status === 'in_review' ? (data.waiting.get(i.id)?.length ? 'waiting for approval' : 'being looked over') : '', l.budget === null ? '' : costOf(l.s.project_id, i.estimate), l.budget === null || held || fit.has(i.id) ? '' : 'would go over'].filter(Boolean).join(', ');
+    if (!l.coming.length) return null;
+    return <section className="oneday"><header><b>Under way</b><span>{things(l.coming.length)}{held && `. They can’t be finished until ${l.next} opens`}</span></header><div><ul>{show.map((i) => <li key={i.id}><button onClick={() => openPiece(i.id)}><Face id={i.assignee_id} size={18} /><b>{i.title}</b><small>{note(i)}</small></button></li>)}</ul>
         {l.coming.length > FEW && <button className="others quiet" onClick={() => setAll(!all)}>{all ? 'Fewer' : `${l.coming.length - FEW} more`}</button>}</div></section>;
 }
 function OneDay({ d, most, on, l }: { d: Day; most: number; on: string | null; l: Look }) {
@@ -62,8 +64,8 @@ function OneDay({ d, most, on, l }: { d: Day; most: number; on: string | null; l
     useEffect(() => { if (inIt) document.querySelector(`.daily [data-id="${focus}"]`)?.scrollIntoView({ block: 'nearest' }); }, [focus]);
     return (
         <section className="oneday"><header><b>{cap(dayName(d.at))}</b><span>{things(d.pieces.length)}{sized && l.budget !== null ? `, ${points(total(d.pieces))}` : ''}</span></header>
-            <div><div className="bits" style={{ width: `${(long(l, d.pieces) / most) * 100}%` }} aria-hidden>{[...d.pieces].reverse().map((p) => <i key={p.id} data-on={p.id === focus || undefined} data-off={(on !== null && on !== p.goal.id) || undefined} style={{ flexGrow: long(l, [p]), background: paint(p.goal) }} onMouseEnter={() => { focusOn(p.id); changed(); }} />)}</div>
-                <ul data-two={show.length > 8 || undefined}>{show.map((p) => <li key={p.id} data-id={p.id} data-focus={p.id === focus || undefined} data-off={(on !== null && on !== p.goal.id) || undefined}><button onMouseEnter={() => { focusOn(p.id); changed(); }} onClick={() => openPiece(p.id)}><Face id={p.by} size={18} />{l.goals && <i style={{ background: paint(p.goal) }} />}<b>{p.title}</b><small>{p.size && `${p.size}, `}{clock(p.at)}</small></button></li>)}</ul>
+            <div><div className="bits" style={{ width: `${(long(l, d.pieces) / most) * 100}%` }} aria-hidden>{d.pieces.map((p) => <i key={p.id} data-on={p.id === focus || undefined} data-off={(on !== null && on !== p.goal.id) || undefined} style={{ flexGrow: long(l, [p]), background: paint(p.goal) }} onMouseEnter={() => { focusOn(p.id); changed(); }} />)}</div>
+                <ul data-two={show.length > 8 || undefined}>{show.map((p) => <li key={p.id} data-id={p.id} data-focus={p.id === focus || undefined} data-off={(on !== null && on !== p.goal.id) || undefined}><button onMouseEnter={() => { focusOn(p.id); changed(); }} onClick={() => openPiece(p.id)}><Face id={p.by} size={18} />{l.goals && <i style={{ background: paint(p.goal) }} />}<b>{p.title}</b><small>{l.budget !== null ? `${costOf(l.s.project_id, p.size ? p.points : null)}, ` : ''}{clock(p.at)}</small></button></li>)}</ul>
                 {d.pieces.length > FEW + 2 && <button className="others quiet" onClick={() => setAll(!all)}>{all ? 'Only the biggest' : `${d.pieces.length - show.length} more that day`}</button>}</div></section>
     );
 }
@@ -88,7 +90,7 @@ export function Days({ l }: { l: Look }) {
             {l.budget !== null && <Meter l={l} on={on} />}
             {l.goals && l.pieces.length > 0 && <Legend pieces={l.pieces} on={on} set={setOn} />}
             {l.stopped && <Questions room={l.room} asked={l.asked} next={l.next} />}
-            {!room && <Doing l={l} />}
+            <Doing l={l} />
             {list}
             {upto.length < days.length && <button className="older" onClick={() => setFar(true)}>Earlier sprints</button>}
         </div>
