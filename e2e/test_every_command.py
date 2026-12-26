@@ -164,6 +164,8 @@ ritual restore spare
 ritual delete spare --yes
 ritual group delete chores --yes
 ritual create tests 'Tests run?' --trigger ticket_close
+issue create 'Attested' => attested=identifier
+issue close {attested} --attest 'tests:They pass'
 ritual create looked 'Looked at?' --trigger ticket_close --mode review
 ritual create signed 'Signed off?' --trigger ticket_close --mode gate
 ritual list
@@ -212,17 +214,17 @@ quota report 10 --resets {soon}
 pace
 label delete infra --yes
 auth change-email ada2@example.com --password 'a strong password'
-auth change-password --current-password 'a strong password' --new-password 'another strong one'
 auth logout
 auth signup --name Bob --email bob@example.com --password 'a strong password'
 team accept-invite {link} => _=id
 auth logout
-auth login --email ada2@example.com --password 'another strong one'
+auth login --email ada2@example.com --password 'a strong password'
 team use ENG
 team role Bob admin
 team transfer-ownership Bob --yes
 team leave --yes
 team create Other OTH
+auth change-password --current-password 'a strong password' --new-password 'another strong one'
 auth set-key ck_0123456789abcdef0123456789abcdef
 auth clear-key
 """
