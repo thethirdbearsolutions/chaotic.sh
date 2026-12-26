@@ -1203,7 +1203,7 @@ async def test_an_epic_that_follows_its_tickets_was_worked_on_by_nobody(epic, cr
     await change(ticket, crew["Bea"], status="in_progress")
     [row] = await OxydeIssueActivity.objects.filter(issue_id=epic.id, activity_type=ActivityType.STATUS_CHANGED).all()
     assert (row.user_id, row.new_value) == (crew["Bea"].id, "in_progress")
-    assert owner_review._workers(await OxydeIssue.objects.get(id=epic.id), ritual, [row], None) == set()
+    assert owner_review._workers(await OxydeIssue.objects.get(id=epic.id), ritual, [row], None, ()) == set()
     assert set(await _asked(epic)) == {crew["Post"].id}
 
 
@@ -1306,3 +1306,158 @@ async def test_tickets_under_each_other_in_a_loop(epic, crew, under):
     await OxydeIssue.objects.filter(id=epic.id).update(parent_id=ticket.id)
     assert await owner_review._under(epic.id) == [ticket.id]
     assert [i for i, _ in await owner_review.above(epic.id)] == [ticket.id]
+
+
+@pytest.mark.parametrize("passes", [False, True])
+async def test_deleting_the_ticket_in_between_hides_nobody(
+    part, crew, ritual, epic, under, change, client, auth_headers, attest_on, test_project, passes,
+):
+    """Its history goes, and what is under it still says whose work it was."""
+    if passes:
+        await part("Bea", reviews=["docs"])
+        await OxydeRitual.objects.filter(id=ritual.id).update(owner_review=OwnerReview.PASS)
+        r = await client.post(f"/api/projects/{test_project.id}/issues", headers=auth_headers, json={
+            "title": "Goal", "issue_type": "epic", "owner_id": crew["Post"].id})
+        epic = await OxydeIssue.objects.get(id=r.json()["id"])
+    between = await under(epic)
+    now, before = await under(between), await under(between)
+    await change(before, parent_id=None)
+    await change(now, assignee_id=crew["Post"].id)
+    assert (await client.delete(f"/api/issues/{between.id}", headers=_headers(crew["Post"]))).status_code == 204
+    assert set(await owner_review._under(epic.id)) == {now.id, before.id}
+    if passes:
+        assert (await attest_on(epic, crew["Post"]))["approved_at"] is None
+    else:
+        assert set(await _asked(epic)) == {crew["Bea"].id}
+        assert (await _approve(client, ritual, epic, crew["Post"])).status_code == 403
+
+
+@pytest.mark.asks_by_hand("the ritual is switched off and on by hand")
+async def test_approving_a_ticket_under_it_is_no_work_on_it(epic, crew, ritual, under, change, attest_on, client):
+    """The ticket closes in the name of whoever approved it, for whoever asked."""
+    ticket = await under(epic, assignee_id=crew["Ada"].id, owner_id=crew["Post"].id)
+    r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(crew["Ada"]), json={"status": "done"})
+    assert r.status_code == 409
+    await attest_on(ticket, crew["Ada"])
+    assert (await _approve(client, ritual, ticket, crew["Post"])).status_code == 200
+    [closed] = await OxydeIssueActivity.objects.filter(issue_id=ticket.id, new_value="done").all()
+    assert closed.user_id == crew["Post"].id
+    assert set(await _asked(epic)) == {crew["Post"].id}
+    # Reopened and closed by hand is another matter.
+    await change(ticket, status="todo")
+    await OxydeRitual.objects.filter(id=ritual.id).update(is_active=False)
+    await change(ticket, crew["Post"], status="done")
+    await OxydeRitual.objects.filter(id=ritual.id).update(is_active=True)
+    assert await owner_review._workers_under([ticket.id], ritual) == {crew["Ada"].id, crew["Post"].id}
+    assert (await _approve(client, ritual, epic, crew["Post"])).status_code == 403
+
+
+async def test_whoever_asked_for_it_did_the_work(epic, crew, ritual, under, attest_on, client):
+    """Bea asks for the close and never had the ticket; Post's approval closes it."""
+    ticket = await under(epic, owner_id=crew["Post"].id)
+    await client.patch(f"/api/issues/{ticket.id}", headers=_headers(crew["Bea"]), json={"status": "done"})
+    await attest_on(ticket, crew["Ada"])
+    assert (await _approve(client, ritual, ticket, crew["Post"])).status_code == 200
+    who = await owner_review._workers_under([ticket.id], ritual)
+    assert who == {crew["Ada"].id, crew["Bea"].id}
+
+
+async def test_the_last_answer_is_work_when_it_is_an_attestation(epic, crew, ritual, under, make_ritual, client):
+    await OxydeRitual.objects.filter(id=ritual.id).update(conditions=None, trigger=RitualTrigger.TICKET_CLAIM)
+    ran = await make_ritual(name="ran-tests", trigger=RitualTrigger.TICKET_CLOSE)
+    ticket = await under(epic)
+    await OxydeIssue.objects.filter(id=ticket.id).update(claimed_at=datetime.now(timezone.utc))
+    r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(crew["Ada"]), json={"status": "done"})
+    assert r.status_code == 409, r.text
+    r = await client.post(f"/api/rituals/{ran.id}/attest-issue/{ticket.id}", headers=_headers(crew["Post"]), json={"note": "Ran."})
+    assert r.status_code == 200 and (await OxydeIssue.objects.get(id=ticket.id)).status == IssueStatus.DONE
+    assert crew["Post"].id in await owner_review._workers_under([ticket.id], ritual)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("to", ["task", "epic"])
+async def test_another_type_and_a_start_in_one_request(epic, crew, under, change, nested, to):
+    ticket = await under(epic, issue_type="task" if to == "epic" else "epic") if nested else epic
+    if not nested and to == "epic":
+        await change(epic, issue_type="task")
+    await change(ticket, crew["Post"], issue_type=to, status="in_progress")
+    assert set(await _asked(epic)) == {crew["Bea"].id}
+
+
+async def test_nobody_answers_through_an_agent_after_a_ticket_under_it(epic, crew, kim, under, change, test_user):
+    await _created_by(kim, crew["Post"])
+    await change(await under(epic), assignee_id=kim.id)
+    assert set(await _asked(epic)) == {crew["Bea"].id}
+
+
+async def test_every_ticket_under_it_is_looked_at(part, crew, ritual, test_project, test_user):
+    """More than are read at once, and the worker had the last."""
+    ids = []
+    for n in range(502):
+        issue = await OxydeIssue.objects.create(
+            project_id=test_project.id, identifier=f"{test_project.key}-{9000 + n}", number=9000 + n, title="T",
+            creator_id=test_user.id, assignee_id=crew["Post"].id if n == 501 else None)
+        ids.append(issue.id)
+    assert await owner_review._workers_under(ids, ritual) == {crew["Post"].id}
+
+
+async def test_an_epic_under_it_that_starts_is_nobodys_work(epic, crew, under, change, ritual):
+    inner = await under(epic, issue_type="epic")
+    ticket = await under(inner)
+    await change(ticket, crew["Bea"], status="in_progress")
+    assert (await OxydeIssue.objects.get(id=inner.id)).status == IssueStatus.IN_PROGRESS
+    assert await owner_review._workers_under([inner.id], ritual) == set()
+    await change(inner, issue_type="task")
+    assert await owner_review._workers_under([inner.id], ritual) == set(), "it was an epic then"
+
+
+@pytest.mark.parametrize("sent_back", [False, True])
+async def test_an_attestation_under_it_outlives_the_rituals_name(epic, crew, ritual, under, attest_on, client, test_user, sent_back):
+    ticket = await under(epic)
+    await attest_on(ticket, crew["Post"])
+    if sent_back:
+        r = await client.post(f"/api/rituals/{ritual.id}/reject-issue/{ticket.id}", headers=_headers(test_user), json={"note": "No."})
+        assert r.status_code == 200, r.text
+    renamed = await OxydeRitual.objects.get(id=ritual.id)
+    renamed.name = "seen"
+    assert crew["Post"].id in await owner_review._workers_under([ticket.id], renamed)
+
+
+async def test_one_that_fails_leaves_the_others_asked(epic, crew, under, change, client, auth_headers, monkeypatch):
+    inner = await under(epic)
+    ticket = await under(inner)
+    ask = RitualService.ask_again
+
+    async def fails(project_id, *, issue_id=None, of_admins=False):
+        if issue_id == inner.id:
+            raise RuntimeError("no")
+        await ask(project_id, issue_id=issue_id, of_admins=of_admins)
+    monkeypatch.setattr(RitualService, "ask_again", staticmethod(fails))
+    await change(ticket, assignee_id=crew["Post"].id)
+    assert set(await _asked(epic)) == {crew["Bea"].id}
+
+    async def cannot(*_):
+        raise RuntimeError("no")
+    monkeypatch.setattr(owner_review, "above", cannot)
+    assert (await client.delete(f"/api/issues/{(await under(inner)).id}", headers=auth_headers)).status_code == 204
+
+
+async def test_a_project_that_is_deleted_takes_its_history(epic, crew, under, client, auth_headers, test_team):
+    ticket = await under(epic)
+    other = (await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
+    await client.post(f"/api/issues/{ticket.id}/move", headers=auth_headers, json={"project_id": other["id"]})
+    await client.patch(f"/api/issues/{ticket.id}", headers=auth_headers, json={"assignee_id": crew["Post"].id})
+    assert set(await _asked(epic)) == {crew["Bea"].id}
+    assert (await client.delete(f"/api/projects/{other['id']}", headers=auth_headers)).status_code == 204
+    assert set(await _asked(epic)) == {crew["Post"].id}
+
+
+async def test_a_start_looks_at_the_epic_once(epic, crew, under, change, monkeypatch):
+    ticket, asked, ask = await under(epic), [], RitualService.ask_again
+
+    async def counted(project_id, *, issue_id=None, of_admins=False):
+        asked.append(issue_id)
+        await ask(project_id, issue_id=issue_id, of_admins=of_admins)
+    monkeypatch.setattr(RitualService, "ask_again", staticmethod(counted))
+    await change(ticket, crew["Ada"], status="in_progress")
+    assert asked.count(epic.id) == 1

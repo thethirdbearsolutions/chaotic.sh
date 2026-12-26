@@ -234,10 +234,12 @@ class ProjectService:
         the delete would otherwise leave each of them with only its
         ``agent_team_id``, a team-wide agent.
         """
+        from app.services import ticket_changed
         from app.services.agent_service import AgentService
         from app.services.notices import ProjectDeleted, tell
         from app.services.revocation_service import REASON_PROJECT_DELETED
 
+        above = await ticket_changed.tickets_above(project_id=project.id)
         async with revoking():
             await AgentService().retire_for_deleted_scope(
                 project_ids=[project.id], actor_id=actor_id, reason=REASON_PROJECT_DELETED,
@@ -260,6 +262,7 @@ class ProjectService:
             from app.services.attachment_service import AttachmentService
             await AttachmentService().release(project_id=project.id)
             await project.delete()
+        await ticket_changed.ask_above(None, above=above)
 
     async def list_by_team(
         self, team_id: str, skip: int = 0, limit: int = 100

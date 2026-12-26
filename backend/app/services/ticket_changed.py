@@ -25,18 +25,29 @@ async def ask_though_canceled(issue: OxydeIssue) -> None:
     await RitualService.ask_again(issue.project_id, issue_id=issue.id, of_admins=True)
 
 
-async def ask_above(issue_id: str, *, above: list[tuple[str, str]] | None = None) -> None:
+async def ask_above(issue_id: str | None, *, above: list[tuple[str, str]] | None = None) -> None:
     """Whoever works on a ticket may no longer answer the reviews of what it
     is or was under (CHT-2653): ask whoever can. ``above`` when the ticket is
     gone and they were read before."""
-    from app.services import owner_review
     from app.services.ritual_service import RitualService  # it moves tickets, so it imports this
 
-    try:
-        for parent_id, project_id in await owner_review.above(issue_id) if above is None else above:
+    for parent_id, project_id in await tickets_above(issue_id) if above is None else above:
+        try:
             await RitualService.ask_again(project_id, issue_id=parent_id)
+        except Exception:
+            logger.exception("Failed to ask who answers the reviews of issue=%s, above another", parent_id)
+
+
+async def tickets_above(issue_id: str | None = None, *, project_id: str | None = None) -> list[tuple[str, str]]:
+    """Those to ask about, of a ticket or of all in a project; none when they
+    can't be read."""
+    from app.services import owner_review
+
+    try:
+        return await (owner_review.above(issue_id) if issue_id else owner_review.above_project(project_id))
     except Exception:
-        logger.exception("Failed to ask who answers the reviews above issue=%s", issue_id)
+        logger.exception("Failed to read what is above issue=%s project=%s", issue_id, project_id)
+        return []
 
 
 async def follow(

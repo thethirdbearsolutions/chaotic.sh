@@ -785,7 +785,10 @@ class IssueService:
         issue, user_id = change.issue, change.user_id
         if not user_id:
             return
-        for field_name, new_value in change.fields.items():
+        # A start says nothing about who worked on an epic (owner_review), so
+        # one that comes with another type is written while it is no epic.
+        fields = sorted(change.fields.items(), key=lambda f: (f[0] == "issue_type") == (change.final_type == IssueType.EPIC))
+        for field_name, new_value in fields:
             if field_name == "status_pinned":
                 continue  # bookkeeping; the status change is the activity
             old_value = getattr(issue, field_name)
@@ -1249,18 +1252,19 @@ class IssueService:
         """
         parent_id = issue.parent_id
         was_open = issue.status not in CLOSED_STATUSES
-        above = await owner_review.above(issue.id)
-        await self._delete_rows(issue)
+        above = await ticket_changed.tickets_above(issue.id)
+        await self._delete_rows(issue, actor_id)
         await ticket_changed.ask_above(issue.id, above=above)
         await epics.rederive_parents([parent_id])
         if was_open:
             await epics.notify_children_closed(parent_id, actor_id, "was deleted")
 
-    async def _delete_rows(self, issue) -> None:
+    async def _delete_rows(self, issue, actor_id: str | None) -> None:
         """delete()'s writes, in one transaction."""
         from app.oxyde_models.attachment import OxydeAttachment
 
         async with atomic():
+            await owner_review.deleting(issue.id, actor_id)
             # A project whose default epic this was stops defaulting
             # (CHT-1900); the column has no foreign key to do it.
             await OxydeProject.objects.filter(default_epic_id=issue.id).update(default_epic_id=None)
