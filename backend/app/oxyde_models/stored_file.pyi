@@ -21,6 +21,7 @@ class OxydeStoredFile(Model):
         table_name: str
     sha256: str
     size: int
+    bucket: str
     created_at: datetime
     last_used_at: datetime
     deleting_at: datetime | None
@@ -35,6 +36,16 @@ class OxydeStoredFileQuery(Query[OxydeStoredFile]):
     def filter(
         self,
         *args: Any,
+        bucket: str | None = None,
+        bucket__contains: str | None = None,
+        bucket__icontains: str | None = None,
+        bucket__startswith: str | None = None,
+        bucket__istartswith: str | None = None,
+        bucket__endswith: str | None = None,
+        bucket__iendswith: str | None = None,
+        bucket__iexact: str | None = None,
+        bucket__in: list[str] | None = None,
+        bucket__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
         created_at__gte: datetime | None = None,
@@ -88,6 +99,16 @@ class OxydeStoredFileQuery(Query[OxydeStoredFile]):
     def exclude(
         self,
         *args: Any,
+        bucket: str | None = None,
+        bucket__contains: str | None = None,
+        bucket__icontains: str | None = None,
+        bucket__startswith: str | None = None,
+        bucket__istartswith: str | None = None,
+        bucket__endswith: str | None = None,
+        bucket__iendswith: str | None = None,
+        bucket__iexact: str | None = None,
+        bucket__in: list[str] | None = None,
+        bucket__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
         created_at__gte: datetime | None = None,
@@ -138,7 +159,7 @@ class OxydeStoredFileQuery(Query[OxydeStoredFile]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["created_at", "-created_at", "deleting_at", "-deleting_at", "last_used_at", "-last_used_at", "sha256", "-sha256", "size", "-size"]) -> "OxydeStoredFileQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["bucket", "-bucket", "created_at", "-created_at", "deleting_at", "-deleting_at", "last_used_at", "-last_used_at", "sha256", "-sha256", "size", "-size"]) -> "OxydeStoredFileQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -154,7 +175,7 @@ class OxydeStoredFileQuery(Query[OxydeStoredFile]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["created_at", "deleting_at", "last_used_at", "sha256", "size"]) -> "OxydeStoredFileQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["bucket", "created_at", "deleting_at", "last_used_at", "sha256", "size"]) -> "OxydeStoredFileQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -178,7 +199,7 @@ class OxydeStoredFileQuery(Query[OxydeStoredFile]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["created_at", "deleting_at", "last_used_at", "sha256", "size"]) -> "OxydeStoredFileQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["bucket", "created_at", "deleting_at", "last_used_at", "sha256", "size"]) -> "OxydeStoredFileQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -186,11 +207,11 @@ class OxydeStoredFileQuery(Query[OxydeStoredFile]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["created_at", "deleting_at", "last_used_at", "sha256", "size"]) -> "OxydeStoredFileQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["bucket", "created_at", "deleting_at", "last_used_at", "sha256", "size"]) -> "OxydeStoredFileQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["created_at", "deleting_at", "last_used_at", "sha256", "size"], flat: bool = False) -> "OxydeStoredFileQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["bucket", "created_at", "deleting_at", "last_used_at", "sha256", "size"], flat: bool = False) -> "OxydeStoredFileQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -314,6 +335,16 @@ class OxydeStoredFileManager(QueryManager[OxydeStoredFile]):
     def filter(
         self,
         *args: Any,
+        bucket: str | None = None,
+        bucket__contains: str | None = None,
+        bucket__icontains: str | None = None,
+        bucket__startswith: str | None = None,
+        bucket__istartswith: str | None = None,
+        bucket__endswith: str | None = None,
+        bucket__iendswith: str | None = None,
+        bucket__iexact: str | None = None,
+        bucket__in: list[str] | None = None,
+        bucket__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
         created_at__gte: datetime | None = None,
@@ -367,6 +398,16 @@ class OxydeStoredFileManager(QueryManager[OxydeStoredFile]):
     def exclude(
         self,
         *args: Any,
+        bucket: str | None = None,
+        bucket__contains: str | None = None,
+        bucket__icontains: str | None = None,
+        bucket__startswith: str | None = None,
+        bucket__istartswith: str | None = None,
+        bucket__endswith: str | None = None,
+        bucket__iendswith: str | None = None,
+        bucket__iexact: str | None = None,
+        bucket__in: list[str] | None = None,
+        bucket__isnull: bool | None = None,
         created_at: datetime | None = None,
         created_at__gt: datetime | None = None,
         created_at__gte: datetime | None = None,
@@ -417,11 +458,11 @@ class OxydeStoredFileManager(QueryManager[OxydeStoredFile]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["created_at", "deleting_at", "last_used_at", "sha256", "size"]) -> OxydeStoredFileQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["bucket", "created_at", "deleting_at", "last_used_at", "sha256", "size"]) -> OxydeStoredFileQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["created_at", "deleting_at", "last_used_at", "sha256", "size"], flat: bool = False) -> OxydeStoredFileQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["bucket", "created_at", "deleting_at", "last_used_at", "sha256", "size"], flat: bool = False) -> OxydeStoredFileQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -572,6 +613,7 @@ class OxydeStoredFileManager(QueryManager[OxydeStoredFile]):
         instance: OxydeStoredFile | None = None,
         client: Any | None = None,
         using: str | None = None,
+        bucket: str | None = None,
         created_at: datetime | None = None,
         deleting_at: datetime | None = None,
         last_used_at: datetime | None = None,

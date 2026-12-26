@@ -26,6 +26,7 @@ from app.auth.authorize import authorize
 from app.auth.actor import is_human_request
 from app.config import get_settings
 from app.enums import IssueStatus
+from app.oxyde_models.user import OxydeUser
 from app.schemas.attachment import (
     AttachmentCreated, AttachmentResponse, AttachmentsClear, AttachmentsCleared, AttachmentSort, ProjectAttachment,
     ProjectAttachments,
@@ -90,7 +91,8 @@ def _storage_unavailable(why: StorageUnavailable) -> HTTPException:
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail={
             "error_code": "attachment_storage_unavailable",
-            "message": "The server cannot reach the storage it keeps attachments in. Try again later.",
+            "message": "The storage this server keeps attachments in is not working just now. Try again in a while. "
+                       "If it goes on, the server's log says why.",
         },
         headers={"Retry-After": str(_STORAGE_RETRY_SECONDS)},
     )
@@ -221,8 +223,14 @@ async def attach_file(
     has the bytes some other way: the in-process MCP server, whose
     ``issue_attach`` takes them as base64 (CHT-1996). The same checks,
     in the same order."""
+    service = AttachmentService()
     try:
-        async with AttachmentService().received(chunks, allowed=_allowed(current_user, issue_id, comment_id)) as staged:
+        async with service.received(chunks, allowed=_allowed(current_user, issue_id, comment_id)) as staged:
+            # Storing it can take a while. A request's sign-in is asked again.
+            if service.bucket is not None and not await OxydeUser.objects.filter(
+                id=current_user.id, is_active=True,
+            ).exists():
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account is deactivated")
             return await _attach(staged, issue_id, current_user, filename, comment_id)
     except AttachmentRefused as refused:
         raise _refusal(refused) from refused

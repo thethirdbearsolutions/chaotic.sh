@@ -21,6 +21,8 @@ class OxydeStoredFile(Model):
 
     sha256: str = Field(db_pk=True)
     size: int = Field()
+    # Which one, as AttachmentBucket.name: another may be configured since.
+    bucket: str = Field()
     created_at: DateTimeUTC = Field(default_factory=_now)
     # Uploaded, attached again, or let go by an attachment that was
     # deleted: whichever was last. The sweep's grace counts from here.

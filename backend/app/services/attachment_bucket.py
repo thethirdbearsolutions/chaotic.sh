@@ -12,21 +12,27 @@ No call to the storage is made inside a transaction (``app.services.s3``
 refuses), so what is decided under the writer lock and what is done after
 it are two steps:
 
-* **Upload** (``put``): the row, dated now; then the object. The
-  attachment's own row comes last (``still_stored``). Whatever stops it
-  halfway leaves a file nobody uses, for the sweep.
+* **Upload** (``put``): the row, dated now; then the object, whether or
+  not it is there already. The attachment's own row comes last
+  (``still_stored``). Whatever stops it halfway leaves a file nobody uses,
+  for the sweep.
 * **Sweep** (``sweep``): a file no attachment names, last used before the
   grace, is marked ``deleting_at``; then its object is deleted; then its
   row. A mark that is still there later is a deletion that failed or was
   cut short, and is tried again.
-* **An upload of a file that is marked** finishes the deletion first, then
-  stores its own copy. If the last try was moments ago it may still be on
-  its way, and could take the new copy with it: the upload is refused
-  until ``_SETTLED`` has passed.
+* **An upload of a file that is marked** takes the mark off and stores its
+  own copy. If the last try was moments ago it may still be on its way,
+  and could take the new copy with it: the upload is refused until
+  ``_SETTLED`` has passed.
+* **A database put back from a backup** does not know what was attached
+  since, and may itself be replaced by the newer one again. The object
+  knows: every upload writes it anew. One written after the grace began is
+  not deleted, whatever the row says.
 
 ``put`` and ``sweep`` hold a lock for each file while they work on it. The
 server is one process; two servers must not share a bucket, since each
-would sweep what only the other uses.
+would sweep what only the other uses. A row says which bucket its file is
+in, and only that one is asked to delete it.
 
 What is read is kept in ``<attachments>/cache``, up to
 ``attachment_cache_bytes``, the files least recently read going first.
@@ -34,6 +40,7 @@ What is read is kept in ``<attachments>/cache``, up to
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import time
@@ -45,10 +52,12 @@ from weakref import WeakValueDictionary
 from oxyde import execute_raw
 
 from app.config import get_settings
+from app.db import transactions
 from app.db.transactions import atomic, take_writer_lock
 from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.stored_file import OxydeStoredFile
-from app.services.s3 import S3, StorageUnavailable
+from app.services import s3
+from app.services.s3 import S3, ObjectMissing, StorageRefused, StorageUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -70,12 +79,22 @@ def _lock(sha256: str) -> asyncio.Lock:
     return lock
 
 
+# The downloads on their way, by the cache file each is for.
+_fetching: dict[Path, asyncio.Task[None]] = {}
+
+
+def _fetched(path: Path, task: asyncio.Task[None]) -> None:
+    _fetching.pop(path, None)
+    if not task.cancelled():
+        task.exception()  # seen, even if everybody who waited has left
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
 async def used_now(shas: list[str]) -> None:
-    """Date these files now, inside the transaction that lets go of them.
+    """Date these files now, before the attachments that name them go.
     Those not in a bucket have no row, and are not affected."""
     for start in range(0, len(shas), _BATCH):
         await OxydeStoredFile.objects.filter(sha256__in=shas[start:start + _BATCH]).update(last_used_at=_now())
@@ -94,6 +113,7 @@ class AttachmentBucket:
     def __init__(self, s3: S3, root: Path):
         """``root`` is the attachments directory, for the cache."""
         self.s3 = s3
+        self.name = f"{s3.endpoint.rstrip('/')}/{s3.bucket}"
         self.cache = root / "cache"
         self.tmp = root / "tmp"
 
@@ -104,29 +124,29 @@ class AttachmentBucket:
     # -- upload --------------------------------------------------------------
 
     async def put(self, path: Path, *, sha256: str, size: int) -> None:
-        """Store the file at ``path``, whether or not it is there already:
-        that costs little, and mends an object that was lost."""
-        async with _lock(sha256):
-            if not await self._expect(sha256, size):
-                await self._finish_deleting(sha256)
-                if not await self._expect(sha256, size):  # pragma: no cover -- the lock is ours
-                    raise StorageUnavailable(f"{sha256} is being deleted")
-            await self.s3.put(self._key(sha256), path, sha256=sha256)
+        """Store the file at ``path``. The time limit counts the wait for
+        somebody else storing the same file, so that in an outage each is
+        told in time."""
+        try:
+            async with asyncio.timeout(s3.TOTAL_SECONDS), _lock(sha256):
+                await self._expect(sha256, size)
+                await self.s3.put(self._key(sha256), path, sha256=sha256)
+        except TimeoutError as exc:
+            raise StorageUnavailable(f"{sha256} was not stored in time") from exc
 
-    @staticmethod
-    async def _expect(sha256: str, size: int) -> bool:
-        """Write down that the file will be there, used now. False if its
-        deletion has begun."""
+    async def _expect(self, sha256: str, size: int) -> None:
+        """Write down that the file will be here, used now."""
         async with atomic():
             await take_writer_lock()
             row = await OxydeStoredFile.objects.filter(sha256=sha256).first()
             if row is None:
-                await OxydeStoredFile.objects.create(sha256=sha256, size=size)
-            elif row.deleting_at is not None:
-                return False
-            else:
-                await used_now([sha256])
-            return True
+                await OxydeStoredFile.objects.create(sha256=sha256, size=size, bucket=self.name)
+                return
+            if row.deleting_at is not None and _now() - row.deleting_at < _SETTLED:
+                raise StorageUnavailable(f"{sha256} is being deleted")
+            await OxydeStoredFile.objects.filter(sha256=sha256).update(
+                last_used_at=_now(), deleting_at=None, bucket=self.name,
+            )
 
     @staticmethod
     async def still_stored(sha256: str) -> None:
@@ -141,113 +161,132 @@ class AttachmentBucket:
 
     async def get(self, *, sha256: str, size: int) -> Path:
         """The file in the cache, fetched if it is not there. Raises
-        ObjectMissing if the bucket has none."""
+        ObjectMissing if the bucket has none. All who ask for one file at
+        once wait for the same call, and share what comes of it."""
+        if transactions.active():
+            raise RuntimeError("a file was asked of the storage inside a transaction")
         final = self.cache / sha256
-        if self._reuse(final):
+        if self._reuse(final, size):
             return final
-        async with _lock(sha256):
-            if self._reuse(final):  # somebody else fetched it meanwhile
-                return final
-            self.tmp.mkdir(parents=True, exist_ok=True)
-            part = self.tmp / f"{uuid.uuid4().hex}.part"
-            try:
-                await self.s3.get(self._key(sha256), part, sha256=sha256, size=size)
-                await self.keep(part, sha256)
-            except OSError as exc:  # this disk is full, say: the file is not gone
-                raise StorageUnavailable(f"{sha256} could not be kept in the cache: {exc}") from exc
-            finally:
-                part.unlink(missing_ok=True)
+        fetching = _fetching.get(final)
+        if fetching is None:
+            fetching = _fetching[final] = asyncio.create_task(self._fetch(sha256, size))
+            fetching.add_done_callback(lambda task: _fetched(final, task))
+        await asyncio.shield(fetching)
         return final
 
-    @staticmethod
-    def _reuse(path: Path) -> bool:
+    async def _fetch(self, sha256: str, size: int) -> None:
+        part = self.tmp / f"{uuid.uuid4().hex}.part"
         try:
+            self.tmp.mkdir(parents=True, exist_ok=True)
+            await self.s3.get(self._key(sha256), part, sha256=sha256, size=size)
+            await self.keep(part, sha256)
+        except ObjectMissing:
+            row = await OxydeStoredFile.objects.filter(sha256=sha256).first()
+            if row is not None and row.bucket != self.name:
+                raise StorageUnavailable(f"{sha256} is in another bucket: {row.bucket}") from None
+            if row is not None:
+                logger.error("attachment %s should be in the bucket, and is not", sha256)
+            raise
+        except OSError as exc:  # this disk is full, say: the file is not gone
+            raise StorageUnavailable(f"{sha256} could not be kept in the cache: {exc}") from exc
+        finally:
+            with contextlib.suppress(OSError):
+                part.unlink(missing_ok=True)
+
+    @staticmethod
+    def _reuse(path: Path, size: int) -> bool:
+        """Whether the cache has the file, whole. Dated, as just read."""
+        try:
+            if path.stat().st_size != size:  # cut short when the power went
+                return False
             os.utime(path)
-        except FileNotFoundError:
+        except OSError:
             return False
         return True
 
     async def keep(self, path: Path, sha256: str) -> None:
         """Move a file that is in the bucket into the cache."""
-        self.cache.mkdir(parents=True, exist_ok=True)
-        os.replace(path, self.cache / sha256)
-        os.utime(self.cache / sha256)
-        await asyncio.to_thread(self._make_room, get_settings().attachment_cache_bytes)
+        def move() -> None:
+            self.cache.mkdir(parents=True, exist_ok=True)
+            with open(path, "rb") as f:  # whole on the disk before it has its name
+                os.fsync(f.fileno())
+            os.utime(path)
+            os.replace(path, self.cache / sha256)
+            self._make_room(get_settings().attachment_cache_bytes)
+
+        await asyncio.to_thread(move)
 
     def _make_room(self, limit: int) -> None:
         """Drop the files least recently read until the cache fits."""
         files = []
         for entry in os.scandir(self.cache):
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 info = entry.stat(follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            files.append((info.st_mtime, info.st_size, entry.path))
+                files.append((info.st_mtime, info.st_size, entry.path))
         total = sum(size for _, size, _ in files)
-        for read_at, size, path in sorted(files):
-            if total <= limit or read_at > time.time() - _JUST_READ_SECONDS:
+        for _, size, path in sorted(files):
+            if total <= limit:
                 break
-            Path(path).unlink(missing_ok=True)
-            total -= size
+            with contextlib.suppress(FileNotFoundError):
+                # Looked at again: somebody may have read it since.
+                if os.stat(path).st_mtime <= time.time() - _JUST_READ_SECONDS:
+                    os.unlink(path)
+                    total -= size
 
     # -- sweep ---------------------------------------------------------------
 
     async def sweep(self, cutoff: datetime) -> list[tuple[str, int]]:
         """Delete the files no attachment names that were last used before
         ``cutoff``, and those whose deletion was left unfinished; each one's
-        sha256 and size. Stops at the first the storage will not delete: it
-        is most likely out of reach for the others too."""
-        deleted = []
-        try:
-            for row in await OxydeStoredFile.objects.filter(deleting_at__lt=_now() - _SETTLED).all():
-                async with _lock(row.sha256):
-                    if await self._begin_again(row.sha256):
-                        await self._delete(row.sha256)
-                        deleted.append((row.sha256, row.size))
-            # raw: a subquery, for a file that no attachment names
-            orphans = await execute_raw(
-                "SELECT f.sha256, f.size FROM stored_files f WHERE f.deleting_at IS NULL AND f.last_used_at < ? "
-                "AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.sha256 = f.sha256)",
-                [cutoff],
-            )
-            for row in orphans:
-                async with _lock(row["sha256"]):
-                    if await self._begin(row["sha256"], cutoff):
-                        await self._delete(row["sha256"])
-                        deleted.append((row["sha256"], row["size"]))
-        except StorageUnavailable as exc:
-            logger.warning("attachment sweep: the storage would not delete a file, trying again later: %s", exc)
+        sha256 and size. One that the storage will not delete is left for
+        the next sweep, and so are all the others once it does not answer."""
+        # raw: a subquery, for a file that no attachment names
+        rows = await execute_raw(
+            "SELECT f.sha256, f.size FROM stored_files f WHERE f.bucket = ? AND (f.deleting_at < ? "
+            "OR (f.deleting_at IS NULL AND f.last_used_at < ? "
+            "AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.sha256 = f.sha256)))",
+            [self.name, _now() - _SETTLED, cutoff],
+        )
+        deleted, refused = [], []
+        for row in rows:
+            sha256 = row["sha256"]
+            try:
+                async with _lock(sha256):
+                    written_at = await self.s3.modified_at(self._key(sha256))
+                    recent = written_at is not None and written_at >= cutoff
+                    if await self._begin(sha256, cutoff, keep=recent):
+                        await self._delete(sha256)
+                        deleted.append((sha256, row["size"]))
+            except StorageRefused as exc:
+                refused.append(exc)
+            except StorageUnavailable as exc:
+                logger.warning("attachment sweep: the storage does not answer, trying again later: %s", exc)
+                break
+        if refused:
+            logger.warning("attachment sweep: the storage refused to delete %d file(s): %s", len(refused), refused[0])
         return deleted
 
     @staticmethod
-    async def _begin(sha256: str, cutoff: datetime) -> bool:
-        """Mark a file for deletion if it is still nobody's. Under the
-        writer lock: no attachment can be saved that names it meanwhile,
-        and none after, since ``still_stored`` looks for the mark."""
+    async def _begin(sha256: str, cutoff: datetime, *, keep: bool) -> bool:
+        """Mark a file for deletion, now, if it is still nobody's. Under the
+        writer lock: no attachment can be saved that names it meanwhile, and
+        none after, since ``still_stored`` looks for the mark. One to
+        ``keep``, or that has a name after all, is dated now instead."""
         async with atomic():
             await take_writer_lock()
-            if await named([sha256]):
+            files = OxydeStoredFile.objects.filter(sha256=sha256)
+            row = await files.first()
+            if row is None or (row.deleting_at is None and row.last_used_at >= cutoff):
                 return False
-            nobodys = OxydeStoredFile.objects.filter(
-                sha256=sha256, deleting_at__isnull=True, last_used_at__lt=cutoff,
-            )
-            return bool(await nobodys.update(deleting_at=_now()))
-
-    @staticmethod
-    async def _begin_again(sha256: str) -> bool:
-        """False if an upload finished the deletion meanwhile."""
-        marked = OxydeStoredFile.objects.filter(sha256=sha256, deleting_at__isnull=False)
-        return bool(await marked.update(deleting_at=_now()))
-
-    async def _finish_deleting(self, sha256: str) -> None:
-        row = await OxydeStoredFile.objects.filter(sha256=sha256).first()
-        if row is not None and row.deleting_at is not None and _now() - row.deleting_at < _SETTLED:
-            raise StorageUnavailable(f"{sha256} is being deleted")
-        if await self._begin_again(sha256):
-            await self._delete(sha256)
+            if keep or await named([sha256]):
+                await files.update(deleting_at=None, last_used_at=_now())
+                return False
+            return bool(await files.update(deleting_at=_now()))
 
     async def _delete(self, sha256: str) -> None:
         """Delete a file that is marked, and then its row."""
         await self.s3.delete(self._key(sha256))
-        (self.cache / sha256).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            (self.cache / sha256).unlink()
         await OxydeStoredFile.objects.filter(sha256=sha256, deleting_at__isnull=False).delete()

@@ -22,6 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -31,8 +32,10 @@ from app.db import transactions
 
 logger = logging.getLogger(__name__)
 
-# One call, its second attempt included. A client waits 60 s for an upload,
-# which may also wait twice for its turn to write (``write_queue``).
+# One call, its second attempt included, and all that an upload does before
+# its attachment is saved. Whoever sent it waits 60 s, of which up to 15 may
+# go to waiting for a turn to write (``write_queue``). 10 MiB in this time
+# takes a line of 3 Mbit/s.
 TOTAL_SECONDS = 30.0
 _TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 _ATTEMPTS = 2
@@ -47,6 +50,11 @@ _transport: httpx.AsyncBaseTransport | None = None
 class StorageUnavailable(Exception):
     """The storage did not do it, or cannot be asked now. Says why, for
     the log: never for the caller, who cannot help it."""
+
+
+class StorageRefused(StorageUnavailable):
+    """It answered, and will not: a key it does not accept, an object it
+    may not delete. Asking for another object may still go well."""
 
 
 class ObjectMissing(Exception):
@@ -119,7 +127,19 @@ class S3:
                     digest.update(piece)
                     out.write(piece)
         if got != size or digest.hexdigest() != sha256:
-            raise StorageUnavailable(f"GET {key}: the storage sent other bytes than were stored")
+            raise StorageRefused(f"GET {key}: the storage sent other bytes than were stored")
+
+    async def modified_at(self, key: str) -> datetime | None:
+        """When the object was last written; None if there is none. By a GET
+        of one byte: a HEAD's 404 does not say whether it is the object that
+        is missing or the bucket."""
+        try:
+            async with self._send("GET", key, extra={"range": "bytes=0-0"}) as response:
+                return parsedate_to_datetime(response.headers.get("last-modified", ""))
+        except ObjectMissing:
+            return None
+        except ValueError as exc:
+            raise StorageRefused(f"GET {key}: the storage does not say when it was written") from exc
 
     async def delete(self, key: str) -> None:
         """Delete the object, or find that it is not there. Tried once: a
@@ -133,7 +153,7 @@ class S3:
     @asynccontextmanager
     async def _send(
         self, method: str, key: str, *, sha256: str = _EMPTY_SHA256, body: Path | None = None, size: int = 0,
-        attempts: int = _ATTEMPTS,
+        attempts: int = _ATTEMPTS, extra: dict[str, str] | None = None,
     ) -> AsyncIterator[httpx.Response]:
         if transactions.active():
             raise RuntimeError("storage was called inside a transaction, where every other writer waits for it")
@@ -147,6 +167,7 @@ class S3:
                         "host": url.netloc.decode("ascii"),
                         "x-amz-content-sha256": sha256,
                         "x-amz-date": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
+                        **(extra or {}),
                     }
                     signed = authorization(
                         method, url, headers, key_id=self.key_id, secret=self.secret, region=self.region,
@@ -190,4 +211,5 @@ async def _failure(method: str, key: str, response: httpx.Response) -> Exception
     code = found.group(1).decode("ascii") if found else ""
     if response.status_code == 404 and code == "NoSuchKey":
         return ObjectMissing(key)
-    return StorageUnavailable(f"{method} {key}: the storage answered {response.status_code} {code}".rstrip())
+    kind = StorageUnavailable if response.status_code in _TRY_AGAIN else StorageRefused
+    return kind(f"{method} {key}: the storage answered {response.status_code} {code}".rstrip())

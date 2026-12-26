@@ -239,7 +239,8 @@ class Settings(BaseSettings):
     )
     # What the service calls its region: AWS insists, others mostly take "auto".
     s3_region: str = Field("auto", min_length=1, validation_alias=AliasChoices("CHAOTIC_S3_REGION", "s3_region"))
-    # The most disk space for files read from the bucket lately.
+    # Disk space for files read from the bucket lately. Those read in the
+    # last minute stay, so many large ones at once may take more.
     attachment_cache_bytes: int = Field(
         256 * 1024 * 1024, ge=0,
         validation_alias=AliasChoices("CHAOTIC_ATTACHMENT_CACHE_BYTES", "attachment_cache_bytes"),
@@ -269,7 +270,8 @@ class Settings(BaseSettings):
     mcp_legacy_shared_key_ids: str = ""
     mcp_legacy_retire_date: str = ""
 
-    model_config = SettingsConfigDict(env_file=".env")
+    # Without the input: an error about a setting would quote the secrets.
+    model_config = SettingsConfigDict(env_file=".env", hide_input_in_errors=True)
 
     @field_validator("forwarded_allow_ips")
     @classmethod
@@ -378,7 +380,14 @@ class Settings(BaseSettings):
             return self
         if missing:
             raise ValueError(f"attachments in a bucket also need {', '.join(missing)}")
+        for name, value in {**needed, "CHAOTIC_S3_REGION": self.s3_region}.items():
+            if not re.fullmatch(r"[!-~]+", value):
+                raise ValueError(f"{name} may hold only plain ASCII characters, and no spaces")
         url = urlsplit(self.s3_endpoint)
+        try:
+            url.port
+        except ValueError as exc:
+            raise ValueError("CHAOTIC_S3_ENDPOINT's port is not one") from exc
         if url.scheme not in ("https", "http") or not url.hostname or url.username is not None \
                 or url.path.strip("/") or url.query or url.fragment:
             raise ValueError("CHAOTIC_S3_ENDPOINT must be like https://s3.example.com, without the bucket")

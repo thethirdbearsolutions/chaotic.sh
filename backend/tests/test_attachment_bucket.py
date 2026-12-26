@@ -8,15 +8,19 @@ import os
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import boto3
 import httpx
 import pytest
 from moto import settings as moto_settings
 from moto.core.authorization import ActionAuthenticatorMixin
+from moto.s3.models import s3_backends
 from moto.server import ThreadedMotoServer
+from fastapi import HTTPException
 from pydantic import ValidationError
 
+from app.api import attachments as attachments_api
 from app.config import Settings
 from app.db.transactions import atomic
 from app.db.write_guard import system_work
@@ -24,9 +28,11 @@ from app.oxyde_models.attachment import OxydeAttachment
 from app.oxyde_models.stored_file import OxydeStoredFile
 from app.oxyde_models.user import OxydeUser
 from app.services import attachment_bucket, s3
+from app.services.attachment_bucket import AttachmentBucket
 from app.services.attachment_service import ORPHAN_GRACE_SECONDS, AttachmentService, BlobStore
 from app.services.s3 import S3, ObjectMissing, StorageUnavailable
 
+from .mcp_principal import acting_as
 from .test_attachments import JPEG, PNG, _blobs, _temp_files, _upload, settings_env  # noqa: F401 -- the fixture
 
 pytestmark = pytest.mark.asyncio
@@ -77,6 +83,13 @@ class Bucket:
 
     def delete(self, key):
         self._s3.delete_object(Bucket="files", Key=key)
+
+    @staticmethod
+    def written(key, days_ago):
+        """As if it had been written then, which no client can say."""
+        (backend,) = (accounts["aws"] for accounts in s3_backends.values() if "files" in accounts["aws"].buckets)
+        backend.buckets["files"].keys[key].last_modified = (
+            datetime.now(timezone.utc) - days_ago * DAY).replace(tzinfo=None)
 
 
 @pytest.fixture
@@ -136,7 +149,9 @@ async def _content(client, headers, attachment, **more):
     return await client.get(attachment["url"], headers={**headers, **more})
 
 
-async def _forgotten(sha=SHA, days=31):
+async def _forgotten(bucket, sha=SHA, days=31):
+    """Nobody has written or used it since."""
+    bucket.written(f"{sha[:2]}/{sha}", days)
     await OxydeStoredFile.objects.filter(sha256=sha).update(last_used_at=datetime.now(timezone.utc) - days * DAY)
 
 
@@ -237,6 +252,23 @@ class TestUploadAndDownload:
         assert (await _upload(client, headers, test_issue.id, PNG)).status_code in (401, 403)
         assert await OxydeAttachment.objects.count() == 0
 
+    async def test_so_does_somebody_deactivated_over_mcp(self, test_issue, test_user, bucket, monkeypatch):
+        """Whose calls come straight to ``attach_file``."""
+        put = S3.put
+
+        async def deactivated_meanwhile(self, *args, **kwargs):
+            await put(self, *args, **kwargs)
+            await OxydeUser.objects.filter(id=test_user.id).update(is_active=False)
+
+        async def chunks():
+            yield PNG
+
+        monkeypatch.setattr(S3, "put", deactivated_meanwhile)
+        with acting_as(test_user), pytest.raises(HTTPException) as refused:
+            await attachments_api.attach_file(test_issue.id, test_user, chunks())
+
+        assert refused.value.status_code == 403 and await OxydeAttachment.objects.count() == 0
+
     async def test_many_readers_fetch_it_once(self, client, auth_headers, test_issue, bucket, answers):
         uploaded = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
         _empty_cache()
@@ -293,7 +325,7 @@ class TestOutage:
 
         assert served.status_code == 503 and others.status_code == 200
 
-    async def test_gone_is_only_what_the_storage_says_is_gone(self, client, auth_headers, test_issue, bucket):
+    async def test_gone_is_only_what_the_storage_says_is_gone(self, client, auth_headers, test_issue, bucket, caplog):
         """A wrong bucket name is a 404 as well."""
         uploaded = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
         _empty_cache()
@@ -307,6 +339,7 @@ class TestOutage:
         gone = await _content(client, auth_headers, uploaded)
 
         assert gone.status_code == 410 and gone.json()["detail"]["error_code"] == "attachment_blob_missing"
+        assert "should be in the bucket, and is not" in caplog.text
 
     async def test_a_bucket_whose_settings_were_removed_is_not_gone(
         self, client, auth_headers, test_issue, bucket, settings_env,  # noqa: F811
@@ -342,10 +375,62 @@ class TestOutage:
         with pytest.raises(StorageUnavailable, match="TimeoutError"):
             await S3("https://s3.example.com", "files", "id", "secret").get(KEY, tmp_path / "x", sha256=SHA, size=1)
 
+    @pytest.mark.parametrize("what", ["download", "upload"])
+    async def test_everybody_is_told_in_time(self, client, auth_headers, test_issue, bucket, answers, monkeypatch, what):
+        """Not each after the one before."""
+        uploaded = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
+        _empty_cache()
+        monkeypatch.setattr(s3, "TOTAL_SECONDS", 0.5)
+
+        async def silence(request):
+            await asyncio.sleep(20)
+
+        answers(silence)
+        started = time.monotonic()
+        told = await asyncio.gather(*(
+            _content(client, auth_headers, uploaded) if what == "download"
+            else _upload(client, auth_headers, test_issue.id, PNG) for _ in range(5)
+        ))
+
+        assert [t.status_code for t in told] == [503] * 5 and time.monotonic() - started < 2
+
+    async def test_a_reader_who_leaves_does_not_stop_the_others(
+        self, client, auth_headers, test_issue, bucket, answers,
+    ):
+        uploaded = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
+        _empty_cache()
+        asked = asyncio.Event()
+
+        async def slow(request):
+            asked.set()
+            await asyncio.sleep(0.2)
+            return _answer(200, PNG)
+
+        answers(slow)
+        first = asyncio.create_task(_content(client, auth_headers, uploaded))
+        await asked.wait()
+        second = asyncio.create_task(_content(client, auth_headers, uploaded))
+        await asyncio.sleep(0.05)
+        first.cancel()
+
+        assert (await second).content == PNG
+
+    async def test_another_bucket_in_the_settings_is_not_gone(
+        self, client, auth_headers, test_issue, bucket, monkeypatch,
+    ):
+        uploaded = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
+        _empty_cache()
+        await OxydeStoredFile.objects.filter(sha256=SHA).update(bucket="https://s3.example.com/old")
+        bucket.delete(KEY)
+
+        assert (await _content(client, auth_headers, uploaded)).status_code == 503
+
     async def test_no_call_is_made_inside_a_transaction(self, db):
-        with pytest.raises(RuntimeError, match="inside a transaction"):
-            async with atomic():
-                await S3("https://s3.example.com", "files", "id", "secret").delete(KEY)
+        store = S3("https://s3.example.com", "files", "id", "secret")
+        for call in (store.delete(KEY), AttachmentBucket(store, BlobStore().root).get(sha256=SHA, size=1)):
+            with pytest.raises(RuntimeError, match="inside a transaction"):
+                async with atomic():
+                    await call
 
     async def test_a_full_disk_is_not_a_missing_file(self, client, auth_headers, test_issue, bucket, monkeypatch):
         uploaded = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
@@ -368,14 +453,14 @@ class TestSweep:
 
     async def test_a_deleted_file_goes_after_the_grace(self, client, auth_headers, test_issue, bucket):
         uploaded = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
-        await _forgotten()
+        await _forgotten(bucket)
         assert (await self._sweep()).blobs_deleted == 0  # in use, however old
         await client.delete(f"/api/attachments/{uploaded['id']}", headers=auth_headers)
 
         kept = await self._sweep()
         assert kept.blobs_deleted == 0 and bucket.keys() == [KEY]  # the grace starts at the delete
 
-        await _forgotten()
+        await _forgotten(bucket)
         swept = await self._sweep()
         assert swept.deleted == [SHA] and swept.bytes_freed == len(PNG)
         assert bucket.keys() == [] and _cached() == [] and await _row() is None
@@ -383,7 +468,7 @@ class TestSweep:
     @pytest.mark.parametrize("what", ["issue", "clear"])
     async def test_letting_go_starts_the_grace(self, client, auth_headers, test_issue, test_project, bucket, what):
         await _upload(client, auth_headers, test_issue.id, PNG)
-        await _forgotten()
+        await _forgotten(bucket)
         if what == "issue":
             await client.delete(f"/api/issues/{test_issue.id}", headers=auth_headers)
         else:
@@ -403,7 +488,7 @@ class TestSweep:
                 await _upload(client, auth_headers, test_issue.id, PNG)
         assert bucket.keys() == [KEY] and _cached() == [] and _temp_files() == []
 
-        await _forgotten()
+        await _forgotten(bucket)
         assert (await self._sweep()).deleted == [SHA] and bucket.keys() == []
 
     async def test_what_the_table_does_not_know_is_never_touched(self, bucket):
@@ -414,8 +499,8 @@ class TestSweep:
         assert bucket.keys() == ["somebody/elses"]
 
     async def test_a_deletion_that_failed_is_tried_again(self, client, auth_headers, test_issue, bucket):
-        await _orphan(client, auth_headers, test_issue)
-        with _storage_is(_down):
+        await _orphan(client, auth_headers, test_issue, bucket)
+        with patch.object(S3, "delete", side_effect=StorageUnavailable("lost")):
             assert (await self._sweep()).blobs_deleted == 0
         assert (await _row()).deleting_at is not None
 
@@ -424,18 +509,84 @@ class TestSweep:
         assert (await self._sweep()).deleted == [SHA] and bucket.keys() == []
 
     async def test_every_orphan_goes(self, bucket):
-        long_ago = datetime.now(timezone.utc) - GRACE - DAY
-        for n in range(5):
-            await OxydeStoredFile.objects.create(sha256=f"{n:064x}", size=1, last_used_at=long_ago)
+        await _orphans(5)
 
         assert (await self._sweep()).blobs_deleted == 5
 
+    async def test_one_that_may_not_be_deleted_does_not_hold_up_the_rest(self, bucket, caplog):
+        await _orphans(4)
 
-async def _orphan(client, headers, issue):
+        def locked(request):
+            if request.method == "DELETE" and request.url.path.endswith(f"{1:064x}"):
+                return _answer(403, b"<Error><Code>AccessDenied</Code></Error>")
+            return _answer(404, b"<Error><Code>NoSuchKey</Code></Error>")
+
+        with _storage_is(locked):
+            assert (await self._sweep()).blobs_deleted == 3
+        assert "refused to delete 1 file(s)" in caplog.text and "403 AccessDenied" in caplog.text
+
+    async def test_an_outage_ends_the_sweep_at_once(self, bucket):
+        await _orphans(4)
+        asked = []
+
+        def down(request):
+            asked.append(request.url.path)
+            _down(request)
+
+        with _storage_is(down):
+            await self._sweep()
+        assert len(set(asked)) == 1
+
+    @pytest.mark.parametrize("marked", [False, True])
+    async def test_a_file_attached_since_the_backup_outlives_a_restore(
+        self, client, auth_headers, test_issue, bucket, marked,
+    ):
+        """The backup knows it as long let go, or being deleted. The
+        database it replaced has an attachment that needs it."""
+        await _orphan(client, auth_headers, test_issue, bucket)
+        bucket.written(KEY, days_ago=3)  # attached again, in that database
+        if marked:
+            await _begun_long_ago()
+
+        assert (await self._sweep()).blobs_deleted == 0
+        row = await _row()
+        assert bucket.keys() == [KEY] and row.deleting_at is None
+        assert row.last_used_at > datetime.now(timezone.utc) - DAY
+
+    async def test_a_marked_file_that_has_an_attachment_is_kept(self, client, auth_headers, test_issue, bucket):
+        await _upload(client, auth_headers, test_issue.id, PNG)
+        await _forgotten(bucket)
+        await _begun_long_ago()
+
+        assert (await self._sweep()).blobs_deleted == 0
+        assert bucket.keys() == [KEY] and (await _row()).deleting_at is None
+
+    async def test_a_storage_that_gives_no_date_deletes_nothing(self, client, auth_headers, test_issue, bucket):
+        await _orphan(client, auth_headers, test_issue, bucket)
+
+        with _storage_is(lambda request: _answer(200, b"x")):
+            assert (await self._sweep()).blobs_deleted == 0
+
+    async def test_another_buckets_files_are_left_alone(self, bucket):
+        await _orphans(1, bucket="https://s3.example.com/old")
+
+        assert (await self._sweep()).blobs_deleted == 0 and await OxydeStoredFile.objects.count() == 1
+
+
+async def _orphan(client, headers, issue, bucket):
     """A file nobody has used for longer than the grace."""
     uploaded = (await _upload(client, headers, issue.id, PNG)).json()
     await client.delete(f"/api/attachments/{uploaded['id']}", headers=headers)
-    await _forgotten()
+    await _forgotten(bucket)
+
+
+async def _orphans(count, bucket=None):
+    """Known to the table only."""
+    long_ago = datetime.now(timezone.utc) - GRACE - DAY
+    for n in range(count):
+        await OxydeStoredFile.objects.create(
+            sha256=f"{n:064x}", size=1, last_used_at=long_ago, bucket=bucket or AttachmentService().bucket.name,
+        )
 
 
 async def _begun_long_ago():
@@ -448,7 +599,7 @@ class TestSweepAgainstUpload:
     async def test_an_upload_during_the_deletion_stores_its_own(
         self, client, auth_headers, test_issue, bucket, monkeypatch,
     ):
-        await _orphan(client, auth_headers, test_issue)
+        await _orphan(client, auth_headers, test_issue, bucket)
         deleting, go_on = asyncio.Event(), asyncio.Event()
         delete = S3.delete
 
@@ -469,7 +620,7 @@ class TestSweepAgainstUpload:
         assert bucket.keys() == [KEY] and (await _row()).deleting_at is None
 
     async def test_an_upload_on_its_way_is_not_swept(self, client, auth_headers, test_issue, bucket, monkeypatch):
-        await _orphan(client, auth_headers, test_issue)
+        await _orphan(client, auth_headers, test_issue, bucket)
         attach = AttachmentService.attach
 
         async def swept_first(self, *args, **kwargs):
@@ -484,23 +635,23 @@ class TestSweepAgainstUpload:
     async def test_attached_again_between_the_look_and_the_lock(
         self, client, auth_headers, test_issue, bucket, monkeypatch,
     ):
-        await _orphan(client, auth_headers, test_issue)
+        await _orphan(client, auth_headers, test_issue, bucket)
         begin = attachment_bucket.AttachmentBucket._begin
 
-        async def attached_after_the_look(sha256, cutoff):
+        async def attached_after_the_look(sha256, cutoff, **kwargs):
             await OxydeAttachment.objects.create(
                 issue_id=test_issue.id, sha256=sha256, size=len(PNG), content_type="image/png", filename="x",
             )
-            return await begin(sha256, cutoff)
+            return await begin(sha256, cutoff, **kwargs)
 
         monkeypatch.setattr(attachment_bucket.AttachmentBucket, "_begin", staticmethod(attached_after_the_look))
 
         assert (await AttachmentService().sweep_orphans()).blobs_deleted == 0
         assert bucket.keys() == [KEY]
 
-    async def test_an_upload_finishes_an_old_deletion(self, client, auth_headers, test_issue, bucket):
-        await _orphan(client, auth_headers, test_issue)
-        with _storage_is(_down):
+    async def test_an_upload_after_a_failed_deletion(self, client, auth_headers, test_issue, bucket):
+        await _orphan(client, auth_headers, test_issue, bucket)
+        with patch.object(S3, "delete", side_effect=StorageUnavailable("lost")):
             await AttachmentService().sweep_orphans()
 
         too_soon = await _upload(client, auth_headers, test_issue.id, PNG)
@@ -526,7 +677,89 @@ class TestSweepAgainstUpload:
         assert await OxydeAttachment.objects.count() == 0
 
 
+    async def test_the_same_new_file_twice_at_once(self, client, auth_headers, test_issue, bucket):
+        both = await asyncio.gather(*(_upload(client, auth_headers, test_issue.id, PNG) for _ in range(2)))
+
+        assert [b.status_code for b in both] == [201, 201] and bucket.keys() == [KEY]
+        assert await OxydeAttachment.objects.count() == 2 and await OxydeStoredFile.objects.count() == 1
+
+    async def test_a_deletion_that_landed_unanswered(self, client, auth_headers, test_issue, bucket, monkeypatch):
+        await _orphan(client, auth_headers, test_issue, bucket)
+        delete = S3.delete
+
+        async def unanswered(self, key):
+            await delete(self, key)
+            raise StorageUnavailable("no answer")
+
+        with monkeypatch.context() as m:
+            m.setattr(S3, "delete", unanswered)
+            assert (await AttachmentService().sweep_orphans()).blobs_deleted == 0
+        assert bucket.keys() == [] and (await _row()).deleting_at is not None
+
+        await _begun_long_ago()
+        assert (await _upload(client, auth_headers, test_issue.id, PNG)).status_code == 201
+        assert bucket.keys() == [KEY] and (await _row()).deleting_at is None
+
+    @pytest.mark.parametrize("where", ["_expect", "put"])
+    async def test_an_upload_cut_off_leaves_an_orphan_at_most(
+        self, client, auth_headers, test_issue, bucket, monkeypatch, where,
+    ):
+        owner = AttachmentBucket if where == "_expect" else S3
+        done = getattr(owner, where)
+
+        async def cut_off(self, *args, **kwargs):
+            await done(self, *args, **kwargs)
+            raise asyncio.CancelledError
+
+        with monkeypatch.context() as m:
+            m.setattr(owner, where, cut_off)
+            with pytest.raises(BaseException):
+                await _upload(client, auth_headers, test_issue.id, PNG)
+        assert await _row() is not None and await OxydeAttachment.objects.count() == 0 and _temp_files() == []
+        assert (await _upload(client, auth_headers, test_issue.id, PNG)).status_code == 201
+
+
 class TestCache:
+    async def test_a_damaged_file_is_fetched_again(self, client, auth_headers, test_issue, bucket):
+        uploaded = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
+        (BlobStore().root / "cache" / SHA).write_bytes(b"")
+
+        assert (await _content(client, auth_headers, uploaded)).content == PNG
+
+    async def test_a_file_the_server_may_not_touch_is_fetched_again(
+        self, client, auth_headers, test_issue, bucket,
+    ):
+        uploaded = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
+
+        utime, refused = os.utime, []
+
+        def once(path, *args):
+            if not refused:
+                refused.append(path)
+                raise PermissionError(path)
+            return utime(path, *args)
+
+        with patch("os.utime", once):
+            assert (await _content(client, auth_headers, uploaded)).content == PNG
+
+    async def test_a_file_read_since_the_look_stays(self, client, auth_headers, test_issue, bucket):
+        await _upload(client, auth_headers, test_issue.id, PNG)
+        path = BlobStore().root / "cache" / SHA
+        os.utime(path, (1, 1))
+        scandir = os.scandir
+
+        def read_after_the_look(where):
+            entries = list(scandir(where))
+            for entry in entries:
+                entry.stat(follow_symlinks=False)  # which it remembers
+            os.utime(path)
+            return entries
+
+        with patch("os.scandir", read_after_the_look):
+            AttachmentService().bucket._make_room(0)
+
+        assert path.exists()
+
     async def test_the_least_recently_read_goes_first(self, client, auth_headers, test_issue, bucket, settings_env):  # noqa: F811, E501
         settings_env(CHAOTIC_ATTACHMENT_CACHE_BYTES=2 * len(PNG) + 10)
         shas = []
@@ -566,11 +799,28 @@ class TestSettings:
     @pytest.mark.parametrize("wrong", [
         {"s3_endpoint": "s3.example.com"}, {"s3_endpoint": "https://s3.example.com/files"},
         {"s3_endpoint": "https://id:secret@s3.example.com"}, {"s3_endpoint": "ftp://s3.example.com"},
-        {"s3_bucket": "files/more"}, {"s3_bucket": "../x"},
+        {"s3_bucket": "files/more"}, {"s3_bucket": "../x"}, {"s3_endpoint": "https://s3.example.com:99999"},
+        {"s3_region": "ici là"}, {"s3_access_key_id": "clé"}, {"s3_secret_access_key": "a b"},
     ])
-    async def test_a_wrong_one_is_refused(self, wrong):
-        with pytest.raises(ValidationError):
-            Settings(**{**self.ALL, **wrong})
+    async def test_a_wrong_one_is_refused_without_showing_the_secret(self, wrong):
+        with pytest.raises(ValidationError) as refused:
+            Settings(**{"s3_secret_access_key": "secret", **self.ALL, **wrong})
+        assert "secret'" not in str(refused.value) and "input_value" not in str(refused.value)
+
+    async def test_off_and_on_again(self, client, auth_headers, test_issue, bucket, settings_env, storage):  # noqa: F811
+        first = (await _upload(client, auth_headers, test_issue.id, PNG)).json()
+        settings_env(**{name.upper().replace("S3_", "CHAOTIC_S3_", 1): "" for name in self.ALL})
+        second = (await _upload(client, auth_headers, test_issue.id, JPEG)).json()
+        assert bucket.keys() == [KEY]
+        settings_env(
+            CHAOTIC_S3_ENDPOINT=storage["endpoint_url"], CHAOTIC_S3_BUCKET="files",
+            CHAOTIC_S3_ACCESS_KEY_ID=storage["aws_access_key_id"],
+            CHAOTIC_S3_SECRET_ACCESS_KEY=storage["aws_secret_access_key"],
+        )
+        _empty_cache()
+
+        assert (await _content(client, auth_headers, first)).content == PNG
+        assert (await _content(client, auth_headers, second)).content == JPEG
 
 
 async def test_a_missing_object_can_be_deleted(bucket, storage, tmp_path):
