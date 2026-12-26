@@ -129,24 +129,26 @@ class AttachmentBucket:
         told in time."""
         try:
             async with asyncio.timeout(s3.TOTAL_SECONDS), _lock(sha256):
-                await self._expect(sha256, size)
+                elsewhere = await self._expect(sha256, size)
                 await self.s3.put(self._key(sha256), path, sha256=sha256)
+                if elsewhere:  # until now
+                    await OxydeStoredFile.objects.filter(sha256=sha256).update(bucket=self.name)
         except TimeoutError as exc:
             raise StorageUnavailable(f"{sha256} was not stored in time") from exc
 
-    async def _expect(self, sha256: str, size: int) -> None:
-        """Write down that the file will be here, used now."""
+    async def _expect(self, sha256: str, size: int) -> bool:
+        """Write down that the file will be here, used now. True if so far
+        it is in another bucket."""
         async with atomic():
             await take_writer_lock()
             row = await OxydeStoredFile.objects.filter(sha256=sha256).first()
             if row is None:
                 await OxydeStoredFile.objects.create(sha256=sha256, size=size, bucket=self.name)
-                return
+                return False
             if row.deleting_at is not None and _now() - row.deleting_at < _SETTLED:
                 raise StorageUnavailable(f"{sha256} is being deleted")
-            await OxydeStoredFile.objects.filter(sha256=sha256).update(
-                last_used_at=_now(), deleting_at=None, bucket=self.name,
-            )
+            await OxydeStoredFile.objects.filter(sha256=sha256).update(last_used_at=_now(), deleting_at=None)
+            return row.bucket != self.name
 
     @staticmethod
     async def still_stored(sha256: str) -> None:
@@ -223,7 +225,8 @@ class AttachmentBucket:
         for entry in os.scandir(self.cache):
             with contextlib.suppress(FileNotFoundError):
                 info = entry.stat(follow_symlinks=False)
-                files.append((info.st_mtime, info.st_size, entry.path))
+                if entry.is_file(follow_symlinks=False):
+                    files.append((info.st_mtime, info.st_size, entry.path))
         total = sum(size for _, size, _ in files)
         for _, size, path in sorted(files):
             if total <= limit:
@@ -286,7 +289,11 @@ class AttachmentBucket:
 
     async def _delete(self, sha256: str) -> None:
         """Delete a file that is marked, and then its row."""
-        await self.s3.delete(self._key(sha256))
+        try:
+            await self.s3.delete(self._key(sha256))
+        except StorageRefused:  # so it is still there
+            await OxydeStoredFile.objects.filter(sha256=sha256).update(deleting_at=None)
+            raise
         with contextlib.suppress(OSError):
             (self.cache / sha256).unlink()
         await OxydeStoredFile.objects.filter(sha256=sha256, deleting_at__isnull=False).delete()

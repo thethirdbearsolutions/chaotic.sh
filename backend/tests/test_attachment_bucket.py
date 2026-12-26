@@ -422,8 +422,15 @@ class TestOutage:
         _empty_cache()
         await OxydeStoredFile.objects.filter(sha256=SHA).update(bucket="https://s3.example.com/old")
         bucket.delete(KEY)
-
         assert (await _content(client, auth_headers, uploaded)).status_code == 503
+
+        with _storage_is(_down):  # storing it here fails: it is still only there
+            await _upload(client, auth_headers, test_issue.id, PNG)
+        assert (await _content(client, auth_headers, uploaded)).status_code == 503
+
+        await _upload(client, auth_headers, test_issue.id, PNG)
+        assert (await _row()).bucket == AttachmentService().bucket.name
+        assert (await _content(client, auth_headers, uploaded)).content == PNG
 
     async def test_no_call_is_made_inside_a_transaction(self, db):
         store = S3("https://s3.example.com", "files", "id", "secret")
@@ -478,14 +485,12 @@ class TestSweep:
         assert await OxydeAttachment.objects.count() == 0
         assert (await _row()).last_used_at > datetime.now(timezone.utc) - DAY
 
-    async def test_a_refused_row_leaves_an_orphan(self, client, auth_headers, test_issue, bucket, monkeypatch):
+    async def test_a_refused_row_leaves_an_orphan(self, client, auth_headers, test_issue, bucket):
         async def fails(**_):
             raise RuntimeError("no")
 
-        with monkeypatch.context() as m:
-            m.setattr(OxydeAttachment.objects, "create", fails)
-            with pytest.raises(RuntimeError):
-                await _upload(client, auth_headers, test_issue.id, PNG)
+        with patch.object(OxydeAttachment.objects, "create", fails), pytest.raises(RuntimeError):
+            await _upload(client, auth_headers, test_issue.id, PNG)
         assert bucket.keys() == [KEY] and _cached() == [] and _temp_files() == []
 
         await _forgotten(bucket)
@@ -524,6 +529,7 @@ class TestSweep:
         with _storage_is(locked):
             assert (await self._sweep()).blobs_deleted == 3
         assert "refused to delete 1 file(s)" in caplog.text and "403 AccessDenied" in caplog.text
+        assert (await _row(f"{1:064x}")).deleting_at is None  # and may be attached again
 
     async def test_an_outage_ends_the_sweep_at_once(self, bucket):
         await _orphans(4)
@@ -566,6 +572,15 @@ class TestSweep:
 
         with _storage_is(lambda request: _answer(200, b"x")):
             assert (await self._sweep()).blobs_deleted == 0
+
+    @pytest.mark.parametrize("zone", ["GMT", "-0000"])
+    async def test_a_date_in_either_form(self, answers, zone):
+        answers(lambda request: httpx.Response(
+            200, headers={"last-modified": f"Fri, 25 Dec 2026 10:00:00 {zone}"}, stream=httpx.ByteStream(b"x")))
+
+        written = await S3("https://s3.example.com", "files", "id", "secret").modified_at(KEY)
+
+        assert written == datetime(2026, 12, 25, 10, tzinfo=timezone.utc)
 
     async def test_another_buckets_files_are_left_alone(self, bucket):
         await _orphans(1, bucket="https://s3.example.com/old")
@@ -745,6 +760,8 @@ class TestCache:
     async def test_a_file_read_since_the_look_stays(self, client, auth_headers, test_issue, bucket):
         await _upload(client, auth_headers, test_issue.id, PNG)
         path = BlobStore().root / "cache" / SHA
+        (path.parent / "lost+found").mkdir()  # which is no file of ours
+        os.utime(path.parent / "lost+found", (0, 0))
         os.utime(path, (1, 1))
         scandir = os.scandir
 

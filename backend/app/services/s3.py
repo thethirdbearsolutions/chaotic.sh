@@ -135,7 +135,8 @@ class S3:
         is missing or the bucket."""
         try:
             async with self._send("GET", key, extra={"range": "bytes=0-0"}) as response:
-                return parsedate_to_datetime(response.headers.get("last-modified", ""))
+                written = parsedate_to_datetime(response.headers.get("last-modified", ""))
+                return written if written.tzinfo else written.replace(tzinfo=timezone.utc)
         except ObjectMissing:
             return None
         except ValueError as exc:
