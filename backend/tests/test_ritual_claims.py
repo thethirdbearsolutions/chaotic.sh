@@ -273,3 +273,55 @@ async def test_another_admin_cannot_complete_a_held_gate(
     await call("POST", f"/rituals/{rituals['review'].id}/claim", {}, crew["Tern"][1])
     await call("POST", f"/rituals/{rituals['auto'].id}/attest", {}, crew["Wren"][1])
     assert await claims() == {"review": "Tern", "gate": "Test User"}
+
+
+async def test_the_room_hears_each_answer_but_the_last(call, crew, limbo, rituals, test_user):
+    """The crew holds one back until the room is done (CHT-2665)."""
+    tern, headers = crew["Tern"]
+    room = await room_service.of_limbo(limbo.id)
+    await call("POST", f"/rituals/{rituals['review'].id}/attest", {"note": "Read"}, headers)
+    await call("POST", f"/rituals/{rituals['gate'].id}/complete", {"note": "Fine"})
+    await call("POST", f"/rituals/{rituals['review'].id}/approve", {})
+    said = [
+        (tern.id, "I've answered **review**. It waits for an admin to approve it."),
+        (test_user.id, "I've answered **gate**."), (test_user.id, "I've approved **review**."),
+    ]
+    assert await _said(limbo) == said
+    await call("POST", f"/rituals/{rituals['auto'].id}/attest", {"note": "Last"}, headers)
+    assert await room_service.of_limbo(limbo.id) is None
+    after = await OxydeDocumentComment.objects.filter(document_id=room).all()
+    assert not [c for c in after if "**auto**" in c.content]
+
+
+async def test_answering_twice_is_said_once(call, crew, limbo, rituals):
+    _, headers = crew["Tern"]
+    for _ in range(2):
+        await call("POST", f"/rituals/{rituals['auto'].id}/attest", {"note": "Read"}, headers)
+    assert len(await _said(limbo)) == 1
+
+
+async def test_open_pages_hear_of_a_claim(call, crew, limbo, rituals, test_project, monkeypatch):
+    heard = []
+
+    async def hears(team_id, event_type, payload, *, project_id):
+        heard.append((event_type, payload["ritual_name"], payload["sprint_id"], project_id))
+
+    monkeypatch.setattr("app.websocket.broadcast_attestation_event", hears)
+    _, headers = crew["Tern"]
+    path = f"/rituals/{rituals['auto'].id}/claim"
+    await call("POST", path, {}, headers)
+    await call("DELETE", path, None, headers)
+    await call("DELETE", path, None, headers)  # nothing to let go of
+    assert heard == [(e, "auto", limbo.id, test_project.id) for e in ("ritual_claimed", "ritual_released")]
+
+
+async def test_what_is_said_on_signing_off_an_earlier_answer_is_kept(call, crew, limbo, rituals, test_user):
+    """Answered while it was a review, a gate since (CHT-2670)."""
+    tern, headers = crew["Tern"]
+    review = rituals["review"]
+    await call("POST", f"/rituals/{review.id}/attest", {"note": "Read"}, headers)
+    await OxydeRitual.objects.filter(id=review.id).update(approval_mode=ApprovalMode.GATE)
+    await call("POST", f"/rituals/{review.id}/complete", {"note": "I agree"})
+    row = await OxydeRitualAttestation.objects.get(ritual_id=review.id, sprint_id=limbo.id)
+    assert (row.attested_by, row.note) == (tern.id, "Read")
+    assert (row.approved_by, row.approval_note) == (test_user.id, "I agree")

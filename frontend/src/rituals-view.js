@@ -268,8 +268,9 @@ export function renderTicketRitualActions(ritual, issueId) {
         return '<span class="text-success">Completed</span>';
     }
 
-    // Attested but awaiting approval (REVIEW mode)
-    if (ritual.attestation && !ritual.attestation.approved_at) {
+    // Attested but awaiting approval. One that has become a gate since takes
+    // Complete instead, below (CHT-2670).
+    if (ritual.attestation && ritual.approval_mode !== 'gate') {
         return `
             <span class="text-warning">Awaiting approval</span>
             <button class="btn btn-small btn-primary" data-action="approve-ticket-ritual" data-ritual-id="${escapeAttr(ritual.id)}" data-issue-id="${escapeAttr(issueId)}">Approve</button>

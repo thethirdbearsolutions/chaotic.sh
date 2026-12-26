@@ -321,6 +321,13 @@ describe('rituals-view', () => {
             expect(html).toContain('data-ritual-name="Code review"');
         });
 
+        it('offers Complete, not Approve, on an answer to what is a gate now (CHT-2670)', () => {
+            const html = renderTicketRitualActions({ id: 'r1', approval_mode: 'gate', attestation: { approved_at: null } }, 'i1');
+            expect(html).toContain('complete-ticket-ritual');
+            expect(html).toContain('reject-ticket-ritual');
+            expect(html).not.toContain('approve-ticket-ritual');
+        });
+
         it('shows Complete button for gate mode without attestation', () => {
             const ritual = { id: 'r1', approval_mode: 'gate' };
             const html = renderTicketRitualActions(ritual, 'issue-1');

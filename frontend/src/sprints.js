@@ -10,7 +10,7 @@ import { reviewChip } from './review-chip.js';
 import { leaseState, leaseChip } from './lease.js';
 import { serverNow } from './server-clock.js';
 import { api } from './api.js';
-import { showModal, closeModal, showToast, showApiError } from './ui.js';
+import { showModal, closeModal, isModalOpen, showToast, showApiError } from './ui.js';
 import { getEstimateScaleHint, getProjects } from './projects.js';
 import { formatTimeAgo, escapeHtml, escapeAttr } from './utils.js';
 import { getCurrentTeam, getCurrentProject, getCurrentView, subscribe, setDetailNavContext, setSelectedSprintIndex } from './state.js';
@@ -985,16 +985,43 @@ async function loadLimboRituals(projectId) {
     }
 }
 
+/**
+ * Somebody claimed or answered a sprint ritual (CHT-2668): what this page
+ * shows of the limbo is read again and drawn where it is. Nothing is read
+ * when it shows none, as in a project that has no rituals.
+ */
+export async function refreshOpenLimbo() {
+    const shown = '.limbo-details, #limbo-rituals-list, #limbo-banner';
+    if (!document.querySelector(shown)) return;
+    const projectId = getCurrentProject();
+    await loadLimboStatus();
+    if (getCurrentProject() !== projectId) return;
+    if (document.getElementById('limbo-rituals-list')) await loadLimboRituals(projectId);
+    const details = document.querySelector('.limbo-details');
+    if (!details || !isModalOpen()) return;
+    // A redraw replaces the button somebody was about to press.
+    const { action, ritualId } = details.contains(document.activeElement) ? document.activeElement.dataset : {};
+    drawLimboDetails();
+    if (!action) return;
+    [...document.querySelectorAll('.limbo-details [data-action]')]
+        .find(b => b.dataset.action === action && b.dataset.ritualId === ritualId)?.focus();
+}
+
 export function showLimboDetailsModal() {
     if (!limboStatus) return;
 
+    drawLimboDetails();
+    showModal();
+}
+
+function drawLimboDetails() {
     const projectId = getCurrentProject();
 
     document.getElementById('modal-title').textContent = 'Limbo Status';
     document.querySelector('.modal')?.classList.add('modal-wide');
     document.getElementById('modal-content').innerHTML = `
         <div class="limbo-details">
-            <p>Each ritual needs one answer, for the whole team. Then the next sprint opens.</p>
+            <p>${limboStatus.in_limbo ? 'Each ritual needs one answer, for the whole team. Then the next sprint opens.' : 'The limbo is over: the next sprint is open.'}</p>
             <div class="limbo-rituals-detail">
                 ${limboStatus.pending_rituals.map(r => `
                     <div class="limbo-ritual-detail-item">
@@ -1028,7 +1055,6 @@ export function showLimboDetailsModal() {
             ` : ''}
         </div>
     `;
-    showModal();
 }
 
 // `auto` reads as automated, so limbo shows who may answer (CHT-2630).
@@ -1077,7 +1103,8 @@ function renderRitualActions(ritual, projectId) {
         return '<div class="ritual-actions"><span class="text-success">Completed</span></div>';
     }
 
-    if (ritual.attestation && !ritual.attestation.approved_at) {
+    // Answered while it was a review, a gate still takes a person's Complete (CHT-2670).
+    if (ritual.attestation && ritual.approval_mode !== 'gate') {
         return `
             <div class="ritual-actions">
                 <span class="text-warning">Pending approval</span>

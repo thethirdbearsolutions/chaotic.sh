@@ -1253,38 +1253,19 @@ class RitualService:
 
         # Check if this clears limbo
         _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
+        waits = "" if attestation.approved_at else " It waits for an admin to approve it."
+        await ritual_claims.say_it_is_answered(sprint_id, user_id, f"I've answered **{ritual.name}**.{waits}")
 
         # Broadcast sprint attest. Sprint-level events were silent before;
         # without this, frontends and the agent await primitive can't see
         # them.
-        await self._broadcast_sprint_event(
+        await ritual_claims.show_open_pages(
             ritual, sprint_id, "ritual_attested",
             {"ritual_id": ritual.id, "ritual_name": ritual.name,
              "sprint_id": sprint_id, "attestation_id": attestation.id},
         )
 
         return attestation
-
-    async def _broadcast_sprint_event(
-        self, ritual: OxydeRitual, sprint_id: str,
-        event_type: str, payload: dict,
-    ) -> None:
-        """Broadcast a sprint-level attestation event. Best-effort."""
-        try:
-            from app.oxyde_models.project import OxydeProject as _OP
-            from app.websocket import broadcast_attestation_event
-            project = await _OP.objects.get_or_none(id=ritual.project_id)
-            if project is None:
-                return
-            await broadcast_attestation_event(
-                project.team_id, event_type, payload,
-                project_id=project.id,
-            )
-        except Exception:
-            logger.exception(
-                "Failed to broadcast sprint event %s for ritual=%s sprint=%s",
-                event_type, ritual.id, sprint_id,
-            )
 
     async def attest_for_issue(
         self,
@@ -1684,8 +1665,9 @@ class RitualService:
             await sprint_rotation.authorize_moving_on(ritual.project_id)
 
         _say(warnings, await sprint_rotation.finish_after_answer(attestation.sprint_id))
+        await ritual_claims.say_it_is_answered(attestation.sprint_id, approver_id, f"I've approved **{ritual.name}**.")
 
-        await self._broadcast_sprint_event(
+        await ritual_claims.show_open_pages(
             ritual, attestation.sprint_id, "ritual_approved",
             {"ritual_id": ritual.id, "ritual_name": ritual.name,
              "sprint_id": attestation.sprint_id,
@@ -2004,10 +1986,14 @@ class RitualService:
                     # Attested while the ritual was a REVIEW, then switched to
                     # GATE: signing off approves that attestation, so limbo can
                     # move on (PR #549 review). Before, this returned it as it
-                    # was, and the sprint waited on it for good.
+                    # was, and the sprint waited on it for good. What they
+                    # say goes beside the answer, as an approver's note does.
                     updated = await OxydeRitualAttestation.objects.filter(
                         id=existing.id, approved_at__isnull=True,
-                    ).update(approved_by=user_id, approved_at=now)
+                    ).update(
+                        approved_by=user_id, approved_at=now, approval_note=(note or "").strip() or None,
+                        artifact_ref=artifact_ref or existing.artifact_ref,
+                    )
                     attestation = await self.get_attestation(ritual_id, sprint_id)
                     if not updated:
                         return attestation  # someone else signed off meanwhile
@@ -2033,8 +2019,9 @@ class RitualService:
             raise
 
         _say(warnings, await sprint_rotation.finish_after_answer(sprint_id))
+        await ritual_claims.say_it_is_answered(sprint_id, user_id, f"I've answered **{ritual.name}**.")
 
-        await self._broadcast_sprint_event(
+        await ritual_claims.show_open_pages(
             ritual, sprint_id, "ritual_completed",
             {"ritual_id": ritual_id, "ritual_name": ritual.name,
              "sprint_id": sprint_id, "attestation_id": attestation.id},

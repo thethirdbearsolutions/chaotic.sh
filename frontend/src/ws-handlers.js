@@ -14,7 +14,7 @@ import { getMyIssues, setMyIssues, renderMyIssues, loadMyIssues, loadDashboardAc
 import { renderIssues } from './issue-list.js';
 import { loadIssues } from './issues-view.js';
 import { loadBoard, scheduleBoardRefresh } from './board.js';
-import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds } from './sprints.js';
+import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds, refreshOpenLimbo } from './sprints.js';
 import { loadProjects, renderProjects } from './projects.js';
 import { loadEpics } from './epics.js';
 import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
@@ -557,6 +557,10 @@ function handleRelation(data) {
 }
 
 function handleAttestation(data) {
+    if (data.sprint_id) {
+        refreshOpenLimbo();
+        return;
+    }
     if (isViewingIssueDetail(data.issue_id)) {
         refreshOpenDetail(data.issue_id);
     }
