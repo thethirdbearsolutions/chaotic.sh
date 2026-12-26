@@ -147,6 +147,10 @@ class AgentRegister(BaseModel):
     # session has woken since, so a replaced session never takes it back
     # by itself.
     wake: Literal["if_asleep", "renew", "take_over"] = "if_asleep"
+    # What to do when `external_ref` names nobody yet, but this caller has a
+    # lasting owner that is likely meant (`cht:api` for `api`, CHT-2765).
+    # `refuse`: make nobody, and name them (409 `similar_owner`).
+    if_similar: Literal["create", "refuse"] = "create"
     # Only session identities can be registered in this slice.
     kind: Literal["session"] = "session"
     # Narrow a team-scoped registrar's identity to one project of its

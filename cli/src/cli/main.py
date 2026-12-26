@@ -244,7 +244,10 @@ def error_fields(e: Exception) -> dict:
         detail = getattr(e, "detail", None)
         code = detail.get("error_code") if isinstance(detail, dict) else None
         code = code or getattr(e, "error_code", None) or code_for(getattr(e, "status_code", None), detail)
-        return {"error": str(e), "error_code": code}
+        fields = {"error": str(e), "error_code": code}
+        # Which owners a slip may have meant (CHT-2765), so no script has to
+        # read them out of the sentence.
+        return {**fields, "similar": detail.get("similar")} if code == "similar_owner" else fields
     if isinstance(e, Reported):
         return e.fields
     if isinstance(e, click.UsageError):
