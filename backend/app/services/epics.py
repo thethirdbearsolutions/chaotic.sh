@@ -144,7 +144,8 @@ async def rederive_parents(parent_ids, actor_id: str | None = None) -> None:
             logger.exception("Failed to derive epic status for issue=%s", parent_id)
             continue
         if epic is not None:
-            await ticket_changed.follow(epic, reviewers=True)
+            # Who may answer its reviews is not changed by its following.
+            await ticket_changed.follow(epic, reviewers=False)
             if epic.parent_id:
                 queue.append(epic.parent_id)
 

@@ -117,6 +117,7 @@ NON_FK_REFERENCES: tuple[tuple[str, str], ...] = (
     ("inbox_entries", "recipient_user_id"),
     ("inbox_entries", "source_user_id"),
     ("inbox_entries", "handle_user_id"),  # whose @handle a notice is about (CHT-1778)
+    ("issue_activities", "asked_by_id"),  # whose request a move carried out (CHT-2653)
     ("team_activities", "actor_id"),
     ("team_activities", "target_user_id"),
     ("user_avatars", "user_id"),
