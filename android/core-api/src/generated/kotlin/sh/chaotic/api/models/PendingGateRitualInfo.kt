@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.PrincipalSummary
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
@@ -43,6 +44,8 @@ import kotlinx.serialization.encoding.Encoder
  * @param limboType 
  * @param requestedByName 
  * @param requestedAt 
+ * @param requestedBy 
+ * @param requester 
  */
 @Serializable
 
@@ -67,7 +70,13 @@ data class PendingGateRitualInfo (
     val requestedByName: kotlin.String,
 
     @SerialName(value = "requested_at")
-    val requestedAt: kotlin.String?
+    val requestedAt: kotlin.String?,
+
+    @SerialName(value = "requested_by")
+    val requestedBy: kotlin.String? = null,
+
+    @SerialName(value = "requester")
+    val requester: PrincipalSummary? = null
 
 ) {
 

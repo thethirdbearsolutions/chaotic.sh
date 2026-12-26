@@ -24,6 +24,7 @@
 package sh.chaotic.api.models
 
 import sh.chaotic.api.models.IssueStatus
+import sh.chaotic.api.models.PrincipalSummary
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
@@ -39,7 +40,9 @@ import kotlinx.serialization.encoding.Encoder
  *
  * @param since 
  * @param status 
+ * @param claimedBy 
  * @param claimedByName 
+ * @param claimer 
  * @param comments 
  * @param lastComment 
  * @param lastCommentAt 
@@ -54,8 +57,14 @@ data class ClaimedWork (
     @Contextual @SerialName(value = "status")
     val status: IssueStatus,
 
+    @SerialName(value = "claimed_by")
+    val claimedBy: kotlin.String? = null,
+
     @SerialName(value = "claimed_by_name")
     val claimedByName: kotlin.String? = null,
+
+    @SerialName(value = "claimer")
+    val claimer: PrincipalSummary? = null,
 
     @SerialName(value = "comments")
     val comments: kotlin.Int? = 0,

@@ -60,3 +60,10 @@ it('draws them again once it’s known who they are', async () => {
     await put({ assignee_id: 'robin', assignee: { ...finch, id: 'robin', name: 'Robin' }, updated_at: '2026-01-05T00:00:00Z' });
     expect(face()).toEqual(['R', 'true', 'Robin (agent of Ada)']);
 });
+
+it('draws whoever asks for your approval, though nothing else mentions them', async () => {
+    const asks = { id: 'a/r', issue_id: 'a', ritual_id: 'r', ritual_name: 'review', ritual_prompt: '', trigger: 'ticket_close', approval_mode: 'review', requested_by: 'heron', requested_by_name: 'Heron', requester: { ...finch, id: 'heron', name: 'Heron' }, requested_at: '2026-01-01T00:00:00Z', attestation_note: null, rejected_at: null, verdict: null, note: null };
+    await draw(() => <Face id="heron" />);
+    await act(async () => changes.takeAll('decision', [asks] as never, changes.ask(), () => true));
+    expect(face()).toEqual(['H', 'true', 'Heron (agent of Ada)']);
+});

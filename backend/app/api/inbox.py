@@ -234,7 +234,8 @@ async def _build_responses(
             updated_at=entry.updated_at,
             state=state,
             claimed_work=ClaimedWork(
-                since=work.since, status=issue.status, claimed_by_name=holder.name if holder else None,
+                since=work.since, status=issue.status,
+                claimed_by=holder.id if holder else None, claimed_by_name=holder.name if holder else None, claimer=holder,
                 comments=work.comments, last_comment=work.last_comment, last_comment_at=work.last_comment_at,
             ) if work else None,
             actions=_actions(

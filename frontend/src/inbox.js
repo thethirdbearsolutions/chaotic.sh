@@ -2143,7 +2143,7 @@ function renderClaimedWork(entry) {
     const work = entry.claimed_work;
     if (!work) return '';
     const facts = [
-        `${principalLabel(work.claimed_by, { name: work.claimed_by_name, fallback: 'Someone' })} started ${formatRelativeTime(work.since)}`,
+        `${principalLabel(work.claimer, { name: work.claimed_by_name, fallback: 'Someone' })} started ${formatRelativeTime(work.since)}`,
         work.status === 'in_review' ? 'now in review' : work.status === 'in_progress' ? '' : 'nobody on it now',
         work.comments ? `${work.comments} comment${work.comments === 1 ? '' : 's'} since` : 'no comments since',
     ].filter(Boolean).join(' · ');
