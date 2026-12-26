@@ -1756,8 +1756,8 @@ export function showInboxCommentModal(entryId) {
     if (!entry || !entry.issue_id || decisionInFlight.has(entryId)) return;
     const r = decidableRitual(entry);
     // A gate that needs an artifact is signed off in its own dialog.
-    const canDecideHere = !!r && !(entry.kind === 'gate_pending' && r.artifact);
-    const decideLabel = entry.kind === 'review_requested' ? 'Approve with this note' : 'Comment and sign off';
+    const canDecideHere = !!r && !(decisionMode(entry, r) === 'gate' && r.artifact);
+    const decideLabel = decisionMode(entry, r) === 'review' ? 'Approve with this note' : 'Comment and sign off';
     const ref = entry.issue_identifier || 'the ticket';
     // Same shape as the "Reassign back" dialog (CHT-2029): required comment,
     // inline error, Cancel, ⌘/Ctrl+Enter submits the primary button.
