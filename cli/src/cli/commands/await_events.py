@@ -10,8 +10,6 @@ import click
 from ..principals import principal_label
 
 
-
-
 # ---------------------------------------------------------------------------
 # Type-token vocabulary
 # ---------------------------------------------------------------------------
@@ -54,7 +52,8 @@ _RITUAL_DEFAULT_TYPES = (
     "attested,approved,rejected,intent_opened,intent_cleared,intent_canceled"
 )
 """Default --type filter for `await ritual` / `await rituals`. Also
-spelled out literally in those subcommands' docstrings — keep in sync."""
+spelled out literally in those subcommands' docstrings, in await_cmd.py:
+keep in sync."""
 
 
 def _resolve_type_filter(spec: str | None) -> set[str] | None:

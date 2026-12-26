@@ -14,8 +14,6 @@ from .await_poll import _backoff_wait, _clean_exits, _deadline, _is_transient, _
 from .shared import _client
 
 
-
-
 _UNBLOCKED_INTERVAL = 15.0
 """Seconds between looks at the blockers. Slower than the event poll:
 work landing is worth hearing within a quarter minute, not five seconds."""

@@ -19,8 +19,6 @@ from .await_events import (
 )
 
 
-
-
 def _stderr(msg: str) -> None:
     """A notice that can't be said must not end the wait (CHT-2654)."""
     if sys.stderr:  # None when the caller closed it: Click would use stdout
