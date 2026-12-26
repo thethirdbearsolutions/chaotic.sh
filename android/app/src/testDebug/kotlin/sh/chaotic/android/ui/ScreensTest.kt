@@ -127,7 +127,7 @@ class ScreensTest {
             "Over budget by 3 points. Tickets cannot move to in progress, done or canceled " +
                 "until this sprint is closed.",
         ).assertIsDisplayed()
-        compose.onNodeWithText("Closing, waiting on rituals: retro, demo").assertIsDisplayed()
+        compose.onNodeWithText("Closing, waiting on its rituals.\nretro\ndemo").assertIsDisplayed()
         compose.onNodeWithText("4 points spent, no budget").assertIsDisplayed()
     }
 

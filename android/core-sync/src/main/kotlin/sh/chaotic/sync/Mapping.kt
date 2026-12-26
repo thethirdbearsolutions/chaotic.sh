@@ -2,6 +2,7 @@
 
 package sh.chaotic.sync
 
+import sh.chaotic.api.models.ApprovalMode
 import sh.chaotic.api.models.InboxEntryAction
 import sh.chaotic.api.models.InboxEntryResponse
 import sh.chaotic.api.models.InboxEntryState
@@ -10,6 +11,7 @@ import sh.chaotic.api.models.IssueActivityResponse
 import sh.chaotic.api.models.IssueCommentResponse
 import sh.chaotic.api.models.IssueResponse
 import sh.chaotic.api.models.LimboStatusResponse
+import sh.chaotic.api.models.PendingRitualResponse
 import sh.chaotic.api.models.PrincipalSummary
 import sh.chaotic.api.models.ProjectResponse
 import sh.chaotic.api.models.SprintResponse
@@ -97,7 +99,25 @@ internal fun SprintResponse.toCurrentSprint() = CurrentSprint(
 )
 
 internal fun LimboStatusResponse.toLimboInfo() =
-    LimboInfo(inLimbo = inLimbo, pendingRituals = pendingRituals.map { it.name })
+    LimboInfo(inLimbo = inLimbo, pendingRituals = pendingRituals.map { it.waitsFor() })
+
+/**
+ * The ritual's name and what it still needs (CHT-2669), in the server's
+ * words where it sends some: an older one doesn't say who may answer.
+ */
+private fun PendingRitualResponse.waitsFor(): String {
+    val holder = claim
+    val need =
+        when {
+            // Answered as a review, and made a gate since.
+            attestation != null && approvalMode == ApprovalMode.gate ->
+                "answered; a team admin completes it next"
+            attestation != null -> "answered; a team admin approves it next"
+            holder != null -> "${holder.user?.name ?: "somebody"} is answering it"
+            else -> whoMayAnswer
+        }
+    return if (need == null) name else "$name: $need"
+}
 
 internal fun IssueResponse.toIssue(teamId: String) = Issue(
     id = id,

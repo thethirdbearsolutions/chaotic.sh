@@ -8,7 +8,7 @@ import { IssueView } from './issue.tsx';
 import { isMine, go, listKey, openIssue, place, project, screen, show, where, type Filter, type Grouping, type Where } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Dot, Face, Icon, Keys, PriorityIcon, Row, StatusIcon, Verdict, once, useWindow } from './ui.tsx';
-import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.ts';
+import { PRIORITY, needed, points, priorityRank, statusName, statusRank } from './words.ts';
 
 export const TALL = 32;
 /** In triage a title has two lines: reading them is what that page is for. */
@@ -178,6 +178,12 @@ export const Bar = ({ title, children }: { title: string; children?: React.React
     <header className="bar">{!screen.side && <Tool id="side" icon="side" name="Sidebar" k="[" />}<h1>{title}</h1>{children}</header>
 );
 
+/** What a sprint in limbo waits for, and who may answer each. */
+export function Owes({ project: id }: { project: string }) {
+    const all = data.owed.get(id) ?? [];
+    return all.length > 0 && <ul className="owed">{all.map((r) => <li key={r.id}><b>{r.name}</b>: {needed(r)}</li>)}</ul>;
+}
+
 /** Is this sprint going well, and what is in the way? */
 function SprintSide() {
     const s = activeSprint(project()?.id ?? '');
@@ -194,7 +200,7 @@ function SprintSide() {
     const people = [...new Set(open.map((i) => i.assignee_id))].map((id) => ({ id, n: sum(open.filter((i) => i.assignee_id === id)) })).sort((a, b) => b.n - a.n);
     return (
         <aside className="details sprint">
-            <h2>{word}</h2><p className="why">{why}</p>
+            <h2>{word}</h2><p className="why">{why}</p>{s.limbo && <Owes project={s.project_id} />}
             <div className="budget" role="img" aria-label={`${s.points_spent} of ${s.budget ?? 'no'} points spent`}><i style={{ width: part(s.points_spent) }} /><i style={{ width: part(moving) }} />{s.budget !== null && whole > s.budget && <b title={`Budget: ${s.budget}`} style={{ left: part(s.budget) }} />}</div>
             {s.budget !== null && whole > s.budget && <p className="budget-is" style={{ '--at': part(s.budget) } as CSSProperties}>Budget: {s.budget}</p>}
             <dl><dt><Dot c="var(--done)" />Finished</dt><dd>{points(s.points_spent)}{s.budget !== null && <span className="note"> of {s.budget}</span>}</dd><dt><Dot c="var(--in-progress)" />Under way</dt><dd>{points(moving)}</dd><dt><Dot c="var(--faint)" />Not started</dt><dd>{points(sum(open) - moving)}</dd></dl>

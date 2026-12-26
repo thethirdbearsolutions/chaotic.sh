@@ -8,7 +8,7 @@ import { PARTS, movedTo, type Line } from './desk.ts';
 import { Prose } from './editor.tsx';
 import { current, putAway } from './commands.tsx';
 import { Choice, IssueView, Row as Kid } from './issue.tsx';
-import { Bar } from './list.tsx';
+import { Bar, Owes } from './list.tsx';
 import { openIssue, openPaper, place } from './screen.ts';
 import { Face, Icon, Keys, StatusIcon, once, useLetGo } from './ui.tsx';
 import { ago, count, when } from './words.ts';
@@ -93,7 +93,7 @@ function Several({ line: l }: { line: Line }) {
             {l.kind === 'skip' && <p className="lede">Tickets handed to you and closed since, mentions you’ve answered, and what has been settled. <Keys k="backspace" /> puts them all away.</p>}
             {l.said?.map((x) => <section key={x.issue.id} className="decide"><header><Face id={x.by} /><b>{data.known.get(x.by ?? '')?.name}</b><button className="quiet" onClick={() => openIssue(x.issue.id, { ids, title: l.title })}>{x.issue.identifier} {x.issue.title}</button><span className="gap" /><time>{ago(x.at)}</time></header><Prose md={x.text} /></section>)}
             {l.kind === 'told' && !l.paper && <p className="note">None of them seems to ask you anything. That’s a guess from the words.</p>}
-            {l.kind === 'limbo' && <><p className="lede">{l.line}.</p><p className="note">Finish them in the current app: there’s no page for them here yet.</p></>}
+            {l.kind === 'limbo' && <><p className="lede">{l.line}.</p>{l.project && <Owes project={l.project.id} />}<p className="note">Finish them in the current app: there’s no page for them here yet.</p></>}
             {l.kind === 'new' && <p className="lede">Filed by others since you were last here. <Keys k="enter" /> goes through them one by one.</p>}
             {l.sections?.map((s) => <section className="kids" key={s.name}>{s.name && <h2>{s.name} <span className="note">{s.issues.length}</span></h2>}
                 {s.issues.map((i) => <Kid key={i.id} issue={i} note={s.note?.(i)} onClick={() => openIssue(i.id, { ids, title: l.title })} />)}</section>)}

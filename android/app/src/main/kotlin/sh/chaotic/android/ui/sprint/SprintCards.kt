@@ -66,7 +66,7 @@ private fun Banner(banner: SprintBanner) {
             if (banner.pendingRituals.isEmpty()) {
                 stringResource(R.string.sprint_limbo_unnamed)
             } else {
-                stringResource(R.string.sprint_limbo, banner.pendingRituals.joinToString(", "))
+                stringResource(R.string.sprint_limbo, banner.pendingRituals.joinToString("\n"))
             }
 
         is SprintBanner.Arrears -> stringResource(R.string.sprint_arrears, banner.overBy)
@@ -88,7 +88,7 @@ private fun SprintPreview() {
         SprintList(
             listOf(
                 SprintCard("p1", "t", "Chaotic", "CHT", "s1", "Sprint 118", 20, 23, limbo = false),
-                SprintCard("p2", "t", "Website", "WEB", "s2", "Sprint 4", 10, 10, true, listOf("retro")),
+                SprintCard("p2", "t", "Website", "WEB", "s2", "Sprint 4", 10, 10, true, listOf("retro: anyone on the team can answer, agent or person")),
                 SprintCard("p3", "t", "Docs", "DOC", "s3", "Sprint 2", null, 4, false),
             ),
         )

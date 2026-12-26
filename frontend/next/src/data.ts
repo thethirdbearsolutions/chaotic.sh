@@ -11,7 +11,7 @@ import { createKinds, type How } from './kinds.ts';
 import { everybody, type Known } from './known.ts';
 import { createOutbox } from './outbox.ts';
 import { derive, groupBy, learned } from './redraw.ts';
-import type { Activity, Aside, Comment, Decision, Entry, FileOn, Issue, Label, Paper, Person, Project, Said, Sprint, Tie } from './types.ts';
+import type { Activity, Aside, Comment, Decision, Entry, FileOn, Issue, Label, Owed, Paper, Person, Project, Said, Sprint, Tie } from './types.ts';
 
 /** Told by what's built on this: `news.ts` puts things into words, `load.ts` asks for what a change makes different. */
 const nobody = (what: string) => console.error(`Nobody hears of ${what}: its file isn’t loaded.`);
@@ -51,6 +51,7 @@ export const data = {
     caught: 0, /** Threads that could not be loaded. */ unread: new Set<string>(), me: '', team: { id: '', name: '' }, teams: [] as { id: string; name: string }[],
     projects: [] as Project[], people: new Map<string, Person>(), labels: [] as Label[],
     activity: new Map<string, Activity[]>(), /** Files on a ticket; null when they couldn't be asked for. */ files: new Map<string, FileOn[] | null>(),
+    /** What a project's sprint waits for before the next one opens, while it is in limbo. */ owed: new Map<string, Owed[]>(),
     issues: views.issue.view,
     /** Everybody to show by name, those no longer on the roster too. */
     get known() { return derive('known', () => met.of(data.team.id, (before) => everybody(data.people, { issues: views.issue.view.values(), comments: views.comment.view.values(), activity: data.activity.values(), entries: views.entry.view.values(), asks: views.decision.view.values() }, before))); },
