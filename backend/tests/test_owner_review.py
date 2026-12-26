@@ -984,6 +984,131 @@ async def test_nobody_is_asked_before_the_change_is_saved(monkeypatch, db):
     assert asked == ["p1"]
 
 
+@pytest.mark.parametrize("how", ["set", "cleared"])
+async def test_others_may_write_between_the_tickets_of_a_project(
+    part, crew, ritual, ticket, client, auth_headers, test_project, test_user, monkeypatch, how,
+):
+    """One transaction for a few tickets, after the change's own (CHT-2662)."""
+    from app.db.transactions import active
+    from app.oxyde_models.ritual import OxydeRitualAttestation
+
+    for n in range(4):
+        one = await OxydeIssue.objects.create(
+            project_id=test_project.id, identifier=f"{test_project.key}-{900 + n}", number=900 + n, title="T",
+            creator_id=test_user.id, owner_id=crew["Post"].id)
+        await OxydeRitualAttestation.objects.create(ritual_id=ritual.id, issue_id=one.id, attested_by=crew["Ada"].id, note="x")
+    monkeypatch.setattr(who_is_asked, "AT_ONCE", 2)
+    begun, correct, atomic = [], who_is_asked.correct, who_is_asked.atomic
+
+    def counted():
+        begun.append(active())
+        return atomic()
+
+    async def seen(waits):
+        begun.append(len(waits))
+        await correct(waits)
+    monkeypatch.setattr(who_is_asked, "atomic", counted)
+    monkeypatch.setattr(who_is_asked, "correct", seen)
+    url = f"/api/projects/{test_project.id}/owners/{crew['Post'].id}"
+    if how == "set":
+        assert (await client.patch(url, headers=auth_headers, json={"builds": ["src"]})).status_code == 200
+    else:
+        assert (await client.delete(url, headers=auth_headers)).status_code == 204
+    assert begun == [False, 2, False, 2]
+    asked = await OxydeInboxEntry.objects.filter(ritual_id=ritual.id, resolved_at=None).all()
+    assert len(asked) == 4 and {e.recipient_user_id for e in asked} == {crew["Post"].id if how == "set" else test_user.id}
+    if how == "set":  # and whoever was asked no longer is, on each of them
+        assert (await client.delete(url, headers=auth_headers)).status_code == 204
+        asked = await OxydeInboxEntry.objects.filter(ritual_id=ritual.id, resolved_at=None).all()
+        assert [e.recipient_user_id for e in asked] == [test_user.id] * 4
+
+
+@pytest_asyncio.fixture
+async def between(crew, ritual, client, auth_headers, test_project, test_user, monkeypatch):
+    """Six reviews wait, two at a time, and Post is asked. Clears Post's
+    part with ``what`` done before the second two; answers with who is
+    asked about each, in order."""
+    monkeypatch.setattr(who_is_asked, "AT_ONCE", 2)
+    url = f"/api/projects/{test_project.id}/owners/{crew['Post'].id}"
+    tickets = [await OxydeIssue.objects.create(
+        project_id=test_project.id, identifier=f"{test_project.key}-{900 + n}", number=900 + n, title="T",
+        creator_id=test_user.id, owner_id=crew["Post"].id) for n in range(6)]
+
+    async def call(what):
+        from app.oxyde_models.ritual import OxydeRitualAttestation
+
+        for one in tickets:
+            await OxydeRitualAttestation.objects.create(ritual_id=ritual.id, issue_id=one.id, attested_by=crew["Ada"].id, note="x")
+        assert (await client.patch(url, headers=auth_headers, json={"builds": ["src"]})).status_code == 200
+        ask, seen = who_is_asked._ask_about, []
+
+        async def about(project_id, ritual_ids, some):
+            seen.extend(some)
+            if len(seen) == 4:
+                await what(seen)
+            await ask(project_id, ritual_ids, some)
+        monkeypatch.setattr(who_is_asked, "_ask_about", about)
+        assert (await client.delete(url, headers=auth_headers)).status_code == 204
+        by_id = {t.id: t for t in tickets}
+        return [set(await _asked(by_id[i])) for i in [*seen, *(by_id.keys() - set(seen))]]
+    return call
+
+
+@pytest.mark.asks_by_hand("the asking fails on purpose")
+async def test_a_few_that_fail_leave_the_others_asked(between, crew, test_user):
+    async def fails(_seen):
+        raise RuntimeError("no")
+    post, admin = {crew["Post"].id}, {test_user.id}
+    assert await between(fails) == [admin, admin, post, post, admin, admin]
+
+
+@pytest.mark.asks_by_hand("the asking fails on purpose")
+async def test_a_request_is_not_saved_when_the_asking_fails(part, crew, ticket, attest, monkeypatch):
+    from app.db.transactions import atomic
+    from app.services import ticket_changed
+
+    async def fails(_waits):
+        raise RuntimeError("no")
+    await attest(crew["Ada"])
+    monkeypatch.setattr(who_is_asked, "correct", fails)
+    with pytest.raises(RuntimeError, match="no"):
+        async with atomic():
+            await OxydeIssue.objects.filter(id=ticket.id).update(title="Changed")
+            await ticket_changed.ask_though_canceled(ticket)
+    assert (await OxydeIssue.objects.get(id=ticket.id)).title != "Changed"
+
+
+@pytest.mark.asks_by_hand("the asking fails on purpose")
+async def test_it_stops_when_it_gets_no_turn_to_write(between, crew, test_user):
+    from app.db.write_queue import WriterBusy
+
+    async def busy(_seen):
+        raise WriterBusy()
+    post, admin = {crew["Post"].id}, {test_user.id}
+    assert await between(busy) == [admin, admin, post, post, post, post]
+
+
+@pytest.mark.asks_by_hand("the change is made beneath the services")
+@pytest.mark.parametrize("change", [{"trigger": RitualTrigger.EVERY_SPRINT}, {"is_active": False}])
+async def test_a_ritual_that_changes_meanwhile_asks_nobody_more(between, ritual, crew, test_user, change):
+    async def changes(_seen):
+        await OxydeRitual.objects.filter(id=ritual.id).update(**change)
+        await OxydeInboxEntry.objects.filter(ritual_id=ritual.id).delete()
+    assert await between(changes) == [set()] * 6
+
+
+async def test_a_review_approved_meanwhile_asks_nobody(between, ritual, test_user):
+    async def approve(seen):
+        from datetime import datetime, timezone
+
+        from app.oxyde_models.ritual import OxydeRitualAttestation
+
+        await OxydeRitualAttestation.objects.filter(issue_id=seen[-1]).update(approved_at=datetime.now(timezone.utc))
+        await OxydeInboxEntry.objects.filter(issue_id=seen[-1]).delete()
+    admin = {test_user.id}
+    assert await between(approve) == [admin, admin, admin, set(), admin, admin]
+
+
 async def test_looking_up_their_projects_may_fail(crew, client, auth_headers, monkeypatch):
     from app.services import owner_service
 

@@ -97,7 +97,7 @@ class OwnerService:
             if _cut(reviewed, _reviewed(row)) or _cut(built, _built(row)):
                 await self._a_reviewer_left([project.id])
             if not kept or sent.keys() & {"builds", "reviews", "always_review"}:
-                await who_is_asked.ask_again(project.id)
+                await self.ask_anew([project.id])
         return (await self._responses([project], [row]))[0]
 
     async def clear(self, actor, project, user_id: str) -> bool:
@@ -109,7 +109,7 @@ class OwnerService:
             if _reviewed(row) or _built(row):
                 await self._a_reviewer_left([project.id])
             had = bool(await OxydeProjectOwner.objects.filter(project_id=project.id, user_id=user_id).delete())
-            await who_is_asked.ask_again(project.id)
+            await self.ask_anew([project.id])
         return had
 
     @staticmethod
@@ -135,7 +135,7 @@ class OwnerService:
         return list({row.project_id for row in rows})
 
     async def ask_anew(self, project_ids: Iterable[str] = (), *, of: Iterable[str] = (), in_team: str | None = None) -> None:
-        """Somebody left, or is back: ask who can answer the reviews that
+        """Somebody left, or is back, or has another part: ask who can answer the reviews that
         wait in these projects, and where ``of`` look after something (in
         this team alone, when given). Once
         the change is committed: it stands, whether or not they hear."""
@@ -148,8 +148,7 @@ class OwnerService:
                 rows = []
             for project_id in {*project_ids, *(row.project_id for row in rows)}:
                 try:
-                    async with atomic():
-                        await who_is_asked.ask_again(project_id)
+                    await who_is_asked.ask_again(project_id)
                 except Exception:
                     logger.exception("Failed to ask who answers the reviews in project %s", project_id)
         await on_commit(ask)
