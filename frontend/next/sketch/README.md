@@ -9,9 +9,19 @@ npm run sketch          # only builds it, into sketch/out: open that from any st
 ```
 
 A strip on top of every page, which isn't part of the app, switches between
-three ideas for it and between moments of the sprint: filling up, full, the
+four ideas for it and between moments of the sprint: filling up, full, the
 pause, all answered, the next one. "Let something finish" moves it on. In the
 pause people talk by themselves for about two minutes, and Heron answers you.
+
+It also switches how the project is set up, which every page follows. The
+address says it too: `?setup=` with `bare` (no budget, epics, rituals or crews,
+one person), `budget` (20 points, and the next sprint opens at once), `lot` (the
+shop as the files have it, and what you get without it) or `busy` (180 points,
+some 60 finished things, 30 agents, questions they answer themselves). `idea=`
+takes `ground`, `tape`, `table` or `days`, and `at=` a path to start on, such as
+`/next/SHOP/sprint`. A page that can't have an address sets
+`window.SKETCH_SETUP` before `setups.js`, which is where all four are made; code
+that has to know asks `window.__setup`.
 
 `server.js` stands in for the server and answers in its real shapes. `shop.js`
 is the shop: tickets, people, the inbox. `story.js` is what the Web shop's

@@ -6,7 +6,7 @@
   const uid = () => 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16));
 
   // ---- the address bar, storage and theme ----
-  const trail = [{ path: '/next', state: null }]; let at = 0;
+  const trail = [{ path: window.__setup?.at ?? '/next', state: null }]; let at = 0;
   const tell = (m) => parent !== window && parent.postMessage({ three: true, ...m }, '*');
   const again = () => (parent !== window ? tell({ kind: 'reload' }) : location.reload());
   window.__place = {
@@ -76,7 +76,7 @@
       requested_by_name: who(a.by).name, requested_at: a.at, attestation_note: a.note, rejected_by_name: null, rejected_at: null, rejection_note: null }] };
   });
   const gate = (i) => {
-    if (!(i.estimate >= 5) || D.asks.some((a) => a.issue_id === i.id && a.approved)) return null;
+    if (!review[i.project_id] || !(i.estimate >= 5) || D.asks.some((a) => a.issue_id === i.id && a.approved)) return null;
     const a = ask(i), rite = { id: review[i.project_id], name: 'look-it-over', prompt: D.prompt, trigger: 'ticket_close', approval_mode: 'review', note_required: true, conditions: { estimate__gte: 5 },
       attestation: a ? { id: a.id, ritual_id: review[i.project_id], issue_id: i.id, attested_by: a.by, attested_by_name: who(a.by).name, attested_at: a.at, note: a.note } : null };
     intent.add(i.id);

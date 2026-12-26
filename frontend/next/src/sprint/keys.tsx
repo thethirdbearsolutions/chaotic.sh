@@ -21,7 +21,7 @@ const it = (): Look | null => { const p = view() === 'sprint' ? project() : unde
 const yes = (l: Look | null) => l?.asked.find((q) => q.attestation && q.approval_mode === 'review' && !q.attestation.approved_at);
 /** One you have already comes before one nobody has. */
 const free = (l: Look | null) => l?.asked.find((q) => !q.attestation && q.claim?.user_id === data.me) ?? l?.asked.find((q) => !q.attestation && !q.claim);
-const full = (l: Look | null) => !!l && !l.stopped && l.left <= 0;
+const full = (l: Look | null) => !!l && !l.stopped && l.over;
 /** Yes to the last one opens the next sprint, and that's said before you press it. */
 export const opens = (l: Pick<Look, 'asked'>, q: Question) => l.asked.every((x) => x === q || (x.attestation && (x.approval_mode !== 'review' || x.attestation.approved_at)));
 /** The rooms that are open, here first, and a pause before the rest, since that's the one everybody waits for. */
@@ -29,9 +29,9 @@ const open = () => { const p = project()?.id; return [...live.rooms.values()].fi
 /** The same, to choose from or to find by name, from anywhere. */
 export const rooms = (): Item[] => open().map((r) => ({ id: `room:${r.id}`, label: r.sprint_id ? 'The pause' : r.reason, words: 'room open', note: data.projects.find((p) => p.id === r.project_id)?.name, icon: <Icon is="reply" />, section: 'Go to', run: () => go(roomPath(r)) }));
 export const KEYS: Command[] = [
-    { id: 'room', title: 'Open room', keys: ['g r'], section: 'Go to', icon: <Icon is="reply" />, run: () => { const all = rooms(); if (all.length > 1) return { hint: 'Go to an open room…', items: () => all }; if (all[0]) all[0].run(); else toast('No room is open', { detail: 'One opens by itself when a sprint is full.' }); } },
-    { id: 'agree', title: 'Stop and look at the sprint, or say yes to an answer', keys: ['y'], section: 'Sprint', icon: <Icon is="check" />,
-        line: () => { const l = it(), q = yes(l); return q ? (opens(l!, q) ? `say yes, and open ${l!.next}` : 'say yes') : full(l) ? 'stop and look' : null; },
+    { id: 'room', title: 'Open room', keys: ['g r'], section: 'Go to', icon: <Icon is="reply" />, run: () => { const all = rooms(); if (all.length > 1) return { hint: 'Go to an open room…', items: () => all }; if (all[0]) all[0].run(); else toast('No room is open', { detail: data.projects.some((p) => p.limbo_room) ? 'One opens by itself when a sprint is full.' : undefined }); } },
+    { id: 'agree', title: 'End a full sprint, or say yes to an answer', keys: ['y'], section: 'Sprint', icon: <Icon is="check" />,
+        line: () => { const l = it(), q = yes(l); return q ? (opens(l!, q) ? `say yes, and open ${l!.next}` : 'say yes') : full(l) ? (l!.rites.length ? 'stop and look' : `close it, and open ${l!.next}`) : null; },
         when: () => { const l = it(); return !!yes(l) || full(l); }, run: () => { const l = it()!, q = yes(l); if (q) void tell('POST', `/rituals/${q.id}/approve`, {}); else void stop(l); } },
     { id: 'speak', title: 'Say something in the room', keys: ['r'], section: 'Sprint', icon: <Icon is="reply" />, line: 'say something', when: () => (view() === 'room' ? !live.rooms.get(where().key!)?.ended_at : !!it()?.stopped), run: () => talkBox.focus() },
     { id: 'take', title: 'Answer one of the questions', keys: ['i'], section: 'Sprint', icon: <Icon is="edit" />, line: () => (free(it())?.claim ? 'write your answer' : 'answer one'), when: () => !!free(it()), run: () => { void answer(free(it())!); } },

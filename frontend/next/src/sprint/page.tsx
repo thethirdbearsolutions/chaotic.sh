@@ -6,6 +6,7 @@ import { go, project, where } from '../screen.ts';
 import { Bar } from '../list.tsx';
 import { Face, Icon } from '../ui.tsx';
 import { at, clock, dayName, leftBy, live, useLive, tell } from './live.ts';
+import { Days, inDays } from './days.tsx';
 import { Ground } from './ground.tsx';
 import { Table } from './table.tsx';
 import { Tape } from './tape.tsx';
@@ -13,18 +14,22 @@ import { Promise_, look, roomPath, walk } from './parts.tsx';
 import { Talk } from './talk.tsx';
 import './sprint.css';
 
-export const sketch = { idea: (new URLSearchParams(window.location.search).get('idea') ?? 'ground') as 'ground' | 'tape' | 'table' };
-const IDEAS = { ground: Ground, tape: Tape, table: Table };
+export const sketch = { idea: (new URLSearchParams(window.location.search).get('idea') ?? 'ground') as 'ground' | 'tape' | 'table' | 'days' };
+const IDEAS = { ground: Ground, tape: Tape, table: Table, days: Days };
 
 export function SprintPage() {
     useData();
     const p = project(), s = live.sprints.get(p?.id ?? '') ?? [];
     useLive(...s.filter((x) => x.status !== 'planned').map((x) => `paid:${x.id}`));
-    const l = p ? look(p.id) : null, Idea = IDEAS[sketch.idea], steps = l ? [...l.past.flatMap((x) => (sketch.idea === 'tape' ? x.pieces : [])), ...l.pieces].map((x) => x.id) : [];
+    const l = p ? look(p.id) : null, Idea = IDEAS[sketch.idea], steps = l && sketch.idea === 'days' ? inDays(l).flatMap((d) => d.pieces.map((x) => x.id)) : l ? [...l.past.flatMap((x) => (sketch.idea === 'tape' ? x.pieces : [])), ...l.pieces].map((x) => x.id) : [];
     walk.ids = steps; walk.title = l?.s.name ?? 'Sprint'; current.ids = steps; current.fit = []; current.title = l?.s.name ?? 'Sprint';
     current.move = (d) => { const n = steps.indexOf(at().focus ?? ''); at().focus = steps[n < 0 ? (d > 0 ? 0 : steps.length - 1) : Math.max(0, Math.min(steps.length - 1, n + d))] ?? null; changed(); };
     // By part: from one sprint to the next along the tape, else from one stretch of work to the next.
     current.stride = (d) => {
+        if (l && sketch.idea === 'days') { // From one day to the next.
+            const days = inDays(l), n = days.findIndex((x) => x.pieces.some((y) => y.id === at().focus)), to = days[n < 0 ? 0 : n + d];
+            if (to) { at().focus = to.pieces[0].id; changed(); } return;
+        }
         const all = l ? [...(sketch.idea === 'tape' ? l.past.flatMap((x) => x.pieces.map((y) => ({ y, s: x.s.id }))) : []), ...l.pieces.map((y) => ({ y, s: l.s.id }))] : [];
         const heads = all.flatMap(({ y, s }, n) => (!n || all[n - 1].s !== s || (sketch.idea !== 'tape' && y.at - all[n - 1].y.at > 36e6) ? [n] : [])), n = all.findIndex(({ y }) => y.id === at().focus);
         const to = d > 0 ? heads.find((h) => h > n) : heads.filter((h) => h < (n < 0 ? all.length : n)).at(-1);

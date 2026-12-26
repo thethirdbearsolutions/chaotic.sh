@@ -14,7 +14,7 @@ export interface Issue {
     labels: Label[]; created_at: string; updated_at: string; completed_at: string | null;
 }
 export interface Person { user_id: string; name: string; mention_handle: string | null; is_agent: boolean; role: 'owner' | 'admin' | 'member' | null; owner_name: string | null; kind?: string | null; avatar_url: string | null }
-export interface Project { id: string; key: string; name: string; color: string }
+export interface Project { id: string; key: string; name: string; color: string; estimate_scale?: string; default_sprint_budget?: number | null; limbo_room?: boolean }
 export interface Sprint { id: string; project_id: string; name: string; status: 'planned' | 'active' | 'completed'; budget: number | null; points_spent: number; limbo: boolean; activated_at: string | null; /** Closed here, and not on the server yet. */ closing?: boolean }
 export interface Comment { id: string; /** Empty when it's on a document. */ issue_id: string; document_id?: string; author_id: string | null; author_name: string | null; author?: Principal | null; content: string; created_at: string; unsent?: boolean }
 export interface Paper {

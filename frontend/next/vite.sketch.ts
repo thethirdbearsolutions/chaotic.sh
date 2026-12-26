@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync } from 'node:fs';
 import { defineConfig } from 'vite';
 
 /** The stand-in server, in the order it's loaded. */
-const SHOP = ['shop.js', 'story.js', 'pause.js', 'crew.js', 'server.js'];
+const SHOP = ['shop.js', 'story.js', 'setups.js', 'pause.js', 'crew.js', 'server.js'];
 
 // The app with no server: `npm run sketch`. One script and one stylesheet, all
 // by relative address, so what it makes opens from any folder or page.

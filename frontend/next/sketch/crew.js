@@ -1,6 +1,11 @@
 // The rest of the shop's agents: their crews, who's listening, what each looks
 // after, and the Courier app's last month, which ends in a quiet spell.
 (window.SHOP_MORE ??= []).push(({ D, me, who, find, uid, now, send, note }) => {
+  // A few people and one project: nobody's in a crew, and nobody has said who looks after what.
+  if (window.__setup?.small) { const p = D.projects[0].id, here = D.people.filter((x) => x.is_agent).slice(0, 2); return [
+    ['GET', '/teams/([^/]+)/presence', () => ({ server_started_at: now(), entries: here.map((x) => ({ user_id: x.user_id, kind: 'project', document_id: null, document_title: null, issue_id: null, issue_identifier: null, issue_title: null, url: null, project_id: p, project_key: null, seen_at: now() })) })],
+    ['GET', '/projects/([^/]+)/owners', () => []], ['GET', '/teams/([^/]+)/crews', () => []],
+  ]; }
   // It runs once the shop has been moved to today.
   const T = Date.now(), ago = (h) => new Date(T - h * 36e5).toISOString(), team = D.teams[0].id;
   const [SHOP, RIDE] = ['SHOP', 'RIDE'].map((k) => D.projects.find((p) => p.key === k).id);
@@ -25,8 +30,8 @@
 
   const ada = D.people.find((p) => p.user_id === me.id), owners = [], asleep = new Set();
   const hire = ([name, rule, builds, zz], project) => {
-    const p = { user_id: id(), name, avatar_url: null, pronouns: null, tagline: rule ?? null, bio: null, mention_handle: name.toLowerCase(), is_agent: true, role: null, kind: 'assistant', owner_id: ada.user_id, owner_name: ada.name, project_id: null, last_used_at: null, idle: false, asleep: !!zz, joined_at: ago(24 * 60), can_edit: true };
-    D.people.push(p); byName.set(name, p);
+    const had = byName.get(name), p = { user_id: had?.user_id ?? id(), name, avatar_url: null, pronouns: null, tagline: rule ?? null, bio: null, mention_handle: name.toLowerCase(), is_agent: true, role: null, kind: 'assistant', owner_id: ada.user_id, owner_name: ada.name, project_id: null, last_used_at: null, idle: false, asleep: !!zz, joined_at: ago(24 * 60), can_edit: true };
+    if (had) Object.assign(had, p); else D.people.push(p); byName.set(name, had ?? p);
     if (zz) asleep.add(p.user_id);
     if (rule) owners.push(owner(p, project, rule, builds));
     return p;
