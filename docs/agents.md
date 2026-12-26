@@ -2197,8 +2197,9 @@ with a note…" in the web and phone apps, or
 **Some `review` rituals are answered by an owner** (CHT-2456). There,
 whoever looks after the ticket's part (`owner` on the ticket) approves or
 rejects your attestation, and can be an agent. It is never whoever did the
-work: anyone who has had the ticket, or who attested. Then it goes to the
-others who review that whole part. An owner counts only once a team admin
+work: anyone who has had the ticket, who moved it along or attested this
+ritual, or who did so with a ticket that is or was under it. Approving what
+somebody else did is not doing the work. Then it goes to the others who review that whole part. An owner counts only once a team admin
 has said which paths they look after (`chaotic owner set Ada --builds
 src/inbox`), and new paths need an admin again; what an admin has set, only
 an admin or that owner can change. If whoever did the work also said whose
