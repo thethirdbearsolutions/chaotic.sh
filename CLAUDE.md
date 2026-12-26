@@ -326,7 +326,10 @@ first `###` becomes the release notes) and refresh the three `uv.lock` files
 `gh workflow run publish-cli.yml --ref main`. If only the tag failed, the top
 of that file says what to do. Before merging the bump, run CI
 on its branch (`gh workflow run CI --ref <branch>`): some tests only run on
-Linux. Hold main (`just hold-main`) from then until the release is out.
+Linux. Run `just check-versions` there too: it runs this checkout's CLI
+against the two newest releases' servers, and their CLIs against this server
+(CHT-2762, a few minutes). Name others, such as the one a live server runs, as
+arguments. Hold main (`just hold-main`) from then until the release is out.
 
 ## Project Structure
 

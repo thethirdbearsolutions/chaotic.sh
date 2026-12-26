@@ -7,6 +7,7 @@ from app.auth.access import reads
 from app.oxyde_models.project import OxydeProject
 from app.schemas.epic import EpicProgressResponse
 from app.services.epic_progress import DEFAULT_SPRINT_WINDOW, epic_progress
+from app.services.principals import fill_principals
 
 
 @reads
@@ -26,4 +27,4 @@ async def list_epic_progress(
         project_ids = [project_id]
     else:
         project_ids = [p.id for p in await OxydeProject.objects.filter(team_id=scope_team_id).all()]
-    return await epic_progress(project_ids, sprint_window=sprint_window)
+    return await fill_principals(await epic_progress(project_ids, sprint_window=sprint_window))

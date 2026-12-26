@@ -385,7 +385,7 @@ async def _epic_now(scope: str, project_ids: list[str]):
     awaiting_rows = await execute_raw(
         _owner_cte(scope, f"project_id IN ({scope}) AND status NOT IN ({_placeholders(_CLOSED)})")
         + "SELECT p.ritual_name, p.approval_mode, p.since, i.identifier, i.title, i.project_id, "
-        "CASE WHEN i.issue_type IN (?, ?) THEN i.id ELSE o.epic_id END AS epic_id, by_user.name AS by_name "
+        "CASE WHEN i.issue_type IN (?, ?) THEN i.id ELSE o.epic_id END AS epic_id, by_user.id AS by_id, by_user.name AS by_name "
         f"FROM ({pending}) p JOIN issues i ON i.id = p.issue_id "
         "LEFT JOIN owners o ON o.issue_id = i.id LEFT JOIN users by_user ON by_user.id = p.by_id "
         f"WHERE i.project_id IN ({scope}) AND i.status NOT IN ({_placeholders(_CLOSED)}) "
@@ -404,7 +404,7 @@ async def _epic_now(scope: str, project_ids: list[str]):
         bucket = r["epic_id"] or ("untracked", r["project_id"])
         awaiting[bucket].append(AwaitingHuman(
             ritual_name=r["ritual_name"], approval_mode=r["approval_mode"], identifier=r["identifier"],
-            title=r["title"], since=r["since"], requested_by_name=r["by_name"],
+            title=r["title"], since=r["since"], requested_by=r["by_id"], requested_by_name=r["by_name"],
         ))
     return in_flight, in_flight_count, last_shipped, awaiting
 

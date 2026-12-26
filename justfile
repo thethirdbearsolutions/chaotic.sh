@@ -100,6 +100,10 @@ hold-main *args:
 check-main *args:
     python3 scripts/check-main.py "$@"
 
+# Before a release: do this checkout and the versions people have work together? (CHT-2762)
+check-versions *args:
+    python3 scripts/check-versions.py "$@"
+
 # Pyflakes-rule lint for backend, CLI and e2e (what CI runs; CHT-1362, CHT-1382)
 lint:
     cd backend && uv run ruff check .

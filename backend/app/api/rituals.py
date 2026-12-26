@@ -247,7 +247,7 @@ async def get_issues_with_pending_gates(
     await visible_project(current_user, project_id)
 
     issues = await ritual_service.get_issues_with_pending_gates(project_id)
-    return [PendingGateIssueResponse(**issue) for issue in issues]
+    return await fill_principals([PendingGateIssueResponse(**issue) for issue in issues])
 
 
 @router.get("/pending-approvals", response_model=list[PendingApprovalIssueResponse])
@@ -262,7 +262,7 @@ async def get_issues_with_pending_approvals(
     await visible_project(current_user, project_id)
 
     issues = await ritual_service.get_issues_with_pending_approvals(project_id)
-    return [PendingApprovalIssueResponse(**issue) for issue in issues]
+    return await fill_principals([PendingApprovalIssueResponse(**issue) for issue in issues])
 
 
 @router.post("/force-clear-limbo", response_model=LimboClearedResponse, status_code=status.HTTP_200_OK)
