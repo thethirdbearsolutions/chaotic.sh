@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import contextlib
 import hashlib
 import logging
 import os
@@ -66,6 +67,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import BinaryIO
 
 from oxyde import execute_raw
 
@@ -491,6 +493,17 @@ class AttachmentService:
         if await attachment_bucket.is_in_a_bucket(attachment.sha256):
             raise StorageUnavailable(f"{attachment.sha256} is in a bucket, and the CHAOTIC_S3_* settings are not set")
         return None
+
+    async def open_file(self, attachment: OxydeAttachment) -> BinaryIO | None:
+        """``file_of``, open: it can then be read to its end, though somebody
+        deletes it from this disk meanwhile (attachment_move, the cache)."""
+        for _ in range(3):
+            path = await self.file_of(attachment)
+            if path is None:
+                return None
+            with contextlib.suppress(FileNotFoundError):
+                return open(path, "rb")
+        raise StorageUnavailable(f"{attachment.sha256} was deleted from this disk each time it was looked for")
 
     async def _let_go(self, shas: list[str]) -> None:
         """Date these files now, so that the sweep's grace starts here."""

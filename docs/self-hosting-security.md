@@ -673,7 +673,7 @@ chaotic system config check                                             # then r
   missing, only that it may not be read, and deletions can stay unfinished.
 - **Turn off** any rule at the service that deletes objects by age.
 - **New files** go to the bucket. Those already on the disk stay there and
-  still open.
+  still open, until you move them (see below).
 - **On the disk** stays a cache of the files read lately, 256 MiB unless
   `CHAOTIC_ATTACHMENT_CACHE_BYTES` says otherwise.
 - **If the service doesn't answer**, or one of the first four settings is
@@ -688,6 +688,48 @@ chaotic system config check                                             # then r
   can keep earlier versions of an object, that helps against a mistake.
 - **Going back to the disk:** without the settings, new files go to the disk
   again. Those in the bucket answer 503 until the settings are back.
+
+**Moving the files already on the disk** (CHT-2714). Do this after the
+restart. The server keeps running, and every attachment opens all the while:
+
+```bash
+chaotic system attachments move-to-bucket   # copies, reads each file back and checks it
+```
+
+- **Nothing is deleted from the disk.** The copies there are still the ones
+  that are read, until you clear the disk (see below).
+- **Stop it and run it again** as you like: it only sends what's missing. It
+  reads back what's there each time, which some services charge for.
+- **At the end** it names the attachments whose file couldn't be copied, or
+  is in neither place.
+- **Files that no attachment uses** any more aren't moved. The server deletes
+  them after their 30 days, as before.
+- **While it runs**, no other `chaotic system` command can change the server:
+  no upgrade, backup, restore, `start`, `stop` or `config set`. Stop it first
+  if you need one of those.
+- **It uses the settings** in `chaotic system config`, the service file and
+  its drop-ins, but doesn't see those in an `EnvironmentFile=`.
+
+**Clearing the disk** afterwards is a command of its own, if you need the
+space:
+
+```bash
+chaotic system attachments clear-disk --bucket-has-the-only-copy
+```
+
+- **Afterwards the bucket has the only copy**, and `chaotic system backup`
+  doesn't include it. Better wait until you have another copy of the bucket.
+  Without the flag, the command only says this.
+- **It reads every file back once more**, and deletes nothing unless all of
+  them are there and whole. Stopped halfway, it can be run again.
+- **It keeps everything** if a file takes longer to arrive than the server
+  waits for a download (30 seconds).
+- **It refuses** if the server was last started without the bucket, or if the
+  bucket and the attachments directory are the same place, such as a mount of
+  the bucket.
+
+This has been tested against a stand-in for S3, not yet against a real
+service. Try it with a test server first, with a bucket of its own.
 
 ## CORS and browser-based MCP clients
 
