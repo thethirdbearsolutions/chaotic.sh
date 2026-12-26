@@ -235,46 +235,79 @@ def said(monkeypatch, tmp_path):
     return lambda value: resolve_said_value(None, None, value)
 
 
-@pytest.mark.parametrize("value, posted", [
+@pytest.mark.parametrize("value, sent", [
     ("@notes.md", "From the file.\n\nTwo parts."),
     ("@./notes.md", "From the file.\n\nTwo parts."),
+    ("@docs/../notes.md", "From the file.\n\nTwo parts."),
     ("@two words.md", "Spaced."),
+    ("@./two words.md", "Spaced."),
     ("@@notes.md", "@notes.md"),
     ("@@./gone.md", "@./gone.md"),
+    ("@@./gone away.md", "@./gone away.md"),
+    ("@@quill", "@quill"),
+    ("@@ada.smith", "@ada.smith"),
 ])
-def test_said_reads_a_file(said, value, posted):
-    assert said(value) == posted
+def test_said_reads_a_file_or_drops_the_escape(said, value, sent):
+    assert said(value) == sent
 
 
 @pytest.mark.parametrize("value", [
     "Done.", "", "-foo", "--", "@", "@@",
-    "@quill", "@quill.1a2b3c4d", "@ada.smith", "@docs",
-    "@quill, please look", "@quill see ./gone.md", "@quill\nsee notes.md",
-    "@@quill", "@@ -1,3 +1,4 @@", "@@ -1 +1 @@\n-a/b\n+c/d",
+    "@quill", "@quill.1a2b3c4d", "@ada.smith", "@docs", "@quill,", "@quill请看",
+    "@quill, please look", "@quill see ./gone.md", "@quill see gone.md", "@quill\nsee notes.md",
+    "@@ -1,3 +1,4 @@", "@@ -1 +1 @@\n-a/b\n+c/d",
     "see @notes.md", "@quill " + "x" * 5000,
 ])
 def test_said_leaves_other_text_alone(said, value):
     assert said(value) == value
 
 
-def test_a_plain_name_is_a_mention_even_where_a_file_is_called_that(said, tmp_path):
+def test_a_name_is_a_mention_even_where_a_file_is_called_that(said, tmp_path):
     (tmp_path / "quill").write_text("SECRET")
     assert said("@quill") == "@quill"
-    assert said("@@quill") == "@@quill"
     assert said("@./quill") == "SECRET"
 
 
-@pytest.mark.parametrize("value", ["@gone.md", "@./gone", "@/tmp/no/such/file", "@docs/"])
-def test_said_refuses_a_path_with_nothing_there(said, value):
+def test_a_dotted_name_that_is_also_a_file_is_refused(said, tmp_path):
+    (tmp_path / "ada.smith").write_text("SECRET")
+    with pytest.raises(click.UsageError, match="may be a mention or the file here") as exc:
+        said("@ada.smith")
+    assert "SECRET" not in str(exc.value)
+    assert said("@./ada.smith") == "SECRET"
+    assert said("@@ada.smith") == "@ada.smith"
+
+
+@pytest.mark.parametrize("value", [
+    "@gone.md", "@GONE.MD", "@gone.yaml", "@gone.csv", "@gone.patch", "@gone.log",
+    "@./gone", "@../gone", "@~/gone.md", "@/tmp/no/such/file", "@sub/gone",
+    "@./my notes.md", "@/tmp/no such/notes.md",
+    "@C:\\gone away.md", ".\\gone".join(["@", ""]), "@sub\\gone",
+    "@docs/", "@./docs",
+])
+def test_said_refuses_a_path_it_cannot_read(said, value):
     with pytest.raises(click.UsageError) as exc:
         said(value)
     assert "Nothing was sent" in str(exc.value)
     assert f"write @{value}" in str(exc.value)
+    assert said("@" + value) == value, "the advice must work"
+
+
+def test_said_refuses_stdin_that_is_closed_or_not_text(said, monkeypatch):
+    monkeypatch.setattr("sys.stdin", None)
+    with pytest.raises(click.UsageError, match="it is closed"):
+        said("-")
+    for stream in (io.TextIOWrapper(io.BytesIO(b"\x89PNG\xff"), encoding="utf-8"),
+                   io.TextIOWrapper(io.BytesIO(b"\x89PNG\xff"), encoding="utf-8", errors="surrogateescape")):
+        monkeypatch.setattr("sys.stdin", stream)
+        with pytest.raises(click.UsageError, match="not valid UTF-8"):
+            said("-")
 
 
 def test_said_reads_stdin_and_refuses_an_empty_one(said, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("piped in\n"))
     assert said("-") == "piped in"
+    monkeypatch.setattr("sys.stdin", io.StringIO("piped in\n"))
+    assert said("@-") == "piped in"
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     with pytest.raises(click.UsageError, match="standard input has no text"):
         said("-")
@@ -342,7 +375,7 @@ def _params(command, path=()):
 
 # What a parameter that holds somebody's words tends to be called.
 WORDS = {"about", "bio", "body", "comment", "content", "description", "message", "new_prompt",
-         "note", "outcome", "prompt", "reason", "ritual_prompt", "rule", "said", "text"}
+         "note", "outcome", "prompt", "reason", "ritual_prompt", "rule", "said", "text", "words"}
 
 
 def test_every_command_that_takes_words_reads_a_file():

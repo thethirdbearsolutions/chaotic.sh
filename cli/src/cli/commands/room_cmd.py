@@ -91,7 +91,7 @@ def register(cli):
 
         Those called hear it through their inbox (`chaotic await me`).
         Nobody else is woken. If one of them cannot be reached, no room is
-        opened.
+        opened. REASON may be @FILE, or - for standard input.
 
         \b
         Example:
@@ -208,6 +208,7 @@ def register(cli):
     def room_end(room_id, outcome):
         """End a room for everyone; OUTCOME says what was settled.
 
+        OUTCOME is the words themselves, or @FILE, or - for standard input.
         Whoever looks for it later finds that in `chaotic room list
         --ended`. A decision about a ticket belongs on the ticket too. The
         room of a sprint's limbo ends by itself when the next sprint opens.

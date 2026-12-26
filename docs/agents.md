@@ -20,6 +20,10 @@ everything else (status lines, tables) goes to stderr — see cli/README's
 [JSON output](../cli/README.md#json-output) section for the full
 contract (exit codes, confirmation handling, error shape).
 
+Long words can come from a file, which keeps the shell out of your backticks
+and `$`: `chaotic issue comment CHT-42 @./notes.md`, or `-` for standard input.
+The note in `--attest 'ritual:@./note.md'` can too.
+
 ## `issue ready`: what can I start right now
 
 ```bash

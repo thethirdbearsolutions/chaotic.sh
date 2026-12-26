@@ -224,6 +224,19 @@ def print_ritual_prompt(prompt):
 # ── Click parameter callbacks ────────────────────────────────────────────────
 
 
+def _read_stdin() -> str:
+    if sys.stdin is None:
+        raise click.UsageError("Could not read standard input: it is closed")
+    try:
+        text = sys.stdin.read()
+        # In some locales Python lets bytes that aren't text through, as
+        # surrogates that nothing can send.
+        text.encode("utf-8")
+    except UnicodeError as exc:
+        raise click.UsageError(f"Could not read standard input: not valid UTF-8 text ({exc})") from exc
+    return text
+
+
 def resolve_content_value(ctx, param, value):
     """Click callback: resolve a long-text option value via curl-style conventions.
 
@@ -242,7 +255,7 @@ def resolve_content_value(ctx, param, value):
         return value
     if value == "-":
         require_profile_choice()  # Not after the text is used up.
-        return sys.stdin.read()
+        return _read_stdin()
     if value.startswith("@@"):
         return "@" + value[2:]
     if value.startswith("@"):
@@ -266,54 +279,63 @@ def resolve_content_value(ctx, param, value):
     return value
 
 
-# Endings of a file somebody writes a comment in. A handle may hold a dot
-# too (`@quill.1a2b3c4d`), so not every dot makes a file's name.
-_TEXT_FILE_ENDINGS = (".md", ".markdown", ".txt", ".text", ".rst", ".log", ".json", ".html")
+# Endings that make `@name.md` a file, there or not. A handle may hold a dot
+# too (`@ada.smith`, `@quill.1a2b3c4d`), so not every dot does.
+_FILE_ENDINGS = tuple("""
+    .md .mdx .markdown .txt .text .rst .adoc .org .log .out .err .json .jsonl .yaml .yml .toml .ini .cfg .csv
+    .tsv .xml .html .htm .css .patch .diff .sql .sh .py .js .ts .tsx .jsx .rs .go .java .kt .c .h .cpp .rb
+""".split())
+
+# `/`, `./`, `../`, `~/`, or the same on Windows: only a path begins so.
+_PATH_START = re.compile(r"(\.{0,2}|~|[A-Za-z]:)[/\\]")
 
 
-def _names_a_file(value: str) -> bool:
-    """Whether VALUE as a whole is `@` and a file's name, not a mention."""
-    path = value[1:]
-    if not value.startswith("@") or not path or "\n" in path:
+def _names_a_file(path: str) -> bool:
+    """Whether `@PATH`, all that somebody said, is a file's name. The file
+    need not be there: then it is a slip, to be refused and not sent."""
+    if "\n" in path:
         return False
-    if not re.search(r"[./\\]", path):
-        # A plain name is a mention, even where a file is called the same:
-        # nobody should post a file they did not mean to. `@./name` reads it.
-        return False
-    if os.path.exists(path) and not os.path.isdir(path):
+    if _PATH_START.match(path) or path.lower().endswith(_FILE_ENDINGS) and not re.search(r"\s", path):
         return True
-    # A mention has no slash in it, so this is a path with a slip in it.
-    return not re.search(r"\s", path) and ("/" in path or "\\" in path or path.lower().endswith(_TEXT_FILE_ENDINGS))
+    if not re.search(r"[/\\]", path) and not re.search(r"\s", path):
+        return False  # A mention.
+    # `docs/notes`, `my notes.md`: with a space it is a file only if it is
+    # there, for "@quill see src/main.py" is not one.
+    return not re.search(r"\s", path) or os.path.isfile(path)
 
 
 def resolve_said_value(ctx, param, value):
-    """Click callback: `resolve_content_value` for words that are sent as they are,
-    where a text may well begin with an @mention (CHT-2728).
+    """Click callback: `resolve_content_value` for words that may well begin
+    with an @mention (CHT-2728). The rules are in the README, under
+    "Long-text values from a file or stdin".
 
-      ``-``           read stdin to EOF
-      ``@<path>``     read that file, when it is there and the path has a dot
-                      or a slash in it (``@name`` is a mention); one word that can only
-                      be a path (a slash, or an ending like .md) is refused
-                      when it is not
-      ``@@<path>``    post ``@<path>`` itself, where that would be read or refused
-      anything else   posted as it is: "@alice, please look", a pasted "@@ -1 +1 @@"
-
-    Refuses a file or a stdin with nothing in it. The newline a file ends
-    with is left out.
+    What could be either is refused, never guessed: a wrong guess sends a
+    file nobody meant to, or a file's name in place of what it says.
     """
     if not value:
         return value
-    if value.startswith("@@") and _names_a_file(value[1:]):
-        return value[1:]
-    if value != "-" and not _names_a_file(value):
+    if value in ("-", "@-"):
+        text, source = resolve_content_value(ctx, param, "-"), "standard input"
+    elif value.startswith("@@"):
+        rest = value[2:]
+        # Not a pasted diff's "@@ -1 +1 @@".
+        return value[1:] if rest and (not re.search(r"\s", rest) or _names_a_file(rest)) else value
+    elif value.startswith("@") and _names_a_file(value[1:]):
+        try:
+            text, source = resolve_content_value(ctx, param, value), repr(value[1:])
+        except click.UsageError as exc:
+            raise click.UsageError(f"{exc.format_message()}. Nothing was sent. To send it as it stands, write @{value}")
+    else:
+        # A handle with a dot in it, and a file called just that.
+        if value.startswith("@") and "." in value and not re.search(r"\s", value) and os.path.isfile(value[1:]):
+            raise click.UsageError(
+                f"{value} may be a mention or the file here. Nothing was sent. "
+                f"Write @./{value[1:]} for the file, or @{value} for the text."
+            )
         return value
-    try:
-        text = resolve_content_value(ctx, param, value)
-    except click.UsageError as exc:
-        raise click.UsageError(f"{exc.format_message()}. Nothing was sent. To send it as it stands, write @{value}")
     if not text.strip():
-        source = "standard input" if value == "-" else repr(value[1:])
-        raise click.UsageError(f"Nothing was sent: {source} has no text in it.")
+        once = " It can be read only once in a command." if source == "standard input" else ""
+        raise click.UsageError(f"Nothing was sent: {source} has no text in it.{once}")
     return text.rstrip("\r\n")
 
 

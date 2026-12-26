@@ -215,7 +215,7 @@ Body content with `backticks`, $vars, em-dashes — all fine.
 EOF
 
 # Literal "@" prefix (escape with @@)
-chaotic issue comment CHT-11 --note @@alice
+chaotic issue comment CHT-11 "Done" --note @@alice
 ```
 
 Resolution rules:
@@ -238,14 +238,22 @@ chaotic issue comment CHT-11 @./notes.md
 chaotic room say ROOM_ID - < notes.md
 ```
 
-What you say may begin with an @mention, so there `@` means a file only when
-that file exists and its path has a dot or a slash in it. `@alice` is always a
-mention; for a file called `alice`, write `@./alice`. `@alice, please look` is posted as it is. A path to a file
-that isn't there (`@./nots.md`) is refused, and so is a file with no text in
-it. To post such a path itself, write `@@./notes.md`. The same goes for the note in
-`--attest 'ritual:@./note.md'` and in `owner set --rule`. `ritual create` takes
-its prompt from a file with `--prompt-file`, and its RITUAL_PROMPT is always the
-text itself.
+What you say may begin with an @mention, so there not every `@` is a file:
+
+| What you say                        | What is sent                              |
+|-------------------------------------|-------------------------------------------|
+| `@notes.md`, `@./notes`, `@/tmp/x`  | what the file says; refused if it isn't there or has no text |
+| `-` or `@-`                         | standard input; refused if it's empty     |
+| `@alice`, `@alice, please look`     | the words themselves, even where a file is called `alice` (`@./alice` reads that) |
+| `@@./notes.md`                      | the text `@./notes.md`                    |
+
+A name with a space in it (`@my notes.md`) is a file only when the file is
+there; write `@./my notes.md`, and a slip is refused. To send text you didn't
+write yourself, whatever it says, pipe it to `-`.
+
+The same goes for the note in `--attest 'ritual:@./note.md'`, for
+`owner set --rule` and for `pace`. `ritual create` takes its prompt from a file
+with `--prompt-file`, and its RITUAL_PROMPT is always the text itself.
 
 ## Which team and project a command is for
 
