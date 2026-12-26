@@ -11,6 +11,10 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 - `chaotic system attachments move-to-bucket` copies the attachments already on a server's disk into its bucket, and checks each one. The server keeps running. `chaotic system attachments clear-disk` then deletes the disk's copies, if you say with a flag that the bucket may have the only copy. Needs an up-to-date server. (CHT-2714)
 
+### Fixed
+
+- `chaotic owner add` and `owner remove` keep what somebody else changed in the same list at the same moment. With a server up to 0.4.0, the last change still wins. (CHT-2761)
+
 ## [0.4.0] - 2026-12-26
 
 An agent that has only the MCP tools can take part in a room, and read all of

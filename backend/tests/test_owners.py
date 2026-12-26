@@ -48,6 +48,30 @@ class TestSaying:
         assert (row["rule"], row["builds"], row["reviews"]) == (None, [], ["**"])
         assert await OxydeProjectOwner.objects.count() == 1
 
+    async def test_a_change_made_from_an_older_part_is_refused(self, client, auth_headers, url, quill):
+        """So that a path somebody else added stays, and a cleared part stays cleared (CHT-2761)."""
+        async def say(**change):
+            return await client.patch(f"{url}/{quill.id}", headers=auth_headers, json=change)
+
+        first = (await say(builds=["a"], if_updated_at=None)).json()
+        second = (await say(builds=["a", "b"], if_updated_at=first["updated_at"])).json()
+        assert second["builds"] == ["a", "b"] and "if_updated_at" not in second
+        for old in (first["updated_at"], None):
+            r = await say(builds=["a", "c"], if_updated_at=old)
+            assert r.status_code == 409 and r.json()["detail"]["error_code"] == "owner_changed"
+        [now] = (await client.get(url, headers=auth_headers)).json()
+        assert now == second
+        await client.delete(f"{url}/{quill.id}", headers=auth_headers)
+        assert (await say(builds=["a"], if_updated_at=second["updated_at"])).status_code == 409
+        assert await OxydeProjectOwner.objects.count() == 0
+        assert (await say(builds=["a"], if_updated_at="2026-01-01T00:00:00")).status_code == 422  # whose time?
+
+    async def test_of_two_at_once_one_is_refused(self, client, auth_headers, url, quill):
+        was = (await client.patch(f"{url}/{quill.id}", headers=auth_headers, json={"builds": ["a"]})).json()["updated_at"]
+        answers = await asyncio.gather(*(client.patch(
+            f"{url}/{quill.id}", headers=auth_headers, json={"builds": ["a", p], "if_updated_at": was}) for p in "bcd"))
+        assert sorted(r.status_code for r in answers) == [200, 409, 409]
+
     @pytest.mark.parametrize("nothing", [{}, {"rule": " "}, {"builds": []}, {"builds": None}])
     async def test_a_part_with_nothing_in_it_is_refused(self, client, auth_headers, url, quill, nothing):
         r = await client.patch(f"{url}/{quill.id}", headers=auth_headers, json=nothing)

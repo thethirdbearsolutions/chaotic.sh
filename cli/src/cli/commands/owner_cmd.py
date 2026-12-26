@@ -11,6 +11,7 @@ import click
 from chaotic_mcp_tools import owners as rule
 from chaotic_mcp_tools.names import is_ambiguous
 
+from ..api_errors import APIError
 from ..output import Fail
 from .shared import resolve_said_value
 
@@ -363,6 +364,20 @@ def register(cli):
         if change.keys() & set(rule.LISTS):  # the rule alone leaves an admin's word as it was
             _confirmation(before or {}, row, change if given is None else given)
 
+    def made_from(before) -> dict:
+        return {"if_updated_at": (before or {}).get("updated_at")}
+
+    def unless_changed(work):
+        """Read, decide and send, which is `work`, and once more from the
+        top when somebody else changed the same part in between (CHT-2761).
+        A server up to 0.4.0 doesn't look, so there the last one wins."""
+        for left in (3, 2, 1, 0):
+            try:
+                return work()
+            except APIError as e:
+                if e.error_code != "owner_changed" or not left:
+                    raise
+
     def _confirmation(before, row, given) -> None:
         """What this did to a team admin's word on the paths, which covers
         all of them and lets their owner answer review rituals (CHT-2456)."""
@@ -427,8 +442,7 @@ def register(cli):
 
         WHO and PATH are as in `chaotic owner set`. A team admin's word on
         the paths covers all of them: an admin who adds one confirms the
-        rest, and anyone else who adds one undoes it for the rest. If two
-        people change one list in the same moment, one change can be lost.
+        rest, and anyone else who adds one undoes it for the rest.
 
         \b
         Examples: chaotic owner add me --builds docs/inbox.md
@@ -437,21 +451,25 @@ def register(cli):
         paths = given_paths(builds, reviews, always)
         project_id = in_project(project)
         user_id = user_meant(who, project_id)
-        before = part_of(project_id, user_id)
-        change = {}
-        for what, some in paths.items():
-            had = (before or {}).get(what) or []
-            if new := [p for p in some if p not in had]:
-                change[what] = [*had, *new]
-        if change:
-            return change_part(project_id, user_id, before, change, given=paths)
-        # Not sent: it would undo a team admin's word on the list for nothing.
-        if m.is_json_output():
-            return m.output_json(before)
-        _part(before)
-        _say("Nothing to add: they have all of those already.")
-        if before.get("set_by_admin") is False:
-            _unconfirmed()
+
+        def work():
+            before = part_of(project_id, user_id)
+            change = {}
+            for what, some in paths.items():
+                had = (before or {}).get(what) or []
+                if new := [p for p in some if p not in had]:
+                    change[what] = [*had, *new]
+            if change:
+                return change_part(project_id, user_id, before, {**change, **made_from(before)}, given=paths)
+            # Not sent: it would undo a team admin's word on the list for nothing.
+            if m.is_json_output():
+                return m.output_json(before)
+            _part(before)
+            _say("Nothing to add: they have all of those already.")
+            if before.get("set_by_admin") is False:
+                _unconfirmed()
+
+        unless_changed(work)
 
     @owner.command("remove")
     @click.argument("who")
@@ -465,29 +483,32 @@ def register(cli):
         Each PATH must be one that `chaotic owner show` lists: part of a
         listed folder can't be taken out of it. If one isn't there, nothing
         changes. `chaotic owner clear` takes out everything. A team admin's
-        word on the paths is given or undone as with `chaotic owner add`,
-        and a change made in the same moment can be lost as it can there.
+        word on the paths is given or undone as with `chaotic owner add`.
 
         \b
         Example: chaotic owner remove me --builds docs/inbox.md
         """
         paths = given_paths(builds, reviews, always)
         project_id = in_project(project)
-        before = _among(m.client.get_owners(project_id), who)
-        if before is None:
-            raise click.ClickException(f"{who} looks after nothing in this project.")
-        for what, some in paths.items():
-            if missing := [p for p in some if p not in (before.get(what) or ())]:
+
+        def work():
+            before = _among(m.client.get_owners(project_id), who)
+            if before is None:
+                raise click.ClickException(f"{who} looks after nothing in this project.")
+            for what, some in paths.items():
+                if missing := [p for p in some if p not in (before.get(what) or ())]:
+                    raise click.ClickException(
+                        f"Not in {_LIST[what]}: {', '.join(missing)}. Nothing was changed. "
+                        f"What is there: {', '.join(before.get(what) or ()) or 'nothing'}.")
+            change = {what: [p for p in before[what] if p not in some] for what, some in paths.items()}
+            if not before.get("rule") and not any({**before, **change}.get(what) for what in rule.LISTS):
+                there = f" --project {shlex.quote(project)}" if project else ""
                 raise click.ClickException(
-                    f"Not in {_LIST[what]}: {', '.join(missing)}. Nothing was changed. "
-                    f"What is there: {', '.join(before.get(what) or ()) or 'nothing'}.")
-        change = {what: [p for p in before[what] if p not in some] for what, some in paths.items()}
-        if not before.get("rule") and not any({**before, **change}.get(what) for what in rule.LISTS):
-            there = f" --project {shlex.quote(project)}" if project else ""
-            raise click.ClickException(
-                f"That is all {rule.name_of(before)} looks after. To take it all out: "
-                f"chaotic owner clear {shlex.quote(who)}{there}")
-        change_part(project_id, before["user_id"], before, change, given={})
+                    f"That is all {rule.name_of(before)} looks after. To take it all out: "
+                    f"chaotic owner clear {shlex.quote(who)}{there}")
+            change_part(project_id, before["user_id"], before, {**change, **made_from(before)}, given={})
+
+        unless_changed(work)
 
     @owner.command("clear")
     @click.argument("who")

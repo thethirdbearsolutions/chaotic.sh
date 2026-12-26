@@ -71,7 +71,8 @@ class Routes:
         return self._request("GET", f"/projects/{project_id}/owners")
 
     def set_owner(self, project_id: str, user_id: str, **change) -> dict:
-        """`change`: rule, builds, reviews, always_review; only what is passed changes."""
+        """`change`: rule, builds, reviews, always_review; only what is passed changes.
+        With `if_updated_at`, only if that is still when it was last changed."""
         return self._request("PATCH", f"/projects/{project_id}/owners/{user_id}", change)
 
     def tell_owners(self, issue_id: str, files: list[str], review: bool = False) -> dict:
