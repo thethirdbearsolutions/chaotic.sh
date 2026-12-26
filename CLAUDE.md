@@ -62,8 +62,10 @@
 - After merging, run `just check-main --last`. If no run is recorded, or three
   or more were merged since the last one, start one: `just check-main`
   (CHT-2703). If it's red, mend it or revert what broke it, then run it again:
-  main stays red for everybody until a run is green. If main wasn't at fault
-  (a download failed), just run it again.
+  main stays red for everybody until a run is green. A run that fails tries
+  the last green main on the same machine too, which takes as long again, and
+  records red only if that one doesn't fail the same way (CHT-2758). A test
+  that fails now and then can still get through: file it, and run it again.
 
 ### 6. This Repo Is Public
 Any Chaotic instance, including the one this project is tracked in, may

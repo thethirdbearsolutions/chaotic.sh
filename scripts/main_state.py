@@ -76,8 +76,9 @@ class Run(NamedTuple):
         return f"{colour}: main at {self.commit[:8]}, {self.when}. Merged since: {self.since}."
 
 
-def last_run(main: str) -> Run | None:
-    """The run of the newest commit in ``main`` that has one."""
+def last_run(main: str, green: bool = False) -> Run | None:
+    """The run of the newest commit in ``main`` that has one; or, with
+    ``green``, of the newest whose result is green."""
     found: dict[str, tuple[str, str, str]] = {}  # the latest result for each commit
     for subject, when, detail in _entries(RUNS):
         if re.fullmatch(r"(green|red) [0-9a-f]{40}", subject):
@@ -85,10 +86,10 @@ def last_run(main: str) -> Run | None:
             found.setdefault(commit, (colour, when, detail))
     # Newest first. One that isn't there was rewritten.
     for since, commit in enumerate(git("rev-list", "--first-parent", main).split()):
-        if commit in found:
+        if commit in found and (not green or found[commit][0] == "green"):
             colour, when, detail = found[commit]
             return Run(colour == "green", commit, when, since, detail)
-    if found and git("rev-parse", "--is-shallow-repository") == "true":
+    if any(not green or colour == "green" for colour, *_ in found.values()) and git("rev-parse", "--is-shallow-repository") == "true":
         raise Shallow("this clone is shallow, so it can't say what the last run on main found: git fetch --unshallow")
     return None
 

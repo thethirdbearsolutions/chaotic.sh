@@ -32,6 +32,8 @@ class Repo:
         monkeypatch.setenv("PATH", f"{at / 'bin'}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("TMPDIR", str(at))
         (at / "bin").mkdir()
+        for name in ("uv", "npm", "curl", "sqlite3", "java", "keytool"):  # not every machine has them
+            self.program(name, "exit 9")
 
     def git(self, *args, at="mine"):
         return subprocess.run(
@@ -45,9 +47,12 @@ class Repo:
 
     def ci(self, script):
         """What `just ci` does."""
-        just = self.at / "bin" / "just"
-        just.write_text(f'#!/bin/sh\n[ "$*" = ci ] || exit 9\n{script}\n')
-        just.chmod(0o755)
+        self.program("just", f'[ "$*" = ci ] || exit 9\n{script}')
+
+    def program(self, name, script):
+        path = self.at / "bin" / name
+        path.write_text(f"#!/bin/sh\n{script}\n")
+        path.chmod(0o755)
 
     def check(self, *args, at="mine"):
         return self.script("check-main", *args, at=at)
@@ -114,6 +119,80 @@ def test_a_red_run_says_what_failed_until_a_later_one_is_green(repo):
 
     repo.ci("exit 0")
     assert repo.check()[0] == 0 and repo.check("--last")[0] == 0
+
+
+def failing(at, *tests):
+    """What `just ci` says when the step on line ``at`` of JUSTFILE fails."""
+    lines = [*(line.strip() for line in JUSTFILE.splitlines()[1:at]), *(f"FAILED tests/{t} - assert 1" for t in tests)]
+    said = "\n".join([*lines, f"error: Recipe `ci` failed on line {at} with exit code 1"])
+    return f"cat <<'END'\n{said}\nEND\nexit 1"
+
+
+JUSTFILE = "ci:\n    sync\n    cd backend && pytest\n    cd e2e && pytest\n"
+
+
+@pytest.mark.parametrize("now, green, recorded", [
+    (failing(3, "a.py::one"), "exit 0", True),
+    (failing(3, "a.py::one"), failing(3, "a.py::one", "a.py::two"), False),
+    (failing(3), failing(3), False),
+    (failing(3, "a.py::one", "a.py::two"), failing(3, "a.py::two"), True),
+    (failing(3, "a.py::one"), failing(4, "a.py::one"), True),  # it got past that step
+    (failing(3, "a.py::one"), failing(2), None),  # it never got to it
+    (failing(3, "a.py::one"), failing(3), None),
+    ("exit 1", failing(2), None),
+    ("exit 1", "echo; exit 1", False),
+], ids=["green passes", "same test", "same step", "another test", "got past it", "never got to it",
+        "a step without tests", "no step", "no step in either"])
+def test_a_red_is_main_s_only_if_the_last_green_one_does_better_here(repo, now, green, recorded):
+    (repo.at / "theirs" / "justfile").write_text(JUSTFILE)
+    repo.git("add", ".", at="theirs")
+    good = repo.merge("good")
+    repo.ci("exit 0")
+    assert repo.check()[0] == 0
+    # Its lines move, so the same step has another number.
+    (repo.at / "theirs" / "justfile").write_text("# More\n" + JUSTFILE)
+    repo.git("add", ".", at="theirs")
+    repo.merge("next")
+    for n in (4, 3, 2):
+        now = now.replace(f"line {n} ", f"line {n + 1} ")
+    repo.ci(f"if [ $(git rev-parse HEAD) = {good} ]; then\n{green}\nfi\n{now}")
+    code, said = repo.check()
+    assert code == 1 and ("Nothing is recorded." in said) != (recorded is True)
+    assert ("this machine, or something outside" in said) == (recorded is False)
+    assert ("can't tell whether main" in said) == (recorded is None)
+    assert not list(repo.at.glob("check-main-*/checkout"))
+    said = repo.check("--last")[1]
+    assert said.startswith("red") == (recorded is True)
+    if recorded:
+        assert f"{good[:8]}, does not fail like this" in said and "a.py::one" in said and "a.py::two" not in said
+
+
+def test_it_is_the_last_green_one_that_is_tried(repo):
+    good = repo.git("rev-parse", "HEAD")
+    repo.ci(f"[ $(git rev-parse HEAD) = {good} ]")
+    assert repo.check()[0] == 0
+    for name in ("breaks", "doesn't mend it"):
+        repo.merge(name)
+        assert repo.check()[0] == 1
+        assert f"The last green one, {good[:8]}," in repo.check("--last")[1]
+
+
+def test_a_commit_that_passed_stays_green(repo):
+    repo.ci("exit 0")
+    repo.check()
+    repo.ci(failing(3, "a.py::one"))
+    code, said = repo.check()
+    assert code == 1 and "a.py::one" in said and "It stays green." in said and "last green one" not in said
+    assert repo.check("--last")[0] == 0
+
+
+def test_a_machine_that_lacks_a_program_is_said_before_anything_runs(repo):
+    repo.ci("touch ../started")
+    (repo.at / "bin" / "sqlite3").unlink()
+    repo.monkeypatch.setenv("PATH", str(repo.at / "bin"))
+    code, said = repo.check()
+    assert code == 1 and "can't be checked here" in said and "Not on the PATH: sqlite3 (apt-get install sqlite3)." in said
+    assert not list(repo.at.glob("check-main-*"))
 
 
 def test_a_slow_run_on_an_older_main_does_not_hide_a_red_one(repo):
@@ -194,6 +273,17 @@ def test_the_run_does_not_inherit_the_shell_s_settings(repo):
     assert not {"PYTHONUNBUFFERED", "USER_TOKEN", "CHAOTIC_API_URL"} & names
 
 
+def test_the_run_has_no_git_name_of_this_machine_s(repo):
+    """GitHub's machines have none, so a test that needs one must fail here too."""
+    (repo.at / "home").mkdir()
+    (repo.at / "home" / ".gitconfig").write_text("[user]\n    name = Ada\n")
+    repo.monkeypatch.setenv("HOME", str(repo.at / "home"))
+    repo.monkeypatch.delenv("GIT_CONFIG_GLOBAL")
+    assert repo.git("config", "user.name") == "Ada"
+    repo.ci("! git config user.name")
+    assert repo.check()[0] == 0
+
+
 @pytest.mark.parametrize("answer, recorded", [(143, False), (137, False), (139, True)])
 def test_a_step_that_was_stopped_records_nothing(repo, answer, recorded):
     """`just` answers 128 and the signal that ended a step; 139 is a crash."""
@@ -203,11 +293,19 @@ def test_a_step_that_was_stopped_records_nothing(repo, answer, recorded):
     assert ("red: main at" in repo.check("--last")[1]) == recorded
 
 
+def heeds_signals():
+    """As a program started by hand does; under nohup, or after a shell's `&`,
+    it would ignore some, and so would these tests (CHT-2725)."""
+    for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(signum, signal.SIG_DFL)
+
+
 @pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGHUP, signal.SIGTERM])
 def test_stopping_the_run_leaves_nothing_behind(repo, signum):
     # The child won't hear a TERM, and whoever stops the run asks twice.
     repo.ci("(trap '' TERM; exec sleep 300) & echo $! > ../child.new; mv ../child.new ../child; wait")
-    run = subprocess.Popen([sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stderr=subprocess.PIPE, text=True)
+    run = subprocess.Popen([sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stderr=subprocess.PIPE, text=True,
+                           preexec_fn=heeds_signals)
     while not (started := list(repo.at.glob("check-main-*/child"))):
         assert run.poll() is None
         time.sleep(0.05)
@@ -224,7 +322,8 @@ def test_stopping_the_run_leaves_nothing_behind(repo, signum):
 
 def test_asking_again_does_not_cut_the_clean_up_short(repo):
     repo.ci("mkdir many; cd many; seq 20000 | xargs touch; echo $$ > ../../pid; mv ../../pid ../../started; sleep 300")
-    run = subprocess.Popen([sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stderr=subprocess.DEVNULL)
+    run = subprocess.Popen([sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stderr=subprocess.DEVNULL,
+                           preexec_fn=heeds_signals)
     while not list(repo.at.glob("check-main-*/started")):
         assert run.poll() is None
         time.sleep(0.05)
@@ -237,7 +336,8 @@ def test_asking_again_does_not_cut_the_clean_up_short(repo):
 
 
 def test_a_run_goes_on_without_its_terminal(repo):
-    repo.ci("touch ../started; sleep 1")
+    # What it runs does hear a hangup: tests that send one are among it.
+    repo.ci("touch ../started; sleep 1; sh -c 'kill -HUP $$; echo deaf > ../deaf'; [ ! -e ../deaf ]")
     run = subprocess.Popen(["nohup", sys.executable, str(SCRIPT)], cwd=repo.at / "mine", stdout=subprocess.PIPE)
     while not list(repo.at.glob("check-main-*/started")):
         assert run.poll() is None

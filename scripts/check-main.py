@@ -11,7 +11,13 @@ main is now, in a clone of its own, and records green or red with the commit.
 The results are the commits of the branch `main-runs`: empty ones, so no
 workflow starts for them. A run that was stopped records nothing. The
 result that counts is the one for the newest main, and of two for the same
-main the later: a red that wasn't main's fault is mended by running again.
+main the later.
+
+A red stops everybody, so it is recorded only if main is what's broken. When
+`just ci` fails, the last main that was green runs here too, which takes
+about as long again. If that fails in the same way, it is this machine or
+something outside, not what was merged since, and nothing is recorded.
+Nobody has tried this on a Mac.
 """
 from __future__ import annotations
 
@@ -25,8 +31,15 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import main_state
+
+# What `just ci` runs that a machine may not have, and where it comes from.
+NEEDED = {
+    "just": "uv tool install rust-just", "uv": "https://docs.astral.sh/uv", "npm": "Node.js 22",
+    "curl": "apt-get install curl", "sqlite3": "apt-get install sqlite3",
+    "java": "apt-get install default-jre-headless", "keytool": "comes with java"}
 
 # What a run may inherit: where things are and how to reach the network. The
 # rest of a shell's settings stay out: PYTHONUNBUFFERED=1 in ours hid a bug
@@ -35,6 +48,9 @@ KEPT = re.compile(
     r"PATH|HOME|USER|LOGNAME|SHELL|TERM|LANG|LC_\w+|TZ|TMPDIR|JAVA_HOME|JAVA_TOOL_OPTIONS|PLAYWRIGHT_BROWSERS_PATH"
     r"|UV_NATIVE_TLS|(\w+_)?(PROXY|CERTS?|CERT_FILE|CERT_DIR|CA_CERTS|CA_BUNDLE|CAINFO)"
     r"|\w+_(CACHE_DIR|CACHE_HOME|INDEX_URL|DOWNLOAD_HOST|REGISTRY|USERCONFIG)", re.IGNORECASE)
+# Nor this machine's git settings: with a name and email in them, a test that
+# needs one passes here and fails on GitHub (CHT-2776).
+SET = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 # `just` reports a step that a signal ended as 128 and its number. A crash
 # (SIGSEGV, SIGABRT) is a result; being told to stop is not.
 ASKED_TO_STOP = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -51,13 +67,43 @@ def last() -> int:
     return 0 if found.green else 1
 
 
-def failures(log: str) -> list[str]:
-    """The step that failed, and the names of the tests that did."""
-    step = re.findall(r"^error: .*recipe.*$", log, re.MULTILINE | re.IGNORECASE)
-    # Never the assertion's text, what a test was given, or a path on this machine.
-    tests = re.findall(r"^(?:FAILED|ERROR) \w[^\s\[]*\.py[^\s\[]*|^ FAIL  .+$|^FAIL .+$", log, re.MULTILINE)
-    tests = [re.sub(r" /.*/", " ", line.strip()) for line in tests]
-    return [line[:200] for line in [*step[-1:], *dict.fromkeys(tests)][:20]]
+class Attempt(NamedTuple):
+    """One `just ci`."""
+    commit: str
+    code: int
+    log: str
+    justfile: str
+    minutes: float
+
+    @property
+    def error(self) -> str:
+        """What `just` says about the step that failed."""
+        return (re.findall(r"^error: .*recipe.*$", self.log, re.MULTILINE | re.IGNORECASE) or [""])[-1]
+
+    @property
+    def step(self) -> str:
+        """The step that failed, as the justfile has it; line numbers differ between commits."""
+        line, lines = re.search(r" on line (\d+)", self.error), self.justfile.splitlines()
+        return lines[int(line[1]) - 1].strip() if line and int(line[1]) <= len(lines) else ""
+
+    @property
+    def tests(self) -> list[str]:
+        """The names of the tests that failed: never the assertion's text,
+        what a test was given, or a path on this machine."""
+        tests = re.findall(r"^(?:FAILED|ERROR) \w[^\s\[]*\.py[^\s\[]*|^ FAIL  .+$|^FAIL .+$", self.log, re.MULTILINE)
+        return list(dict.fromkeys(re.sub(r" /.*/", " ", line.strip()) for line in tests))
+
+
+def is_main(ran: Attempt, green: Attempt) -> bool | None:
+    """Whether it is main that is broken, by how the last green one did on
+    the same machine; None if that doesn't say."""
+    if green.code == 0:
+        return True
+    if ran.step != green.step:  # `just` prints each step as it starts: did it get past this one?
+        return True if ran.step and ran.step in green.log.splitlines() else None
+    if bool(ran.tests) != bool(green.tests):
+        return None
+    return not set(ran.tests) <= set(green.tests)
 
 
 def _not_now() -> None:
@@ -73,7 +119,9 @@ def _everything(checkout: Path, log: Path) -> int:
     with log.open("w") as out:
         ci = subprocess.Popen(
             ["just", "ci"], cwd=checkout, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            env={k: v for k, v in os.environ.items() if KEPT.fullmatch(k)}, start_new_session=True)
+            env={k: v for k, v in os.environ.items() if KEPT.fullmatch(k)} | SET, start_new_session=True,
+            # Under nohup this ignores a hangup, and tests that send one would too (CHT-2725).
+            preexec_fn=lambda: [signal.signal(signum, signal.SIG_DFL) for signum in ASKED_TO_STOP])
         try:
             return ci.wait()
         finally:
@@ -87,19 +135,21 @@ def _everything(checkout: Path, log: Path) -> int:
             ci.wait()
 
 
-def run() -> int:
-    if shutil.which("just") is None:
-        sys.exit("This needs `just` on the PATH.")
+def attempt(commit: str = "main") -> Attempt:
+    """`just ci` on ``commit``, in a clone of its own that is gone afterwards."""
     place = Path(tempfile.mkdtemp(prefix="check-main-"))
     checkout, log = place / "checkout", place / "log.txt"
     heeded = {signum: signal.getsignal(signum) for signum in ASKED_TO_STOP}
     try:
         main_state.git("clone", "--quiet", "--branch", "main", main_state.origin(), str(checkout))
+        main_state.git("checkout", "--quiet", "--detach", commit, cwd=checkout)
         commit = main_state.git("rev-parse", "HEAD", cwd=checkout)
+        justfile = checkout / "justfile"
+        steps = justfile.read_text() if justfile.exists() else ""
         print(f"Running `just ci` on main at {commit[:8]}. Its output: {log}", flush=True)
         began = time.monotonic()
         code = _everything(checkout, log)
-        took = (time.monotonic() - began) / 60
+        minutes = (time.monotonic() - began) / 60
     finally:
         _not_now()
         shutil.rmtree(checkout, ignore_errors=True)
@@ -109,8 +159,36 @@ def run() -> int:
             signal.signal(signum, handler)
     if code < 0 or code in STOPPED:
         sys.exit("It was stopped, so nothing is recorded.")
-    failed = [] if code == 0 else failures(re.sub(r"\x1b\[[\d;]*m", "", log.read_text(errors="replace")))
-    said = "\n".join([f"{'red' if code else 'green'} {commit}", "", f"Took {took:.0f} minutes.", *failed])
+    return Attempt(commit, code, re.sub(r"\x1b\[[\d;]*m", "", log.read_text(errors="replace")), steps, minutes)
+
+
+def run() -> int:
+    missing = [f"{name} ({source})" for name, source in NEEDED.items() if shutil.which(name) is None]
+    if missing:
+        sys.exit(f"Main can't be checked here, so nothing is recorded. Not on the PATH: {', '.join(missing)}.")
+    before = main_state.last_run(main_state.fetch("main"), green=True)
+    ran = attempt()
+    found, tests = [f"Took {ran.minutes:.0f} minutes."], ran.tests
+    if ran.code and before:
+        print("It failed:", ran.error, *tests[:20], sep="\n  ", flush=True)
+        if before.commit == ran.commit:
+            print(f"But the same commit passed {before.when}, so no merge broke it. It stays green.")
+            return 1
+        print("Is it main, or this machine? The last green one now runs here too, about as long again.", flush=True)
+        green = attempt(before.commit)
+        mains = is_main(ran, green)
+        if not mains:
+            print("That one failed too:", green.error, *green.tests[:20], sep="\n  ")
+            print("In the same way, so it isn't what was merged since: it is this machine, or something outside."
+                  if mains is False else "But not in the same way, so this can't tell whether main is broken.",
+                  "Nothing is recorded.")
+            return 1
+        found.append(f"The last green one, {green.commit[:8]}, does not fail like this on the same machine.")
+        if ran.step == green.step:
+            tests = [test for test in tests if test not in green.tests]
+    if ran.code:
+        found += [line[:200] for line in [ran.error, *tests][:20] if line]
+    said = "\n".join([f"{'red' if ran.code else 'green'} {ran.commit}", "", *found])
     print(said, flush=True)
     try:
         recorded = main_state.add(main_state.RUNS, said)
@@ -118,7 +196,7 @@ def run() -> int:
         sys.exit("Stopped while recording that. `just check-main --last` says whether it got there.")
     if not recorded:
         sys.exit(f"That result could not be recorded: nobody else can see it. Is {main_state.RUNS} on origin writable?")
-    return 1 if code else 0
+    return 1 if ran.code else 0
 
 
 def _stop(*_) -> None:
