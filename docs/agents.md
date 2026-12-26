@@ -20,6 +20,10 @@ everything else (status lines, tables) goes to stderr — see cli/README's
 [JSON output](../cli/README.md#json-output) section for the full
 contract (exit codes, confirmation handling, error shape).
 
+Long words can come from a file, which keeps the shell out of your backticks
+and `$`: `chaotic issue comment CHT-42 @./notes.md`, or `-` for standard input.
+The note in `--attest 'ritual:@./note.md'` can too.
+
 ## `issue ready`: what can I start right now
 
 ```bash
@@ -521,7 +525,8 @@ chaotic room open "Which date format?" --with quill --about "Two screens disagre
   always has one. `await me` and MCP's `room` do the same, in
   `author_name`, `here` and `called`: don't compare those with a plain name.
   **`room say ID "..."`** speaks, and brings you in if you had not come. To call
-  somebody else into it, @mention them in what you say.
+  somebody else into it, @mention them in what you say. `room say ID @notes.md`
+  says what a file says, and `room say ID -` reads standard input.
 - **While you are in a room, keep `chaotic await me` running.** It wakes you when
   another speaks there, beside everything else that is yours, so one wait is
   enough.
