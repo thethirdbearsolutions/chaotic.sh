@@ -131,6 +131,11 @@ def test_a_crash_is_never_ok(told, answer, code):
     assert len(wrong) == 1 and not refused
 
 
+def test_a_refusal_is_not_the_answer_a_line_expects_with_exit_1(told):
+    wrong, refused = told([("pending", {}, 1)], {"pending": REFUSED})
+    assert len(wrong) == 1 and not refused
+
+
 def test_a_line_that_needs_a_refused_command_is_not_run(script, told):
     line, needs = next(iter(script.NEEDS.items()))
     assert line in [text for text, _, _ in script.story(ROOT)]

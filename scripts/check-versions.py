@@ -215,7 +215,8 @@ def tell(client: Path, server: Path, work: Path, may_lack: set[str]) -> tuple[li
             if "Traceback" in done.stderr or error and value.get("error_code") in BROKE:
                 wrong.append(f"{said} {done.stderr[-400:]}")
                 continue
-            if done.returncode != code:
+            # A line that expects exit 1 expects an answer with it, not a refusal.
+            if done.returncode != code or code and error:
                 (refused if new and error else wrong).append(said)
                 lacking.add(command)
                 continue
@@ -244,9 +245,14 @@ def tried(client: Path, server: Path, work: Path, may_lack: set[str]) -> tuple[l
         return [f"it could not be told: {type(e).__name__}: {e}"], []
 
 
-def stop(number, _frame) -> None:
+def ignore_stops() -> None:
+    """While clearing up, which a second signal would cut short."""
     for each in STOPS:
-        signal.signal(each, signal.SIG_IGN)  # Once is enough: we are clearing up.
+        signal.signal(each, signal.SIG_IGN)
+
+
+def stop(number, _frame) -> None:
+    ignore_stops()
     stopping.set()
     raise SystemExit(128 + number)
 
@@ -263,7 +269,8 @@ def main() -> int:
     if not tags:
         raise SystemExit("No releases here: `git fetch --tags` first.")
     for each in STOPS:
-        signal.signal(each, stop)
+        if signal.getsignal(each) != signal.SIG_IGN:  # As under nohup.
+            signal.signal(each, stop)
     work = Path(tempfile.mkdtemp(prefix="chaotic-versions-"))
     try:
         print(f"This checkout with {' and '.join(tags)}. Installing them first.", flush=True)
@@ -295,12 +302,14 @@ def main() -> int:
                 for line in refused:
                     print(f"    {line[:200]}")
             broken |= bool(wrong)
-        left_out = constant(here / "e2e/test_every_command.py", "NOT_IN_THE_STORY")
+        source = here / "e2e/test_every_command.py"
+        left_out = constant(source, "NOT_IN_THE_STORY") | constant(source, "SECOND_PERSON")
         print(f"\nNot tried, for the story leaves them out: {', '.join(sorted(left_out))}.")
         return int(broken)
     except subprocess.CalledProcessError as e:
         raise SystemExit(f"{' '.join(map(str, e.cmd))} failed:\n{e.stderr or ''}") from e
     finally:
+        ignore_stops()
         if args.keep:
             print(f"\nKept: {work}")
         else:
