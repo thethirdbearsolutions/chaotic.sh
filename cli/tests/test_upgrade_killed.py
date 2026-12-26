@@ -784,7 +784,9 @@ class TestAFinishThatFails:
     """CHT-2733. The version it finishes was answering, so a failure that has
     nothing to do with it (no network for the sync) takes nothing away."""
 
-    def _run(self, database, backup, tonight=False, migrated=True, journal=True, sync=False, **overrides):
+    ORDER = [OLD, NEW, "newest"]
+
+    def _run(self, database, backup, tonight=False, migrated=True, journal=True, sync=False, args=(), **overrides):
         database("0001", "0002") if migrated else database("0001")
         if journal:
             _killed(CHANGING, backup, served=True)
@@ -792,15 +794,18 @@ class TestAFinishThatFails:
               "health_check": dict(return_value=True), "run_migrations": dict(return_value=(sync, "no network")),
               "resolve_commit": dict(side_effect=lambda ref: "newest" if "/" in ref else ref),
               "get_latest_version": dict(return_value=None),
-              "is_ancestor": dict(side_effect=lambda older, newer: older == NEW and newer != NEW), **overrides}
+              "is_ancestor": dict(side_effect=lambda older, newer: self.ORDER.index(older) <= self.ORDER.index(newer)),
+              **overrides}
         if not tonight:
-            return _again(**up)
+            invoke = CliRunner.invoke
+            with patch.object(CliRunner, "invoke", lambda self, cmd, given, **more: invoke(self, cmd, [*given, *args], **more)):
+                return _again(**up)
         _, m, _, record = TestTheNightlyRun()._tonight(**up)
         return record, m
 
     @pytest.fixture
     def same_migrations(self, monkeypatch):
-        monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ops, commit: {"0001_a"})
+        monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ops, commit: {"0001"})
 
     def _is_kept(self, m):
         assert OLD not in _checkouts(m)
@@ -819,13 +824,45 @@ class TestAFinishThatFails:
         assert result.exit_code == 130
         self._is_kept(m)
 
+    def test_an_interrupted_restart_is_not_called_a_rollback(self, database, backup, same_migrations):
+        result, m = self._run(database, backup, migrated=False, start_service=dict(side_effect=[KeyboardInterrupt, True]))
+        self._is_kept(m)
+        assert "Nothing was put back. Starting the version that was answering before." in _flat(result.output)
+        assert "rollback" not in result.output and "losing" not in result.output
+
+    def test_a_later_interrupt_is_a_new_one(self, database, backup, same_migrations):
+        window = upgrade._Window(MagicMock(), 1, "h", True, OLD, finishing=True, worked=NEW, begun=[upgrade.MIGRATE])
+        with patch.object(auto_upgrade, "_answers_as", return_value=True):
+            window.unwind()
+        assert not window.going_back
+
+    @pytest.mark.parametrize("started", [False, True])
+    def test_the_database_goes_back_once_a_migration_began(self, backup, started):
+        window = upgrade._Window(MagicMock(), 1, "h", True, OLD, backup=backup, finishing=True, fits_both=True,
+                                 begun=[upgrade.MIGRATE], progress={"migrate_started": started})
+        assert window.restore == (backup if started else None)
+
+    def test_a_rollback_after_it_is_called_one(self):
+        window = upgrade._Window(MagicMock(), 1, "h", True, OLD, finishing=True, worked=NEW, begun=[upgrade.MIGRATE])
+        with patch.object(auto_upgrade, "_answers_as", return_value=False), \
+                patch.object(upgrade, "_roll_back", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
+            window.unwind()
+        assert window.going_back and not window.restarting
+
+    def test_also_counts_before_anything_was_changed(self, database, backup):
+        result, m = self._run(database, backup, create_backup=dict(side_effect=system.BackupError("no")))
+        assert _checkouts(m) == []
+        assert upgrade_journal.read().finish_failed
+
     @pytest.mark.parametrize("overrides", [
         # it does not come back, or it did not answer in the first place
         dict(start_service=dict(side_effect=[False, True])),
-        dict(verify_deployed_commit=dict(return_value=(False, "other")))])
+        dict(verify_deployed_commit=dict(return_value=(False, "other"))),
+        dict(verify_deployed_commit=dict(side_effect=[(True, NEW)] * 3 + [(False, "other")] * 9))])
     def test_goes_back_from_one_that_does_not_answer(self, database, backup, same_migrations, overrides):
         _, m = self._run(database, backup, migrated=False, **overrides)
         assert _checkouts(m)[-1] == OLD
+        m["restore_backup"].assert_not_called()  # it fits both, and may just have been used
 
     def test_goes_back_if_it_was_started_and_did_not_answer(self, database, backup, same_migrations):
         starts = []
@@ -837,7 +874,7 @@ class TestAFinishThatFails:
     @pytest.mark.parametrize("migrated", [False, True])
     def test_the_nightly_record_says_what_runs(self, database, backup, monkeypatch, migrated):
         if not migrated:
-            monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ops, commit: {"0001_a"})
+            monkeypatch.setattr(upgrade_journal, "migrations_at", lambda ops, commit: {"0001"})
         record, m = self._run(database, backup, tonight=True, migrated=migrated)
         self._is_kept(m)
         assert (record["outcome"], record["down"]) == ("failed", False)
@@ -859,8 +896,71 @@ class TestAFinishThatFails:
         before = upgrade_journal.read()
         _, m = self._run(database, backup, journal=False)
         assert _checkouts(m) == ["newest", NEW]
-        assert upgrade_journal.read() == before  # finishing it is still open
+        assert upgrade_journal.read() == replace(before, finish_failed=False)  # finishing it is still open, and next
         assert backup in upgrade_journal.backups_needed()
+        _, m = self._run(database, backup, journal=False, sync=True)
+        assert _checkouts(m) == [NEW]
+
+    # A newer version that is held back, or fails, keeps nobody from
+    # finishing this one: they take turns.
+    def test_if_the_newer_one_is_held_the_next_night_finishes_this_one(self, database, backup):
+        def night(**more):  # the newest is held: it changes existing data
+            record, m = self._run(database, backup, tonight=True, **more)
+            return record["outcome"], _checkouts(m), record["reason"] or ""
+        assert night()[:2] == ("failed", [NEW])
+        outcome, checkouts, reason = night(journal=False, sync=True)
+        assert (outcome, checkouts) == ("held", [])
+        assert "not answering" not in reason
+        outcome, checkouts, reason = night(journal=False, sync=True)
+        assert (outcome, checkouts) == ("upgraded", [NEW])
+        assert "not answering" not in reason
+
+    @pytest.mark.parametrize("tonight", [False, True])
+    def test_one_that_is_down_is_finished_not_left(self, database, backup, tonight):
+        """Whatever a newer one needs first: this may be all it takes."""
+        down = dict(health_check=dict(return_value=False))
+        self._run(database, backup, tonight=tonight, **down)
+        assert upgrade_journal.read().finish_failed
+        _, m = self._run(database, backup, tonight=tonight, journal=False, **down)
+        assert _checkouts(m) == [NEW]
+
+    def test_a_version_named_by_hand_is_heeded_then(self, database, backup):
+        down = dict(health_check=dict(return_value=False))
+        self._run(database, backup, **down)
+        _, m = self._run(database, backup, journal=False, args=["--version", "origin/main"], **down)
+        assert _checkouts(m)[0] == "newest"
+
+    @pytest.mark.parametrize("args, went_to", [
+        (["--version", OLD, "--allow-downgrade"], OLD), (["--version", OLD], NEW), ([], NEW)])
+    def test_also_the_old_one(self, database, backup, same_migrations, args, went_to):
+        self._run(database, backup, migrated=False)
+        with patch.object(self.__class__, "ORDER", [OLD, NEW]), patch.object(upgrade.downgrade, "plan", return_value=None):
+            result, m = self._run(database, backup, migrated=False, journal=False, args=args,
+                             resolve_commit=dict(side_effect=lambda ref: NEW if "/" in ref else ref))
+        assert _checkouts(m)[:1] == [went_to], result.output
+
+    def test_one_that_goes_back_is_not_turned_round(self, database, backup, same_migrations):
+        """`--allow-downgrade`, cut short: the newer one is what they left."""
+        self._run(database, backup, migrated=False)
+        upgrade_journal._write(replace(upgrade_journal.read(), from_commit="newest"))
+        _, m = self._run(database, backup, migrated=False, journal=False)
+        assert _checkouts(m)[0] == NEW
+
+    def test_at_night_not_to_one_that_failed_here(self, database, backup):
+        self._run(database, backup)
+        upgrade_journal._write(replace(upgrade_journal.read(), failed=["newest"]))
+        with patch.object(auto_upgrade, "check_holds"):
+            _, m = self._run(database, backup, tonight=True, journal=False, sync=True)
+        assert _checkouts(m) == [NEW]
+
+    def test_handed_over_it_goes_where_the_installed_command_was_going(self, database, backup, monkeypatch):
+        """The installed command chose the newer one, and wrote down whose turn is next."""
+        self._run(database, backup)
+        upgrade_journal.finish_failed(False)
+        monkeypatch.setenv(auto_upgrade.HANDED_OVER_ENV, "newest")
+        with patch.object(auto_upgrade, "check_holds"):
+            _, m = self._run(database, backup, tonight=True, journal=False, sync=True)
+        assert _checkouts(m) == ["newest"]
 
     @pytest.mark.parametrize("newer", [
         dict(resolve_commit=dict(side_effect=lambda ref: NEW)),
@@ -875,10 +975,11 @@ class TestAFinishThatFails:
         assert _checkouts(m) == [NEW]
         assert upgrade_journal.read() is None
 
-    def test_nor_moves_on_from_the_old_version_which_does_not_answer(self, database, backup):
+    @pytest.mark.parametrize("args", [(), ("--version", "origin/main")])
+    def test_nor_moves_on_from_the_old_version_which_does_not_answer(self, database, backup, args):
         self._run(database, backup)
         at = [OLD]
-        _, m = self._run(database, backup, journal=False, sync=True,
+        _, m = self._run(database, backup, journal=False, sync=True, args=args,
                          get_current_commit=dict(side_effect=lambda: at[-1]),
                          is_ancestor=dict(side_effect=lambda older, newer: newer == "newest"),
                          checkout_version=dict(side_effect=lambda commit, **k: at.append(commit) or (True, None)),
@@ -891,6 +992,14 @@ class TestAFinishThatFails:
         with patch.object(upgrade, "_refuse_if_disk_is_short") as asked:
             self._run(database, backup, journal=False, sync=True)
         assert asked.call_args.kwargs["go_on"]() is False
+
+    def test_a_stuck_one_may_be_left_with_too_little_disk(self, database, backup):
+        self._run(database, backup, health_check=dict(return_value=False))
+        upgrade_journal._write(replace(upgrade_journal.read(), failed=[NEW]))
+        with patch.object(upgrade, "_refuse_if_disk_is_short") as asked, patch.object(upgrade, "_is_down", return_value=False):
+            _, m = self._run(database, backup, journal=False, health_check=dict(return_value=False))
+            assert asked.call_args.kwargs["go_on"]() is True
+        assert _checkouts(m)[0] == "newest"
 
 
 class TestTheNightlyRun:

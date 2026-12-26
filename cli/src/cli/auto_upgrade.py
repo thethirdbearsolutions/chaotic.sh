@@ -291,6 +291,17 @@ def check_server(ops: ServerOps, commit: str | None, unfinished: bool = False) -
         raise SystemExit(1)
 
 
+def it_answers() -> None:
+    """The version of an unfinished upgrade does, after all."""
+    if _run is not None:
+        _run.answering = True
+
+
+def handed_over_to() -> str | None:
+    """The version that the installed CLI handed this run over to install."""
+    return os.environ.get(HANDED_OVER_ENV) if _run is not None else None
+
+
 def failed_before(commit: str) -> bool:
     """Whether an earlier nightly run got as far as starting `commit` and
     failed, or died."""

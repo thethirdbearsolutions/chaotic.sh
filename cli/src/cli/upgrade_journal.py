@@ -66,8 +66,8 @@ class Unfinished:
     # Versions that have run here (migrations, or the server) and have not
     # been shown to work.
     failed: list[str] = field(default_factory=list)
-    # A later run tried to finish it, and that failed: do not insist on it
-    # when there is a newer version (CHT-2733).
+    # The last run tried to finish it, and that failed: the next may try a
+    # newer version instead, and the one after that this one again (CHT-2733).
     finish_failed: bool = False
     # Nothing answered when find() asked, so do not wait for it again.
     # About this moment only, so not written down.
@@ -117,16 +117,17 @@ def _to_disk(fd: int) -> None:
 
 
 def begin(from_commit: str | None, to_commit: str, backup: Path | None, *, fresh: bool = True,
-          service: dict | None = None, earlier: Unfinished | None = None) -> None:
+          service: dict | None = None, earlier: Unfinished | None = None, earlier_failed: bool = True) -> None:
     """The upgrade is about to change the server. Raises OSError when that
     cannot be written down (a full disk): nothing has been changed then.
     `fresh`: `backup` holds all that is in the database now. Finishing an
-    upgrade, it does not, and whether it may go back is as it was."""
+    upgrade, it does not, and whether it may go back is as it was.
+    `earlier_failed`: the version of `earlier` does not work."""
     if not from_commit:
         return
     before = read()
     kept = _as_json(earlier) if earlier else before.earlier if before else None
-    failed = [*(before.failed if before else []), *([earlier.to_commit] if earlier and not earlier.finish_failed else [])]
+    failed = [*(before.failed if before else []), *([earlier.to_commit] if earlier and earlier_failed else [])]
     try:
         _write(Unfinished(from_commit, to_commit, backup, CHANGING, time.time(), service, kept, failed,
                           finish_failed=bool(before and not earlier and before.finish_failed)))
@@ -155,8 +156,8 @@ def tried() -> None:
         _update(failed=[*entry.failed, entry.to_commit])
 
 
-def finish_failed() -> None:
-    _update(finish_failed=True)
+def finish_failed(yes: bool = True) -> None:
+    _update(finish_failed=yes)
 
 
 def not_its_fault() -> None:

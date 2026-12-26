@@ -11,7 +11,7 @@ import contextlib
 import functools
 import signal
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import click
@@ -357,6 +357,8 @@ class _Window:
     # The commit it is finishing, if that was answering when this run came:
     # then a failure before its start is no reason to leave it (CHT-2733).
     worked: str | None = None
+    restarting: bool = False  # that one
+    fits_both: bool = False  # finishing: the database is as the old version needs it
     service_update: _system.ServiceFileUpdate | None = None
     progress: dict = field(default_factory=dict)  # see run_migrations
     going_back: bool = False
@@ -372,6 +374,8 @@ class _Window:
     def restore(self) -> Path | None:
         """The backup, if the database may no longer be as it was."""
         touched = UNDO in self.begun or MIGRATE in self.begun or (self.finishing and self.changed)
+        if self.fits_both and UNDO not in self.begun and not self.progress.get("migrate_started"):
+            touched = False
         return self.backup if touched and not self.stay else None
 
     def unwind(self) -> None:
@@ -381,12 +385,13 @@ class _Window:
         back, and only if that worked the service file and the database,
         which the new code needs as they are; then the dependencies and the
         start (_roll_back)."""
+        if self.finishing:
+            with _hangups_ignored():
+                upgrade_journal.finish_failed()
         if not self.changed:
             self._start_if_it_was_running()
             return
         self.going_back = True
-        if self.finishing:
-            upgrade_journal.finish_failed()
         if self.stay:
             with _hangups_ignored():
                 _leave_new_version(self.ops, *self.stay, self.port, self.host)
@@ -410,11 +415,16 @@ class _Window:
         """It may not start now: the step that failed can have left it
         halfway. Then the old version goes back as ever."""
         console.print("The new version was answering before this, so it is started again, not taken away.")
+        self.restarting = True
         if self.ops.service.start_service() and auto_upgrade._answers_as(self.ops, self.worked):
             auto_upgrade.stayed_on(self.worked)
-            console.print("Server is RUNNING and answering /health. The next 'chaotic system upgrade' tries again to "
-                          "finish this, or moves on to a newer version if there is one.")
+            console.print("Server is RUNNING and answering /health. The next 'chaotic system upgrade' moves on to a "
+                          "newer version if there is one, or tries again to finish this.")
+            if self.commit:
+                console.print("To go back to the old version instead: "
+                              f"chaotic system upgrade --version {esc(self.commit)} --allow-downgrade")
             return True
+        self.restarting = False
         console.print("[yellow]It does not answer now.[/yellow]")
         return False
 
@@ -468,7 +478,8 @@ def _on_window_interrupt(window: _Window) -> None:
             console.print("\n[yellow]Interrupted (Ctrl-C, the terminal closed, or the process was told to stop).[/yellow]")
             upgrade_journal.not_its_fault()
             if window.going_back:
-                console.print("[red]The rollback was interrupted.[/red]")
+                if not window.restarting:
+                    console.print("[red]The rollback was interrupted.[/red]")
                 _start_after_interrupted_rollback(window)
                 return
             if not window.changed:
@@ -491,7 +502,9 @@ def _start_after_interrupted_rollback(window: _Window) -> None:
     """Start the server on whatever is checked out, once, and say what
     state it is in; a further interrupt is swallowed (CHT-2054)."""
     entry = upgrade_journal.read()
-    if entry and entry.phase == upgrade_journal.ROLLED_BACK:
+    if window.restarting:
+        console.print("Nothing was put back. Starting the version that was answering before.")
+    elif entry and entry.phase == upgrade_journal.ROLLED_BACK:
         if window.backup is None and window.progress.get("migrate_started"):
             console.print("[red]The old code was back already, but the database was changed for the new version and "
                           "there is no backup from before. Starting the server.[/red]")
@@ -500,7 +513,7 @@ def _start_after_interrupted_rollback(window: _Window) -> None:
     else:
         console.print("[red]Starting the server on whatever is checked out; check it with "
                       "'chaotic system status' and 'chaotic system logs'.[/red]")
-    if window.restore is not None and not (entry and entry.phase == upgrade_journal.ROLLED_BACK):
+    if window.restore is not None and not window.restarting and not (entry and entry.phase == upgrade_journal.ROLLED_BACK):
         # The rollback may have stopped before the restore (review I3).
         console.print("[red]The database may not have been put back.[/red]")
         _say_how_to_finish(window.ops, window.commit, window.restore)
@@ -723,17 +736,29 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
         if upgrade_journal.is_stuck(ops, unfinished, current_commit) and auto_upgrade.started_after_all(ops, current_commit):
             unfinished = upgrade_journal.find(ops, current_commit)  # it was only down
     if unfinished is not None:
+        works = upgrade_journal.works(ops, unfinished)
+        if works:
+            auto_upgrade.it_answers()
         stuck = upgrade_journal.is_stuck(ops, unfinished, current_commit)
-        if stuck or (unfinished.finish_failed and current_commit == unfinished.to_commit):
+        # Finishing it failed the last time (CHT-2733). By hand, --version is
+        # then heeded. Else only from a version that answers: one that does
+        # not is repaired first, and the newer one may be held back.
+        chosen = target_version is not None and not auto_upgrade.unattended()
+        failed = unfinished.finish_failed or auto_upgrade.handed_over_to() not in (None, unfinished.to_commit)
+        leave = failed and current_commit == unfinished.to_commit and (chosen or (
+            works and _system.upgrade_direction(ops, unfinished.from_commit, unfinished.to_commit) == "forward"))
+        if stuck or leave:
             newer = None
             if auto_upgrade.fetch(ops, target_version):
                 newer = ops.git.resolve_commit(target_version or ops.git.get_latest_version() or "origin/main")
-            if (newer and _system.upgrade_direction(ops, current_commit, newer) == "forward"
+            wanted = ("forward", "backward", "diverged") if chosen and allow_downgrade else ("forward",)
+            if (newer and _system.upgrade_direction(ops, current_commit, newer) in wanted
                     and not (auto_upgrade.unattended() and newer in unfinished.failed)):
                 console.print(f"[yellow]An earlier upgrade to {esc(ops.git.describe_commit(unfinished.to_commit))} was cut "
                               f"short, and {'that version does not work' if stuck else 'could not be finished'}. "
-                              "Moving on to a newer one.[/yellow]")
-                superseded, unfinished = unfinished, None
+                              f"{'Moving on to a newer one' if wanted == ('forward',) else f'Going to {esc(target_version)} instead'}.[/yellow]")
+                upgrade_journal.finish_failed(False)  # if this comes to nothing, that one's turn is next
+                superseded, unfinished = replace(unfinished, finish_failed=False), None
             elif stuck:
                 auto_upgrade.nothing_newer()
     if unfinished is not None:
@@ -1031,6 +1056,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
                 console.print(f"[yellow]If this fails, the old version is not put back: {esc(way_back)}.[/yellow]")
             else:
                 window.backup, fresh = way_back.restore, way_back.as_it_is
+                window.fits_both = way_back.as_it_is
 
         console.print()
 
@@ -1066,7 +1092,7 @@ def run_upgrade(ops: ServerOps, target_version: str | None, no_backup: bool, yes
             # would check out code nobody synced or built (PR #504 review).
             window.begin(JOURNAL)
             try:
-                upgrade_journal.begin(window.commit, target_commit, window.backup, fresh=fresh,
+                upgrade_journal.begin(window.commit, target_commit, window.backup, fresh=fresh, earlier_failed=stuck,
                                       service=unfinished.service if unfinished else None, earlier=superseded)
             except OSError as e:
                 console.print(f"[red]Could not write {esc(_system.UPGRADE_JOURNAL)}: {esc(e)}[/red]")
