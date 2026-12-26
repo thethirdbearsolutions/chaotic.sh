@@ -977,7 +977,7 @@ registers them; the canonical descriptions and schemas are in
 | `owner_list` | `owner list`, `owner show` |
 | `owner_for` | `owner for` |
 | `owner_tell` | `owner tell` |
-| `owner_set` | `owner set`, `owner clear` (the whole list; `owner add` and `owner remove` change one path) |
+| `owner_set` | `owner set`, `owner clear` (the whole list; `owner add` and `owner remove` change some paths) |
 | `room` | `room list`, `room join`, `room say`, `room leave` (reading doesn't join) |
 | `label_list` | `label list` |
 | `activity_recent` | `activity` |

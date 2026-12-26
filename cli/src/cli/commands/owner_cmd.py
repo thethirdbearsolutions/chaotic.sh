@@ -178,8 +178,7 @@ def register(cli):
             return
         _part(found)
         if found.get("set_by_admin") is False and found["builds"] + found["reviews"]:  # None: an older server
-            _say("  A team admin has not set these paths, so they can't answer a review ritual yet.")
-            _say("  An admin sets them with `chaotic owner set`, sending the same paths.")
+            _unconfirmed()
         for overlap in rule.overlaps(owners):
             if found["user_id"] in (overlap["user_id"], overlap["inside_user_id"]):
                 _say(f"  {_overlap(overlap)}")
@@ -342,8 +341,9 @@ def register(cli):
     def part_of(project_id, user_id) -> dict | None:
         return next((o for o in m.client.get_owners(project_id) if o["user_id"] == user_id), None)
 
-    def change_part(project_id, user_id, before, change) -> None:
-        """Send `change`, and say what became of it."""
+    def change_part(project_id, user_id, before, change, given=None) -> None:
+        """Send `change`, and say what became of it. `given`: the paths
+        that were typed, when `change` holds more than those."""
         row = m.client.set_owner(project_id, user_id, **change)
         gone = rule.dropped(before, row)
         met = [
@@ -358,9 +358,25 @@ def register(cli):
             _say(f"  {_overlap(overlap)}")
         for what, paths in gone.items():
             _say(f"Dropped from {_LIST[what]}: {', '.join(paths)}")
-        if row.get("set_by_admin") and before and before.get("set_by_admin") is False and any(before.get(w) for w in rule.LISTS):
-            _say("You are a team admin, so this confirms all of these paths, not only the ones you gave: "
-                 "they may answer review rituals about them.")
+        _confirmation(before or {}, row, change if given is None else given)
+
+    def _confirmation(before, row, given) -> None:
+        """What this did to a team admin's word on the paths, which covers
+        all of them and lets their owner answer review rituals (CHT-2456)."""
+        confirmed = before if before.get("set_by_admin") else {}
+        if row.get("set_by_admin"):
+            also = [p for what in rule.LISTS for p in row.get(what) or ()
+                    if p not in (given.get(what) or ()) and p not in (confirmed.get(what) or ())]
+            if also:
+                _say("You are a team admin, so this also confirms paths you didn't give, and they may answer "
+                     f"review rituals about them: {', '.join(dict.fromkeys(also))}")
+        elif confirmed and any(row.get(what) for what in rule.LISTS):
+            _say("A team admin had confirmed these paths, and this undoes it for all of them: "
+                 "they can't answer a review ritual until an admin sets them again with `chaotic owner set`.")
+
+    def _unconfirmed() -> None:
+        _say("  A team admin has not set these paths, so they can't answer a review ritual yet.")
+        _say("  An admin sets them with `chaotic owner set`, sending the same paths.")
 
     @owner.command("set")
     @click.argument("who")
@@ -406,7 +422,10 @@ def register(cli):
     def owner_add(who, builds, reviews, always, project):
         """Add paths to what WHO looks after, and keep the rest.
 
-        WHO and PATH are as in `chaotic owner set`.
+        WHO and PATH are as in `chaotic owner set`. A team admin's word on
+        the paths covers all of them: an admin who adds one confirms the
+        rest, and anyone else who adds one undoes it for the rest. If two
+        people change one list in the same moment, one change can be lost.
 
         \b
         Examples: chaotic owner add me --builds docs/inbox.md
@@ -422,12 +441,14 @@ def register(cli):
             if new := [p for p in some if p not in had]:
                 change[what] = [*had, *new]
         if change:
-            return change_part(project_id, user_id, before, change)
+            return change_part(project_id, user_id, before, change, given=paths)
         # Not sent: it would undo a team admin's word on the list for nothing.
         if m.is_json_output():
             return m.output_json(before)
         _part(before)
         _say("Nothing to add: they have all of those already.")
+        if before.get("set_by_admin") is False:
+            _unconfirmed()
 
     @owner.command("remove")
     @click.argument("who")
@@ -440,15 +461,15 @@ def register(cli):
 
         Each PATH must be one that `chaotic owner show` lists: part of a
         listed folder can't be taken out of it. If one isn't there, nothing
-        changes. `chaotic owner clear` takes out everything.
+        changes. `chaotic owner clear` takes out everything. A team admin's
+        word on the paths is given or undone as with `chaotic owner add`.
 
         \b
         Example: chaotic owner remove me --builds docs/inbox.md
         """
         paths = given_paths(builds, reviews, always)
         project_id = in_project(project)
-        user_id = user_meant(who, project_id)
-        before = part_of(project_id, user_id)
+        before = _among(m.client.get_owners(project_id), who)
         if before is None:
             raise click.ClickException(f"{who} looks after nothing in this project.")
         for what, some in paths.items():
@@ -456,8 +477,11 @@ def register(cli):
                 raise click.ClickException(
                     f"Not in {_LIST[what]}: {', '.join(missing)}. Nothing was changed. "
                     f"What is there: {', '.join(before.get(what) or ()) or 'nothing'}.")
-        change_part(project_id, user_id, before, {
-            what: [p for p in before[what] if p not in some] for what, some in paths.items()})
+        change = {what: [p for p in before[what] if p not in some] for what, some in paths.items()}
+        if not before.get("rule") and not any({**before, **change}.get(what) for what in rule.LISTS):
+            raise click.ClickException(
+                f"That is all {rule.name_of(before)} looks after. To take it all out: chaotic owner clear {who}")
+        change_part(project_id, before["user_id"], before, change, given={})
 
     @owner.command("clear")
     @click.argument("who")

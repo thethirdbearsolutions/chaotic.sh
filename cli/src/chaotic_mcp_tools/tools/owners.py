@@ -114,8 +114,7 @@ async def owner_set(
     folders), from the top of the repository. A list you pass replaces the
     whole list; [] empties it. `dropped` says what that took out.
 
-    Yours to say for yourself; for someone else, ask them first. It locks
-    nobody out of those files.
+    For someone else, ask them first. It locks nobody out of those files.
     """
     change = {k: v for k, v in (
         ("rule", rule), ("builds", builds), ("reviews", reviews), ("always_review", always_review)) if v is not None}

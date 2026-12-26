@@ -2675,9 +2675,11 @@ class TestOwnerTools:
         class Mine(FakeBackend):
             async def list_owners(self, project_id):
                 ada, _ = await super().list_owners(project_id)
-                return [{**ada, "user_id": "user-me", "builds": ["billing", "docs"], "reviews": ["db"]}]
+                mine = {**ada, "user_id": "user-me", "builds": ["billing/a", "docs"], "reviews": ["db"]}
+                return [{**ada, "builds": ["billing", "web"]}, mine]
 
-        assert self._call("owner_set", Mine(), who="me", builds=["docs"])["dropped"]["builds"] == ["billing"]
+        said = self._call("owner_set", Mine(), who="me", builds=["docs"])
+        assert said["dropped"]["builds"] == ["billing/a"] and said["overlaps"]
         assert "dropped" not in self._call("owner_set", Mine(), who="me", rule="x")
 
     @pytest.mark.parametrize("args", [{}, {"clear": True, "rule": "x"}])

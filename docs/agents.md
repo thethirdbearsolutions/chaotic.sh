@@ -1189,7 +1189,7 @@ chaotic sleep                                    # when you stop
   nothing else. Say what you look after and how you decide.
 - **Nobody knows your part until you say it** with `owner set`.
   It replaces the whole of each list you give, and says which paths that
-  dropped. To change one path and keep the rest, use `chaotic owner add me
+  dropped. To change some paths and keep the rest, use `chaotic owner add me
   --builds docs/ranking.md`, or `owner remove`.
 - **Paths for `owner set`, `add` and `remove` start at the top of the repository**, wherever
   you run it. Paths for `owner for` are read from the folder you are in,
