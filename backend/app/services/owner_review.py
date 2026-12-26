@@ -110,9 +110,11 @@ def _workers(issue, ritual, history, attested_by: str | None) -> set[str]:
 
 #: More tickets than this under one, and a team admin answers.
 _MOST_UNDER = 2000
-#: More former parents than this to write down when something is deleted,
-#: and it is only marked that there were (CHT-2777).
-_MOST_WRITTEN = 2000
+#: ``deleting`` looks at no more pairs of a ticket and what it was under than
+#: this, and past it marks the tickets above instead (CHT-2777). A ticket that
+#: was only ever under a deleted epic takes one for the epic, and one for each
+#: that the epic was under.
+_MOST_PAIRS = 10_000
 
 
 async def _under(issue_id: str) -> list[str] | None:
@@ -160,7 +162,7 @@ async def deleting(*, issue_id: str | None = None, project_id: str | None = None
     its: what is or was under one was under whatever that is or was under,
     and could be found through it no more.
 
-    That can be every ticket under every other. Past ``_MOST_WRITTEN`` each
+    That can be every ticket under every other. Past ``_MOST_PAIRS`` each
     ticket above gets one row instead, that it was under itself, and a team
     admin answers its reviews and those of whatever it is under."""
     key = issue_id or project_id
@@ -172,11 +174,11 @@ async def deleting(*, issue_id: str | None = None, project_id: str | None = None
         "UNION SELECT issue_id, old_value FROM issue_activities "
         f"WHERE field_name = 'parent_id' AND old_value IN {gone} AND issue_id NOT IN {gone} "
         f"UNION SELECT issue_id, parent_id FROM issue_former_parents WHERE parent_id IN {gone} AND issue_id NOT IN {gone} "
-        f"UNION SELECT u.child, i.parent_id FROM up u JOIN issues i ON i.id = u.parent WHERE i.id IN {gone} "
+        f"UNION SELECT u.child, i.parent_id FROM up u JOIN issues i ON i.id = u.parent WHERE i.id IN {gone} AND i.parent_id IS NOT NULL "
         "UNION SELECT u.child, a.old_value FROM up u JOIN issue_activities a "
-        f"ON a.issue_id = u.parent AND a.field_name = 'parent_id' WHERE a.issue_id IN {gone} "
+        f"ON a.issue_id = u.parent AND a.field_name = 'parent_id' WHERE a.issue_id IN {gone} AND a.old_value IS NOT NULL "
         "UNION SELECT u.child, f.parent_id FROM up u JOIN issue_former_parents f "
-        f"ON f.issue_id = u.parent WHERE f.issue_id IN {gone} LIMIT {_MOST_WRITTEN + 1}) "
+        f"ON f.issue_id = u.parent WHERE f.issue_id IN {gone} LIMIT {_MOST_PAIRS + 1}) "
         "SELECT child, parent, child != parent AND parent NOT IN "
         f"{gone} AND EXISTS (SELECT 1 FROM issues p WHERE p.id = parent) AND NOT EXISTS "
         "(SELECT 1 FROM issue_former_parents f WHERE f.issue_id = child AND f.parent_id = parent) AS new FROM up")
@@ -185,8 +187,11 @@ async def deleting(*, issue_id: str | None = None, project_id: str | None = None
     write = [(r["child"], r["parent"]) for r in rows if r["new"]]
     # raw: compares two columns
     lost = await execute_raw(f"SELECT 1 FROM issue_former_parents WHERE issue_id = parent_id AND issue_id IN {gone} LIMIT 1", [key])
-    if lost or len(rows) > _MOST_WRITTEN:
-        write = [(i, i) for i, _ in await (above(issue_id) if issue_id else above_project(project_id))]
+    if lost or len(rows) > _MOST_PAIRS:
+        # raw: compares two columns
+        marked = {r["issue_id"] for r in await execute_raw("SELECT issue_id FROM issue_former_parents WHERE issue_id = parent_id", [])}
+        above_it = await (above(issue_id) if issue_id else above_project(project_id))
+        write = [(i, i) for i, _ in above_it if i not in marked]
     if write:
         await OxydeIssueFormerParent.objects.bulk_create(
             [OxydeIssueFormerParent(issue_id=child, parent_id=parent) for child, parent in write], batch_size=500)
@@ -270,7 +275,7 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
         return Answers(why_nobody=f"no team admin has confirmed what {name} looks after")
     under = await _under(issue.id)
     if under is None:
-        return Answers(why_nobody="too many tickets are under it to tell who worked on them")
+        return Answers(why_nobody="too many tickets are or were under it to tell who worked on them")
     worked_under = await _workers_under(under, ritual)
     worked_here = _workers(issue, ritual, history, attested_by) | {
         # By id: the history has the ritual's name, which can change.
