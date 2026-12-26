@@ -105,15 +105,14 @@ async def owner_set(
     project: Annotated[str | None, Field(description=PROJECT)] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Say what a person or an agent looks after in a project, or change
-    it. Only the fields you pass change. Returns the owner, or
-    `{"cleared": <user id>}`. `overlaps`, when present, says where the
-    `builds` you gave meet another builder's (see owner_list): agree with
-    them who has it.
+    """Say or change what a person or an agent looks after in a project.
+    Only the fields you pass change. Returns the owner, or
+    `{"cleared": <user id>}`. `overlaps` says where the `builds` you gave
+    meet another builder's (see owner_list): agree with them who has it.
 
     A path is a file, a folder, or a pattern (`*` part of one name, `**` any
     folders), from the top of the repository. A list you pass replaces the
-    whole list; [] empties it. `dropped`, when present, is what that took out.
+    whole list; [] empties it. `dropped` says what that took out.
 
     Yours to say for yourself; for someone else, ask them first. It locks
     nobody out of those files.
