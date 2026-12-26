@@ -9,7 +9,7 @@ import pytest_asyncio
 
 from app.enums import ActivityType, ApprovalMode, InboxEntryKind, IssueStatus, IssueType, OwnerReview, RitualTrigger, TeamRole
 from app.oxyde_models.inbox import OxydeInboxEntry
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueFormerParent
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.ritual import OxydeRitual, OxydeRitualRejection
@@ -1203,7 +1203,7 @@ async def test_an_epic_that_follows_its_tickets_was_worked_on_by_nobody(epic, cr
     await change(ticket, crew["Bea"], status="in_progress")
     [row] = await OxydeIssueActivity.objects.filter(issue_id=epic.id, activity_type=ActivityType.STATUS_CHANGED).all()
     assert (row.user_id, row.new_value) == (crew["Bea"].id, "in_progress")
-    assert owner_review._workers(await OxydeIssue.objects.get(id=epic.id), ritual, [row], None, ()) == set()
+    assert owner_review._workers(await OxydeIssue.objects.get(id=epic.id), ritual, [row], None) == set()
     assert set(await _asked(epic)) == {crew["Post"].id}
 
 
@@ -1461,3 +1461,95 @@ async def test_a_start_looks_at_the_epic_once(epic, crew, under, change, monkeyp
     monkeypatch.setattr(RitualService, "ask_again", staticmethod(counted))
     await change(ticket, crew["Ada"], status="in_progress")
     assert asked.count(epic.id) == 1
+
+
+async def _ask_to_close(client, ticket, who):
+    r = await client.patch(f"/api/issues/{ticket.id}", headers=_headers(who), json={"status": "done"})
+    assert r.status_code == 409, r.text
+
+
+async def test_a_request_called_off_covers_nobodys_close(epic, crew, ritual, under, change, attest_on, client, test_user):
+    """Post cancels what Ada asked for, reopens the ticket and closes it by hand."""
+    ticket = await under(epic)
+    await _ask_to_close(client, ticket, crew["Ada"])
+    await change(ticket, crew["Post"], status="canceled")
+    await change(ticket, crew["Post"], status="todo")
+    await attest_on(ticket, crew["Ada"])
+    assert (await _approve(client, ritual, ticket, test_user)).status_code == 200
+    await change(ticket, crew["Post"], status="done")
+    assert crew["Post"].id in await owner_review._workers_under([ticket.id], ritual)
+    assert (await _approve(client, ritual, epic, crew["Post"])).status_code == 403
+
+
+@pytest.mark.parametrize("before", ["an automatic ritual", "asked and canceled"])
+async def test_an_earlier_request_leaves_an_approver_one(
+    epic, crew, ritual, under, change, attest_on, make_ritual, client, before,
+):
+    ticket = await under(epic, owner_id=crew["Post"].id)
+    if before == "an automatic ritual":
+        ran = await make_ritual(name="ran-tests", trigger=RitualTrigger.TICKET_CLOSE)
+        r = await client.post(f"/api/rituals/{ran.id}/attest-issue/{ticket.id}", headers=_headers(crew["Ada"]), json={"note": "Ran."})
+        assert r.status_code == 200, r.text
+    else:
+        await _ask_to_close(client, ticket, crew["Ada"])
+        await change(ticket, crew["Ada"], status="canceled")
+        await change(ticket, crew["Ada"], status="todo")
+    await _ask_to_close(client, ticket, crew["Ada"])
+    await attest_on(ticket, crew["Ada"])
+    assert (await _approve(client, ritual, ticket, crew["Post"])).status_code == 200
+    assert (await OxydeIssue.objects.get(id=ticket.id)).status == IssueStatus.DONE
+    assert await owner_review._workers_under([ticket.id], ritual) == {crew["Ada"].id}
+    assert set(await _asked(epic)) == {crew["Post"].id}
+
+
+async def test_a_close_by_hand_after_the_answers_move_failed(epic, crew, ritual, under, change, attest_on, client, monkeypatch):
+    ticket = await under(epic, owner_id=crew["Post"].id)
+    await _ask_to_close(client, ticket, crew["Ada"])
+    await attest_on(ticket, crew["Ada"])
+
+    async def fails(*_):
+        raise RuntimeError("no")
+    with monkeypatch.context() as m:
+        m.setattr(IssueService, "move", fails)
+        await _approve(client, ritual, ticket, crew["Post"])
+    assert (await OxydeIssue.objects.get(id=ticket.id)).status != IssueStatus.DONE
+    await change(ticket, crew["Post"], status="done")
+    assert crew["Post"].id in await owner_review._workers_under([ticket.id], ritual)
+
+
+@pytest.mark.parametrize("order", ["down", "up"])
+async def test_what_left_first_is_still_found_after_a_delete(epic, crew, under, change, client, auth_headers, order):
+    """The one in between is taken out, then deleted; so is one below it.
+    Nobody's history says anything of it, and the epic is not under itself."""
+    outer = await under(epic)
+    inner = await under(outer)
+    ticket = await under(inner, assignee_id=crew["Post"].id)
+    left = await under(inner)
+    await change(left, parent_id=None)
+    said = await OxydeIssueActivity.objects.filter(issue_id__in=[ticket.id, left.id]).count()
+    await change(outer, parent_id=None)
+    await change(epic, parent_id=outer.id)
+    await change(epic, parent_id=None)
+    for gone in (outer, inner) if order == "down" else (inner, outer):
+        assert (await client.delete(f"/api/issues/{gone.id}", headers=auth_headers)).status_code == 204
+    assert set(await owner_review._under(epic.id)) == {ticket.id, left.id}
+    assert set(await _asked(epic)) == {crew["Bea"].id}
+    assert await OxydeIssueActivity.objects.filter(issue_id__in=[ticket.id, left.id]).count() == said
+    kept = await OxydeIssueFormerParent.objects.all()
+    assert all(k.issue_id != k.parent_id for k in kept)
+    await client.delete(f"/api/issues/{ticket.id}", headers=auth_headers)
+    assert ticket.id not in {k.issue_id for k in await OxydeIssueFormerParent.objects.all()}
+
+
+async def test_a_deleted_project_in_between_hides_nobody(epic, crew, under, change, client, auth_headers, test_team):
+    outer = await under(epic)
+    inner = await under(outer)
+    ticket = await under(inner, assignee_id=crew["Post"].id)
+    await change(ticket, parent_id=None)
+    other = (await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})).json()
+    r = await client.post(f"/api/issues/{outer.id}/move", headers=auth_headers, json={"project_id": other["id"], "with_children": True})
+    assert r.status_code == 200, r.text
+    assert (await OxydeIssue.objects.get(id=inner.id)).project_id == other["id"]
+    assert (await client.delete(f"/api/projects/{other['id']}", headers=auth_headers)).status_code == 204
+    assert await owner_review._under(epic.id) == [ticket.id]
+    assert set(await _asked(epic)) == {crew["Bea"].id}

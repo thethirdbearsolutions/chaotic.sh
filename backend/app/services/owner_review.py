@@ -34,10 +34,11 @@ work too (CHT-2653): under it now or before, canceled ones too, with
 whatever is under those now. That an epic started because one of them did
 says nothing about who worked on it, so that counts for nobody. Nor is it
 work to approve what somebody else asked for, though the ticket then moves
-in the name of whoever approved it. "Attested" is this ritual, there as here.
+in the name of whoever approved it; one that did before the move said who
+asked counts for the approver. "Attested" is this ritual, there as here.
 
-A deleted ticket takes its history with it, and so whoever worked on it, but
-not whoever worked on what is under it (``deleting``). Not found: a ticket
+A deleted ticket or project takes its history with it, and so whoever worked
+on it, but not whoever worked on what is under it (``deleting``). Not found: a ticket
 that moved to another project before that wrote its parent down.
 """
 from dataclasses import dataclass
@@ -45,8 +46,8 @@ from dataclasses import dataclass
 from chaotic_mcp_tools.owners import matches, name_of
 from oxyde import Q, execute_raw
 
-from app.enums import ActivityType, IssueStatus, IssueType, LimboType
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeTicketLimbo
+from app.enums import ActivityType, IssueStatus, IssueType
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueFormerParent
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.ritual import OxydeRitualAttestation, OxydeRitualRejection
 from app.oxyde_models.user import OxydeUser
@@ -73,20 +74,15 @@ class Answers:
 _UNDER_WAY = {s.value for s in (IssueStatus.IN_PROGRESS, IssueStatus.IN_REVIEW, IssueStatus.DONE)}
 
 
-#: Where a request goes once its last ritual is answered.
-_ASKED_FOR = {LimboType.CLAIM: IssueStatus.IN_PROGRESS.value, LimboType.CLOSE: IssueStatus.DONE.value}
-
-
-def _workers(issue, ritual, history, attested_by: str | None, answered) -> set[str]:
+def _workers(issue, ritual, history, attested_by: str | None) -> set[str]:
     """Whoever attested ``ritual``, now or before, everyone who has had the
     ticket, so that handing it on does not make its last holder somebody
     else, and whoever moved it along without taking it. A claim that ran
     out moved it too, by nobody's hand. An epic is in progress as soon as
-    something under it is, so that is no work on the epic. ``answered``: the
-    requests to start or close it whose rituals all have an answer, in order.
-    The move that follows is whoever asked for it's, unless whoever gave the
-    last answer attested something here."""
-    answered, attested = list(answered), {r.user_id for r in history if r.activity_type == ActivityType.RITUAL_ATTESTED}
+    something under it is, so that is no work on the epic. A move that an
+    answer set off (``asked_by_id``) is the work of whoever asked for it, and
+    of whoever gave the answer only if they attested something here."""
+    attested = {r.user_id for r in history if r.activity_type == ActivityType.RITUAL_ATTESTED}
     kinds = [row for row in history if row.field_name == "issue_type"]
     filed_as_epic = is_epic = (kinds[0].old_value if kinds else issue.issue_type.value) == IssueType.EPIC.value
 
@@ -103,13 +99,10 @@ def _workers(issue, ritual, history, attested_by: str | None, answered) -> set[s
             who.add(row.user_id)
         elif row.activity_type in (ActivityType.STATUS_CHANGED, ActivityType.LEASE_EXPIRED):
             moves.append(row)
-            asked = next((a for a in answered if _ASKED_FOR[a.limbo_type] == row.new_value
-                          and a.cleared_at <= row.created_at), None)
-            if asked:
-                answered.remove(asked)
             if worked_on(row.new_value, is_epic):
-                approved = asked and row.user_id == asked.cleared_by_id and row.user_id not in attested
-                who.add(asked.requested_by_id if approved else row.user_id)
+                who.add(row.asked_by_id)
+                if not row.asked_by_id or row.user_id in attested:
+                    who.add(row.user_id)
     if worked_on(moves[0].old_value if moves else issue.status.value, filed_as_epic):
         who.add(issue.creator_id)  # filed as already under way
     return who - {None, ""}
@@ -127,7 +120,8 @@ async def _under(issue_id: str) -> list[str]:
         "WITH RECURSIVE under(id) AS (SELECT ? "
         "UNION SELECT i.id FROM under u JOIN issues i ON i.parent_id = u.id "
         "UNION SELECT a.issue_id FROM under u JOIN issue_activities a "
-        "ON a.old_value = u.id AND a.field_name = 'parent_id') "
+        "ON a.old_value = u.id AND a.field_name = 'parent_id' "
+        "UNION SELECT f.issue_id FROM under u JOIN issue_former_parents f ON f.parent_id = u.id) "
         "SELECT id FROM under WHERE id != ? LIMIT ?", [issue_id, issue_id, _MOST_UNDER + 1])
     return [r["id"] for r in rows]
 
@@ -138,7 +132,8 @@ async def _above(of: str, but: str, key: str) -> list[tuple[str, str]]:
         f"WITH RECURSIVE above(id) AS (SELECT id FROM issues WHERE {of} = ? "
         "UNION SELECT i.parent_id FROM above u JOIN issues i ON i.id = u.id WHERE i.parent_id IS NOT NULL "
         "UNION SELECT a.old_value FROM above u JOIN issue_activities a "
-        "ON a.issue_id = u.id AND a.field_name = 'parent_id' WHERE a.old_value IS NOT NULL) "
+        "ON a.issue_id = u.id AND a.field_name = 'parent_id' WHERE a.old_value IS NOT NULL "
+        "UNION SELECT f.parent_id FROM above u JOIN issue_former_parents f ON f.issue_id = u.id) "
         f"SELECT i.id, i.project_id FROM above u JOIN issues i ON i.id = u.id WHERE i.{but} != ?", [key, key])
     return [(r["id"], r["project_id"]) for r in rows]
 
@@ -154,34 +149,27 @@ async def above_project(project_id: str) -> list[tuple[str, str]]:
     return await _above("project_id", "project_id", project_id)
 
 
-async def _answered(ids: list[str]) -> dict[str, list]:
-    found: dict[str, list] = {}
-    for row in await OxydeTicketLimbo.objects.filter(
-        issue_id__in=ids, cleared_at__isnull=False,
-    ).order_by("cleared_at").all():
-        found.setdefault(row.issue_id, []).append(row)
-    return found
-
-
-async def deleting(issue_id: str, by_id: str | None) -> None:
-    """In the transaction that deletes a ticket: what is or was under it was
-    under what that is or was under, and would be found through it no more."""
-    # raw: a union of two tables
-    parents = [r["id"] for r in await execute_raw(
-        "SELECT parent_id AS id FROM issues WHERE id = ? AND parent_id IS NOT NULL UNION "
-        "SELECT old_value FROM issue_activities WHERE issue_id = ? AND field_name = 'parent_id' "
-        "AND old_value IS NOT NULL", [issue_id, issue_id])]
-    # raw: a union of two tables
-    children = [r["id"] for r in await execute_raw(
-        "SELECT id FROM issues WHERE parent_id = ? UNION "
-        "SELECT issue_id FROM issue_activities WHERE old_value = ? AND field_name = 'parent_id'",
-        [issue_id, issue_id])] if parents else []
-    for child in children:
-        for parent in parents:
-            if child not in (parent, issue_id):
-                await OxydeIssueActivity.objects.create(
-                    issue_id=child, user_id=by_id, activity_type=ActivityType.UPDATED,
-                    field_name="parent_id", old_value=parent)
+async def deleting(*, issue_id: str | None = None, project_id: str | None = None) -> None:
+    """In the transaction that deletes a ticket, or a project with all of
+    its: what is or was under one was under whatever that is or was under,
+    and could be found through it no more."""
+    # CROSS: from the few in `up` to the tickets, not the other way round.
+    gone = f"(SELECT id FROM issues WHERE {'id' if issue_id else 'project_id'} = ?)"
+    # raw: a recursive CTE
+    rows = await execute_raw(
+        "WITH RECURSIVE up(child, parent) AS ("
+        f"SELECT id, parent_id FROM issues WHERE parent_id IN {gone} "
+        f"UNION SELECT issue_id, old_value FROM issue_activities WHERE field_name = 'parent_id' AND old_value IN {gone} "
+        f"UNION SELECT issue_id, parent_id FROM issue_former_parents WHERE parent_id IN {gone} "
+        f"UNION SELECT u.child, i.parent_id FROM up u JOIN issues i ON i.id = u.parent WHERE i.id IN {gone} "
+        "UNION SELECT u.child, a.old_value FROM up u JOIN issue_activities a "
+        f"ON a.issue_id = u.parent AND a.field_name = 'parent_id' WHERE a.issue_id IN {gone} "
+        "UNION SELECT u.child, f.parent_id FROM up u JOIN issue_former_parents f "
+        f"ON f.issue_id = u.parent WHERE f.issue_id IN {gone}) "
+        "SELECT child, parent FROM up CROSS JOIN issues p ON p.id = up.parent "
+        f"WHERE child != parent AND child NOT IN {gone} AND parent NOT IN {gone}", [issue_id or project_id] * 8)
+    for row in rows:
+        await OxydeIssueFormerParent.objects.create(issue_id=row["child"], parent_id=row["parent"])
 
 
 async def _workers_under(ids: list[str], ritual) -> set[str]:
@@ -194,9 +182,8 @@ async def _workers_under(ids: list[str], ritual) -> set[str]:
             issue_id__in=some,
         ).order_by("created_at").all():
             history.setdefault(row.issue_id, []).append(row)
-        answered = await _answered(some)
         for issue in await OxydeIssue.objects.filter(id__in=some).all():
-            who |= _workers(issue, ritual, history.get(issue.id, ()), None, answered.get(issue.id, ()))
+            who |= _workers(issue, ritual, history.get(issue.id, ()), None)
         # By id, as the ritual may have had another name.
         for model, by in ((OxydeRitualAttestation, "attested_by"), (OxydeRitualRejection, "attested_by_id")):
             who |= {getattr(r, by) for r in await model.objects.filter(ritual_id=ritual.id, issue_id__in=some).all()}
@@ -265,8 +252,7 @@ async def who_answers(issue, ritual, *, attested_by: str | None, everyone=None) 
     if len(under) > _MOST_UNDER:
         return Answers(why_nobody="too many tickets are under it to tell who worked on them")
     worked_under = await _workers_under(under, ritual)
-    worked_here = _workers(
-        issue, ritual, history, attested_by, (await _answered([issue.id])).get(issue.id, ())) | {
+    worked_here = _workers(issue, ritual, history, attested_by) | {
         # By id: the history has the ritual's name, which can change.
         r.attested_by_id
         for r in await OxydeRitualRejection.objects.filter(ritual_id=ritual.id, issue_id=issue.id).all()

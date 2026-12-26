@@ -724,6 +724,10 @@ class IssueService:
         async with atomic():
             if gate_intent_id:
                 await waiting_move.take_move(gate_intent_id)
+                request = await OxydeTicketLimbo.objects.get_or_none(id=gate_intent_id)
+                for row in change.activities:
+                    if request and row["field_name"] == "status":
+                        row["asked_by_id"] = request.requested_by_id
             if change.moves:
                 await waiting_move.none_due(issue.id)
             await self._refuse_if_overtaken(change)
@@ -1253,18 +1257,18 @@ class IssueService:
         parent_id = issue.parent_id
         was_open = issue.status not in CLOSED_STATUSES
         above = await ticket_changed.tickets_above(issue.id)
-        await self._delete_rows(issue, actor_id)
+        await self._delete_rows(issue)
         await ticket_changed.ask_above(issue.id, above=above)
         await epics.rederive_parents([parent_id])
         if was_open:
             await epics.notify_children_closed(parent_id, actor_id, "was deleted")
 
-    async def _delete_rows(self, issue, actor_id: str | None) -> None:
+    async def _delete_rows(self, issue) -> None:
         """delete()'s writes, in one transaction."""
         from app.oxyde_models.attachment import OxydeAttachment
 
         async with atomic():
-            await owner_review.deleting(issue.id, actor_id)
+            await owner_review.deleting(issue_id=issue.id)
             # A project whose default epic this was stops defaulting
             # (CHT-1900); the column has no foreign key to do it.
             await OxydeProject.objects.filter(default_epic_id=issue.id).update(default_epic_id=None)

@@ -234,7 +234,7 @@ class ProjectService:
         the delete would otherwise leave each of them with only its
         ``agent_team_id``, a team-wide agent.
         """
-        from app.services import ticket_changed
+        from app.services import owner_review, ticket_changed
         from app.services.agent_service import AgentService
         from app.services.notices import ProjectDeleted, tell
         from app.services.revocation_service import REASON_PROJECT_DELETED
@@ -247,6 +247,7 @@ class ProjectService:
             # Inbox entries about the project's issues and documents point
             # at nothing once they go (CHT-1626).
             await tell(ProjectDeleted(project_id=project.id))
+            await owner_review.deleting(project_id=project.id)
             # Cascade: sprints
             await OxydeSprint.objects.filter(project_id=project.id).delete()
             # Cascade: document children then documents

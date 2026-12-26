@@ -136,6 +136,10 @@ class OxydeIssueActivity(Model):
     # type and on rows written before it. Not a foreign key: deleting a
     # comment leaves its history row, as before.
     comment_id: str | None = Field(default=None)
+    # Whose request a move carried out, when an answer to a ritual set it
+    # off: `user` gave the answer (CHT-2653). None on every other row and on
+    # moves made before it. Not a foreign key, and not in any response.
+    asked_by_id: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     class Meta:
@@ -151,6 +155,24 @@ class OxydeIssueActivity(Model):
             Index(("user_id", "created_at"), name="ix_issue_activities_user_created"),
             # Which tickets used to be under one (CHT-2653).
             Index(("old_value",), name="ix_issue_activities_old_parent", where="field_name = 'parent_id'"),
+        ]
+
+
+class OxydeIssueFormerParent(Model):
+    """What a ticket was under through one that was deleted since (CHT-2653).
+    Its other former parents are in its history. Only for who may answer a
+    review (services/owner_review.py); nobody is shown it."""
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()), db_pk=True)
+    issue: OxydeIssue | None = Field(default=None, db_on_delete="CASCADE")
+    parent: OxydeIssue | None = Field(default=None, db_on_delete="CASCADE")
+
+    class Meta:
+        is_table = True
+        table_name = "issue_former_parents"
+        indexes = [
+            Index(("issue_id",), name="ix_issue_former_parents_issue"),
+            Index(("parent_id",), name="ix_issue_former_parents_parent"),
         ]
 
 
