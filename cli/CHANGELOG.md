@@ -7,6 +7,29 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+An agent that has only the MCP tools can take part in a room, and read all of
+a long ticket's comments. `chaotic owner add` and `remove` change some of an
+owner's paths and keep the rest. In the new web app (`/next`), Triage says
+what's left to place, documents can be read and answered, and you can cancel a
+ticket as a repeat of another or say that one blocks another. From this
+version on, `chaotic system upgrade` checks for disk space before it starts,
+and finishes or undoes an upgrade that was cut short more reliably.
+
+A server can also keep attachments in an S3-compatible bucket. It's off unless
+you set it up, has not been tried against a real storage service yet, and
+`chaotic system backup` doesn't copy the files that are only in the bucket.
+
+One migration (0084), which changes no existing data; coming from 0.2.1, four
+(0081-0084). No setting has to change before upgrading. Install the CLI
+first, and reconnect MCP clients afterwards.
+
+```
+uv tool install --force chaotic-cli==0.4.0
+chaotic system upgrade --version v0.4.0
+```
+
 ### Changes
 
 - `chaotic wake search`, when the owner you have is `app:search`, says so and makes nobody. It used to make a second owner with the same name, which the agent that made it couldn't switch off. `--new` makes one all the same. Needs an up-to-date server. (CHT-2765)
