@@ -4473,8 +4473,17 @@ def system_uninstall(ctx, keep_data, yes):
 
     if keep_data is None and unattended and DATA_DIR.exists():
         # Deleting the data deletes its backups too: never by default.
-        raise Fail("Say what to do with the data: --keep-data or --delete-data.", "data_choice_required",
-                   f"{DATA_DIR} holds the database, attachments and backups. Nothing was changed.")
+        failure = Fail("Say what to do with the data: --keep-data or --delete-data.", "data_choice_required",
+                       f"{DATA_DIR} holds the database, attachments and backups. Nothing was changed.")
+        failure.exit_code = 2  # a usage error, like a missing --yes
+        raise failure
+
+    # A killed upgrade left the database half done; the next upgrade puts
+    # it right from this record (CHT-2369). Keeping data in that state
+    # would keep it broken.
+    if UPGRADE_JOURNAL.exists() and keep_data is not False:
+        raise Fail("An upgrade did not finish, so the data isn't in a state worth keeping yet.", "upgrade_unfinished",
+                   "Run `chaotic system upgrade` to finish it, then uninstall; or uninstall with --delete-data.")
 
     # Before the questions, so nobody answers them for nothing: not while
     # an upgrade, backup or another system command is at work.
@@ -4490,7 +4499,7 @@ def system_uninstall(ctx, keep_data, yes):
     console.print(f"  its code ({esc(SERVER_DIR)}), logs ({esc(LOGS_DIR)}) and old service files")
     console.print(f"  its settings ({esc(SERVER_JSON)}), kept with the data if you keep that")
     if keep_data is False:
-        console.print(f"  its data ({esc(DATA_DIR)}): the database, attachments and every backup")
+        console.print(f"  its data ({esc(DATA_DIR)}): the database, attachments stored there and every backup")
     elsewhere = _attachments_elsewhere(server_info)
     if elsewhere and keep_data is not True:
         console.print(f"  [yellow]Not removed, if you delete the data: attachments kept in {esc(elsewhere)}.[/yellow]")
@@ -4499,7 +4508,7 @@ def system_uninstall(ctx, keep_data, yes):
         return
     if keep_data is None:
         keep_data = not DATA_DIR.exists() or not click.confirm(
-            f"Also delete its data in {DATA_DIR} (the database, attachments and every backup)? "
+            f"Also delete its data in {DATA_DIR} (the database, attachments stored there and every backup)? "
             "This cannot be undone.", default=False)
 
     # A checkout with no service file can be a server somebody runs by
@@ -4512,7 +4521,7 @@ def system_uninstall(ctx, keep_data, yes):
     # The server first: if it won't stop, nothing has been taken away yet.
     # Asked to stop whatever state it reads as: a crash-looping unit or a
     # loaded launchd job that isn't running would otherwise be left loaded.
-    if service_path is not None and not stop_service() and (is_service_running() or _socket_active()):
+    if service_path is not None and not stop_service() and not _service_stopped_now():
         console.print("[red]The server did not stop, so nothing was removed.[/red]")
         console.print("Check with: chaotic system status")
         raise SystemExit(1)
@@ -4535,11 +4544,8 @@ def system_uninstall(ctx, keep_data, yes):
         _remove_service_file(service_path)
         console.print("Service removed.")
 
-    problems = _remove_server_files(keep_journal=keep_data)
+    problems = _remove_server_files()
     if keep_data:
-        if UPGRADE_JOURNAL.exists():
-            console.print(f"[yellow]Kept {esc(UPGRADE_JOURNAL)}: an upgrade did not finish, and it says how "
-                          "to put the kept database right.[/yellow]")
         kept_settings = _keep_server_json()
         if DATA_DIR.exists():
             console.print(f"Kept {esc(DATA_DIR)}.")
@@ -4550,15 +4556,25 @@ def system_uninstall(ctx, keep_data, yes):
                           "with --config.")
         _say_cli_still_points(port)
     else:
-        problems += _delete_data()
-        if not problems:
+        data_problems = _delete_data()
+        if not data_problems:
             _forget_local_server(port)
+        problems += data_problems
     if problems:
         for problem in problems:
             console.print(f"[red]{esc(problem)}[/red]")
         console.print("[red]The server is stopped, but not everything could be removed.[/red]")
         raise SystemExit(1)
     console.print("[green]The local Chaotic server is uninstalled.[/green]")
+
+
+def _service_stopped_now() -> bool:
+    """After a stop that reported failure: is it stopped all the same? On
+    Linux the stop may still be running inside systemd (the CLI's wait
+    ran out), so it waits for the unit to settle; never on a guess."""
+    if get_os() == "linux":
+        return wait_for_service_settled() in _STOPPED_STATES and not _socket_active()
+    return not is_service_running()
 
 
 def _remove_tree(path: Path) -> list[str]:
@@ -4578,13 +4594,20 @@ def _remove_tree(path: Path) -> list[str]:
     return failed[:5] + ([f"... and {len(failed) - 5} more."] if len(failed) > 5 else [])
 
 
-def _remove_server_files(keep_journal: bool) -> list[str]:
+def _remove_file(path: Path) -> list[str]:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        return [f"Could not remove {path}: {e}"]
+    return []
+
+
+def _remove_server_files() -> list[str]:
     problems: list[str] = []
     for path in (SERVER_DIR, LOGS_DIR, SERVICE_BACKUP_DIR, STAGING_DIR):
         problems += _remove_tree(path)
-    leftovers = [DEPLOY_HOLD, DEPLOY_GATE, STOPPED_BY_HAND] + ([] if keep_journal else [UPGRADE_JOURNAL])
-    for path in leftovers:
-        path.unlink(missing_ok=True)
+    for path in (DEPLOY_HOLD, DEPLOY_GATE, STOPPED_BY_HAND, UPGRADE_JOURNAL):
+        problems += _remove_file(path)
     if not problems:
         console.print("Server code and logs removed.")
     return problems
@@ -4634,55 +4657,66 @@ KEPT_SERVER_JSON = "server.json.uninstalled"
 
 def _delete_data() -> list[str]:
     problems = _remove_tree(DATA_DIR)
-    SERVER_JSON.unlink(missing_ok=True)
-    UPGRADE_JOURNAL.unlink(missing_ok=True)
+    for path in [SERVER_JSON, UPGRADE_JOURNAL, *GLOBAL_CONFIG_DIR.glob(f"{KEPT_SERVER_JSON}*")]:
+        problems += _remove_file(path)
     if not problems:
         console.print("Data removed.")
     return problems
 
 
 def _uninstall_leftovers(keep_data: bool | None) -> None:
-    """No server is installed. What an interrupted run left goes; data an
-    earlier `uninstall --keep-data` kept goes too if --delete-data says so."""
+    """No server is installed. What an interrupted run left goes, if you
+    agree; data an earlier `uninstall --keep-data` kept goes too if
+    --delete-data says so."""
     console.print("Chaotic server is not installed here.")
-    leftovers = [p for p in (LOGS_DIR, SERVICE_BACKUP_DIR, STAGING_DIR, DEPLOY_HOLD, STOPPED_BY_HAND) if p.exists()]
+    if SERVER_DIR.exists():
+        console.print(f"{esc(SERVER_DIR)} is there but isn't an install (no justfile): "
+                      "it is left alone; remove it yourself if it was one.")
+    leftovers = [p for p in (LOGS_DIR, SERVICE_BACKUP_DIR, STAGING_DIR, DEPLOY_HOLD, STOPPED_BY_HAND)
+                 if p.exists() or p.is_symlink()]
+    problems: list[str] = []
     if leftovers:
+        console.print(f"An earlier run left: {esc(', '.join(str(p) for p in leftovers))}.")
         _refuse_if_upgrade_locked("uninstall")
-        problems = []
-        for path in leftovers:
-            problems += _remove_tree(path) if path.is_dir() and not path.is_symlink() else (path.unlink() or [])
-        console.print(f"Removed what an earlier run left: {esc(', '.join(str(p) for p in leftovers))}.")
-        for problem in problems:
-            console.print(f"[red]{esc(problem)}[/red]")
-    if not DATA_DIR.exists() and not SERVER_JSON.exists():
+        if _confirm_action("Remove them?", default=False):
+            for path in leftovers:
+                problems += _remove_tree(path) if path.is_dir() and not path.is_symlink() else _remove_file(path)
+            if not problems:
+                console.print("Removed them.")
+    data_left = DATA_DIR.exists() or SERVER_JSON.exists() or any(GLOBAL_CONFIG_DIR.glob(f"{KEPT_SERVER_JSON}*"))
+    if not data_left:
         if not leftovers:
             console.print("Nothing to remove.")
-        return
-    if keep_data is not False:
+    elif keep_data is not False:
         console.print(f"Its data is still in {esc(DATA_DIR)}. "
                       "`chaotic system uninstall --delete-data` deletes it.")
-        return
-    _refuse_if_upgrade_locked("uninstall")
-    if not _confirm_action(f"Delete {DATA_DIR} (the database, attachments and every backup)? "
-                           "This cannot be undone.", default=False):
-        console.print("Nothing was changed.")
-        return
-    port = _kept_port()
-    problems = _delete_data()
+    else:
+        _refuse_if_upgrade_locked("uninstall")
+        if not _confirm_action(f"Delete {DATA_DIR} (the database, attachments stored there and every backup)? "
+                               "This cannot be undone.", default=False):
+            console.print("Nothing was changed.")
+        else:
+            port = _kept_port()
+            data_problems = _delete_data()
+            problems += data_problems
+            if not data_problems:
+                if port is not None:
+                    _forget_local_server(port)
+                else:
+                    console.print("The chaotic command's settings were left alone: "
+                                  "which port the server used isn't known.")
     for problem in problems:
         console.print(f"[red]{esc(problem)}[/red]")
     if problems:
         raise SystemExit(1)
-    if port is not None:
-        _forget_local_server(port)
-    else:
-        console.print("The chaotic command's settings were left alone: which port the server used isn't known.")
 
 
 def _kept_port() -> int | None:
-    """The port of the server whose data was kept, from server.json or the
-    copy --keep-data kept, or None."""
-    for path in (SERVER_JSON, DATA_DIR / KEPT_SERVER_JSON):
+    """The port of the server whose data was kept: from server.json, or
+    the newest copy --keep-data kept; None if none says."""
+    kept = [*DATA_DIR.glob(f"{KEPT_SERVER_JSON}*"), *GLOBAL_CONFIG_DIR.glob(f"{KEPT_SERVER_JSON}*")]
+    kept.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in [SERVER_JSON, *kept]:
         try:
             port = json.loads(path.read_text()).get("port", DEFAULT_PORT)
         except (OSError, ValueError, AttributeError):

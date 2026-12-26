@@ -51,6 +51,7 @@ def _run(home, args, *, stops=True, running=True, config=None, input=None, timer
         run_command=calls,
         _daemon_reload=MagicMock(return_value=True),
         is_port_in_use=MagicMock(return_value=False),
+        wait_for_service_settled=MagicMock(return_value="active" if running else "inactive"),
         require_profile_choice=MagicMock(),
         load_global_config=MagicMock(side_effect=lambda: dict(config)),
         save_global_config=MagicMock(side_effect=lambda c: saved.update(config=c)),
@@ -93,7 +94,7 @@ def test_delete_data_removes_the_data_and_its_backups(home):
 
 def test_yes_alone_refuses_to_guess_about_the_data(home):
     result = _run(home, ["--yes"])
-    assert result.exit_code != 0
+    assert result.exit_code == 2
     assert "--keep-data or --delete-data" in result.output
     assert home["server"].exists() and home["service"].exists()
     result.stop_service.assert_not_called()
@@ -279,13 +280,38 @@ def test_a_symlinked_data_dir_loses_only_the_link(home, tmp_path):
     assert "uninstalled." not in result.output
 
 
-def test_an_unfinished_upgrades_journal_stays_with_kept_data(home, monkeypatch):
+def test_data_an_unfinished_upgrade_left_is_not_kept(home):
+    """The next upgrade puts it right from the journal: finish that first."""
     from cli import system
     system.UPGRADE_JOURNAL.write_text("{}")
     result = _run(home, ["--yes", "--keep-data"])
+    assert result.exit_code != 0
+    assert "chaotic system upgrade" in result.output
+    assert system.UPGRADE_JOURNAL.exists() and home["server"].exists()
+    result.stop_service.assert_not_called()
+
+
+def test_a_stop_still_running_in_systemd_is_not_taken_for_done(home):
+    result = _run(home, ["--yes", "--delete-data"], running=False, stops=False,
+                  extra={"wait_for_service_settled": MagicMock(return_value="deactivating")})
+    assert result.exit_code == 1
+    assert "nothing was removed" in result.output
+    assert home["server"].exists() and home["data"].exists()
+
+
+def test_leftovers_go_only_when_agreed(home):
+    import shutil
+    shutil.rmtree(home["server"])
+    home["service"].unlink()
+    (home["root"] / "server.json").unlink()
+    shutil.rmtree(home["data"])
+    result = _run(home, [], input="n\n")
+    assert result.exit_code == 0
+    assert (home["root"] / "logs").exists()
+    result = _run(home, ["--yes"])
     assert result.exit_code == 0, result.output
-    assert system.UPGRADE_JOURNAL.exists()
-    assert "an upgrade did not finish" in result.output
+    assert not (home["root"] / "logs").exists()
+    assert "Removed them" in result.output
 
 
 def test_the_journal_goes_with_deleted_data(home):
@@ -315,7 +341,7 @@ def test_attachments_kept_elsewhere_are_named(home):
 
 def test_the_summary_says_the_data_goes_with_delete_data(home):
     result = _run(home, ["--delete-data"], input="n\n")
-    assert "the database, attachments and every backup" in result.output
+    assert "the database, attachments stored there and every backup" in result.output
     assert home["data"].exists()
 
 
