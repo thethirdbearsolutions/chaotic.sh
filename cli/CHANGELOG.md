@@ -9,7 +9,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Added
 
-- `chaotic system uninstall` removes a server you installed with `chaotic system install`: it stops it and takes away its service, auto-upgrade timer, code and logs. The database, attachments and backups stay unless you say `--delete-data` (or yes when asked); `--keep-data` keeps them for a later install. (CHT-179)
+- You can now remove a server set up with `chaotic system install`: `chaotic system uninstall` stops it and removes its service, auto-upgrade timer, server code and logs; the `chaotic` command stays. Your database, attachments and backups in `~/.chaotic/data` are kept unless you pass `--delete-data` or answer yes when asked. With `--yes`, pass `--keep-data` or `--delete-data`. (CHT-179)
 - `chaotic system attachments move-to-bucket` copies the attachments already on a server's disk into its bucket, and checks each one. The server keeps running. `chaotic system attachments clear-disk` then deletes the disk's copies, if you say with a flag that the bucket may have the only copy. Needs an up-to-date server. (CHT-2714)
 
 ### Fixed
@@ -17,7 +17,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - `chaotic owner add` and `owner remove` keep what somebody else changed in the same list at the same moment. With a server up to 0.4.0, the last change still wins. (CHT-2761)
 - A title, comment, name, error or anything else somebody wrote is printed without the terminal control codes it may have in it, so it can't change colours, move the cursor or hide a line. `--json` still gives the text as it is. (CHT-2671)
 - `chaotic owner for` and `owner tell` say so when a path you name isn't in the checkout, and what to type if you meant the one at the top of it (not with `--json`). Before, a path typed from a subfolder sounded like a file nobody looks after. (CHT-2768)
-- In the web app, people's and agents' pictures and emoji now show wherever they are named: "Created by" and the assignee on a ticket, the board and the issue list, comments on tickets and documents, and the inbox. Before, most of those places showed only an initial. A picture pasted in as inline data still shows as an initial there. (CHT-2147)
+- In the web app, a person's or agent's profile picture or emoji now shows next to their name wherever it appears: "Created by" and the assignee on a ticket, the board, the issue list, comments on tickets and documents, and the inbox. Before, most of these showed only a letter. A picture saved as a pasted-in `data:` URL, not an upload, still shows as a letter there. (CHT-2147)
 
 ## [0.4.0] - 2026-12-26
 
