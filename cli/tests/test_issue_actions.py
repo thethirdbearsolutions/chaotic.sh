@@ -351,18 +351,27 @@ class TestIssueDuplicate:
             {"id": "orig-id", "identifier": "CHT-100", "status": "in_progress"},
         ])
 
+    def _refused(self, client, before, after):
+        from cli.main import APIError
+        self._two_issues(client)
+        client.get_relations = MagicMock(side_effect=[before, after])
+        client.create_relation = MagicMock()
+        client.update_issue = MagicMock(side_effect=APIError("The sprint is paused.", status_code=409))
+        client.delete_relation = MagicMock()
+        client.create_comment = MagicMock()
+
+    @staticmethod
+    def _row(rel_id, kind, direction="outgoing"):
+        return {"id": rel_id, "issue_id": "dup-id", "related_issue_id": "orig-id",
+                "relation_type": kind, "direction": direction}
+
     def test_a_refused_close_takes_the_relation_back(self, cli_runner):
         """CHT-255: closing is what a pause, arrears or permission refuses.
         It comes before the comment, and the relation this command made is
         removed again, so the refusal leaves the ticket as it was."""
-        from cli.main import cli, client, APIError
+        from cli.main import cli, client
 
-        self._two_issues(client)
-        client.get_relations = MagicMock(return_value=[])
-        client.create_relation = MagicMock(return_value={"id": "rel-9"})
-        client.update_issue = MagicMock(side_effect=APIError("The sprint is paused.", status_code=409))
-        client.delete_relation = MagicMock()
-        client.create_comment = MagicMock()
+        self._refused(client, before=[], after=[self._row("rel-9", "duplicates")])
 
         result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
 
@@ -371,43 +380,64 @@ class TestIssueDuplicate:
         assert "The sprint is paused." in out
         assert "Nothing changed" in out and "still open" in out
         client.delete_relation.assert_called_once_with('dup-id', 'rel-9')
+        assert client.create_relation.call_count == 1  # only the duplicates link itself
         client.create_comment.assert_not_called()
 
-    def test_a_refused_close_keeps_a_relation_that_was_there(self, cli_runner):
-        """A pair already related before the command keeps its relation."""
-        from cli.main import cli, client, APIError
+    def test_a_relates_to_upgraded_in_place_is_put_back(self, cli_runner):
+        """The server upgrades a relates_to the pair had into the duplicates
+        link, keeping its id: a refusal turns it back into a relates_to."""
+        from cli.main import cli, client
 
-        self._two_issues(client)
-        client.get_relations = MagicMock(return_value=[
-            {"id": "rel-1", "issue_id": "dup-id", "related_issue_id": "orig-id", "relation_type": "relates_to"},
-        ])
-        client.create_relation = MagicMock(return_value={"id": "rel-1"})
-        client.update_issue = MagicMock(side_effect=APIError("The sprint is paused.", status_code=409))
-        client.delete_relation = MagicMock()
-        client.create_comment = MagicMock()
+        self._refused(client, before=[self._row("rel-1", "relates_to")],
+                      after=[self._row("rel-1", "duplicates")])
 
         result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
 
         assert result.exit_code != 0
-        assert "already related" in result.output + str(result.exception)
-        client.delete_relation.assert_not_called()
+        assert "Nothing changed" in result.output + str(result.exception)
+        client.delete_relation.assert_called_once_with('dup-id', 'rel-1')
+        assert client.create_relation.call_args_list[-1].args == ('dup-id', 'orig-id', 'relates_to')
         client.create_comment.assert_not_called()
 
-    def test_a_relation_that_cannot_be_taken_back_is_named(self, cli_runner):
-        """If removing the relation fails too, the error says how to."""
+    def test_a_reverse_relates_to_the_server_dropped_is_made_again(self, cli_runner):
+        """A relates_to the other way round is removed by the server when the
+        duplicates link is made: a refusal makes it again, the same way round."""
+        from cli.main import cli, client
+
+        self._refused(client, before=[self._row("rel-1", "relates_to", "incoming")],
+                      after=[self._row("rel-2", "duplicates")])
+
+        result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code != 0
+        client.delete_relation.assert_called_once_with('dup-id', 'rel-2')
+        assert client.create_relation.call_args_list[-1].args == ('orig-id', 'dup-id', 'relates_to')
+
+    def test_a_reverse_blocks_is_left_and_the_new_link_removed(self, cli_runner):
+        """CHT-100 blocks CHT-101 (incoming); the new duplicates row goes, the
+        blocks stays untouched."""
+        from cli.main import cli, client
+
+        blocks = self._row("rel-1", "blocked_by", "incoming")
+        self._refused(client, before=[blocks], after=[blocks, self._row("rel-2", "duplicates")])
+
+        result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code != 0
+        client.delete_relation.assert_called_once_with('dup-id', 'rel-2')
+        assert client.create_relation.call_count == 1
+
+    def test_relations_that_cannot_be_put_back_are_named(self, cli_runner):
+        """If putting the relations back fails too, the error says where to look."""
         from cli.main import cli, client, APIError
 
-        self._two_issues(client)
-        client.get_relations = MagicMock(return_value=[])
-        client.create_relation = MagicMock(return_value={"id": "rel-9"})
-        client.update_issue = MagicMock(side_effect=APIError("The sprint is paused.", status_code=409))
+        self._refused(client, before=[], after=[self._row("rel-9", "duplicates")])
         client.delete_relation = MagicMock(side_effect=APIError("Server error", status_code=500))
-        client.create_comment = MagicMock()
 
         result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
 
         assert result.exit_code != 0
-        assert "chaotic issue unblock CHT-101 rel-9" in result.output + str(result.exception)
+        assert "chaotic issue relations CHT-101" in result.output + str(result.exception)
 
     def test_a_failed_comment_says_the_close_went_through(self, cli_runner):
         """The comment is the last step: if it fails, the ticket is closed and
@@ -436,6 +466,7 @@ class TestIssueDuplicate:
         self._two_issues(client)
         client.get_relations = MagicMock(return_value=[])
         client.create_relation = MagicMock(return_value={"id": "rel-9"})
+        client.get_relations = MagicMock(side_effect=[[], [self._row("rel-9", "duplicates")]])
         client.update_issue = MagicMock(side_effect=APIError(
             "The sprint is paused.", status_code=409, detail={"error_code": "sprint_in_limbo"}))
         client.delete_relation = MagicMock()
