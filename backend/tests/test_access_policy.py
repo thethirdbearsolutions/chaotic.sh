@@ -79,6 +79,7 @@ MATRIX = {
     "quota.report":            ("n", "y", "n", "n"),
     "pace.set":                ("n", "y", "n", "n"),
     "owner.set":               ("n", "y", "n", "n"),
+    "crew.set":                ("n", "y", "n", "n"),
 }
 NAMES = ("read", "write", "triage", "worker")
 

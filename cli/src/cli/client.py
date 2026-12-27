@@ -6,7 +6,7 @@ import uuid
 import httpx
 
 from .output import at_a_terminal
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode
 from chaotic_mcp_tools.limbo import ONE_ANSWER, owed
 from cli.config import get_api_url, get_token, get_api_key
 from cli import session_identity
@@ -408,6 +408,10 @@ class Client(Routes):
         `timeout` replaces the default one, for a read that only refines
         an error (CHT-1986).
         """
+        if {".", ".."} & set(unquote(re.split("[?#]", path)[0]).split("/")):
+            # httpx would fold it, or a proxy that decodes %2e first, and
+            # /teams/T/crews/.. is /teams/T (CHT-2625).
+            raise APIError("Nothing here is named '.' or '..'.", error_code="not_found")
         ref = credential = None
         if not as_configured:
             try:

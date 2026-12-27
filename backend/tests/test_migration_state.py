@@ -205,6 +205,8 @@ USER_FKS_ALLOWED_TO_CASCADE = {
     ("ticket_limbo", "requested_by_id"),
     # That they were in a room; what they said there stays (CHT-2628).
     ("room_people", "user_id"),
+    # That they were in a crew (CHT-2625).
+    ("crew_members", "user_id"),
     # That they are answering a ritual, for half an hour (CHT-2631).
     ("ritual_claims", "user_id"),
     # A person's push registrations and notification choices are theirs

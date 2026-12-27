@@ -130,6 +130,7 @@ ACTIONS: tuple[str, ...] = (
     "quota.report",
     "pace.set",
     "owner.set",
+    "crew.set",
 )
 
 CONSTRAINTS: tuple[str, ...] = ("status_in", "own_only", "labels_in", "projects_in")
