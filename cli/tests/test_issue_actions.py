@@ -355,6 +355,7 @@ class TestIssueDuplicate:
         from cli.main import APIError
         self._two_issues(client)
         client.get_relations = MagicMock(side_effect=[before, after])
+        client.get_issue = MagicMock(return_value={"id": "dup-id", "status": "in_progress"})
         client.create_relation = MagicMock()
         client.update_issue = MagicMock(side_effect=APIError("The sprint is paused.", status_code=409))
         client.delete_relation = MagicMock()
@@ -378,7 +379,7 @@ class TestIssueDuplicate:
         assert result.exit_code != 0
         out = result.output + str(result.exception)
         assert "The sprint is paused." in out
-        assert "Nothing changed" in out and "still open" in out
+        assert "still open" in out and "back as they were" in out
         client.delete_relation.assert_called_once_with('dup-id', 'rel-9')
         assert client.create_relation.call_count == 1  # only the duplicates link itself
         client.create_comment.assert_not_called()
@@ -394,7 +395,7 @@ class TestIssueDuplicate:
         result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
 
         assert result.exit_code != 0
-        assert "Nothing changed" in result.output + str(result.exception)
+        assert "back as they were" in result.output + str(result.exception)
         client.delete_relation.assert_called_once_with('dup-id', 'rel-1')
         assert client.create_relation.call_args_list[-1].args == ('dup-id', 'orig-id', 'relates_to')
         client.create_comment.assert_not_called()
@@ -439,6 +440,61 @@ class TestIssueDuplicate:
         assert result.exit_code != 0
         assert "chaotic issue relations CHT-101" in result.output + str(result.exception)
 
+    def test_someone_elses_link_made_meanwhile_is_left_alone(self, cli_runner):
+        """Only this command's duplicates row is undone (CHT-255 review)."""
+        from cli.main import cli, client
+
+        theirs = {**self._row("rel-5", "blocked_by", "incoming")}
+        self._refused(client, before=[], after=[self._row("rel-9", "duplicates"), theirs])
+
+        cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        client.delete_relation.assert_called_once_with('dup-id', 'rel-9')
+
+    def test_a_close_that_timed_out_but_went_through_carries_on(self, cli_runner):
+        """A timeout can come after the server closed it: then nothing is undone,
+        and the comment is still added (CHT-255 review)."""
+        from cli.main import cli, client, APIError
+
+        self._refused(client, before=[], after=[self._row("rel-9", "duplicates")])
+        client.update_issue = MagicMock(side_effect=APIError("Timed out", status_code=None))
+        client.get_issue = MagicMock(return_value={"id": "dup-id", "status": "canceled"})
+
+        result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code == 0, result.output
+        client.delete_relation.assert_not_called()
+        client.create_comment.assert_called_once()
+
+    def test_a_network_failure_with_no_way_to_tell_undoes_nothing(self, cli_runner):
+        """If the ticket can't be read again either, the link stays and the
+        error says so."""
+        import httpx
+        from cli.main import cli, client
+
+        self._refused(client, before=[], after=[self._row("rel-9", "duplicates")])
+        client.update_issue = MagicMock(side_effect=httpx.ConnectError("down"))
+        client.get_issue = MagicMock(side_effect=httpx.ConnectError("down"))
+
+        result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code != 0
+        assert "Could not tell whether CHT-101 was closed" in result.output + str(result.exception)
+        client.delete_relation.assert_not_called()
+        client.create_comment.assert_not_called()
+
+    def test_a_network_failure_on_a_ticket_still_open_takes_the_link_back(self, cli_runner):
+        import httpx
+        from cli.main import cli, client
+
+        self._refused(client, before=[], after=[self._row("rel-9", "duplicates")])
+        client.update_issue = MagicMock(side_effect=httpx.ReadTimeout("slow"))
+
+        result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code != 0
+        client.delete_relation.assert_called_once_with('dup-id', 'rel-9')
+
     def test_a_failed_comment_says_the_close_went_through(self, cli_runner):
         """The comment is the last step: if it fails, the ticket is closed and
         linked, and the error says only the comment is missing."""
@@ -455,7 +511,7 @@ class TestIssueDuplicate:
 
         assert result.exit_code != 0
         out = result.output + str(result.exception)
-        assert "is closed as a duplicate of CHT-100" in out and "comment" in out
+        assert "is closed as a duplicate of CHT-100" in out and "comment" in out and "may not" in out
         client.delete_relation.assert_not_called()
 
     def test_a_refusal_keeps_its_code_under_json(self, cli_runner):
@@ -464,9 +520,9 @@ class TestIssueDuplicate:
         from cli.main import cli, client, APIError
 
         self._two_issues(client)
-        client.get_relations = MagicMock(return_value=[])
-        client.create_relation = MagicMock(return_value={"id": "rel-9"})
         client.get_relations = MagicMock(side_effect=[[], [self._row("rel-9", "duplicates")]])
+        client.get_issue = MagicMock(return_value={"id": "dup-id", "status": "in_progress"})
+        client.create_relation = MagicMock(return_value={"id": "rel-9"})
         client.update_issue = MagicMock(side_effect=APIError(
             "The sprint is paused.", status_code=409, detail={"error_code": "sprint_in_limbo"}))
         client.delete_relation = MagicMock()
@@ -477,7 +533,7 @@ class TestIssueDuplicate:
         assert result.exit_code != 0
         body = json.loads(result.output)
         assert body["error_code"] == "sprint_in_limbo"
-        assert "Nothing changed" in body["error"]
+        assert "still open" in body["error"]
 
     def test_duplicate_same_issue_errors(self, cli_runner):
         """issue duplicate with same issue twice shows error."""
