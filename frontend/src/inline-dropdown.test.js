@@ -98,6 +98,7 @@ import { getMyIssues, setMyIssues, renderMyIssues } from './dashboard.js';
 import { closeAllDropdowns, showToast, showApiError } from './ui.js';
 import { getAssigneeOptionList } from './assignees.js';
 import { getEstimateOptions } from './projects.js';
+import { registerDropdownClickOutside, setDropdownKeyHandler } from './ui.js';
 
 import {
     STATUS_OPTIONS,
@@ -118,6 +119,8 @@ import {
     setCreateIssueLabelIds,
     renderCreateIssueLabelDropdown,
     positionDropdown,
+    placeDropdown,
+    openAsyncDropdown,
     filterDropdownOptions,
 } from './inline-dropdown.js';
 
@@ -418,6 +421,21 @@ describe('inline-dropdown', () => {
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
 
             expect(closeAllDropdowns).toHaveBeenCalled();
+        });
+
+        it('a sprint dropdown closed while its sprints load wires up no keys (CHT-454 review)', async () => {
+            setDropdownKeyHandler.mockClear();
+            getIssues.mockReturnValueOnce([{ id: 'issue-1', project_id: 'p1', labels: [] }]);
+            api.getSprints.mockImplementationOnce(async () => {
+                document.querySelector('.inline-dropdown')?.remove();
+                return [];
+            });
+            const listener = vi.spyOn(document, 'addEventListener');
+            await showInlineDropdown(mockEvent(), 'sprint', 'issue-1');
+            expect(api.getSprints).toHaveBeenCalled();
+            expect(setDropdownKeyHandler).not.toHaveBeenCalledWith(expect.any(Function));
+            expect(listener.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(0);
+            listener.mockRestore();
         });
 
         it('tears down its own keydown listener after Tab (no further calls from this handler)', async () => {
@@ -1366,3 +1384,81 @@ describe('CHT-2149: dropdowns stay on screen, and the assignee picker can be sea
         expect(document.activeElement).toBe(search);
     });
 });
+
+describe('openAsyncDropdown (CHT-454)', () => {
+    const rect = { left: 10, right: 60, top: 10, bottom: 30 };
+    beforeEach(() => {
+        vi.clearAllMocks();
+        document.body.innerHTML = '';
+    });
+
+    it('opens at once with its loading text, then renders what load() gives and shows it', async () => {
+        const dropdown = document.createElement('div');
+        let resolve;
+        const pending = openAsyncDropdown(dropdown, rect, {
+            loadingText: 'Loading things...',
+            load: () => new Promise(r => { resolve = r; }),
+            render: (items) => { dropdown.innerHTML = items.map(i => `<button>${i}</button>`).join(''); },
+        });
+        expect(dropdown.isConnected).toBe(true);
+        expect(dropdown.querySelector('.dropdown-header').textContent).toBe('Loading things...');
+        expect(dropdown.classList.contains('dropdown-positioning')).toBe(true);
+        expect(registerDropdownClickOutside).toHaveBeenCalledWith(dropdown, { multiSelect: false });
+
+        resolve(['a', 'b']);
+        expect(await pending).toBe(true);
+        expect(dropdown.querySelectorAll('button')).toHaveLength(2);
+        expect(dropdown.classList.contains('dropdown-positioning')).toBe(false);
+    });
+
+    it('passes multiSelect on to the click-outside handler', async () => {
+        const dropdown = document.createElement('div');
+        await openAsyncDropdown(dropdown, rect, { loadingText: 'x', multiSelect: true, load: async () => [], render: () => {} });
+        expect(registerDropdownClickOutside).toHaveBeenCalledWith(dropdown, { multiSelect: true });
+    });
+
+    it('takes the dropdown off the page when load throws, and passes the error on', async () => {
+        const dropdown = document.createElement('div');
+        await expect(openAsyncDropdown(dropdown, rect, {
+            loadingText: 'x', load: async () => { throw new Error('boom'); }, render: () => {},
+        })).rejects.toThrow('boom');
+        expect(dropdown.isConnected).toBe(false);
+    });
+
+    it('renders nothing and says so when the dropdown was closed during the fetch', async () => {
+        const dropdown = document.createElement('div');
+        const render = vi.fn();
+        const shown = await openAsyncDropdown(dropdown, rect, {
+            loadingText: 'x',
+            load: async () => { dropdown.remove(); return ['a']; },
+            render,
+        });
+        expect(shown).toBe(false);
+        expect(render).not.toHaveBeenCalled();
+    });
+});
+
+describe('placeDropdown (CHT-454)', () => {
+    it('is hidden while it is measured, so it does not jump', () => {
+        document.body.innerHTML = '';
+        const dropdown = document.createElement('div');
+        const hiddenWhenMeasured = [];
+        dropdown.getBoundingClientRect = () => {
+            hiddenWhenMeasured.push(dropdown.classList.contains('dropdown-positioning'));
+            return { width: 100, height: 50 };
+        };
+        placeDropdown(dropdown, { left: 10, right: 60, top: 10, bottom: 30 });
+        expect(hiddenWhenMeasured).toEqual([true]);
+        expect(dropdown.classList.contains('dropdown-positioning')).toBe(false);
+    });
+
+    it('puts the dropdown on the page, placed and visible', () => {
+        document.body.innerHTML = '';
+        const dropdown = document.createElement('div');
+        placeDropdown(dropdown, { left: 10, right: 60, top: 10, bottom: 30 });
+        expect(dropdown.isConnected).toBe(true);
+        expect(dropdown.style.top).not.toBe('');
+        expect(dropdown.classList.contains('dropdown-positioning')).toBe(false);
+    });
+});
+

@@ -746,6 +746,11 @@ textarea {
     max-width: 150px;
 }
 
+/* The Board's sprint picker (CHT-467): room for "Current Sprint (Sprint 12)". */
+.view-actions #board-sprint-filter {
+    max-width: 240px;
+}
+
 /* A screen's own "filter this screen" box, focused by / (CHT-2096).
    Button height, so it lines up with the actions beside it. */
 .view-actions .view-filter-input {
