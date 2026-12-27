@@ -34,6 +34,8 @@ for n, (id_, _) in enumerate(crafted):
     for table in ("issue_comments", "issue_activities", "inbox_entries", "ritual_attestations"):
         column = "attested_at" if table == "ritual_attestations" else "created_at"
         db.execute(f"update {table} set {column} = strftime('%Y-%m-%d %H:%M:%f', {column}, ?) where issue_id = ?", (shift, id_))
+    # Finished when its history says so.
+    db.execute("update issues set completed_at = strftime('%Y-%m-%d %H:%M:%f', completed_at, ?) where id = ? and completed_at is not null", (shift, id_))
 # The agent who has gone quiet did nothing at all for seven hours, and got the other project's tickets done before that.
 QUILL = "(select id from users where name = 'Quill')"
 for column, hours in (("created_at", 9), ("updated_at", 7), ("completed_at", 8)):

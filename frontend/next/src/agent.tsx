@@ -80,7 +80,7 @@ function Read({ id, lost }: { id: string; lost: boolean }) {
                     {!see.doing.length && <p className="note">No tickets in progress.</p>}</section>
                 {see.review.length > 0 && <section className="kids"><h2>In review</h2><Some of={see.review} most={8}>{(i) => <div key={i.id}>{review(i)}</div>}</Some></section>}
                 <section className="kids"><h2>On its plate</h2>
-                    <Some of={see.plate} most={8}>{(i) => <div key={i.id}>{plate(i)}</div>}</Some>
+                    <Some of={see.plate} most={5}>{(i) => <div key={i.id}>{plate(i)}</div>}</Some>
                     {!see.plate.length && <p className="note">Nothing else is assigned to it.</p>}</section>
                 {log ? <section className="kids"><h2>Finished lately</h2>
                     <Some of={see.done} most={8}>{(f) => <div key={f.issue.id}>{did(f.issue, day(f.at), true)}</div>}</Some>
@@ -95,7 +95,7 @@ function Read({ id, lost }: { id: string; lost: boolean }) {
         </div></div></article>
     );
 }
-const cut = (s: string, most: number) => (s.length > most ? `${s.slice(0, most - 1).trimEnd()}…` : s);
+const cut = (s: string, most: number) => (s.length > most ? `${s.slice(0, most - 1).replace(/\s+\S*$/, '')}…` : s);
 
 /** What it asked, with somewhere to answer. The same words, kept in the same place, as on the ticket. */
 function Asked({ q: { issue: i, words, asks }, name, first }: { q: Question; name: string; first: boolean }) {
