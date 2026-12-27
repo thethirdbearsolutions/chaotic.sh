@@ -1,4 +1,5 @@
 /** Asking the server for things, and asking again when they may have changed. */
+import { weekStart } from './agent.ts';
 import { Refusal } from './changes.ts';
 import { changes, data, gone, isNew, isOpen, kinds, short, tell, views } from './data.ts';
 import { commentsOf, linksOf, tied } from './kinds.ts';
@@ -6,7 +7,7 @@ import { later as soon } from './later.ts';
 import { changed, learned } from './redraw.ts';
 import { api, orNull } from './server.ts';
 import { shelf } from './shelf.ts';
-import type { Activity, Approval, Comment, Entry, FileOn, Issue, Label, Paper, Person, Project, Relation, Sprint, Tie } from './types.ts';
+import type { Activity, Approval, Comment, Did, Entry, FileOn, Issue, Label, Paper, Part, Person, Project, Relation, Sprint, Tie } from './types.ts';
 
 export const load = {
     async issues() {
@@ -117,6 +118,30 @@ export async function loadPaper(id: string) {
         data.unread.delete(id);
         learned();
     } catch (e) { if (late()) return; data.unread.add(id); unheard(e); changed(); throw e; }
+}
+
+/** What somebody did, back to the start of this week at least, within reason. */
+export async function loadLog(id: string) {
+    const asked = changes.ask(), late = () => asked < (newestAsked.get(`log ${id}`) ?? 0), size = 200, rows = new Map<string, Did>(), week = Date.parse(weekStart());
+    try {
+        let from = '';
+        for (let page = 0; page < 5; page++) {
+            const some = await api<Did[]>('GET', `/issues/activities?team_id=${data.team.id}&user_id=${encodeURIComponent(id)}&limit=${size}&skip=${page * size}`);
+            for (const a of some) rows.set(a.id, a);
+            from = some.length < size ? '' : some.at(-1)!.created_at;
+            if (!from || Date.parse(from) < week) break;
+        }
+        if (late()) return;
+        newestAsked.set(`log ${id}`, asked);
+        data.logs.set(id, { rows: [...rows.values()], from });
+        data.unread.delete(`log ${id}`);
+        learned();
+    } catch (e) { if (late()) return; data.unread.add(`log ${id}`); unheard(e); changed(); throw e; }
+}
+/** Who looks after what. Worth having, and nothing waits for it. */
+export async function loadParts() {
+    data.parts = (await Promise.all(data.projects.map((p) => api<Part[]>('GET', `/projects/${p.id}/owners`).catch(() => [])))).flat();
+    learned();
 }
 
 export async function catchUp() {

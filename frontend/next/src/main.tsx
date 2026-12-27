@@ -15,6 +15,7 @@ import { Writing } from './editor.tsx';
 import { Desk } from './desk.tsx';
 import { IssueView, Properties } from './issue.tsx';
 import { SignIn, Unsaved } from './kept.tsx';
+import { AgentPage } from './agent.tsx';
 import { PaperPage } from './paper.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
 import { acted, inFront, arrive, go, home, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
@@ -29,12 +30,13 @@ function App() {
     const w = where();
     const issue = w.view === 'issue' ? issueOf(w.key!) : null;
     const paper = w.view === 'document' ? data.papers.get(w.key!) : null;
-    useEffect(() => { document.title = issue ? `${issue.identifier} ${issue.title}` : paper?.title ?? 'Chaotic'; }, [issue?.id, issue?.title, paper?.title]);
+    const agent = w.view === 'agent' ? data.known.get(w.key!)?.name : undefined;
+    useEffect(() => { document.title = issue ? `${issue.identifier} ${issue.title}` : paper?.title ?? agent ?? 'Chaotic'; }, [issue?.id, issue?.title, paper?.title, agent]);
     if (!data.ready) return null;
     return (
         <div className="app" data-side={screen.side || undefined}>
             {screen.side && <Side version={version} />}
-            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : <List key={screen.path} version={version} />}
+            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : w.view === 'agent' ? <AgentPage key={w.key} id={w.key!} /> : <List key={screen.path} version={version} />}
             {screen.draft && <Create />}
             {screen.prompt && <Ask key={screen.prompt.slot} prompt={screen.prompt} />}
             {screen.help && <Help />}

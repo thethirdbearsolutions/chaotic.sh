@@ -10,7 +10,7 @@ import { current, putAway } from './commands.tsx';
 import { Choice, IssueView, Row as Kid } from './issue.tsx';
 import { Bar } from './list.tsx';
 import { openIssue, openPaper, place } from './screen.ts';
-import { Face, Icon, Keys, StatusIcon, once, useLetGo } from './ui.tsx';
+import { Face, Icon, Keys, Name, StatusIcon, once, useLetGo } from './ui.tsx';
 import { ago, count, when } from './words.ts';
 
 const ICON: Partial<Record<Line['kind'], Parameters<typeof Icon>[0]['is']>> = { stopped: 'blocked', limbo: 'sprint', told: 'reply', nobody: 'person', drift: 'sprint', project: 'sprint', new: 'triage', skip: 'inbox', notice: 'bell' };
@@ -82,7 +82,7 @@ function Several({ line: l }: { line: Line }) {
             <h2 className="name">{r ? (r.drifting ? `Most of what got finished in ${l.title.replace(' has drifted', '')} was not asked for` : r.unasked.length ? `${count(n, 'ticket')} finished in ${l.title}` : `${l.title} is working on what you asked for`) : l.title}</h2>
             {l.kind === 'stopped' && <Choice yes="Close this sprint" key={l.id}><p>{l.line}</p></Choice>}
             {l.paper && <>
-                {l.words && <section className="decide" aria-label="Said to you"><header><b>{data.known.get(l.words.by ?? '')?.name ?? 'Someone'} {l.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(l.words.at)}</time></header><Prose md={l.words.text} /></section>}
+                {l.words && <section className="decide" aria-label="Said to you"><header><b><Name id={l.words.by}>{data.known.get(l.words.by ?? '')?.name ?? 'Someone'}</Name> {l.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(l.words.at)}</time></header><Prose md={l.words.text} /></section>}
             </>}
             {l.kind === 'notice' && !l.paper && <><p className="lede">{l.entries[0].body || l.line}</p><p className="note">Open it in the current app: this one has no page for it yet.</p></>}
             {r && <>
@@ -91,7 +91,7 @@ function Several({ line: l }: { line: Line }) {
                 <p className="note">Asked for means a person filed it, or made the epic it belongs to.</p>
             </>}
             {l.kind === 'skip' && <p className="lede">Tickets handed to you and closed since, mentions you’ve answered, and what has been settled. <Keys k="backspace" /> puts them all away.</p>}
-            {l.said?.map((x) => <section key={x.issue.id} className="decide"><header><Face id={x.by} /><b>{data.known.get(x.by ?? '')?.name}</b><button className="quiet" onClick={() => openIssue(x.issue.id, { ids, title: l.title })}>{x.issue.identifier} {x.issue.title}</button><span className="gap" /><time>{ago(x.at)}</time></header><Prose md={x.text} /></section>)}
+            {l.said?.map((x) => <section key={x.issue.id} className="decide"><header><Face id={x.by} /><b><Name id={x.by}>{data.known.get(x.by ?? '')?.name}</Name></b><button className="quiet" onClick={() => openIssue(x.issue.id, { ids, title: l.title })}>{x.issue.identifier} {x.issue.title}</button><span className="gap" /><time>{ago(x.at)}</time></header><Prose md={x.text} /></section>)}
             {l.kind === 'told' && !l.paper && <p className="note">None of them seems to ask you anything. That’s a guess from the words.</p>}
             {l.kind === 'limbo' && <><p className="lede">{l.line}.</p><p className="note">Finish them in the current app: there’s no page for them here yet.</p></>}
             {l.kind === 'new' && <p className="lede">Filed by others since you were last here. <Keys k="enter" /> goes through them one by one.</p>}

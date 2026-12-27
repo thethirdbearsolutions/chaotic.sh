@@ -1,7 +1,8 @@
 # The next web app
 
 It lives at `/next`, beside the current one and not linked from it (CHT-2473).
-So far: the desk, lists, the sprint, triage and the ticket, all by keyboard.
+So far: the desk, lists, the sprint, triage, the ticket, documents and a page for
+each agent, all by keyboard.
 
 ```bash
 npm ci
@@ -29,6 +30,21 @@ It claims only what it can know. Whether an agent's words ask you something is a
 guess, so the words it takes for no question are shown as said to you, never as
 something to skip. A line that somebody else settles stays where it is until you
 go on, so no key lands on a line you haven't seen.
+
+## One agent
+
+An agent's name leads to its page (`/next/agent/ID`), and so does `G W`.
+`src/agent.ts` decides what's on it, from what's written down: what it has in
+progress and since when, what it was given, what it finished, what it did on
+others' tickets, and what you last said to each other. It never says what an
+agent is doing now, or that it's waiting: Chaotic doesn't know.
+
+- **Finished** is what it moved to done itself, whoever has the ticket.
+- **Not answered yet** is only what it wrote as it handed you a ticket, or since,
+  with nothing from you after it. A question asked any other way isn't there.
+- **What it did on others' tickets** has approvals given in Chaotic. Reviews done
+  elsewhere aren't written down here.
+- It reads back to Monday, at most 1,000 things. "Or more" means there was more.
 
 ## Changing many at once
 

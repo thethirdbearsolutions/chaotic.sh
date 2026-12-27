@@ -3,7 +3,7 @@ import { Refusal } from './changes.ts';
 import { changes, data, gone, kinds, views } from './data.ts';
 import { joins } from './kinds.ts';
 import { each } from './later.ts';
-import { catchUp, later, loadPaper, loadThread, loadTies, pour, refresh, unheard } from './load.ts';
+import { catchUp, later, loadPaper, loadThread, loadTies, pour, refresh, unheard, loadLog } from './load.ts';
 import { changed } from './redraw.ts';
 import { api, token } from './server.ts';
 import { shelf } from './shelf.ts';
@@ -100,6 +100,8 @@ function pushed(m: Word) {
 
 function hear(m: { type: string; entity: string; data: any }) {
     const { type, entity, data: d } = m;
+    // Something was done, perhaps by whoever's page is open. It doesn't say by whom.
+    if (data.reading && ['activity', 'comment'].includes(entity)) { const id = data.reading; later('log', () => Promise.all([loadLog(id), loadLog(data.me)]), 2000); }
     if (entity === 'issue') {
         if (type === 'deleted') { const was = data.issues.get(d.id); if (was) gone.set(d.id, was.identifier); changes.lose('issue', d.id); }
         else if (d.identifier && d.title && 'description' in d) changes.take('issue', { ...views.issue.truth.get(d.id), ...d });

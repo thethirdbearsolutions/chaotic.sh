@@ -22,6 +22,12 @@ export interface Paper {
     created_at: string; updated_at: string; labels: Label[];
 }
 export interface Activity { id: string; user_id: string | null; user_name: string | null; user?: Principal | null; activity_type: string; field_name: string | null; old_value: string | null; new_value: string | null; sprint_name: string | null; created_at: string }
+/** A line of somebody's logbook: what they did, and where. */
+export interface Did extends Activity { issue_id: string | null; comment_id: string | null; /** Whom that comment's mentions reached. */ recipients: { id: string; name: string }[] }
+/** Newest first. `from`: all they did since then is here; empty when that's all there ever was. */
+export interface Logbook { rows: Did[]; from: string }
+/** What somebody looks after in a project, in the project's own words. */
+export interface Part { project_id: string; user_id: string; rule: string | null }
 /** One ticket to another: `from` blocks, repeats or belongs with `to`. */
 export interface Tie { id: string; from: string; to: string; type: 'blocks' | 'duplicates' | 'relates_to' }
 export interface Relation { id: string; issue_id: string; related_issue_id: string; relation_type: string; related_issue_identifier: string; direction: string }
