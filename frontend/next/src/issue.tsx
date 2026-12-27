@@ -11,7 +11,7 @@ import { Prose, Shown, Writing, type Hand } from './editor.tsx';
 import { mark } from './files.ts';
 import { land, listKey, openIssue, place, screen, show, where, type MenuSpec, type Subject } from './screen.ts';
 import type { Activity, Comment, Issue } from './types.ts';
-import { Dot, Face, Icon, Keys, PriorityIcon, StatusIcon, once, useLetGo, verdictName } from './ui.tsx';
+import { Dot, Face, Icon, Keys, Name, PriorityIcon, StatusIcon, once, useLetGo, verdictName } from './ui.tsx';
 import { thereAndBack } from './past.ts';
 import { ago, day, kindName, points, priorityName, priorityRank, statusName, statusRank } from './words.ts';
 
@@ -45,7 +45,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                     {tiesOf(i.id, 'duplicates').map((o) => data.issues.get(o)).map((o) => o && <button key={o.id} className="quiet up" onClick={() => openIssue(o.id)}><Icon is="twice" /><span>A repeat of {o.identifier}  {o.title}</span></button>)}
                     {desk && <div className="props"><span className="key">{i.identifier}</span><Properties issue={i} />{openBlockers(i.id).map((b) => <button key={b} className="prop" onClick={() => openIssue(b)}><Icon is="blocked" /><span>Blocked by {nameOf(b)}</span></button>)}</div>}
                     {line?.words && !wants && <section className="decide" aria-label="Said to you">
-                        <header><b>{who(line.words.by)} {line.kind === 'back' ? 'sent this back' : line.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(line.words.at)}</time></header>
+                        <header><b><Name id={line.words.by}>{who(line.words.by)}</Name> {line.kind === 'back' ? 'sent this back' : line.words.asks ? 'asks' : 'writes'}</b><time className="note">{ago(line.words.at)}</time></header>
                         <Prose md={line.words.text} /><footer><button onClick={() => current.reply()}>Reply <Keys k="r" /></button></footer>
                     </section>}
                     {!wants && line?.kind !== 'back' && <WhatWasSaid issue={i} />}
@@ -53,7 +53,7 @@ export function IssueView({ issue: i, quick, line }: { issue: Issue; quick?: boo
                     {/* What was asked for stays the same field when an approval comes or goes. */}
                     <div className={wants ? 'beside' : undefined}>
                         <section>{wants && <h3>What was asked for</h3>}<Description key={`d${same}`} issue={i} /></section>
-                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{from && <Face id={from} />}{wants.requested_by_name}{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}</h3>
+                        {wants && <section className="theirs"><h3 title={wants.ritual_prompt}>{from && <Face id={from} />}<Name id={from}>{wants.requested_by_name}</Name>{wants.attestation_note ? ' says' : ' asks'}{wants.requested_at && <time>{ago(wants.requested_at)}</time>}</h3>
                             {wants.ritual_prompt && <p className="note">“{wants.ritual_name}” asks: {wants.ritual_prompt}</p>}
                             {wants.attestation_note ? <Prose md={wants.attestation_note} /> : <p className="note">Nothing yet. It waits for your word.</p>}</section>}
                     </div>
@@ -96,7 +96,7 @@ export const Choice = ({ yes, no, on, more, children }: { yes: string; no?: stri
 function WhatWasSaid({ issue: i }: { issue: Issue }) {
     const d = decided(i);
     return d && <section className="verdict" data-verdict={d.verdict} aria-label="What was decided">
-        <header><Icon is={d.verdict === 'approved' ? 'check' : 'reply'} /><b>{verdictName[d.verdict]} by {d.by_id === data.me ? 'you' : who(d.by_id, d.by_name)}</b>{d.at && <time className="note" title={new Date(d.at).toLocaleString()}>{ago(d.at)}</time>}<span className="gap" /><span className="note">for “{d.ritual_name}”</span></header>
+        <header><Icon is={d.verdict === 'approved' ? 'check' : 'reply'} /><b>{verdictName[d.verdict]} by {d.by_id === data.me ? 'you' : <Name id={d.by_id}>{who(d.by_id, d.by_name)}</Name>}</b>{d.at && <time className="note" title={new Date(d.at).toLocaleString()}>{ago(d.at)}</time>}<span className="gap" /><span className="note">for “{d.ritual_name}”</span></header>
         {d.note && <Prose md={d.note} />}
     </section>;
 }
@@ -187,7 +187,7 @@ function say(a: Activity): string | null {
     }
 }
 export const Remark = ({ said: c }: { said: Comment }) => (
-    <div className="comment" data-unsent={c.unsent || undefined}><header><Face id={c.author_id ?? 'gone'} /><b>{who(c.author_id, c.author_name)}</b><time title={new Date(c.created_at).toLocaleString()}>{ago(c.created_at)}</time></header><Prose md={c.content} /></div>
+    <div className="comment" data-unsent={c.unsent || undefined}><header><Face id={c.author_id ?? 'gone'} /><b><Name id={c.author_id}>{who(c.author_id, c.author_name)}</Name></b><time title={new Date(c.created_at).toLocaleString()}>{ago(c.created_at)}</time></header><Prose md={c.content} /></div>
 );
 type Bit = { at: string; c?: Comment; a?: Activity; text?: string };
 
@@ -225,13 +225,13 @@ function Thread({ issue: i, above, shown }: { issue: Issue; above?: Line['words'
             {data.unread.has(i.id) && <p className="event" role="alert"><span>What was said here could not be loaded. Trying again…</span></p>}
             {!activity && !isNew(i.id) && !data.unread.has(i.id) && <p className="event loading"><span>Loading what was said…</span></p>}
             {folded.map((b) => b.c && above && b.c.author_id === above.by && b.c.content.trim() === above.text.trim() ? (
-                <p key={b.c.id} className="event"><Face id={b.c.author_id ?? 'gone'} size={14} /><span><b>{who(b.c.author_id, b.c.author_name)}</b> wrote the words at the top of this page</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
+                <p key={b.c.id} className="event"><Face id={b.c.author_id ?? 'gone'} size={14} /><span><b><Name id={b.c.author_id}>{who(b.c.author_id, b.c.author_name)}</Name></b> wrote the words at the top of this page</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
             ) : b.c ? (
                 <Remark key={b.c.id} said={b.c} />
             ) : b.a!.activity_type === 'ritual_attested' && b.a!.new_value && b.a!.new_value !== shown ? (
-                <div key={b.a!.id} className="comment"><header><Face id={b.a!.user_id ?? 'gone'} /><b>{who(b.a!.user_id, b.a!.user_name)}</b><span className="note">{b.text}</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></header><Prose md={b.a!.new_value} /></div>
+                <div key={b.a!.id} className="comment"><header><Face id={b.a!.user_id ?? 'gone'} /><b><Name id={b.a!.user_id}>{who(b.a!.user_id, b.a!.user_name)}</Name></b><span className="note">{b.text}</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></header><Prose md={b.a!.new_value} /></div>
             ) : (
-                <p key={b.a!.id} className="event"><Face id={b.a!.user_id ?? 'gone'} size={14} /><span><b>{who(b.a!.user_id, b.a!.user_name)}</b> {b.text}</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
+                <p key={b.a!.id} className="event"><Face id={b.a!.user_id ?? 'gone'} size={14} /><span><b><Name id={b.a!.user_id}>{who(b.a!.user_id, b.a!.user_name)}</Name></b> {b.text}</span><time title={new Date(b.at).toLocaleString()}>{ago(b.at)}</time></p>
             ))}
             <div className="reply" ref={end}>
                 <Writing value={text} label="Reply" hint="Leave a comment…" into={(e) => { editor.current = e; }} onChange={(md) => { setText(md); reply.set(i.id, md); }} onSend={send} />
@@ -255,7 +255,8 @@ export function Properties({ issue: i, on }: { issue: Issue; on?: Subject }) {
     return <>
         {row('status', 'Status', pickStatus, <StatusIcon is={i.status} />, statusName[i.status])}
         {row('priority', 'Priority', pickPriority, <PriorityIcon is={i.priority} />, i.priority === 'no_priority' ? 'Priority' : priorityName[i.priority], i.priority === 'no_priority')}
-        {row('assignee', 'Assignee', pickAssignee, <Face id={i.assignee_id} />, i.assignee_id ? who(i.assignee_id) : 'Assignee', !i.assignee_id)}
+        <span className="both">{row('assignee', 'Assignee', pickAssignee, <Face id={i.assignee_id} />, i.assignee_id ? who(i.assignee_id) : 'Assignee', !i.assignee_id)}
+            {!on && i.assignee_id && data.known.get(i.assignee_id)?.is_agent && <Name id={i.assignee_id}><span className="quiet" role="img" aria-label={`${who(i.assignee_id)}’s page`} title={`${who(i.assignee_id)}’s page`}><Icon is="right" /></span></Name>}</span>
         {row('kind', 'Type', pickKind, <Icon is="kind" />, kindName[i.issue_type], i.issue_type === 'task')}
         {row('labels', 'Labels', pickLabels, i.labels.length ? <span className="dots">{i.labels.slice(0, 3).map((l) => <Dot key={l.id} c={l.color} />)}</span> : <Icon is="tag" />, i.labels.length ? i.labels.map((l) => l.name).join(', ') : 'Labels', !i.labels.length)}
         {row('estimate', 'Estimate', pickEstimate, <Icon is="point" />, i.estimate === null ? 'Estimate' : points(i.estimate), i.estimate === null)}
@@ -272,7 +273,7 @@ function Details({ issue: i }: { issue: Issue }) {
             {([['blocked_by', 'Blocked by'], ['blocks', 'Blocks'], ['duplicated_by', 'Repeated by'], ['relates_to', 'Related']] as const).map(([type, name]) => others(type).length > 0 && (
                 <div key={type} className="related"><h3>{name}</h3>{others(type).map((o) => <button key={o.id} className="prop tall" onClick={() => openIssue(o.id)}><StatusIcon is={o.status} /><span>{o.title}</span></button>)}</div>
             ))}
-            <p className="note">{who(i.creator_id, i.creator_name)} created this {day(i.created_at)}</p>
+            <p className="note"><Name id={i.creator_id}>{who(i.creator_id, i.creator_name)}</Name> created this {day(i.created_at)}</p>
         </aside>
     );
 }

@@ -2,9 +2,12 @@
 import { act, gate } from './acts.ts';
 import type { Change, Left, Step } from './changes.ts';
 import { changes, data, named, nameOf, short, some, tell, titled } from './data.ts';
+import { changed } from './redraw.ts';
+import { screen } from './screen.ts';
 import { dismiss, toast } from './toasts.ts';
 import type { Status } from './types.ts';
 import { count, statusName, turned } from './words.ts';
+import { inBox, takeOut } from './writing.ts';
 
 /** The server names people by their ids. */
 const readable = (s: string) => s.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (id) => data.known.get(id)?.name ?? 'someone');
@@ -52,8 +55,20 @@ const ofOnly = (label: string, refs: string[]) => { const ids = [...new Set(refs
 /** Steps whose question waits until all of it is answered. */
 const asksLater = new WeakSet<Step>();
 
+/** What you said is in one place: still posted, waiting in what isn't saved, or in its box again. */
+function settle(step: Step) {
+    for (const { change: c, reason } of step.left) {
+        if (c.kind !== 'comment' || reason !== 'refused' || typeof c.to.content !== 'string') continue;
+        // It couldn't be taken back, so it's there and needn't be written again.
+        if (c.does === 'drop') { takeOut(c.to, c.to.content); screen.redraw++; changed(); }
+        // Taken back while it was on its way, and then it was refused as well.
+        else if (c.does === 'make' && inBox(c.to, c.to.content)) changes.discard(c.id);
+    }
+}
+
 /** Told by `changes` when a step was undone, or when part of one didn't happen. */
 function news(step: Step) {
+    settle(step);
     if (step.turn !== 'undid') data.refused += step.left.filter((l) => l.reason === 'refused').length;
     if (step.left.length && step.left.every((l) => l.reason === 'elsewhere')) return void toast('This page was away for a while, so another open one is saving what was waiting here', { id: 'elsewhere' });
     const { left, turn, label } = step, detail = reasons(left, !step.changes.length).join('\n') || undefined;

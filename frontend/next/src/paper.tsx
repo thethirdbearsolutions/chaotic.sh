@@ -9,14 +9,14 @@ import { current, scroll } from './commands.tsx';
 import { Prose, Writing, headings, reach, toPart, type Hand } from './editor.tsx';
 import { Remark, Row, who } from './issue.tsx';
 import { Bar, Tool } from './list.tsx';
-import { cameFrom, land, leavePaper, openIssue, screen, where, type Origin } from './screen.ts';
+import { cameFrom, isPage, titleOf, land, leavePaper, openIssue, screen, where, type Origin } from './screen.ts';
 import type { Issue, Paper } from './types.ts';
-import { Dot, Face, Keys } from './ui.tsx';
+import { Dot, Face, Keys, Name } from './ui.tsx';
 import { ago } from './words.ts';
 
 const LISTS: Partial<Record<ReturnType<typeof where>['view'], string>> = { desk: 'Desk', mine: 'My issues', triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', sprint: 'Sprint', epic: 'Epic', search: 'Search' };
 /** What the place you came from is called. */
-const called = (o: Origin) => { const w = where(o.path); return w.view === 'issue' ? issueOf(w.key!)?.identifier ?? 'Back' : w.view === 'document' ? data.papers.get(w.key!)?.title ?? 'Back' : LISTS[w.view] ?? 'Back'; };
+export const called = (o: Origin) => { const w = where(o.path); return w.view === 'issue' ? issueOf(w.key!)?.identifier ?? 'Back' : isPage(w) ? titleOf(w) : LISTS[w.view] ?? 'Back'; };
 
 export function PaperPage({ id }: { id: string }) {
     const paper = data.papers.get(id), lost = data.unread.has(id);
@@ -34,7 +34,7 @@ export function PaperPage({ id }: { id: string }) {
             <Bar title=""><button className="quiet crumb" title="Back ( Escape )" onClick={leavePaper}>{called(cameFrom())}</button><span className="note">›</span><span className="crumb">Document</span><span className="gap" />
                 {!!paper && contents(body(paper)) && <Tool id="details" icon="side" name="Contents" k="mod+i" />}
             </Bar>
-            <div className="body">{paper ? <Read key={screen.redraw} paper={paper} lost={lost} /> : <div className="empty">{paper === null ? <><b>There is no document here</b><p>It may have been deleted, or be somewhere you cannot see.</p></> : lost ? <p role="alert">This document could not be loaded. Trying again…</p> : <p className="loading">Loading…</p>}</div>}</div>
+            <div className="body">{paper ? <Read paper={paper} lost={lost} /> : <div className="empty">{paper === null ? <><b>There is no document here</b><p>It may have been deleted, or be somewhere you cannot see.</p></> : lost ? <p role="alert">This document could not be loaded. Trying again…</p> : <p className="loading">Loading…</p>}</div>}</div>
         </main>
     );
 }
@@ -58,12 +58,12 @@ function Read({ paper: p, lost }: { paper: Paper; lost: boolean }) {
             {screen.details && contents(text) && parts.length > 0 && <nav className="details contents" aria-label="Contents"><h3>Contents</h3>{parts.map((x, n) => <button key={n} className="prop" style={{ paddingLeft: 8 + 12 * (x.level - top) }} onClick={() => { const h = heads()[n]; if (h) reach(h); }}><span>{x.name}</span></button>)}</nav>}
             <div className="scroll" ref={scroller}><div className="page">
                 <h1 className="name">{p.icon && <span aria-hidden>{p.icon} </span>}{p.title}</h1>
-                <p className="byline"><Face id={p.author_id ?? 'gone'} size={16} />{who(p.author_id, p.author_name)}<span>·</span><time title={new Date(p.updated_at).toLocaleString()}>changed {ago(p.updated_at)}</time>{project && <><span>·</span>{project.name}</>}{p.labels.map((l) => <span key={l.id} className="tag"><Dot c={l.color} />{l.name}</span>)}</p>
+                <p className="byline"><Face id={p.author_id ?? 'gone'} size={16} /><Name id={p.author_id}>{who(p.author_id, p.author_name)}</Name><span>·</span><time title={new Date(p.updated_at).toLocaleString()}>changed {ago(p.updated_at)}</time>{project && <><span>·</span>{project.name}</>}{p.labels.map((l) => <span key={l.id} className="tag"><Dot c={l.color} />{l.name}</span>)}</p>
                 {theirs && <p className="note">This is in {theirs.name}. Its tickets and new comments show there. <button className="link" onClick={() => { localStorage.setItem('chaotic_next_team', theirs.id); location.reload(); }}>Switch to {theirs.name}</button></p>}
                 {lost && <p className="note" role="alert">What’s new here could not be loaded. Trying again…</p>}
                 <div className="paper">{text.trim() ? <Prose md={text} /> : <p className="note">There’s nothing in it yet.</p>}</div>
                 {tickets.length > 0 && <section className="kids"><h2>Linked issues</h2>{tickets.map((i) => <Row key={i.id} issue={i} onClick={() => openIssue(i.id, { ids: tickets.map((x) => x.id), title: p.title })} />)}</section>}
-                <section className="thread"><h2>Comments</h2>{said.map((c) => <Remark key={c.id} said={c} />)}<Answer id={p.id} /></section>
+                <section className="thread"><h2>Comments</h2>{said.map((c) => <Remark key={c.id} said={c} />)}<Answer key={screen.redraw} id={p.id} /></section>
             </div></div>
         </article>
     );

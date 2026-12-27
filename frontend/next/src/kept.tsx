@@ -8,7 +8,7 @@ import { about } from './news.ts';
 import { changed } from './redraw.ts';
 import { api, stillMe, token } from './server.ts';
 import { toast } from './toasts.ts';
-import { drafts, remark, reply, strays } from './writing.ts';
+import { drafts, putBack, strays } from './writing.ts';
 import { draft } from './commands.tsx';
 import { midSentence, openIssue, openPaper, screen } from './screen.ts';
 import type { Issue } from './types.ts';
@@ -54,13 +54,11 @@ function Kept({ change: c }: { change: Change }) {
             // In a place of its own, so it replaces no other ticket you have begun.
             down = draft({ ...fields, labels: data.labels.filter((l) => label_ids?.includes(l.id)) }, `new:again:${c.id}`);
         } else if (issue) {
-            const begun = reply.get(changes.real(issue));
-            down = reply.set(changes.real(issue), !begun ? text : begun === text || begun.startsWith(`${text}\n\n`) ? begun : `${text}\n\n${begun}`);
+            down = putBack({ issue_id: issue }, text);
             screen.redraw++;
             openIssue(changes.real(issue)); changed();
         } else if (paper) {
-            const begun = remark.get(paper);
-            down = remark.set(paper, !begun ? text : begun === text || begun.startsWith(`${text}\n\n`) ? begun : `${text}\n\n${begun}`);
+            down = putBack({ document_id: paper }, text);
             screen.redraw++;
             openPaper(paper); changed();
         }

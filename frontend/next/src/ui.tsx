@@ -5,7 +5,7 @@ import { data } from './data.ts';
 import { changed, useData } from './redraw.ts';
 import { dismiss, toasts } from './toasts.ts';
 import { called } from './known.ts';
-import { screen, show, type Item, type MenuSpec } from './screen.ts';
+import { agentPath, openAgent, screen, show, type Item, type MenuSpec } from './screen.ts';
 import type { Issue, Priority, Status } from './types.ts';
 import { day, priorityName, statusName } from './words.ts';
 
@@ -54,6 +54,9 @@ const Drawn = memo(({ name, title, agent, size }: { name: string; title: string;
     const hue = [...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7);
     return <span className="face" data-agent={agent || undefined} title={title} style={{ width: size, height: size, fontSize: size * 0.5, '--hue': hue } as React.CSSProperties}>{name[0]}</span>;
 });
+/** Somebody's name where it's printed. An agent's leads to its page. */
+export const Name = ({ id, children }: { id?: string | null; children: React.ReactNode }) => id && data.known.get(id)?.is_agent
+    ? <a className="named" href={agentPath(id)} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openAgent(id); }}>{children}</a> : <>{children}</>;
 export const Dot = ({ c }: { c: string }) => <span className="dot" style={{ background: c }} />;
 export const Keys = ({ k }: { k?: string }) => k ? <span className="keys">{k.split(' ').map((part, i) => <kbd key={i}>{pretty(part)}</kbd>)}</span> : null;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);

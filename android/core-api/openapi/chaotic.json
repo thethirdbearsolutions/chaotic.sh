@@ -2585,7 +2585,7 @@
           "issues"
         ],
         "summary": "List Team Activities",
-        "description": "List recent activities for a team (issues and documents), newest first.\n\n``user_id`` keeps one principal's rows, with whom each of their\ncomments was addressed to (``recipients``): an agent's logbook\n(CHT-2252). A principal outside the team simply has no rows here.\n\nA poll (``since``) by an agent names where it is listening: the\nissue, or else the project. It is noted in this process's memory\n(``app.services.presence``), never the database (CHT-2252).\n\nOptionally narrowed to a project; to one issue (``issue_id``: that\nissue's activities only) or one document (``document_id``); and to\nrows created at or after ``since`` (ISO 8601; encode a ``+`` offset as\n%2B, or use ``Z``). `chaotic await issue X` passes\nthe issue and its poll floor, so a poll reads that one issue's new\nrows instead of the whole project's feed (CHT-2244). A server that\npredates these filters ignores them, and await still filters\nclient-side.\n\n``for_me`` keeps only issue comments addressed to the caller or to\nnobody: an @mention that reached them, or no @mention that reached\nanyone (a broadcast). It is what `chaotic await issue X --for-me`\nasks for, so a lane on a channel ticket wakes for its own messages\nand for announcements, not for every other lane's (CHT-2248). Who a\ncomment reached is what was recorded when it was posted (CHT-2247).",
+        "description": "List recent activities for a team (issues and documents), newest first.\n\n``user_id`` keeps one principal's rows, with whom each of their\ncomments was addressed to (``recipients``): an agent's logbook\n(CHT-2252). A principal outside the team simply has no rows here.\n``with_asked`` adds the moves they asked for that somebody else's\nanswer to a ritual carried out: those rows have the answerer's\n``user_id`` and this principal as ``asked_by_id`` (CHT-2785).\n\nA poll (``since``) by an agent names where it is listening: the\nissue, or else the project. It is noted in this process's memory\n(``app.services.presence``), never the database (CHT-2252).\n\nOptionally narrowed to a project; to one issue (``issue_id``: that\nissue's activities only) or one document (``document_id``); and to\nrows created at or after ``since`` (ISO 8601; encode a ``+`` offset as\n%2B, or use ``Z``). `chaotic await issue X` passes\nthe issue and its poll floor, so a poll reads that one issue's new\nrows instead of the whole project's feed (CHT-2244). A server that\npredates these filters ignores them, and await still filters\nclient-side.\n\n``for_me`` keeps only issue comments addressed to the caller or to\nnobody: an @mention that reached them, or no @mention that reached\nanyone (a broadcast). It is what `chaotic await issue X --for-me`\nasks for, so a lane on a channel ticket wakes for its own messages\nand for announcements, not for every other lane's (CHT-2248). Who a\ncomment reached is what was recorded when it was posted (CHT-2247).",
         "operationId": "list_team_activities_api_issues_activities_get",
         "security": [
           {
@@ -2715,6 +2715,16 @@
                 }
               ],
               "title": "User Id"
+            }
+          },
+          {
+            "name": "with_asked",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Asked"
             }
           }
         ],
@@ -15631,6 +15641,17 @@
             },
             "type": "array",
             "title": "Recipients"
+          },
+          "asked_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked By Id"
           },
           "created_at": {
             "type": "string",

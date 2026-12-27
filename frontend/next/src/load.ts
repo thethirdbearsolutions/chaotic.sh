@@ -1,4 +1,5 @@
 /** Asking the server for things, and asking again when they may have changed. */
+import { weekStart } from './agent.ts';
 import { Refusal } from './changes.ts';
 import { changes, data, gone, isNew, isOpen, kinds, short, tell, views } from './data.ts';
 import { commentsOf, linksOf, tied } from './kinds.ts';
@@ -6,7 +7,7 @@ import { later as soon } from './later.ts';
 import { changed, learned } from './redraw.ts';
 import { api, orNull } from './server.ts';
 import { shelf } from './shelf.ts';
-import type { Activity, Approval, Comment, Entry, FileOn, Issue, Label, Paper, Person, Project, Relation, Sprint, Tie } from './types.ts';
+import type { Activity, Approval, Comment, Did, Entry, FileOn, Issue, Label, Paper, Part, Person, Project, Relation, Sprint, Tie } from './types.ts';
 
 export const load = {
     async issues() {
@@ -50,7 +51,8 @@ export const load = {
             heard = some.length < size ? '' : some.at(-1)!.created_at;
             if (!heard || Date.now() - Date.parse(heard) > 12 * 3600e3) break;
         }
-        for (const c of all.reverse()) changes.take('comment', c, asked);
+        // It doesn't say whom each reached, and a thread did.
+        for (const c of all.reverse()) changes.take('comment', { ...views.comment.truth.get(c.id), ...c }, asked);
         data.heard = heard;
     },
 };
@@ -117,6 +119,45 @@ export async function loadPaper(id: string) {
         data.unread.delete(id);
         learned();
     } catch (e) { if (late()) return; data.unread.add(id); unheard(e); changed(); throw e; }
+}
+
+/** What somebody did, back to the start of this week at least, within reason. `news`: only what's new since we last asked. */
+export async function loadLog(id: string, news = false) {
+    const asked = changes.ask(), late = () => asked < (newestAsked.get(`log ${id}`) ?? 0), size = 200, rows = new Map<string, Did>(), week = Date.parse(weekStart()), had = news ? data.logs.get(id) : undefined;
+    try {
+        let from = '';
+        for (let page = 0; page < 5; page++) {
+            const some = await api<Did[]>('GET', `/issues/activities?team_id=${data.team.id}&user_id=${encodeURIComponent(id)}&with_asked=true&limit=${size}&skip=${page * size}`);
+            for (const a of some) rows.set(a.id, a);
+            from = some.length < size ? '' : some.at(-1)!.created_at;
+            // It goes on where what we have begins.
+            if (from && had?.rows.some((a) => rows.has(a.id))) { for (const a of had.rows) if (a.created_at <= from && !rows.has(a.id)) rows.set(a.id, a); from = had.from; break; }
+            if (!from || Date.parse(from) < week) break;
+        }
+        if (late()) return;
+        newestAsked.set(`log ${id}`, asked);
+        data.logs.set(id, { rows: [...rows.values()], from });
+        data.unread.delete(`log ${id}`);
+        learned();
+    } catch (e) { if (late()) return; data.unread.add(`log ${id}`); unheard(e); changed(); throw e; }
+}
+/** Who gave these tickets to whom, a few at a time. What's learned is kept: what happens from now on is in the logbook. Answers how many couldn't be read. */
+export async function loadGiven(ids: string[]) {
+    const left = ids.filter((id) => !data.given.has(id));
+    let lost = 0;
+    await Promise.all([1, 2, 3].map(async () => {
+        for (let id = left.pop(); id; id = left.pop()) {
+            const on = id;
+            await api<Activity[]>('GET', `/issues/${on}/activities?limit=200`).then((all) => data.given.set(on, all.filter((a) => a.activity_type === 'assigned')), (e) => { lost++; unheard(e); });
+        }
+    }));
+    learned();
+    return lost;
+}
+/** Who looks after what. Worth having, and nothing waits for it. */
+export async function loadParts() {
+    data.parts = (await Promise.all(data.projects.map((p) => api<Part[]>('GET', `/projects/${p.id}/owners`).catch(() => [])))).flat();
+    learned();
 }
 
 export async function catchUp() {

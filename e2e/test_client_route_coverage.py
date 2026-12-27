@@ -102,6 +102,9 @@ PARAMS_NOT_EXPOSED = {
     ("GET", "/api/issues/{issue_id}/comments"): {
         "newest": "web ticket page's \"Show earlier comments\" (CHT-2388); the CLI reads from the oldest, or `since`/`after`",
     },
+    ("GET", "/api/issues/activities"): {
+        "with_asked": "web agent page's count of what an agent finished (CHT-2785); the CLI counts nothing from this feed",
+    },
     ("GET", "/api/issues/search"): {"status": SAME_AS_OLDER_NAME},
     ("GET", "/api/projects/{project_id}/sprints"): {"status": SAME_AS_OLDER_NAME},
 }

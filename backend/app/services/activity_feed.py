@@ -101,6 +101,7 @@ async def of_issues(viewer, activities) -> list[IssueActivityResponse]:
 async def of_team(
     viewer, team_id: str, skip: int, limit: int, *, project_id: str | None = None, issue_id: str | None = None,
     document_id: str | None = None, since: datetime | None = None, for_me: bool = False, user_id: str | None = None,
+    with_asked: bool = False,
 ) -> list[IssueActivityFeedResponse]:
     """A page of the team's feed, newest first, for a viewer who may read
     it. The route says what each argument asks for. Call it after the
@@ -121,7 +122,7 @@ async def of_team(
     window = skip + limit
     issue_rows = [] if document_id else await issue_history.list_team_activities(
         team_id, 0, window, project_id=project_id, issue_id=issue_id, since=since,
-        addressed_to=viewer.id if for_me else None, user_id=user_id,
+        addressed_to=viewer.id if for_me else None, user_id=user_id, with_asked=with_asked,
     )
     doc_rows = [] if issue_id or for_me else await DocumentService().list_team_activities(
         team_id, 0, window, project_id=project_id, document_id=document_id, since=since,
@@ -172,6 +173,7 @@ async def of_team(
             sprint_name=sprint_name(a),
             comment_id=a.comment_id,
             recipients=[CommentRecipient(id=rid, name=name) for rid, name in reached.get(a.comment_id, [])],
+            asked_by_id=a.asked_by_id if user_id and with_asked else None,
             created_at=ensure_utc(a.created_at),
         )
 

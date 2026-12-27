@@ -48,17 +48,20 @@ export function place(key: string): Place {
     return p;
 }
 
-export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue' | 'document'; project?: string; key?: string }
+export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue' | 'document' | 'agent'; project?: string; key?: string }
 export function where(path = screen.path): Where {
     // An address somebody typed may have a % in it that means nothing.
     const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
     if (a === 'issue' && b) return { view: 'issue', key: b };
     if (a === 'document' && b) return { view: 'document', key: b };
+    if (a === 'agent' && b) return { view: 'agent', key: b };
     if (a === 'search' && b) return { view: 'search', key: b };
     if (a === 'mine') return { view: 'mine' };
     if (!a || a === 'inbox' || a === 'search') return { view: 'desk' };
     return { view: (b as Where['view']) || 'active', project: a, key: c };
 }
+/** A document or an agent: a page about something that isn't a ticket, which leads back to where you opened it. */
+export const isPage = (w: Where) => w.view === 'document' || w.view === 'agent';
 /** The list each page in the browser's history was opened from, for its Back and Forward. */
 const lists = new Map<number, Origin['list']>();
 const depth = (): number => history.state?.depth ?? 0;
@@ -100,7 +103,7 @@ export function arrive(back = false) {
     }
     if (was !== screen.path) { screen.menu = null; screen.peek = false; screen.help = false; }
     const w = where();
-    if (w.view === 'document') {
+    if (isPage(w)) {
         // Its way back goes into the history, for after a reload.
         const p = place(listKey(w)), told = history.state?.origin;
         if (p.origin) { if (told !== p.origin.path) history.replaceState({ ...history.state, origin: p.origin.path }, ''); } else if (told) p.origin = toldFrom();
@@ -119,34 +122,40 @@ export function openIssue(id: string, from?: { ids: string[]; title: string }) {
     const i = data.issues.get(id);
     if (!i) return;
     const w = where();
-    // From a document, that's where you go back to.
-    if (!from && w.view === 'document') from = { ids: [id], title: data.papers.get(w.key!)?.title ?? 'Document' };
+    // From a page, that's where you go back to.
+    if (!from && isPage(w)) from = { ids: [id], title: titleOf(w) };
     if (from) screen.list = { path: screen.path, ...from };
     go(pathOf(i));
 }
 /** Where Escape goes from there, if it isn't a list. */
 const prior = (o: Origin): Origin | null => {
     const w = where(o.path);
-    return w.view === 'issue' ? o.list && { path: o.list.path, list: null } : w.view === 'document' || w.view === 'search' ? place(listKey(w)).origin ?? null : null;
+    return w.view === 'issue' ? o.list && { path: o.list.path, list: null } : isPage(w) || w.view === 'search' ? place(listKey(w)).origin ?? null : null;
 };
 /** The list or the desk that all this was opened from. */
 export function home(): Where {
     let o: Origin = { path: screen.path, list: screen.list };
-    for (let n = 0; n < 50 && ['issue', 'document'].includes(where(o.path).view); n++) { const p = prior(o); if (!p) break; o = p; }
+    for (let n = 0; n < 50 && (where(o.path).view === 'issue' || isPage(where(o.path))); n++) { const p = prior(o); if (!p) break; o = p; }
     return where(o.path);
 }
 export const paperPath = (id: string) => `/next/document/${id}`;
+export const agentPath = (id: string) => `/next/agent/${id}`;
+export const titleOf = (w: Where) => (w.view === 'agent' ? data.known.get(w.key!)?.name ?? 'Agent' : data.papers.get(w.key!)?.title ?? 'Document');
 /** `part`: a heading in it, as in an address: #what-goes-in. */
-export function openPaper(id: string, part = '') {
-    const path = paperPath(id), p = place(listKey({ view: 'document', key: id })), here = { path: screen.path, list: screen.list };
+export const openPaper = (id: string, part = '') => openPage(paperPath(id), part);
+export const openAgent = (id: string) => openPage(agentPath(id));
+function openPage(path: string, part = '') {
+    const p = place(listKey(where(path))), here = { path: screen.path, list: screen.list };
     if (path === screen.path) return;
     // Opened again on your way back to it, it still leads to where you first came from, not round in a circle.
     let o: Origin | null = here;
     for (let n = 0; n < 50 && o && o.path !== path; n++) o = prior(o);
-    if (o?.path !== path || !p.origin) p.origin = here;
+    if (o?.path !== path) p.origin = here;
+    // Opened by its address, so all you've opened since came from it.
+    else p.origin ??= { path: '/next', list: null };
     go(path + part);
 }
-/** Where this document was opened from. */
+/** Where this page was opened from. */
 export const cameFrom = (): Origin => place(listKey(where())).origin ?? toldFrom();
 export function leavePaper() {
     const from = cameFrom();
@@ -171,8 +180,8 @@ export function leaveIssue() {
     if (screen.list) {
         const now = issueOf(where().key ?? '');
         const to = where(screen.list.path), p = place(listKey(to));
-        // A document has no row to stand on.
-        if (now && to.view !== 'document' && screen.list.ids.includes(now.id)) p.focus = now.id;
+        // A page has no row to stand on.
+        if (now && !isPage(to) && screen.list.ids.includes(now.id)) p.focus = now.id;
         go(screen.list.path, false, true);
     } else go(`/next/${project()?.key}/active`);
 }

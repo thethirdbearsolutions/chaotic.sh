@@ -1,11 +1,12 @@
 /** Every way a screen may change something. Each is one step, with one undo. */
-import type { Change, Part } from './changes.ts';
+import type { Change, Part, Step } from './changes.ts';
 import { changes, data, isNew, isOpen, kinds, nameOf, named, short, some, tiesOf, titled, views } from './data.ts';
 import { SAYS, asksFor, joins, now } from './kinds.ts';
 import { changed } from './redraw.ts';
 import { dismiss, toast, toasts } from './toasts.ts';
 import type { Approval, Decision, Entry, Issue, Patch, Sprint } from './types.ts';
-import { renamed } from './writing.ts';
+import { screen } from './screen.ts';
+import { putBack, renamed, takeOut } from './writing.ts';
 
 /** Do it, as one step with one undo. `say`: put up a line about it. */
 export function act(label: string, parts: Part[], say = true, detail?: string) {
@@ -20,8 +21,14 @@ export function act(label: string, parts: Part[], say = true, detail?: string) {
 
 /** What couldn't be done is old news once you've gone back on it. */
 const calm = () => { for (const old of toasts.filter((t) => t.these)) dismiss(old.id); };
-export function undo() { calm(); if (!changes.undo()) toast('Nothing to undo'); }
-export function redo() { calm(); if (!changes.redo()) toast('Nothing to redo'); }
+/** What you had said is in its box again when that's undone, and out of it when it's said after all. */
+function words(step: Step, does: 'drop' | 'make', move: typeof takeOut) {
+    const said = step.changes.filter((c) => c.kind === 'comment' && c.does === does && typeof c.to.content === 'string');
+    for (const c of said) move(c.to, c.to.content as string);
+    if (said.length) { screen.redraw++; changed(); }
+}
+export function undo() { calm(); const step = changes.undo(); if (step) words(step, 'drop', putBack); else toast('Nothing to undo'); }
+export function redo() { calm(); const step = changes.redo(); if (step) words(step, 'make', takeOut); else toast('Nothing to redo'); }
 /** Set by the screen: how to ask for the words a ritual wants before a ticket may move. */
 export interface Rite { id: string; name: string; prompt: string; approval_mode: string; attestation: unknown }
 export const gate = {
