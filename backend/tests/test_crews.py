@@ -7,6 +7,7 @@ import pytest
 from app.oxyde_models.api_key import OxydeAPIKey
 from app.oxyde_models.crew import OxydeCrew, OxydeCrewMember
 from app.oxyde_models.document import OxydeDocument
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.user import OxydeUser
 from app.schemas.agent import AgentCreate
 from app.schemas.crew import MOST
@@ -169,3 +170,99 @@ async def test_a_change_that_meets_another(call, birds, monkeypatch, meanwhile):
     else:
         changed = await call("PATCH", "/watch", add)
         assert changed["name"] == "dawn" and _names(changed) == ["Tern"]
+
+
+# ---- what a crew has done (CHT-2802) ----
+
+@pytest.fixture
+def ticket(client, auth_headers, test_project):
+    async def _ticket(title, project=None, **fields):
+        r = await client.post(f"/api/projects/{project or test_project.id}/issues", headers=auth_headers, json={"title": title, **fields})
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+    return _ticket
+
+
+@pytest.fixture
+def move(client):
+    async def _move(issue_id, headers, *statuses, status=200, **fields):
+        for to in statuses:
+            r = await client.patch(f"/api/issues/{issue_id}", headers=headers, json={"status": to, **fields})
+            assert r.status_code == status, r.text
+    return _move
+
+
+async def test_what_a_crew_did_is_whoever_did_it_not_whoever_has_it(call, birds, ticket, move, test_user, auth_headers):
+    tern, wren = birds["Tern"], birds["Wren"]
+    await call("POST", body={"name": "watch", "people": [tern[0].id]}, status=201)
+    assert await call("GET", "/watch/work") == {"started": [], "finished": []}
+    mine, given, wrens, taken, epic = [
+        await ticket("Tern does it"), await ticket("Tern did it for Wren", assignee_id=wren[0].id), await ticket("Wren did it"),
+        await ticket("Tern has it now", assignee_id=tern[0].id), await ticket("A goal", issue_type="epic")]
+    await move(mine, tern[1], "in_progress")
+    await move(given, tern[1], "in_progress", "done")
+    await move(wrens, wren[1], "in_progress", "done")
+    await move(taken, auth_headers, "in_progress")
+    await move(epic, tern[1], "done")
+    work = await call("GET", "/watch/work")
+    assert {(s["issue_id"], s["user_id"]) for s in work["started"]} == {(mine, tern[0].id), (taken, test_user.id)}
+    assert [(f["issue_id"], f["user_id"], f["approved_by"]) for f in work["finished"]] == [(given, tern[0].id, [])]
+    # Reopened and finished by somebody else, it's theirs.
+    await move(given, wren[1], "in_progress", "done")
+    assert (await call("GET", "/watch/work"))["finished"] == []
+    # Nobody in it did nothing.
+    await call("POST", body={"name": "empty"}, status=201)
+    assert await call("GET", "/empty/work") == {"started": [], "finished": []}
+    await call("GET", "/nobody/work", status=404)
+
+
+async def test_a_close_that_waited_is_the_askers_and_says_who_approved(call, client, birds, ticket, move, test_user, test_project, auth_headers):
+    tern = birds["Tern"]
+    await call("POST", body={"name": "watch", "people": [tern[0].id]}, status=201)
+    await call("POST", body={"name": "desk", "people": [test_user.id]}, status=201)
+    r = await client.post(f"/api/projects/{test_project.id}/rituals", headers=auth_headers, json={
+        "name": "second-look", "prompt": "Look.", "trigger": "ticket_close", "approval_mode": "review"})
+    ritual = r.json()["id"]
+    it = await ticket("Needs a look")
+    await move(it, tern[1], "in_progress")
+    await move(it, tern[1], "done", status=409)
+    for path, headers, body in (("attest-issue", tern[1], {"note": "Looked."}), ("approve-issue", auth_headers, {})):
+        r = await client.post(f"/api/rituals/{ritual}/{path}/{it}", headers=headers, json=body)
+        assert r.status_code == 200, r.text
+    [done] = (await call("GET", "/watch/work"))["finished"]
+    assert (done["issue_id"], done["user_id"], done["approved_by"]) == (it, tern[0].id, [test_user.id])
+    assert (await call("GET", "/desk/work"))["finished"] == []
+    # From before a close said whose it was, it's nobody's.
+    row = await OxydeIssueActivity.objects.filter(issue_id=it, new_value="done").first()
+    row.asked_by_id = None
+    await row.save(update_fields=["asked_by_id"])
+    assert (await call("GET", "/watch/work"))["finished"] == (await call("GET", "/desk/work"))["finished"] == []
+
+
+async def test_old_work_counts_for_as_long_as_its_goal_is_open(call, birds, ticket, move, auth_headers):
+    tern = birds["Tern"]
+    await call("POST", body={"name": "watch", "people": [tern[0].id]}, status=201)
+    goal = await ticket("A goal", issue_type="epic")
+    under, alone = await ticket("For the goal", parent_id=goal), await ticket("By itself")
+    for it in (under, alone):
+        await move(it, tern[1], "in_progress", "done")
+        await OxydeIssue.objects.filter(id=it).update(completed_at=datetime.now(timezone.utc) - timedelta(weeks=20))
+
+    async def finished(query=""):
+        return {f["issue_id"] for f in (await call("GET", f"/watch/work{query}"))["finished"]}
+
+    assert await finished() == {under}
+    assert await finished("?since=2020-01-01T00:00:00Z") == {under, alone}
+    await move(goal, auth_headers, "done")
+    assert await finished() == set()
+
+
+async def test_an_agent_in_one_project_is_told_only_of_that_one(call, client, birds, ticket, move, test_team, auth_headers):
+    tern, finch = birds["Tern"], birds["Finch"]
+    await call("POST", body={"name": "watch", "people": [tern[0].id]}, status=201)
+    r = await client.post(f"/api/teams/{test_team.id}/projects", headers=auth_headers, json={"name": "Other", "key": "OTH"})
+    here, there = await ticket("Here"), await ticket("There", project=r.json()["id"])
+    for it in (here, there):
+        await move(it, tern[1], "in_progress")
+    assert {s["issue_id"] for s in (await call("GET", "/watch/work"))["started"]} == {here, there}
+    assert {s["issue_id"] for s in (await call("GET", "/watch/work", headers=finch[1]))["started"]} == {here}

@@ -1,12 +1,15 @@
 """Crews: people and agents called together by one name (CHT-2625)."""
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.deps import CurrentUser, can_access_document
 from app.api.visibility import not_found, visible_document, visible_team
 from app.auth.access import reads, writes
 from app.auth.authorize import authorize
-from app.schemas.crew import CrewCreate, CrewResponse, CrewUpdate
-from app.services import crew_service
+from app.auth.reach import confined_project_id
+from app.schemas.crew import CrewCreate, CrewResponse, CrewUpdate, CrewWork
+from app.services import crew_service, crew_work
 
 router = APIRouter()
 
@@ -62,6 +65,19 @@ async def create_crew(team_id: str, crew_in: CrewCreate, current_user: CurrentUs
 async def get_crew(team_id: str, name: str, current_user: CurrentUser) -> CrewResponse:
     """A crew, by its name."""
     return (await _shown(current_user, [await _visible_crew(current_user, team_id, name)]))[0]
+
+
+@router.get("/{team_id}/crews/{name}/work", response_model=CrewWork)
+@reads
+async def get_crew_work(
+    team_id: str, name: str, current_user: CurrentUser, since: datetime | None = None,
+) -> CrewWork:
+    """What a crew has in progress and what it finished, by who did it.
+    Finished means since ``since`` (eight weeks ago if not given), or for a
+    goal that is still open. Only tickets the caller can see."""
+    crew = await _visible_crew(current_user, team_id, name)
+    since = since or datetime.now(timezone.utc) - timedelta(weeks=8)
+    return await crew_work.of_crew(crew, since, confined_project_id(current_user))
 
 
 @router.patch("/{team_id}/crews/{name}", response_model=CrewResponse)

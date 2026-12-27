@@ -7,6 +7,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from app.schemas.partial import PartialUpdate
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.web_link import HasWebLink
+from app.utils.datetimes import DateTimeUTC
 
 #: As many as one room can call.
 MOST = 25
@@ -74,3 +75,27 @@ class CrewResponse(BaseModel):
     page_id: str | None = None
     page: CrewPage | None = None
     people: list[CrewMember] = []
+
+
+class CrewStart(BaseModel):
+    """Who started a ticket that is in progress, and when."""
+
+    issue_id: str
+    user_id: str | None = None
+    at: DateTimeUTC
+
+
+class CrewFinish(BaseModel):
+    """Who finished a ticket, and when."""
+
+    issue_id: str
+    user_id: str
+    at: DateTimeUTC
+    # Whose approval let it close, theirs aside.
+    approved_by: list[str] = []
+
+
+class CrewWork(BaseModel):
+    # In progress: started by someone in the crew, or theirs now.
+    started: list[CrewStart] = []
+    finished: list[CrewFinish] = []

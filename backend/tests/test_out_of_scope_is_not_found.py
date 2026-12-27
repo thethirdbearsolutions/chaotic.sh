@@ -300,6 +300,7 @@ ROUTES = [
     ("GET", "/api/teams/{team}/crews", None, "team"),
     ("POST", "/api/teams/{team}/crews", {"name": "x"}, "team"),
     ("GET", "/api/teams/{team}/crews/watch", None, "team"),
+    ("GET", "/api/teams/{team}/crews/watch/work", None, "team"),
     ("PATCH", "/api/teams/{team}/crews/watch", {"name": "x"}, "team"),
     ("DELETE", "/api/teams/{team}/crews/watch", None, "team"),
     ("POST", "/api/teams/{own_team}/crews", {"name": "x", "page_id": "{document}"}, "document"),
@@ -811,6 +812,7 @@ NOT_ROW_KEYED = {
     **{(method, "/api/teams/{team_id}/crews/{name}", "name"): (
         "a crew's name in the team, whose own scope is probed; everyone in the team sees its crews (CHT-2625)"
     ) for method in ("GET", "PATCH", "DELETE")},
+    ("GET", "/api/teams/{team_id}/crews/{name}/work", "name"): "as the crew itself, above; what it lists is narrowed to what the caller sees",
     ("GET", "/api/teams/invitations/{token}", "token"): _INVITE_TOKEN,
     ("POST", "/api/teams/invitations/{token}/accept", "token"): _INVITE_TOKEN,
     ("DELETE", "/api/rituals/{ritual_id}/claim", "holder_id"): (
