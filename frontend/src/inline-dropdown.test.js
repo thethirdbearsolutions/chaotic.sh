@@ -118,6 +118,8 @@ import {
     setCreateIssueLabelIds,
     renderCreateIssueLabelDropdown,
     positionDropdown,
+    placeDropdown,
+    openAsyncDropdown,
     filterDropdownOptions,
 } from './inline-dropdown.js';
 
@@ -1366,3 +1368,62 @@ describe('CHT-2149: dropdowns stay on screen, and the assignee picker can be sea
         expect(document.activeElement).toBe(search);
     });
 });
+
+import { registerDropdownClickOutside } from './ui.js';
+
+describe('openAsyncDropdown (CHT-454)', () => {
+    const rect = { left: 10, right: 60, top: 10, bottom: 30 };
+    beforeEach(() => {
+        vi.clearAllMocks();
+        document.body.innerHTML = '';
+    });
+
+    it('opens at once with its loading text, then renders what load() gives and shows it', async () => {
+        const dropdown = document.createElement('div');
+        let resolve;
+        const pending = openAsyncDropdown(dropdown, rect, {
+            loadingText: 'Loading things...',
+            load: () => new Promise(r => { resolve = r; }),
+            render: (items) => { dropdown.innerHTML = items.map(i => `<button>${i}</button>`).join(''); },
+        });
+        expect(dropdown.isConnected).toBe(true);
+        expect(dropdown.querySelector('.dropdown-header').textContent).toBe('Loading things...');
+        expect(dropdown.classList.contains('dropdown-positioning')).toBe(true);
+        expect(registerDropdownClickOutside).toHaveBeenCalledWith(dropdown, { multiSelect: false });
+
+        resolve(['a', 'b']);
+        expect(await pending).toBe(true);
+        expect(dropdown.querySelectorAll('button')).toHaveLength(2);
+        expect(dropdown.classList.contains('dropdown-positioning')).toBe(false);
+    });
+
+    it('passes multiSelect on to the click-outside handler', async () => {
+        const dropdown = document.createElement('div');
+        await openAsyncDropdown(dropdown, rect, { loadingText: 'x', multiSelect: true, load: async () => [], render: () => {} });
+        expect(registerDropdownClickOutside).toHaveBeenCalledWith(dropdown, { multiSelect: true });
+    });
+
+    it('renders nothing and says so when the dropdown was closed during the fetch', async () => {
+        const dropdown = document.createElement('div');
+        const render = vi.fn();
+        const shown = await openAsyncDropdown(dropdown, rect, {
+            loadingText: 'x',
+            load: async () => { dropdown.remove(); return ['a']; },
+            render,
+        });
+        expect(shown).toBe(false);
+        expect(render).not.toHaveBeenCalled();
+    });
+});
+
+describe('placeDropdown (CHT-454)', () => {
+    it('puts the dropdown on the page, placed and visible', () => {
+        document.body.innerHTML = '';
+        const dropdown = document.createElement('div');
+        placeDropdown(dropdown, { left: 10, right: 60, top: 10, bottom: 30 });
+        expect(dropdown.isConnected).toBe(true);
+        expect(dropdown.style.top).not.toBe('');
+        expect(dropdown.classList.contains('dropdown-positioning')).toBe(false);
+    });
+});
+

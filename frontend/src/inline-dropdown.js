@@ -142,6 +142,40 @@ export function positionDropdown(dropdown, rect) {
 }
 
 /**
+ * Put `dropdown` on the page at `rect`, hidden while it is placed so it
+ * doesn't jump (CHT-155).
+ */
+export function placeDropdown(dropdown, rect) {
+    dropdown.classList.add('dropdown-positioning');
+    document.body.appendChild(dropdown);
+    positionDropdown(dropdown, rect);
+    dropdown.classList.remove('dropdown-positioning');
+}
+
+/**
+ * A dropdown whose options have to be fetched first (CHT-454): it opens at
+ * once with `loadingText`, closes on a click outside (`multiSelect` keeps it
+ * open for clicks inside), and once `load()` resolves, `render(data)` fills
+ * it and it is placed again for its new size. `load` handles its own errors.
+ * Resolves false, without rendering, if the dropdown was closed meanwhile.
+ */
+export async function openAsyncDropdown(dropdown, rect, { loadingText, load, render, multiSelect = false }) {
+    dropdown.innerHTML = `<div class="dropdown-header">${escapeHtml(loadingText)}</div>`;
+    dropdown.classList.add('dropdown-positioning');
+    document.body.appendChild(dropdown);
+    positionDropdown(dropdown, rect);
+    registerDropdownClickOutside(dropdown, { multiSelect });
+
+    const data = await load();
+    if (!dropdown.parentNode) return false;
+
+    render(data);
+    positionDropdown(dropdown, rect);
+    dropdown.classList.remove('dropdown-positioning');
+    return true;
+}
+
+/**
  * True while an inline field dropdown is open (CHT-1290). Lets the issues-list
  * keyboard handler yield arrows to the open dropdown instead of moving the list
  * cursor underneath it.
@@ -277,32 +311,21 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         const issue = issues.find(i => i.id === issueId) || myIssues.find(i => i.id === issueId) || extraIssue(issueId) || currentDetailIssue;
         const currentLabelIds = new Set((issue?.labels || []).map(l => l.id));
 
-        dropdown.innerHTML = `<div class="dropdown-header">Loading labels...</div>`;
-        dropdown.classList.add('dropdown-positioning');
-        document.body.appendChild(dropdown);
-
-        positionDropdown(dropdown, rect);
-
-        // Multi-select: only close when clicking outside the dropdown
-        registerDropdownClickOutside(dropdown, { multiSelect: true });
-
-        let teamLabels = [];
-        const currentTeam = getCurrentTeam();
-        if (currentTeam) {
-            try {
-                teamLabels = await api.getLabels(currentTeam.id);
-            } catch (e) {
-                console.error('Failed to load labels:', e);
-            }
-        }
-
-        if (!dropdown.parentNode) return;
-
-        renderLabelDropdownContent(dropdown, issueId, teamLabels, currentLabelIds);
-
-        // Reposition after content
-        positionDropdown(dropdown, rect);
-        dropdown.classList.remove('dropdown-positioning');
+        await openAsyncDropdown(dropdown, rect, {
+            loadingText: 'Loading labels...',
+            multiSelect: true, // only close when clicking outside the dropdown
+            load: async () => {
+                const currentTeam = getCurrentTeam();
+                if (!currentTeam) return [];
+                try {
+                    return await api.getLabels(currentTeam.id);
+                } catch (e) {
+                    console.error('Failed to load labels:', e);
+                    return [];
+                }
+            },
+            render: (teamLabels) => renderLabelDropdownContent(dropdown, issueId, teamLabels, currentLabelIds),
+        });
 
         return; // already appended and positioned
     } else if (type === 'sprint') {
@@ -313,48 +336,41 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         const issue = issues.find(i => i.id === issueId) || myIssues.find(i => i.id === issueId) || extraIssue(issueId) || currentDetailIssue;
         const projectId = issue?.project_id || document.querySelector(`.issue-row[data-issue-id="${issueId}"]`)?.dataset.projectId;
 
-        // Show loading state, then fetch sprints
-        dropdown.innerHTML = `<div class="dropdown-header">Loading sprints...</div>`;
-        dropdown.classList.add('dropdown-positioning');
-        document.body.appendChild(dropdown);
-
-        positionDropdown(dropdown, rect);
-
-        registerDropdownClickOutside(dropdown);
-
-        let sprintList = [];
-        if (projectId) {
-            try {
-                sprintList = await api.getSprints(projectId);
-                // Populate sprint cache so row re-renders show sprint names
-                updateSprintCacheForProject(projectId, sprintList);
-            } catch (e) {
-                console.error('Failed to load sprints:', e);
-            }
-        }
-        // Guard: if dropdown was removed during async fetch, bail out
-        if (!dropdown.parentNode) return;
-
-        const available = sprintList.filter(s => s.status !== 'completed' || s.id === issue?.sprint_id);
-        dropdown.innerHTML = `
-            <div class="dropdown-header">Assign to sprint...</div>
-            <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="sprint_id" data-value="__null__">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                <span>No Sprint</span>
-                <span class="dropdown-shortcut">0</span>
-            </button>
-            ${available.map((sprint, i) => `
-                <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="sprint_id" data-value="${escapeAttr(sprint.id)}">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                    <span>${escapeHtml(sprint.name)}${sprint.status === 'active' ? ' (Active)' : ''}</span>
-                    ${i < 9 ? `<span class="dropdown-shortcut">${i + 1}</span>` : ''}
-                </button>
-            `).join('')}
-        `;
-
-        // Reposition after content loaded (size may have changed)
-        positionDropdown(dropdown, rect);
-        dropdown.classList.remove('dropdown-positioning');
+        const shown = await openAsyncDropdown(dropdown, rect, {
+            loadingText: 'Loading sprints...',
+            load: async () => {
+                if (!projectId) return [];
+                try {
+                    const sprintList = await api.getSprints(projectId);
+                    // Populate sprint cache so row re-renders show sprint names
+                    updateSprintCacheForProject(projectId, sprintList);
+                    return sprintList;
+                } catch (e) {
+                    console.error('Failed to load sprints:', e);
+                    return [];
+                }
+            },
+            render: (sprintList) => {
+                const available = sprintList.filter(s => s.status !== 'completed' || s.id === issue?.sprint_id);
+                dropdown.innerHTML = `
+                    <div class="dropdown-header">Assign to sprint...</div>
+                    <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="sprint_id" data-value="__null__">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                        <span>No Sprint</span>
+                        <span class="dropdown-shortcut">0</span>
+                    </button>
+                    ${available.map((sprint, i) => `
+                        <button class="dropdown-option" data-action="update-issue-field" data-issue-id="${escapeAttr(issueId)}" data-field="sprint_id" data-value="${escapeAttr(sprint.id)}">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                            <span>${escapeHtml(sprint.name)}${sprint.status === 'active' ? ' (Active)' : ''}</span>
+                            ${i < 9 ? `<span class="dropdown-shortcut">${i + 1}</span>` : ''}
+                        </button>
+                    `).join('')}
+                `;
+            },
+        });
+        // Closed during the fetch: nothing to wire up.
+        if (!shown) return;
 
         // Register keyboard handler for sprint dropdown
         const sprintKeyHandler = (e) => {
@@ -394,14 +410,7 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
         return; // already appended and positioned
     }
 
-    // Hide dropdown during positioning to prevent visible jump (CHT-155)
-    dropdown.classList.add('dropdown-positioning');
-    document.body.appendChild(dropdown);
-
-    positionDropdown(dropdown, rect);
-
-    // Show dropdown now that it's positioned
-    dropdown.classList.remove('dropdown-positioning');
+    placeDropdown(dropdown, rect);
 
     setupDropdownKeys(dropdown, (num) => {
         if (type === 'status' && num >= 1 && num <= 6) {
