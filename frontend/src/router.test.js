@@ -1102,6 +1102,16 @@ describe('router', () => {
             expect(navHref('issues')).toBe('/issues?project=p1');
         });
 
+        it('Board keeps only the sprint of the Issues filters (CHT-467)', () => {
+            mockProject = 'p1';
+            window.location.pathname = '/issues';
+            window.location.search = '?project=p1&status=done&sprint=current';
+            expect(navHref('board')).toBe('/board?project=p1&sprint=current');
+            window.location.pathname = '/inbox';
+            window.location.search = '?sprint=current';
+            expect(navHref('board')).toBe('/board?project=p1');
+        });
+
         it('leaves team-wide views bare', () => {
             mockProject = 'p1';
             expect(navHref('settings')).toBe('/settings');

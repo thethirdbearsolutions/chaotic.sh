@@ -121,8 +121,8 @@ const navItemFor = { board: 'issues', rituals: 'projects', owners: 'people' };
  * href (a new tab, a copied link) alike (CHT-2160): the path, plus
  * ?project= for a project-scoped view. The project is this tab's current
  * one (null for "All projects"), not the saved one, which every tab
- * shares (PR #567 review). Issues also keeps its own filters when the
- * address is Issues or Board, the two layouts of one list; from any other
+ * shares (PR #567 review). Issues keeps its own filters, and Board its
+ * sprint, when the address is Issues or Board, the two layouts of one list; from any other
  * page it keeps none of that page's query string (/inbox?kind=approvals
  * must not become /issues?kind=approvals).
  */
@@ -130,6 +130,11 @@ export function navHref(view) {
     const path = view === 'my-issues' ? '/' : `/${view}`;
     const projectId = viewsWithProject.includes(view) ? getCurrentProject() : null;
     const parts = projectId ? [`project=${encodeURIComponent(projectUrlParam(projectId))}`] : [];
+    // Board reads only the sprint of them, so it keeps only that (CHT-467).
+    if (view === 'board') {
+        const sprint = new URLSearchParams(currentIssuesFilters()).get('sprint');
+        if (sprint) parts.push(`sprint=${encodeURIComponent(sprint)}`);
+    }
     if (view === 'issues') {
         const filters = currentIssuesFilters();
         if (filters) parts.push(filters);

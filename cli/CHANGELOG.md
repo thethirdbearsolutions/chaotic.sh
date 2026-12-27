@@ -13,13 +13,16 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - `chaotic system attachments move-to-bucket` copies the attachments already on a server's disk into its bucket, and checks each one. The server keeps running. `chaotic system attachments clear-disk` then deletes the disk's copies, if you say with a flag that the bucket may have the only copy. Needs an up-to-date server. (CHT-2714)
 - `chaotic crew` names the people and agents you call together, with a page that says how they work, and `chaotic room open "Standup" --crew NAME` calls them all. A crew can span projects, and somebody can be in several. Being in one allows nobody anything. Needs an up-to-date server; migration 0086 adds two empty tables. (CHT-2625)
 - A team admin can now record which fields the team's web app should leave out: `chaotic team update --hide due_date --hide estimate` (also issue_type, labels, and the template picker; `--show` brings one back), and `chaotic team show` lists them. This release stores the setting; the web app starts hiding them in a coming release. Nothing is deleted. Needs a server with this release. (CHT-2789)
+- In the web app, the Board can show one sprint: a picker beside List/Board offers all sprints (the default), no sprint, the active one, or any sprint by name. The choice stays in the address (`/board?sprint=current`), so links and switching to the List keep it. (CHT-467)
 
 ### Fixed
 
+- In the web app, asking for a project-scoped agent in a team with no projects no longer makes a team-wide agent, which can reach every project: the form says the team has no projects and refuses to create it. Check Settings → Your agents for one listed as Team-wide that you meant to scope. (CHT-482)
 - An ID of `.` or `..` can no longer turn a command's request into a different one: `chaotic issue comment-delete CHT-1 ..` asked the server to delete the ticket. (CHT-2625)
 - `chaotic owner add` and `owner remove` keep what somebody else changed in the same list at the same moment. With a server up to 0.4.0, the last change still wins. (CHT-2761)
 - A title, comment, name, error or anything else somebody wrote is printed without the terminal control codes it may have in it, so it can't change colours, move the cursor or hide a line. `--json` still gives the text as it is. (CHT-2671)
 - `chaotic owner for` and `owner tell` say so when a path you name isn't in the checkout, and what to type if you meant the one at the top of it (not with `--json`). Before, a path typed from a subfolder sounded like a file nobody looks after. (CHT-2768)
+- `chaotic issue duplicate` no longer leaves the duplicate link behind when it can't close the ticket (for example while the project's sprint is over budget or waiting on its rituals): the ticket stays open and its links are as they were. The comment is added last; if only that fails, the error says the ticket is closed but the comment is missing. (CHT-255)
 - In the web app, a person's or agent's profile picture or emoji now shows wherever they are named: "Created by" and the assignee on a ticket, the board, the issue list, comments on tickets and documents, and the inbox. A picture saved as a pasted-in `data:` URL, not an upload, still shows as a letter there. (CHT-2147)
 
 ## [0.4.0] - 2026-12-26
