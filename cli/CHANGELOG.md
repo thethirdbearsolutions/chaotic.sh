@@ -12,7 +12,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - You can now remove a server set up with `chaotic system install`: `chaotic system uninstall` stops it and removes its service, auto-upgrade timer, server code and logs; the `chaotic` command stays. Your database, attachments and backups in `~/.chaotic/data` are kept unless you pass `--delete-data` or answer yes when asked. With `--yes`, pass `--keep-data` or `--delete-data`. (CHT-179)
 - `chaotic system attachments move-to-bucket` copies the attachments already on a server's disk into its bucket, and checks each one. The server keeps running. `chaotic system attachments clear-disk` then deletes the disk's copies, if you say with a flag that the bucket may have the only copy. Needs an up-to-date server. (CHT-2714)
 - `chaotic crew` names the people and agents you call together, with a page that says how they work, and `chaotic room open "Standup" --crew NAME` calls them all. A crew can span projects, and somebody can be in several. Being in one allows nobody anything. Needs an up-to-date server; migration 0086 adds two empty tables. (CHT-2625)
-- In the web app, the Board can show one sprint: a picker beside List/Board offers what the Issues list's Sprint filter does (all, no sprint, the current one, or any sprint), and the choice stays in the address (`/board?sprint=current`), so a link opens the same board and switching to the List keeps it. (CHT-467)
+- In the web app, the Board can show one sprint: a picker beside List/Board offers all sprints (the default), no sprint, the active one, or any sprint by name. The choice stays in the address (`/board?sprint=current`), so links and switching to the List keep it. (CHT-467)
 
 ### Fixed
 
