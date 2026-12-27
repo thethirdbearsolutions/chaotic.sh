@@ -65,6 +65,10 @@ async def assert_tagged(messages: list[dict]) -> int:
             assert message.get("recipient_user_id") == data["recipient_user_id"], message
             assert message["recipient_user_id"], message
             continue
+        if entity == "team":
+            # The team itself (CHT-2789): team-level, never a project's.
+            assert message["project_id"] is None, message
+            continue
         if entity == "document_link":
             expected = [
                 await _project_of(OxydeDocument, data["document_id"]),

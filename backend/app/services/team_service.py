@@ -4,6 +4,7 @@ Uses Oxyde ORM (Phase 1 migration from SQLAlchemy).
 """
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
+import json
 import secrets
 from app.oxyde_models.user import OxydeUser
 from app.utils.email_address import fold_email, same_email
@@ -193,6 +194,8 @@ class TeamService:
     async def update(self, team: OxydeTeam, team_in: TeamUpdate) -> OxydeTeam:
         """Update a team."""
         update_data = team_in.model_dump(exclude_unset=True)
+        if "hidden_fields" in update_data:  # a JSON list in a TEXT column, NULL for none (CHT-2789)
+            update_data["hidden_fields"] = json.dumps(update_data["hidden_fields"]) if update_data["hidden_fields"] else None
         for field, value in update_data.items():
             setattr(team, field, value)
         team.updated_at = datetime.now(timezone.utc)

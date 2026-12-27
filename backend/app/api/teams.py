@@ -10,6 +10,7 @@ from app.auth.authorize import authorize, policy_allows
 from app.api.paging import MAX_PAGE_NUMBER, LimitParam, SkipParam
 from app.api.deps import CurrentPrincipal, CurrentUser, NotAppSession, can_read_team_data, is_in_team_directory
 from app.api.visibility import team_hidden, visible_team
+from app.websocket import broadcast_team_event
 from app.schemas.team import (
     TeamCreate,
     TeamUpdate,
@@ -97,8 +98,10 @@ async def get_team(team_id: str, current_user: CurrentUser):
 @writes("team.configure")
 async def update_team(
     team_id: str, team_in: TeamUpdate, current_user: CurrentUser
-):
-    """Update a team."""
+) -> TeamResponse:
+    """Update a team. Its members' open web apps hear of it (`team`
+    `updated` over the websocket), so a change to `hidden_fields` shows
+    without a reload (CHT-2789)."""
     team_service = TeamService()
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
     team = await visible_team(current_user, team_id)
@@ -110,7 +113,9 @@ async def update_team(
         )
 
     team = await team_service.update(team, team_in)
-    return team
+    response = TeamResponse.model_validate(team)
+    await broadcast_team_event(team_id, "updated", response.model_dump(mode="json"))
+    return response
 
 
 @router.delete("/{team_id}", status_code=status.HTTP_204_NO_CONTENT)

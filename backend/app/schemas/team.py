@@ -1,4 +1,5 @@
 """Team schemas."""
+import json
 from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -29,6 +30,11 @@ class TeamCreate(BaseModel):
     description: str | None = None
 
 
+# What a team can hide from its web app (CHT-433, CHT-2789). Display only:
+# the API, CLI and MCP keep every field.
+HIDEABLE_FIELDS = ("due_date", "estimate", "issue_type", "labels", "templates")
+
+
 class TeamUpdate(PartialUpdate):
     """Schema for updating a team."""
 
@@ -37,6 +43,25 @@ class TeamUpdate(PartialUpdate):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
     logo_url: str | None = None
+    # The fields the team's web app hides; replaces the whole list, and
+    # [] or null shows them all again (CHT-2789).
+    hidden_fields: list[str] | None = Field(
+        default=None, max_length=len(HIDEABLE_FIELDS) * 2,
+        description="Fields the team's web app hides: any of " + ", ".join(HIDEABLE_FIELDS)
+        + ". Replaces the whole list; [] or null shows them all. Display only: the API keeps every field.",
+    )
+
+    @field_validator("hidden_fields")
+    @classmethod
+    def known_hideable_fields(cls, v):
+        if v is None:
+            return v
+        unknown = sorted(set(v) - set(HIDEABLE_FIELDS))
+        if unknown:
+            raise ValueError(
+                f"Cannot hide {', '.join(unknown)}: a team can hide {', '.join(HIDEABLE_FIELDS)}"
+            )
+        return sorted(set(v))
 
 
 class TeamRoleUpdate(BaseModel):
@@ -66,10 +91,18 @@ class TeamResponse(BaseModel):
     key: str
     description: str | None
     logo_url: str | None
+    # Fields the team's web app hides (CHT-2789); [] for none.
+    hidden_fields: list[str] = []
     created_at: DateTimeUTC
     updated_at: DateTimeUTC
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("hidden_fields", mode="before")
+    @classmethod
+    def parse_hidden_fields(cls, v):
+        # The column holds JSON text, NULL for none.
+        return json.loads(v) if isinstance(v, str) else v or []
 
 
 class TeamMemberResponse(HasPrincipals, BaseModel):

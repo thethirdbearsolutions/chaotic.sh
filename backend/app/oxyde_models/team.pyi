@@ -26,6 +26,7 @@ class OxydeTeam(Model):
     key: str
     description: str | None
     logo_url: str | None
+    hidden_fields: str | None
     created_at: datetime
     updated_at: datetime
     objects: ClassVar["OxydeTeamManager"]
@@ -61,6 +62,16 @@ class OxydeTeamQuery(Query[OxydeTeam]):
         description__iexact: str | None = None,
         description__in: list[str] | None = None,
         description__isnull: bool | None = None,
+        hidden_fields: str | None = None,
+        hidden_fields__contains: str | None = None,
+        hidden_fields__icontains: str | None = None,
+        hidden_fields__startswith: str | None = None,
+        hidden_fields__istartswith: str | None = None,
+        hidden_fields__endswith: str | None = None,
+        hidden_fields__iendswith: str | None = None,
+        hidden_fields__iexact: str | None = None,
+        hidden_fields__in: list[str] | None = None,
+        hidden_fields__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -142,6 +153,16 @@ class OxydeTeamQuery(Query[OxydeTeam]):
         description__iexact: str | None = None,
         description__in: list[str] | None = None,
         description__isnull: bool | None = None,
+        hidden_fields: str | None = None,
+        hidden_fields__contains: str | None = None,
+        hidden_fields__icontains: str | None = None,
+        hidden_fields__startswith: str | None = None,
+        hidden_fields__istartswith: str | None = None,
+        hidden_fields__endswith: str | None = None,
+        hidden_fields__iendswith: str | None = None,
+        hidden_fields__iexact: str | None = None,
+        hidden_fields__in: list[str] | None = None,
+        hidden_fields__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -198,7 +219,7 @@ class OxydeTeamQuery(Query[OxydeTeam]):
         """Exclude objects matching field lookups."""
         ...
 
-    def order_by(self, *fields: Literal["created_at", "-created_at", "description", "-description", "id", "-id", "key", "-key", "logo_url", "-logo_url", "name", "-name", "updated_at", "-updated_at"]) -> "OxydeTeamQuery":  # type: ignore[override]
+    def order_by(self, *fields: Literal["created_at", "-created_at", "description", "-description", "hidden_fields", "-hidden_fields", "id", "-id", "key", "-key", "logo_url", "-logo_url", "name", "-name", "updated_at", "-updated_at"]) -> "OxydeTeamQuery":  # type: ignore[override]
         """Order results by fields."""
         ...
 
@@ -214,7 +235,7 @@ class OxydeTeamQuery(Query[OxydeTeam]):
         """Return distinct results."""
         ...
 
-    def select(self, *fields: Literal["created_at", "description", "id", "key", "logo_url", "name", "updated_at"]) -> "OxydeTeamQuery":  # type: ignore[override]
+    def select(self, *fields: Literal["created_at", "description", "hidden_fields", "id", "key", "logo_url", "name", "updated_at"]) -> "OxydeTeamQuery":  # type: ignore[override]
         """Select specific fields."""
         ...
 
@@ -238,7 +259,7 @@ class OxydeTeamQuery(Query[OxydeTeam]):
         """Add computed fields using aggregate functions."""
         ...
 
-    def group_by(self, *fields: Literal["created_at", "description", "id", "key", "logo_url", "name", "updated_at"]) -> "OxydeTeamQuery":  # type: ignore[override]
+    def group_by(self, *fields: Literal["created_at", "description", "hidden_fields", "id", "key", "logo_url", "name", "updated_at"]) -> "OxydeTeamQuery":  # type: ignore[override]
         """Add GROUP BY clause."""
         ...
 
@@ -246,11 +267,11 @@ class OxydeTeamQuery(Query[OxydeTeam]):
         """Add HAVING clause for filtering grouped results."""
         ...
 
-    def values(self, *fields: Literal["created_at", "description", "id", "key", "logo_url", "name", "updated_at"]) -> "OxydeTeamQuery":  # type: ignore[override]
+    def values(self, *fields: Literal["created_at", "description", "hidden_fields", "id", "key", "logo_url", "name", "updated_at"]) -> "OxydeTeamQuery":  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["created_at", "description", "id", "key", "logo_url", "name", "updated_at"], flat: bool = False) -> "OxydeTeamQuery":  # type: ignore[override]
+    def values_list(self, *fields: Literal["created_at", "description", "hidden_fields", "id", "key", "logo_url", "name", "updated_at"], flat: bool = False) -> "OxydeTeamQuery":  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -396,6 +417,16 @@ class OxydeTeamManager(QueryManager[OxydeTeam]):
         description__iexact: str | None = None,
         description__in: list[str] | None = None,
         description__isnull: bool | None = None,
+        hidden_fields: str | None = None,
+        hidden_fields__contains: str | None = None,
+        hidden_fields__icontains: str | None = None,
+        hidden_fields__startswith: str | None = None,
+        hidden_fields__istartswith: str | None = None,
+        hidden_fields__endswith: str | None = None,
+        hidden_fields__iendswith: str | None = None,
+        hidden_fields__iexact: str | None = None,
+        hidden_fields__in: list[str] | None = None,
+        hidden_fields__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -477,6 +508,16 @@ class OxydeTeamManager(QueryManager[OxydeTeam]):
         description__iexact: str | None = None,
         description__in: list[str] | None = None,
         description__isnull: bool | None = None,
+        hidden_fields: str | None = None,
+        hidden_fields__contains: str | None = None,
+        hidden_fields__icontains: str | None = None,
+        hidden_fields__startswith: str | None = None,
+        hidden_fields__istartswith: str | None = None,
+        hidden_fields__endswith: str | None = None,
+        hidden_fields__iendswith: str | None = None,
+        hidden_fields__iexact: str | None = None,
+        hidden_fields__in: list[str] | None = None,
+        hidden_fields__isnull: bool | None = None,
         id: str | None = None,
         id__contains: str | None = None,
         id__icontains: str | None = None,
@@ -533,11 +574,11 @@ class OxydeTeamManager(QueryManager[OxydeTeam]):
         """Exclude objects matching field lookups."""
         ...
 
-    def values(self, *fields: Literal["created_at", "description", "id", "key", "logo_url", "name", "updated_at"]) -> OxydeTeamQuery:  # type: ignore[override]
+    def values(self, *fields: Literal["created_at", "description", "hidden_fields", "id", "key", "logo_url", "name", "updated_at"]) -> OxydeTeamQuery:  # type: ignore[override]
         """Return dicts instead of models."""
         ...
 
-    def values_list(self, *fields: Literal["created_at", "description", "id", "key", "logo_url", "name", "updated_at"], flat: bool = False) -> OxydeTeamQuery:  # type: ignore[override]
+    def values_list(self, *fields: Literal["created_at", "description", "hidden_fields", "id", "key", "logo_url", "name", "updated_at"], flat: bool = False) -> OxydeTeamQuery:  # type: ignore[override]
         """Return tuples/values instead of models."""
         ...
 
@@ -690,6 +731,7 @@ class OxydeTeamManager(QueryManager[OxydeTeam]):
         using: str | None = None,
         created_at: datetime | None = None,
         description: str | None = None,
+        hidden_fields: str | None = None,
         id: str | None = None,
         key: str | None = None,
         logo_url: str | None = None,

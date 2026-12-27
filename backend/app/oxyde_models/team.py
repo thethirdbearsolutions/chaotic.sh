@@ -16,6 +16,9 @@ class OxydeTeam(Model):
     key: str = Field(db_unique=True, db_index=True)
     description: str | None = Field(default=None)
     logo_url: str | None = Field(default=None)
+    # Fields the web app leaves out for this team, a JSON list of names from
+    # app.schemas.team.HIDEABLE_FIELDS; NULL for none (CHT-2789).
+    hidden_fields: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
 

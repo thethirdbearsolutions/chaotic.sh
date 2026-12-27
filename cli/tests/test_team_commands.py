@@ -400,6 +400,79 @@ class TestTeamShow:
         assert 'Chaotic Team' in result.output
 
 
+class TestTeamUpdate:
+    """team update: name, description and the fields the web app hides (CHT-2789)."""
+
+    def test_hide_adds_to_what_is_hidden(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value={**mock_team, "hidden_fields": ["labels"]})
+        client.update_team = MagicMock(return_value={**mock_team, "hidden_fields": ["due_date", "labels"]})
+
+        result = cli_runner.invoke(cli, ['team', 'update', '--hide', 'due_date'])
+
+        assert result.exit_code == 0, result.output
+        client.update_team.assert_called_once_with("test-team-123", hidden_fields=["due_date", "labels"])
+        assert "due_date, labels" in result.output
+
+    def test_show_takes_away_and_nothing_hidden_says_so(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value={**mock_team, "hidden_fields": ["labels"]})
+        client.update_team = MagicMock(return_value={**mock_team, "hidden_fields": []})
+
+        result = cli_runner.invoke(cli, ['team', 'update', '--show', 'labels'])
+
+        assert result.exit_code == 0, result.output
+        client.update_team.assert_called_once_with("test-team-123", hidden_fields=[])
+        assert "nothing" in result.output
+
+    def test_name_and_description_alone_do_not_read_the_list(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock()
+        client.update_team = MagicMock(return_value={**mock_team, "name": "Renamed"})
+
+        result = cli_runner.invoke(cli, ['team', 'update', '--name', 'Renamed', '--description', ''])
+
+        assert result.exit_code == 0, result.output
+        client.update_team.assert_called_once_with("test-team-123", name="Renamed", description=None)
+        client.get_team.assert_not_called()
+
+    def test_an_old_server_that_ignores_the_field_is_an_error(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value=mock_team)  # no hidden_fields: an old server
+        client.update_team = MagicMock(return_value=mock_team)
+
+        result = cli_runner.invoke(cli, ['team', 'update', '--hide', 'estimate'])
+
+        assert result.exit_code != 0
+        assert "too old" in result.output + str(result.exception)
+
+    def test_nothing_to_change_and_both_hide_and_show_are_refused(self, cli_runner):
+        from cli.main import cli, client
+        client.update_team = MagicMock()
+        assert cli_runner.invoke(cli, ['team', 'update']).exit_code == 2
+        both = cli_runner.invoke(cli, ['team', 'update', '--hide', 'labels', '--show', 'labels'])
+        assert both.exit_code == 2 and "labels" in both.output
+        assert cli_runner.invoke(cli, ['team', 'update', '--hide', 'priority']).exit_code == 2
+        client.update_team.assert_not_called()
+
+    def test_json_gives_the_team(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value={**mock_team, "hidden_fields": []})
+        client.update_team = MagicMock(return_value={**mock_team, "hidden_fields": ["templates"]})
+
+        result = cli_runner.invoke(cli, ['team', 'update', '--hide', 'templates', '--json'])
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["hidden_fields"] == ["templates"]
+
+    def test_show_lists_hidden_fields(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value={**mock_team, "hidden_fields": ["due_date", "estimate"]})
+        result = cli_runner.invoke(cli, ['team', 'show'])
+        assert result.exit_code == 0
+        assert "Hidden in the web app: due_date, estimate" in result.output
+
+
 class TestTeamMembers:
     """Tests for team members command."""
 

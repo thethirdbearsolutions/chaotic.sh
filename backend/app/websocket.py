@@ -256,6 +256,13 @@ def _envelope(event_type: str, entity: str, data: dict, project_id: str | None, 
 # (CHT-1840). ``tests/test_ws_broadcast_tags.py`` checks the tags.
 
 
+async def broadcast_team_event(team_id: str, event_type: str, team_data: dict):
+    """A change to the team itself (CHT-2789), such as the fields its web
+    app hides: team-level, so a socket confined to a project doesn't hear
+    it."""
+    await manager.broadcast_to_team(team_id, _envelope(event_type, "team", team_data, None))
+
+
 async def broadcast_issue_event(team_id: str, event_type: str, issue_data: dict, *, project_id: str | None):
     """Broadcast an issue event to the team."""
     await manager.broadcast_to_team(team_id, _envelope(event_type, "issue", issue_data, project_id))

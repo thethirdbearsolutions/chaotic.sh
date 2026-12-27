@@ -105,7 +105,7 @@ NOT_REACHED = {
     "it sets up or runs a team or a project, which is left to people on purpose":
         "agent create, agent deactivate, agent delete, agent reactivate, agent update, "
         "team create, team activity, team accept-invite, team cancel-invite, team invite, "
-        "team invitations, team invitation-code, team leave, team remove-member, team role, team transfer-ownership, "
+        "team invitations, team invitation-code, team leave, team remove-member, team role, team transfer-ownership, team update, "
         "project create, project update, project clear-attachments, "
         "ritual create, ritual update, ritual delete, ritual restore, "
         "ritual group create, ritual group update, ritual group delete, ritual group list, "

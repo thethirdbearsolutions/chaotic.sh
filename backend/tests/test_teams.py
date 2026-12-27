@@ -1000,3 +1000,67 @@ async def test_accept_invitation_losing_an_insert_race_returns_the_winner(
     assert len(rows) == 1
     await invitation.refresh()
     assert invitation.status == InvitationStatus.ACCEPTED
+
+
+class TestHiddenFields:
+    """A team says which fields its web app hides (CHT-2789)."""
+
+    async def test_nothing_is_hidden_until_someone_says(self, client, auth_headers, test_team):
+        r = await client.get(f"/api/teams/{test_team.id}", headers=auth_headers)
+        assert r.status_code == 200
+        assert r.json()["hidden_fields"] == []
+
+    async def test_an_admin_hides_fields_folded_and_sorted(self, client, auth_headers, test_team):
+        r = await client.patch(f"/api/teams/{test_team.id}", headers=auth_headers,
+                               json={"hidden_fields": ["estimate", "due_date", "estimate"]})
+        assert r.status_code == 200, r.text
+        assert r.json()["hidden_fields"] == ["due_date", "estimate"]
+        r = await client.get(f"/api/teams/{test_team.id}", headers=auth_headers)
+        assert r.json()["hidden_fields"] == ["due_date", "estimate"]
+        # Other fields are left as they were.
+        assert r.json()["name"] == test_team.name
+
+    async def test_an_empty_list_or_null_shows_them_all(self, client, auth_headers, test_team):
+        from app.oxyde_models.team import OxydeTeam
+        for cleared in ([], None):
+            r = await client.patch(f"/api/teams/{test_team.id}", headers=auth_headers,
+                                   json={"hidden_fields": ["labels"]})
+            assert r.json()["hidden_fields"] == ["labels"]
+            r = await client.patch(f"/api/teams/{test_team.id}", headers=auth_headers,
+                                   json={"hidden_fields": cleared})
+            assert r.status_code == 200, r.text
+            assert r.json()["hidden_fields"] == []
+            assert (await OxydeTeam.objects.get(id=test_team.id)).hidden_fields is None
+
+    async def test_an_unknown_field_is_refused_naming_the_ones_allowed(self, client, auth_headers, test_team):
+        r = await client.patch(f"/api/teams/{test_team.id}", headers=auth_headers,
+                               json={"hidden_fields": ["priority", "labels"]})
+        assert r.status_code == 422
+        assert "priority" in r.text and "issue_type" in r.text and "templates" in r.text
+
+    async def test_a_member_who_is_not_an_admin_cannot(self, client, auth_headers2, test_team, test_user2):
+        from app.oxyde_models.team import OxydeTeamMember
+        from app.enums import TeamRole
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+        r = await client.patch(f"/api/teams/{test_team.id}", headers=auth_headers2,
+                               json={"hidden_fields": ["labels"]})
+        assert r.status_code == 403
+
+    async def test_the_team_hears_of_the_change(self, client, auth_headers, test_team, captured_broadcasts):
+        r = await client.patch(f"/api/teams/{test_team.id}", headers=auth_headers,
+                               json={"hidden_fields": ["templates"]})
+        assert r.status_code == 200
+        sent = [(t, m) for t, m in captured_broadcasts if m["entity"] == "team"]
+        assert len(sent) == 1
+        team_id, message = sent[0]
+        assert team_id == test_team.id
+        assert message["type"] == "updated" and message["project_id"] is None
+        assert message["data"]["hidden_fields"] == ["templates"]
+        assert "hashed_password" not in str(message)
+
+    async def test_the_team_list_carries_it(self, client, auth_headers, test_team):
+        await client.patch(f"/api/teams/{test_team.id}", headers=auth_headers, json={"hidden_fields": ["issue_type"]})
+        r = await client.get("/api/teams", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        mine = [t for t in r.json() if t["id"] == test_team.id]
+        assert mine and mine[0]["hidden_fields"] == ["issue_type"]
