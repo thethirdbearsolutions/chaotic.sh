@@ -43,6 +43,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param logoUrl 
  * @param createdAt 
  * @param updatedAt 
+ * @param hiddenFields 
  */
 @Serializable
 
@@ -67,7 +68,10 @@ data class TeamResponse (
     val createdAt: kotlin.String,
 
     @SerialName(value = "updated_at")
-    val updatedAt: kotlin.String
+    val updatedAt: kotlin.String,
+
+    @SerialName(value = "hidden_fields")
+    val hiddenFields: kotlin.collections.List<kotlin.String>? = null
 
 ) {
 

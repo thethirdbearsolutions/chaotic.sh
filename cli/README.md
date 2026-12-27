@@ -281,6 +281,7 @@ and stops there if the server can't say.
 chaotic team list              # List your teams
 chaotic team use <team-id>     # Set current team
 chaotic team show              # Show current team details
+chaotic team update --hide due_date --hide estimate   # The web app leaves out fields the team doesn't use (admins)
 chaotic team create            # Create a new team
 chaotic team members           # List team members
 chaotic team invite            # Invite a member

@@ -36,6 +36,15 @@ class TestTeamCRUD:
         updated = api_client.update_team(test_team["id"], description="Updated desc")
         assert updated["description"] == "Updated desc"
 
+    def test_hidden_fields_round_trip(self, api_client, test_team):
+        """CHT-2789: the CLI's client and the server agree on the field."""
+        assert api_client.get_team(test_team["id"])["hidden_fields"] == []
+        updated = api_client.update_team(test_team["id"], hidden_fields=["templates", "due_date"])
+        assert updated["hidden_fields"] == ["due_date", "templates"]
+        with pytest.raises(APIError):
+            api_client.update_team(test_team["id"], hidden_fields=["priority"])
+        assert api_client.update_team(test_team["id"], hidden_fields=[])["hidden_fields"] == []
+
     def test_delete_team(self, api_client):
         team = api_client.create_team(name="To Delete", key="DEL")
         api_client.delete_team(team["id"])

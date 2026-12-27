@@ -15,7 +15,7 @@ from app.oxyde_models.ritual import OxydeRitual
 from app.schemas.partial import PartialUpdate
 
 # What a field reads as once cleared, where that isn't null.
-CLEARED = {"never_ready_labels": [], "builds": [], "reviews": [], "always_review": []}
+CLEARED = {"never_ready_labels": [], "builds": [], "reviews": [], "always_review": [], "hidden_fields": []}
 # Something to clear, where text won't do.
 SOMETHING = {
     "estimate": 5, "due_date": "2030-01-01T00:00:00Z", "default_sprint_budget": 20, "budget": 20,
@@ -98,7 +98,7 @@ async def test_null_clears_what_can_be_empty_and_leaves_the_rest(
         "owner_id": test_user.id, "assignee_id": test_user.id, "lead_id": test_user.id, "sprint_id": test_sprint.id,
         "project_id": test_project.id, "group_id": group.json()["id"], "page_id": test_document.id,
         "parent_id": epic.json()["id"], "default_epic_id": epic.json()["id"],
-        "never_ready_labels": [test_label.name],
+        "never_ready_labels": [test_label.name], "hidden_fields": ["labels"],
         "avatar_url": "data:image/png;base64,iVBORw0KGgo=", "logo_url": "https://example.com/logo.png",
     }
 

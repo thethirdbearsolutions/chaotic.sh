@@ -51,6 +51,7 @@ team create Engineering ENG => team=id
 team list
 team use ENG
 team show
+team update --hide due_date --hide estimate
 team members
 team roster
 team whois Ada

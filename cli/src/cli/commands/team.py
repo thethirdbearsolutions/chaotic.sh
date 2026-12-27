@@ -17,6 +17,10 @@ from rich.panel import Panel
 
 from .shared import _client, console, page_hint, resolve_content_value
 
+# What a team can hide from its web app; the server keeps the same list
+# (backend app.schemas.team.HIDEABLE_FIELDS, CHT-2789).
+HIDEABLE_FIELDS = ("due_date", "estimate", "issue_type", "labels", "templates")
+
 
 # The server's TeamActivityAction values (backend app/enums.py), listed
 # here so --help shows them and a typo is refused before any request. The
@@ -471,12 +475,73 @@ def register(cli):
         if m.is_json_output():
             m.output_json(t)
             return
+        hidden = t.get("hidden_fields")
         console.print(Panel(
             f"[bold]{esc(t['name'])}[/bold]\n"
             f"Key: {esc(t['key'])}\n"
-            f"Description: {esc(t.get('description') or 'None')}",
+            f"Description: {esc(t.get('description') or 'None')}"
+            # A server older than the setting sends no list: say nothing then.
+            + (f"\nHidden in the web app: {esc(', '.join(hidden)) if hidden else 'nothing'}"
+               if hidden is not None else ""),
             title="Current Team"
         ))
+
+    @team.command("update")
+    @click.option("--name", help="New team name")
+    @click.option("--description", help="New description ('' clears it)", callback=resolve_content_value)
+    @click.option("--hide", "hide", multiple=True, type=click.Choice(HIDEABLE_FIELDS),
+                  help="Leave this field out of the team's web app (repeatable)")
+    @click.option("--show", "show", multiple=True, type=click.Choice(HIDEABLE_FIELDS),
+                  help="Show this field in the team's web app again (repeatable)")
+    @_main().require_team
+    @_main().handle_error
+    def team_update(name, description, hide, show):
+        """Change the current team's name, description, or the fields its
+        web app hides (admins only).
+
+        Hiding is display only: the API, CLI and MCP keep every field, and
+        the web app still shows a value a ticket already has. For example:
+
+        \b
+            chaotic team update --hide due_date --hide estimate
+        """
+        m = _main()
+        if name is None and description is None and not hide and not show:
+            raise click.UsageError("Nothing to change: give --name, --description, --hide or --show.")
+        both = sorted(set(hide) & set(show))
+        if both:
+            raise click.UsageError(f"Cannot both hide and show {', '.join(both)}.")
+        team_id = m.get_current_team()
+        changes = {}
+        if name is not None:
+            changes["name"] = name
+        if description is not None:
+            changes["description"] = description or None
+        if hide or show:
+            # The whole list is replaced: read it, change it, write it. Two
+            # admins at once: the last write wins.
+            team_now = _client().get_team(team_id)
+            if "hidden_fields" not in team_now:
+                # An older server would ignore the field: refuse before changing anything.
+                raise click.ClickException(
+                    "This server is too old to hide fields; nothing was changed. Upgrade it first.")
+            current = team_now.get("hidden_fields") or []
+            changes["hidden_fields"] = sorted((set(current) | set(hide)) - set(show))
+        t = _client().update_team(team_id, **changes)
+        if (hide or show) and "hidden_fields" not in t:
+            # An older server ignores a field it doesn't know (CHT-2789).
+            changed = " and ".join(w for w, v in (("name", name), ("description", description)) if v is not None)
+            raise click.ClickException(
+                "This server is too old to hide fields; nothing was hidden or shown. Upgrade it first."
+                + (f" The {changed} {'were' if ' and ' in changed else 'was'} changed." if changed else "")
+            )
+        if m.is_json_output():
+            m.output_json(t)
+            return
+        console.print(f"[green]Team {esc(t['name'])} updated.[/green]")
+        if hide or show:
+            hidden = t.get("hidden_fields") or []
+            console.print(f"Hidden in the web app: {esc(', '.join(hidden)) if hidden else 'nothing'}")
 
     @team.command("members")
     @_main().require_team

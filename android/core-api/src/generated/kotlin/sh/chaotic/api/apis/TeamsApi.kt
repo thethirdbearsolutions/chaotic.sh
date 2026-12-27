@@ -655,7 +655,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * PATCH /api/teams/{team_id}
         * Update Team
-        * Update a team.
+        * Update a team. Its members hear of it over the websocket (&#x60;team&#x60; &#x60;updated&#x60;, CHT-2789), so a web app can follow a change to &#x60;hidden_fields&#x60; without a reload.
          * @param teamId  
          * @param teamUpdate  
          * @return TeamResponse
