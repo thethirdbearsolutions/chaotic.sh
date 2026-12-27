@@ -16,24 +16,24 @@ import { day, plain } from './words.ts';
 
 export function CrewPage({ name }: { name: string }) {
     const crew = data.crews?.find((c) => c.name === name), work = data.work.get(name), lost = data.unread.has(`crew ${name}`), paper = crew?.page_id;
+    const [monday, setMonday] = useState(() => weekStart());
     // Asked again until it comes, and whenever this page has been out of touch. Never once it's closed.
     const again = (ask: () => Promise<unknown>) => { let t = 0, over = false; const go = (next: number) => { ask().catch(() => { if (!over) t = window.setTimeout(go, next, Math.min(30000, next * 2)); }); }; go(2000); return () => { over = true; clearTimeout(t); }; };
-    useEffect(() => { void loadParts(); return again(() => loadCrew(name)); }, [name, data.caught]);
+    useEffect(() => { void loadParts(); return again(() => loadCrew(name)); }, [name, data.caught, monday]);
     useEffect(() => paper ? again(() => loadPaper(paper)) : undefined, [paper, data.caught]);
     // Given another name while you look: the page goes with it.
     const id = useRef<string>(undefined), now = !crew && id.current ? data.crews?.find((c) => c.id === id.current)?.name : undefined;
     if (crew) id.current = crew.id;
     useEffect(() => { if (now) { screen.path = crewPath(now); history.replaceState(history.state, '', screen.path); changed(); } }, [now]);
     // Left open into the next week, a new one begins.
-    const [monday, setMonday] = useState(() => weekStart());
-    useEffect(() => { const next = new Date(monday); next.setDate(next.getDate() + 7); const t = window.setInterval(() => { if (Date.now() >= +next) { setMonday(weekStart()); loadCrew(name).catch(() => {}); } }, 60_000); return () => clearInterval(t); }, [monday, name]);
-    useEffect(() => { data.crew = name; return () => { data.crew = ''; }; }, [name]);
+    useEffect(() => { const next = new Date(monday); next.setDate(next.getDate() + 7); const t = window.setInterval(() => { if (Date.now() >= +next) { setMonday(weekStart()); } }, 60_000); return () => clearInterval(t); }, [monday]);
+    useEffect(() => { data.crew = name; data.opened++; return () => { data.crew = ''; }; }, [name]);
     // No ticket is in front of you here, so no key may be about one.
     current.ids = []; current.fit = []; current.move = (d) => scroll(80 * d);
     return (
         <main className="panel">
             <Bar title=""><button className="quiet crumb" title="Back ( Escape )" onClick={leavePaper}>{called(cameFrom())}</button><span className="note">›</span><span className="crumb">{name}</span><span className="gap" /></Bar>
-            <div className="body">{crew ? <Read key={monday} crew={crew} work={work ?? undefined} lost={lost} monday={monday} /> : <div className="empty">{work === null ? <><b>There is no crew called {name}</b><p>It may have another name now, or have been disbanded.</p></> : lost ? <p role="alert">This page could not be loaded. Trying again…</p> : <p className="loading">Loading…</p>}</div>}</div>
+            <div className="body">{crew ? <Read crew={crew} work={work ?? undefined} lost={lost} monday={monday} /> : <div className="empty">{work === null ? <><b>There is no crew called {name}</b><p>It may have another name now, or have been disbanded.</p></> : lost ? <p role="alert">This page could not be loaded. Trying again…</p> : <p className="loading">Loading…</p>}</div>}</div>
         </main>
     );
 }
@@ -96,7 +96,7 @@ function Chart({ weeks, people }: { weeks: { from: string; n: number }[]; people
     return (
         <section className="kids"><h2 className="over">Tickets they finished each week</h2>
             <ol className="weeks">{weeks.map((w, n) => <li key={w.from} title={n === last ? `Since ${day(w.from)}: ${w.n} so far` : `Week of ${day(w.from)}: ${w.n}`}>
-                <span className="n">{w.n}</span><i data-now={n === last || undefined} style={{ height: w.n / most * 84 }} /><small>{n === last ? 'so far' : n % 2 ? '' : day(w.from)}</small></li>)}</ol>
+                <span className="n">{w.n}</span><i data-now={n === last || undefined} style={{ height: w.n / most * 84 }} /><small>{n === last ? 'so far' : n % 2 || n > last - 2 ? '' : day(w.from)}</small></li>)}</ol>
             <p className="note">Every ticket these {NUMBER[people] ?? people} finished, whatever it was for.</p>
         </section>
     );

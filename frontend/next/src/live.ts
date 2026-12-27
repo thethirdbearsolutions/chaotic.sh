@@ -98,8 +98,8 @@ function pushed(m: Word) {
     if (left <= 0) listen(); else listening = window.setTimeout(listen, Math.min(250, left));
 }
 
-/** The status each ticket was last heard to have, while a crew's page was open. */
-const heard = new Map<string, string>();
+/** Whose each ticket was last heard to be and how it stood, since the crew's page that's open was last asked for. */
+let heard = new Map<string, string>(), heardFor = '';
 let unseen = false;
 /** Nobody looks at a hidden page, so it asks once it's seen again. */
 async function fresh(open: () => Promise<unknown> | '') {
@@ -113,7 +113,9 @@ function hear(m: { type: string; entity: string; data: any }) {
     // Something was done, perhaps by whoever's page is open. It doesn't say by whom.
     if (data.reading && ['activity', 'comment'].includes(entity)) later('log', () => fresh(() => data.reading && loadLog(data.reading, true)), 4000);
     // A crew's page tells of tickets started and finished: other changes to one are on it already.
-    if (data.crew && entity === 'issue' && (!d.status || heard.get(d.id) !== d.status)) { heard.set(d.id, d.status); later('crew work', () => fresh(() => data.crew && loadCrew(data.crew, true)), 4000); }
+    const page = data.crew && `${data.crew} ${data.opened} ${data.caught}`, stands = `${d.status} ${d.assignee_id}`;
+    if (page !== heardFor) { heardFor = page; heard = new Map(); }
+    if (page && entity === 'issue' && (!d.status || heard.get(d.id) !== stands)) { heard.set(d.id, stands); later('crew work', () => fresh(() => data.crew && loadCrew(data.crew, true)), 4000); }
     if (entity === 'issue') {
         if (type === 'deleted') { const was = data.issues.get(d.id); if (was) gone.set(d.id, was.identifier); changes.lose('issue', d.id); }
         else if (d.identifier && d.title && 'description' in d) changes.take('issue', { ...views.issue.truth.get(d.id), ...d });
@@ -137,6 +139,7 @@ function hear(m: { type: string; entity: string; data: any }) {
     else if (entity === 'inbox') refresh('needs');
     else if (entity === 'sprint') refresh('sprints');
     else if (entity === 'label') refresh('labels');
-    else if (entity === 'crew') refresh('crews');
+    // What a crew did depends on who is in it, and it may be gone.
+    else if (entity === 'crew') { refresh('crews'); if (data.crew) later('crew', async () => { if (data.crew) await loadCrew(data.crew); }); }
     else if (entity === 'ritual' || entity === 'attestation') refresh('needs');
 }

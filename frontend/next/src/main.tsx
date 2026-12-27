@@ -53,6 +53,9 @@ function shownCrew(): string | null {
     return from.view === 'crew' ? from.key! : null;
 }
 
+/** The menu may be longer than the window: the crew that's open is brought into sight. */
+const inSight = (e: HTMLElement | null) => { e?.scrollIntoView?.({ block: 'nearest' }); };
+
 function Side({ version: _ }: { version: number }) {
     // An issue belongs to the list you came to it from.
     const now = where(), crew = shownCrew(), w = crew ? now : home(), p = project(), fresh = data.desk.filter((l) => l.part === 'needs').length;
@@ -79,7 +82,7 @@ function Side({ version: _ }: { version: number }) {
             </section>)}
             {!!data.crews?.length && <section aria-label="Crews"><b className="project"><Icon is="people" />Crews</b>
                 {data.crews.map((c) => <div key={c.id}>
-                    <a {...link(crewPath(c.name), () => openCrew(c.name))} className="crew" aria-current={(now.view === 'crew' && now.key === c.name) || undefined}><span>{c.name}</span>{crew !== c.name && <em>{c.people.slice(0, 4).map((m) => <Face key={m.user_id} id={m.user_id} size={14} />)}</em>}</a>
+                    <a {...link(crewPath(c.name), () => openCrew(c.name))} ref={crew === c.name ? inSight : undefined} className="crew" aria-current={(now.view === 'crew' && now.key === c.name) || undefined}><span>{c.name}</span>{crew !== c.name && <em>{c.people.slice(0, 4).map((m) => <Face key={m.user_id} id={m.user_id} size={14} />)}</em>}</a>
                     {crew === c.name && c.people.map((m) => data.known.get(m.user_id)?.is_agent
                         ? <a key={m.user_id} {...link(agentPath(m.user_id), () => openAgent(m.user_id))} className="mate" aria-current={(now.view === 'agent' && now.key === m.user_id) || undefined}><Face id={m.user_id} size={16} /><span>{m.user?.name}</span></a>
                         : <span key={m.user_id} className="mate"><Face id={m.user_id} size={16} /><span>{m.user?.name}</span></span>)}
