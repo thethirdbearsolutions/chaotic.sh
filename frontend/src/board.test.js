@@ -946,6 +946,35 @@ describe('the board sprint picker (CHT-467)', () => {
         expect(document.getElementById('kanban-board').textContent).toContain('No sprint is running');
     });
 
+    it('a second load with the same issues still draws the board (CHT-467 review)', async () => {
+        history.replaceState(null, '', '/board?sprint=s3');
+        await loadBoard();
+        await loadBoard();
+        expect(document.getElementById('kanban-board').innerHTML).not.toContain('skeleton');
+        expect(document.querySelectorAll('#kanban-board .kanban-column').length).toBeGreaterThan(0);
+        expect(document.getElementById('kanban-board').textContent).toContain('One');
+    });
+
+    it('a failed sprint list still shows the board, without the picker', async () => {
+        api.getSprints.mockRejectedValue(new Error('down'));
+        await loadBoard();
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123' });
+        expect(document.getElementById('kanban-board').textContent).toContain('One');
+        expect(document.getElementById('board-sprint-filter').hidden).toBe(true);
+    });
+
+    it('asks for issues and sprints together unless it needs the current sprint first', async () => {
+        let release;
+        api.getSprints.mockReturnValue(new Promise(r => { release = r; }));
+        history.replaceState(null, '', '/board?sprint=s3');
+        const loading = loadBoard();
+        await Promise.resolve();
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123', sprint_id: 's3' });
+        release(sprints);
+        await loading;
+        expect(api.getIssues).toHaveBeenCalledTimes(1);
+    });
+
     it('choosing a sprint puts it in the address and reloads', async () => {
         const select = document.getElementById('board-sprint-filter');
         fillSprintPicker(select, sprints, '');

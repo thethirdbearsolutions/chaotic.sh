@@ -714,6 +714,9 @@ function handleSprint(data, { type } = {}) {
         refreshSprintView();
     } else if (getCurrentView() === 'my-issues') {
         loadSprintStatus();
+    } else if (getCurrentView() === 'board') {
+        // Its sprint picker names the current sprint, and may show it (CHT-467).
+        scheduleBoardRefresh();
     }
     // CHT-1225: issue/project lifecycle events show a toast (handleProject
     // above); sprint events showed none at all, even for 'closed' -- a

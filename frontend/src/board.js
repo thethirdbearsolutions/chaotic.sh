@@ -78,7 +78,7 @@ export function fillSprintPicker(select, sprints, choice) {
     ].join('');
     const known = ['', 'no_sprint', 'current'].includes(choice) || sprints.some(s => s.id === choice);
     const value = known ? choice : '';
-    if (!known) setBoardSprintChoice('');
+    if (!known && window.location.pathname === '/board') setBoardSprintChoice('');
     select.value = value;
     select.hidden = false;
     if (value === 'current') return active ? { sprintId: active.id } : { none: true };
@@ -202,27 +202,44 @@ export async function loadBoard({ fromMemory = false } = {}) {
     try {
         const choice = boardSprintChoice();
         const picker = document.getElementById('board-sprint-filter');
-        let shown = {};
-        if (picker) {
-            const sprints = await api.getSprints(projectId);
-            if (requestId !== loadBoardRequestId) return;
-            shown = fillSprintPicker(picker, sprints, choice);
-            // The current sprint with none running shows nothing rather
-            // than every sprint, and says why.
-            if (shown.none) {
-                boardIssues = [];
-                boardKey = key;
-                if (board) board.innerHTML = renderEmptyState({
-                    icon: EMPTY_ICONS.board,
-                    heading: 'No sprint is running',
-                    description: 'This project has no active sprint. Pick another sprint above, or All Sprints.',
-                });
-                return;
-            }
+        // Which issues to ask for (CHT-467). Only "current" needs the sprint
+        // list first; otherwise both requests go out together (CHT-1212's
+        // reason: a live refresh shouldn't wait on two round trips).
+        const ask = (sprintParam) => api.getIssues({ project_id: projectId, ...(sprintParam ? { sprint_id: sprintParam } : {}) });
+        const sprintsLoaded = picker
+            ? api.getSprints(projectId).catch((e) => { console.error('Failed to load sprints:', e); return null; })
+            : Promise.resolve(null);
+        const early = choice === 'current' ? null : ask(choice || null);
+        early?.catch(() => {}); // awaited below when used; a dropped one mustn't warn
+        const sprints = await sprintsLoaded;
+        if (requestId !== loadBoardRequestId) return;
+        let pick = {};
+        if (picker && sprints) {
+            pick = fillSprintPicker(picker, sprints, choice);
+        } else if (picker) {
+            // No sprint list: the board still shows, without the picker.
+            picker.setAttribute('hidden', '');
+            pick = choice && choice !== 'current' ? { sprintId: choice } : {};
+        } else if (choice) {
+            pick = choice === 'current' ? {} : { sprintId: choice };
         }
-        // The server reads sprint_id=no_sprint as "in no sprint".
-        const sprintParam = shown.noSprint ? 'no_sprint' : shown.sprintId;
-        const issues = await api.getIssues({ project_id: projectId, ...(sprintParam ? { sprint_id: sprintParam } : {}) });
+        if (pick.noSprint) pick = { sprintId: 'no_sprint' }; // the server reads it as "in no sprint"
+        // The current sprint with none running shows nothing rather
+        // than every sprint, and says why.
+        if (pick.none) {
+            boardIssues = [];
+            boardKey = key;
+            if (getCurrentView() === 'board') setDetailNavContext(boardIssues);
+            if (board) board.innerHTML = renderEmptyState({
+                icon: EMPTY_ICONS.board,
+                heading: 'No sprint is running',
+                description: 'This project has no active sprint. Pick another sprint above, or All Sprints.',
+            });
+            return;
+        }
+        // The early request asked for what the address said; if that turned
+        // out unknown (fell back to every sprint), ask again.
+        const issues = await (early && (pick.sprintId || null) === (choice || null) ? early : ask(pick.sprintId || null));
         if (requestId !== loadBoardRequestId) return; // a newer loadBoard() has since started — drop this stale response
 
         // Unchanged since the paint above: skip a second render.
