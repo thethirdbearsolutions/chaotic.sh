@@ -213,6 +213,17 @@ def name_of(owner: dict) -> str:
     return (owner.get("user") or {}).get("name") or "Deleted user"
 
 
+#: An owner's lists of paths.
+LISTS = ("builds", "reviews", "always_review")
+
+
+def dropped(before: dict | None, after: dict) -> dict[str, list[str]]:
+    """The paths ``after`` no longer has, by list. A list is replaced
+    whole, so one left out by mistake is gone without a word (CHT-2749)."""
+    gone = {what: [p for p in (before or {}).get(what) or () if p not in (after.get(what) or ())] for what in LISTS}
+    return {what: paths for what, paths in gone.items() if paths}
+
+
 def _who(owner: dict) -> dict:
     return {"user_id": owner["user_id"], "name": name_of(owner), "asleep": owner["asleep"]}
 

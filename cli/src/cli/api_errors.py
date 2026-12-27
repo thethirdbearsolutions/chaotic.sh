@@ -13,10 +13,10 @@ class APIError(Exception):
                  error_code: str | None = None):
         super().__init__(message)
         self.status_code = status_code
-        # A stable name the CLI gives a failure whose server detail is a
-        # plain string (`issue_not_found`, CHT-1958); a dict detail's own
-        # `error_code` wins.
-        self.error_code = error_code
+        # The server's own `detail.error_code` when it sent one, else the
+        # stable name the CLI gives a failure whose detail is a plain
+        # string (`issue_not_found`, CHT-1958).
+        self.error_code = (detail.get("error_code") if isinstance(detail, dict) else None) or error_code
         # The server's raw `detail` (dict for governance errors, list for
         # validation errors, str otherwise), kept so callers that speak to
         # machines (the MCP server, CHT-1350) can forward the structure the

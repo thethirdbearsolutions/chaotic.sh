@@ -28,7 +28,7 @@ from app.schemas.document import (
     LabelAddedResponse,
 )
 from app.schemas.issue import IssueResponse, LabelResponse
-from app.services.document_service import DocumentService, comment_response
+from app.services.document_service import DocumentService, announce, comment_response, document_response
 from app.services.principals import fill_principals
 from app.websocket import (
     broadcast_comment_event, broadcast_document_event, broadcast_document_left_project,
@@ -40,44 +40,6 @@ from app.services.project_service import ProjectService
 
 # Idempotency-Key (CHT-2548): the @idempotent route.
 router = APIRouter(route_class=IdempotentRoute)
-
-
-def get_author_name(doc, override: str | None = None) -> str | None:
-    """Get author name, preferring explicit override if provided."""
-    if override is not None:
-        return override
-    author = doc.author
-    if author:
-        return author.name
-    return None
-
-
-def build_document_response(doc, author_name: str | None = None) -> DocumentResponse:
-    """Build a DocumentResponse with author_name from a Document model."""
-    return DocumentResponse(
-        id=doc.id,
-        team_id=doc.team_id,
-        author_id=doc.author_id,
-        author_name=get_author_name(doc, author_name),
-        project_id=doc.project_id,
-        sprint_id=doc.sprint_id,
-        title=doc.title,
-        content=doc.content,
-        icon=doc.icon,
-        created_at=ensure_utc(doc.created_at),
-        updated_at=ensure_utc(doc.updated_at),
-        labels=[
-            LabelResponse(
-                id=label.id,
-                team_id=label.team_id,
-                name=label.name,
-                color=label.color,
-                description=label.description,
-                created_at=ensure_utc(label.created_at),
-            )
-            for label in (doc.labels or [])
-        ],
-    )
 
 
 async def _visible_sprint_or_400(current_user, sprint_id: str):
@@ -150,9 +112,7 @@ async def create_document(
             )
 
     document = await document_service.create(document_in, team_id, current_user.id)
-    response = await fill_principals(build_document_response(document, author_name=current_user.name))
-    await broadcast_document_event(team_id, "created", response.model_dump(mode="json"), project_id=document.project_id)
-    return response
+    return await announce(document, "created", author_name=current_user.name)
 
 
 @reads
@@ -202,7 +162,7 @@ async def list_documents(
         limit=limit,
     )
 
-    return await fill_principals([build_document_response(doc) for doc in documents])
+    return await fill_principals([document_response(doc) for doc in documents])
 
 
 @router.get("/{document_id}", response_model=DocumentResponse)
@@ -213,7 +173,7 @@ async def get_document(document_id: str, current_user: CurrentUser) -> DocumentR
     # A document the caller cannot see answers like a missing one (CHT-1785).
     document = await visible_document(current_user, document_id)
 
-    return await fill_principals(build_document_response(document))
+    return await fill_principals(document_response(document))
 
 
 @router.patch("/{document_id}", response_model=DocumentResponse)
@@ -269,7 +229,6 @@ async def update_document(
     # update: a move can rename it in the same PATCH (PR #452 review).
     old_project_id, old_title = document.project_id, document.title
     document = await document_service.update(document, document_in, current_user.id)
-    response = await fill_principals(build_document_response(document))
     if old_project_id is not None and old_project_id != document.project_id:
         # Moved out of a project: the sockets confined to it drop it
         # (CHT-1840); the "updated" below reaches its new readers. It
@@ -278,8 +237,7 @@ async def update_document(
         await broadcast_document_left_project(
             document.team_id, {"id": document.id, "title": old_title}, project_id=old_project_id,
         )
-    await broadcast_document_event(document.team_id, "updated", response.model_dump(mode="json"), project_id=document.project_id)
-    return response
+    return await announce(document, "updated")
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

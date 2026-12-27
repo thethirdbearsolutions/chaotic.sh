@@ -33,7 +33,7 @@ SETTINGS_KEY = "settings"  # in server.json
 
 @dataclass(frozen=True)
 class Setting:
-    kind: str  # bool | url | proxies | origins | port | days | count | bytes | vapid | keyids | date | text
+    kind: str  # bool | url | proxies | origins | port | days | count | bytes | vapid | keyids | date | s3 | bucket | ascii | text
     default: str  # the server's default, for display only
     help: str
     secret: bool = False
@@ -95,6 +95,19 @@ KNOWN: dict[str, Setting] = {
         "bytes", "1073741824",
         "Most space one project's attachments may take in all, in bytes or as e.g. 5GiB. Past it, new files are "
         "refused; from 90% on, each upload warns. `chaotic project attachments` shows what takes the space."),
+    "CHAOTIC_S3_ENDPOINT": Setting(
+        "s3", "",
+        "Where an S3-compatible storage service answers, to keep attachments in a bucket there instead of on this "
+        "machine's disk. The bucket, the key's id and its secret go with it. Empty: they stay on the disk."),
+    "CHAOTIC_S3_BUCKET": Setting(
+        "bucket", "", "The bucket attachments go in. It must be this server's alone."),
+    "CHAOTIC_S3_ACCESS_KEY_ID": Setting("ascii", "", "The id of a key that may read, write, delete and list there."),
+    "CHAOTIC_S3_SECRET_ACCESS_KEY": Setting("ascii", "", "That key's secret.", secret=True),
+    "CHAOTIC_S3_REGION": Setting(
+        "ascii", "auto", "The bucket's region, as the service calls it. Some, such as Cloudflare R2, take 'auto'."),
+    "CHAOTIC_ATTACHMENT_CACHE_BYTES": Setting(
+        "bytes", "268435456",
+        "Disk space for files read from the bucket lately, in bytes or as e.g. 1GiB. Many read at once may take more."),
     "PUSH_ALLOW_PRIVATE_ENDPOINTS": Setting(
         "bool", "false",
         "Accept push endpoints on loopback, private and link-local hosts (an ntfy on this machine or LAN)."),
@@ -351,13 +364,29 @@ def _date_ok(value: str) -> bool:
     return True
 
 
+_BUCKET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{2,62}")
+S3_NEEDED = ("CHAOTIC_S3_ENDPOINT", "CHAOTIC_S3_BUCKET", "CHAOTIC_S3_ACCESS_KEY_ID", "CHAOTIC_S3_SECRET_ACCESS_KEY")
+
+
+def _s3_endpoint_ok(value: str) -> bool:
+    """The server's rule (app.config): an http(s) origin, no more."""
+    try:
+        url = urlsplit(value)
+        url.port  # raises for one that is none
+    except ValueError:
+        return False
+    return (value.isascii() and value.isprintable() and url.scheme in ("http", "https") and bool(url.hostname)
+            and url.username is None and not url.path.strip("/") and not set("?#") & set(value))
+
+
 def normalize(name: str, value: str) -> tuple[str, str | None]:
     """(the value to store, None) or (value, why it is refused). Never
     puts a secret value in the reason."""
     kind = KNOWN[name].kind if name in KNOWN else "text"
     if not _encodable(value):  # before anything prints or parses it
         return value, f"{name}: the value is not valid UTF-8 text"
-    shown = "the value" if is_secret(name) else repr(value)
+    # Those of the storage are not secret, but its secret is pasted beside them.
+    shown = "the value" if is_secret(name) or kind in ("s3", "bucket", "ascii") else repr(value)
     if kind == "bool":
         lowered = value.strip().lower()
         if lowered in _TRUE:
@@ -388,6 +417,19 @@ def normalize(name: str, value: str) -> tuple[str, str | None]:
         value, problem = _proxies(value)
         if problem:
             return value, f"{name}: {problem}"
+    elif kind == "s3":
+        value = value.strip()
+        if value and not _s3_endpoint_ok(value):
+            # Not shown: it may have been given the key.
+            return value, f"{name} must be like https://s3.example.com, without the bucket"
+    elif kind == "bucket":
+        value = value.strip()
+        if value and not _BUCKET.fullmatch(value):
+            return value, f"{name} must be a bucket's name"
+    elif kind == "ascii":
+        value = value.strip() or KNOWN[name].default
+        if not value.isascii():
+            return value, f"{name} may hold only plain ASCII characters"
     elif kind == "vapid":
         value = value.strip()
         if value and not _vapid_key_ok(value):
@@ -484,7 +526,17 @@ def valid_settings(server_info: dict) -> dict[str, str]:
     reconfigure and install write, so a bad hand-edit can never break
     a service file or stop a server from starting over one entry."""
     bad = set(invalid_settings(server_info))
-    return {name: value for name, value in stored_settings(server_info).items() if name not in bad}
+    return {name: _as_the_server_reads_it(name, value)
+            for name, value in stored_settings(server_info).items() if name not in bad}
+
+
+def _as_the_server_reads_it(name: str, value: str) -> str:
+    """A size or a region written by hand into server.json as `set` would
+    have stored it: the server does not start with "1GiB", nor with an
+    empty region. Everything else it reads as it is."""
+    if name in KNOWN and KNOWN[name].kind in ("bytes", "ascii"):
+        return normalize(name, value)[0]
+    return value
 
 
 def check(server_info: dict, combination: bool = True) -> tuple[list[str], list[str]]:
@@ -552,6 +604,14 @@ def check_combination(settings: dict[str, str], skip: frozenset[str] = frozenset
         if settings.get("MCP_CAPABILITY_URL_ENABLED", KNOWN["MCP_CAPABILITY_URL_ENABLED"].default) != "false":
             warnings.append("OAuth is on and the deprecated capability URL (/mcp/<api-key>) is still served; "
                             "set MCP_CAPABILITY_URL_ENABLED=false once no connector uses it")
+    missing = [name for name in S3_NEEDED if not settings.get(name)]
+    if len(missing) < len(S3_NEEDED) and (missing := [name for name in missing if name not in skip]):
+        warnings.append(f"Attachments go in a bucket, and {' and '.join(missing)} "
+                        f"{'is' if len(missing) == 1 else 'are'} not set: none can be stored, or fetched from there")
+    storage = urlsplit(settings.get("CHAOTIC_S3_ENDPOINT") or "")
+    if storage.scheme == "http" and storage.hostname not in _LOOPBACK_HOSTS:
+        warnings.append("CHAOTIC_S3_ENDPOINT is plain http: attachments cross the network readable. Use https if "
+                        "the service has it")
     retire = settings.get("MCP_LEGACY_RETIRE_DATE")
     if retire and not settings.get("MCP_LEGACY_SHARED_KEY_IDS"):
         warnings.append("MCP_LEGACY_RETIRE_DATE is set but MCP_LEGACY_SHARED_KEY_IDS is not: "

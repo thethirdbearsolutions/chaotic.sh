@@ -19,7 +19,8 @@
  * Pure render functions; issue-detail-view.js owns the data and wiring.
  */
 
-import { escapeHtml, escapeAttr, formatTimeAgo, avatarInitial } from './utils.js';
+import { renderPrincipal, principalInitial, principalTitle } from './principal.js';
+import { escapeHtml, escapeAttr, formatTimeAgo } from './utils.js';
 import { getStatusIcon } from './issue-list.js';
 import { renderCommentContent } from './rich-text.js';
 
@@ -110,20 +111,16 @@ export function renderRelatedWork(issue, subIssues = [], relations = [], { forma
         </section>`;
 }
 
-// No agent/session chip on the timeline: the name is enough here
-// (CHT-2026). Whose agent it is stays on hover.
-const authorTitle = (author) => (author && author.is_agent
-    ? ` title="${escapeAttr(author.owner_name ? `AI agent of ${author.owner_name}` : 'AI agent')}"`
-    : '');
-
+// No agent/session chip on the timeline (CHT-2026): an agent's avatar is
+// square instead, and whose agent it is stays on hover (CHT-1429).
 function renderComment(comment) {
-    const initial = avatarInitial(comment.author_name);
+    const face = principalInitial(comment.author, { name: comment.author_name });
     return `
         <li class="comment timeline-comment">
-            <div class="comment-avatar">${initial}</div>
+            <div class="comment-avatar${face.cls}"${face.title}>${face.face}</div>
             <div class="comment-body">
                 <div class="comment-header">
-                    <span class="comment-author"${authorTitle(comment.author)}>${escapeHtml(comment.author_name || 'User')}</span>
+                    ${renderPrincipal(comment.author, { name: comment.author_name, fallback: 'User', nameClass: 'comment-author', badge: false, avatarElsewhere: true })}
                     <span class="comment-date">${escapeHtml(formatTimeAgo(comment.created_at))}</span>
                 </div>
                 <div class="comment-content markdown-body">${renderCommentContent(comment.content).trim()}</div>
@@ -164,7 +161,7 @@ function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingR
             <span class="timeline-dot" aria-hidden="true"></span>
             <div class="timeline-event-body">
                 <span class="timeline-text">${text}</span>${inline}
-                <span class="timeline-meta">· ${escapeHtml(formatActor(activity))} · ${escapeHtml(formatTimeAgo(activity.created_at))}</span>
+                <span class="timeline-meta">· <span${activity.user?.is_agent ? ` title="${escapeAttr(principalTitle(activity.user))}"` : ''}>${escapeHtml(formatActor(activity))}</span> · ${escapeHtml(formatTimeAgo(activity.created_at))}</span>
                 ${below}
             </div>
         </li>`;
@@ -172,16 +169,28 @@ function renderEvent(activity, { formatText, formatActor, gateShowsIt, awaitingR
 
 /** An approval's note the activity list does not carry, for the same reason. */
 function approvalNotesMissingFrom(activities, ritualStatus) {
-    // By who said what, not by the ritual's name: a rename changes that.
+    // By who said what: a rename changes the ritual's name, so that only
+    // decides between two with the same note.
     const key = (note, name) => `${name || ''}\n${note}`;
-    const logged = new Set((activities || []).filter(approvalNote).map(a => key(approvalNote(a), a.user_name)));
+    // Named as the server names them in the history (CHT-2663).
+    const approver = (a) => a.approved_by_name
+        || (a.approved_by ? null : a.approval_note.startsWith('Nobody else looked at this: ') ? 'Nobody' : 'Deleted user');
+    const logged = (activities || []).filter(approvalNote).map(a => ({ said: key(approvalNote(a), a.user_name), ritual: a.new_value }));
+    // Whether a line of the history is this approval; each line is one only.
+    const take = (r, sameName) => {
+        const said = key(r.attestation.approval_note, approver(r.attestation));
+        const at = logged.findIndex(l => l.said === said && (!sameName || l.ritual === r.name));
+        return at >= 0 && logged.splice(at, 1).length > 0;
+    };
     return ((ritualStatus && ritualStatus.completed_rituals) || [])
-        .filter(r => r.attestation && r.attestation.approval_note && !logged.has(key(r.attestation.approval_note, r.attestation.approved_by_name)))
+        .filter(r => r.attestation && r.attestation.approval_note)
+        .filter(r => !take(r, true))
+        .filter(r => !take(r, false))
         .map(r => ({
             activity_type: 'ritual_approved',
             field_name: r.attestation.approval_note,
             new_value: r.name,
-            user_name: r.attestation.approved_by_name || null,
+            user_name: approver(r.attestation),
             user: r.attestation.approver || null,
             created_at: r.attestation.approved_at,
         }));

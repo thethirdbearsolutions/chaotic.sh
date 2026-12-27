@@ -24,6 +24,7 @@
 package sh.chaotic.api.models
 
 import sh.chaotic.api.models.ApprovalMode
+import sh.chaotic.api.models.PrincipalSummary
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
@@ -42,7 +43,9 @@ import kotlinx.serialization.encoding.Encoder
  * @param identifier 
  * @param title 
  * @param since 
+ * @param requestedBy 
  * @param requestedByName 
+ * @param requester 
  */
 @Serializable
 
@@ -63,8 +66,14 @@ data class AwaitingHuman (
     @SerialName(value = "since")
     val since: kotlin.String? = null,
 
+    @SerialName(value = "requested_by")
+    val requestedBy: kotlin.String? = null,
+
     @SerialName(value = "requested_by_name")
-    val requestedByName: kotlin.String? = null
+    val requestedByName: kotlin.String? = null,
+
+    @SerialName(value = "requester")
+    val requester: PrincipalSummary? = null
 
 ) {
 

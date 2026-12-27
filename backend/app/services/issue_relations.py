@@ -1,8 +1,9 @@
 """Links between tickets: blocks, duplicates and relates to.
 
 A pair of tickets has one row each way at most. A specific relation
-(blocks, duplicates) replaces a plain relates_to, and no set of BLOCKS
-rows may form a cycle, since every ticket in one would wait for ever.
+(blocks, duplicates) replaces a plain relates_to. No set of BLOCKS rows
+may form a cycle, since every ticket in one would wait for ever, nor any
+of DUPLICATES rows, since no ticket in one would be left to do the work.
 Cross references are the relates_to rows made from identifiers named in
 a description or comment.
 """
@@ -14,16 +15,31 @@ from oxyde import execute_raw, IntegrityError, Q
 from oxyde.db.transaction import get_active_transaction
 
 from app.db.transactions import atomic, take_writer_lock
-from app.enums import IssueRelationType
+from app.enums import IssueRelationType, IssueStatus
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueRelation
 from app.oxyde_models.project import OxydeProject
 from app.schemas.issue import IssueRelationCreate
 from app.utils.markdown import strip_code_spans
 
 
+class RelationAcrossTeamsError(Exception):
+    """The tickets are in projects of different teams."""
+
+    def __init__(self):
+        super().__init__("Cannot create relations between issues in different teams")
+
+
+class RelationToItselfError(Exception):
+    """A ticket can't block, duplicate or relate to itself (CHT-298)."""
+
+    def __init__(self):
+        super().__init__("An issue cannot have a relation to itself")
+
+
 class RelationCycleError(Exception):
-    """Creating the relation would close a BLOCKS cycle (CHT-298), or the
-    BLOCKS graph is too large to check (possible pre-existing cycle)."""
+    """Creating the relation would close a cycle of BLOCKS (CHT-298) or of
+    DUPLICATES (CHT-2718), or there are too many of them to check (possible
+    pre-existing cycle)."""
 
 
 class RelationConflictError(Exception):
@@ -43,42 +59,65 @@ class RelationConflictError(Exception):
 
 
 # Issue Relations
-BLOCKS_GRAPH_LIMIT = 5000
+GRAPH_LIMIT = 5000
 
 
-async def _reject_blocking_cycle(issue_id: str, related_issue_id: str) -> None:
+async def _refuse_cycle(issue_id: str, related_issue_id: str, kind: IssueRelationType) -> None:
     """A new "X blocks Y" edge closes a cycle iff Y already
     (transitively) blocks X -- and any BLOCKS cycle is a permanent
     deadlock, because list_ready_issues treats an issue with a
     non-DONE incoming BLOCKS as never-ready, so no issue in the cycle
-    can ever start (CHT-298). Walk the existing BLOCKS graph forward
-    from Y; if it reaches X, refuse. Visited-guarded and bounded so
-    pre-existing corruption cannot loop forever.
+    can ever start (CHT-298). So does a new "X duplicates Y": each is
+    closed in favour of the next, and nothing open is left for the work
+    (CHT-2718). A relates_to closes nothing. Walk the existing graph of
+    this kind forward from Y; if it reaches X, refuse. Visited-guarded and
+    bounded so pre-existing corruption cannot loop forever.
 
     The edge list is fetched in one query and walked in memory: this
     runs under the database-wide writer lock (every other writer
     waits behind it), so the walk must not cost a round trip per
     node."""
+    if kind == IssueRelationType.RELATES_TO:
+        return
     edges = await OxydeIssueRelation.objects.filter(
-        relation_type=IssueRelationType.BLOCKS,
+        relation_type=kind,
     ).values_list("issue_id", "related_issue_id").all()
-    blocks: dict[str, list[str]] = {}
-    for blocker, blocked in edges:
-        blocks.setdefault(blocker, []).append(blocked)
+    ahead: dict[str, list[str]] = {}
+    for source, target in edges:
+        ahead.setdefault(source, []).append(target)
     frontier = [related_issue_id]
     visited: set[str] = set()
     while frontier:
-        if len(visited) > BLOCKS_GRAPH_LIMIT:
+        if len(visited) > GRAPH_LIMIT:
             raise RelationCycleError(
-                "Blocks graph too large to validate (possible pre-existing cycle)"
+                f"Too many tickets are linked by '{kind.value}' to check that this one closes no circle"
             )
         node = frontier.pop()
         if node == issue_id:
-            raise RelationCycleError("Cannot create relation: would close a blocking cycle")
+            if kind == IssueRelationType.BLOCKS:
+                raise RelationCycleError("Cannot create relation: would close a blocking cycle")
+            raise RelationCycleError(await _already_its_duplicate(issue_id, related_issue_id, ahead))
         if node in visited:
             continue
         visited.add(node)
-        frontier.extend(blocks.get(node, ()))
+        frontier.extend(ahead.get(node, ()))
+
+
+async def _already_its_duplicate(issue_id: str, related_issue_id: str, ahead: dict[str, list[str]]) -> str:
+    """Why the issue can't be a duplicate of the other one, and which of
+    them to keep. Names only those two: whoever asks may not see the
+    tickets between them. That there are some does show, as it does when
+    a circle of blocks is refused."""
+    both = {i.id: i for i in await OxydeIssue.objects.filter(id__in=[issue_id, related_issue_id]).all()}
+    ours, other = both[issue_id].identifier, both[related_issue_id].identifier
+    direct = issue_id in ahead[related_issue_id]
+    through = "" if direct else " through one or more other tickets"
+    undo = "If it's the other way round, remove that link first." if direct else (
+        "If that's wrong, remove one of the links between them first.")
+    # Not the one to keep if it's closed, or is a duplicate itself.
+    closed = both[issue_id].status in (IssueStatus.DONE, IssueStatus.CANCELED)
+    keep = "" if closed or issue_id in ahead else f" Keep {ours} open until the work is done."
+    return f"{other} is already a duplicate of {ours}{through}, so {ours} can't be a duplicate of {other}.{keep} {undo}"
 
 
 async def _drop_reverse_relates_to(issue_id: str, related_issue_id: str) -> None:
@@ -101,7 +140,9 @@ async def create_relation(
     issue_id: str, relation_in: IssueRelationCreate
 ) -> OxydeIssueRelation:
     """Create a relationship between two issues, idempotently, refusing
-    a BLOCKS edge that would close a cycle.
+    one across teams, one to itself, and a BLOCKS or DUPLICATES edge that
+    would close a cycle. The caller has loaded both: one that is missing is not refused
+    here.
 
     The (issue_id, related_issue_id) pair has a UNIQUE constraint, and
     common CLI flows (e.g. `issue update --blocked-by X` re-run against
@@ -129,6 +170,15 @@ async def create_relation(
         # The callers all come without one, and an outer one would keep
         # every other writer waiting for longer than the walk takes.
         raise RuntimeError("create_relation must open its own transaction (CHT-1311)")
+    # Before the lock: a ticket never changes teams.
+    projects = await OxydeIssue.objects.filter(
+        id__in=[issue_id, relation_in.related_issue_id],
+    ).values_list("project_id", flat=True).all()
+    teams = await OxydeProject.objects.filter(id__in=list(set(projects))).values_list("team_id", flat=True).all()
+    if len(set(teams)) > 1:
+        raise RelationAcrossTeamsError
+    if issue_id == relation_in.related_issue_id:
+        raise RelationToItselfError
     async with atomic():
         await take_writer_lock()
         # The duplicate check comes before the walk: a re-run of the
@@ -153,8 +203,7 @@ async def create_relation(
             # the two cannot sit side by side, and returning the old
             # row unchanged told the caller a block had been set when
             # it had not.
-            if requested == IssueRelationType.BLOCKS:
-                await _reject_blocking_cycle(issue_id, relation_in.related_issue_id)
+            await _refuse_cycle(issue_id, relation_in.related_issue_id, requested)
             await OxydeIssueRelation.objects.filter(id=existing.id).update(
                 relation_type=requested,
             )
@@ -171,8 +220,7 @@ async def create_relation(
             ).first()
             if reverse is not None:
                 return reverse
-        if relation_in.relation_type == IssueRelationType.BLOCKS:
-            await _reject_blocking_cycle(issue_id, relation_in.related_issue_id)
+        await _refuse_cycle(issue_id, relation_in.related_issue_id, requested)
         try:
             created = await OxydeIssueRelation.objects.create(
                 issue_id=issue_id,
@@ -317,38 +365,36 @@ async def list_relations(
             params,
         )
 
-    outgoing_rows = await with_other_issue("issue_id", "related_issue_id")
-    incoming_rows = await with_other_issue("related_issue_id", "issue_id")
-    relations = []
+    return [
+        _seen(row, incoming, identifier=row["rel_identifier"], title=row["rel_title"], status=row["rel_status"])
+        for incoming, rows in (
+            (False, await with_other_issue("issue_id", "related_issue_id")),
+            (True, await with_other_issue("related_issue_id", "issue_id")),
+        )
+        for row in rows
+    ]
 
-    for row in outgoing_rows:
-        relations.append({
-            "id": row["id"],
-            "issue_id": row["issue_id"],
-            "related_issue_id": row["related_issue_id"],
-            "relation_type": row["relation_type"].lower(),
-            "direction": "outgoing",
-            "created_at": row["created_at"],
-            "related_issue_identifier": row["rel_identifier"],
-            "related_issue_title": row["rel_title"],
-            "related_issue_status": row["rel_status"],
-        })
 
-    for row in incoming_rows:
-        display_type = row["relation_type"].lower()
-        if display_type == "blocks":
-            display_type = "blocked_by"
+def seen_from(issue_id: str, relation: OxydeIssueRelation, other: OxydeIssue) -> dict:
+    """One relation of the issue as `list_relations` gives it. `other` is
+    the ticket at its other end."""
+    row = {**dict(relation), "relation_type": IssueRelationType(relation.relation_type).name}
+    return _seen(row, relation.issue_id != issue_id, identifier=other.identifier, title=other.title, status=other.status)
 
-        relations.append({
-            "id": row["id"],
-            "issue_id": row["related_issue_id"],
-            "related_issue_id": row["issue_id"],
-            "relation_type": display_type,
-            "direction": "incoming",
-            "created_at": row["created_at"],
-            "related_issue_identifier": row["rel_identifier"],
-            "related_issue_title": row["rel_title"],
-            "related_issue_status": row["rel_status"],
-        })
 
-    return relations
+def _seen(row: dict, incoming: bool, *, identifier: str, title: str, status) -> dict:
+    """A relation from the side of one of its tickets, with what the other
+    one is called."""
+    ours, other = ("related_issue_id", "issue_id") if incoming else ("issue_id", "related_issue_id")
+    relation_type = row["relation_type"].lower()
+    return {
+        "id": row["id"],
+        "issue_id": row[ours],
+        "related_issue_id": row[other],
+        "relation_type": "blocked_by" if incoming and relation_type == "blocks" else relation_type,
+        "direction": "incoming" if incoming else "outgoing",
+        "created_at": row["created_at"],
+        "related_issue_identifier": identifier,
+        "related_issue_title": title,
+        "related_issue_status": status,
+    }

@@ -50,6 +50,17 @@ export async function api<T>(method: string, path: string, body?: unknown, more:
     const detail = (await res.json().catch(() => null))?.detail;
     throw refusal(res.status, detail, Number(res.headers.get('Retry-After')) || undefined);
 }
+/** The bytes of a file on a ticket. It takes an id and makes the address itself, so the token can't go anywhere else. */
+export async function file(id: string): Promise<Blob> {
+    ours ??= token.get();
+    if (token.changed()) throw new Refusal('Somebody else has signed in.', 401, 'someone_else');
+    let res: Response;
+    try {
+        res = await fetch(`/api/attachments/${encodeURIComponent(id)}/content`, { headers: { Authorization: `Bearer ${token.get()}` }, signal: AbortSignal.timeout(4 * PATIENCE) });
+        if (res.ok) return await res.blob();
+    } catch { throw new Refusal('The server can’t be reached.'); }
+    throw refusal(res.status, (await res.json().catch(() => null))?.detail);
+}
 /** It isn't there: an answer, not a failure. */
 export const orNull = (e: unknown) => { if (e instanceof Refusal && e.status === 404) return null; throw e; };
 /** What the server said no with. */

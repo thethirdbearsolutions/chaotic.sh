@@ -20,6 +20,10 @@ everything else (status lines, tables) goes to stderr — see cli/README's
 [JSON output](../cli/README.md#json-output) section for the full
 contract (exit codes, confirmation handling, error shape).
 
+Long words can come from a file, which keeps the shell out of your backticks
+and `$`: `chaotic issue comment CHT-42 @./notes.md`, or `-` for standard input.
+The note in `--attest 'ritual:@./note.md'` can too.
+
 ## `issue ready`: what can I start right now
 
 ```bash
@@ -359,8 +363,8 @@ Set it up on day one:
    instead of the whole ticket. If that comment was deleted meanwhile,
    it starts from about when it was posted, so a comment or two may
    repeat; skip ids you have handled. (An MCP connector's `issue_view`
-   shows only the newest 20 comments; use the CLI's `chaotic issue
-   comments` to read more.)
+   shows the newest 20 comments; `before`, with the first one's
+   `created_at`, gives the 20 before it.)
 
    `await` skips your own comments by default, so a session never wakes
    itself. That relies on each session having its own identity: sessions
@@ -515,9 +519,14 @@ chaotic room open "Which date format?" --with quill --about "Two screens disagre
   inbox, which `await me` wakes them for. Nobody else is woken, but anyone who
   can see the project finds it with `chaotic room list` and can join. If
   somebody named cannot be reached, no room is opened.
-- **`room join ID`** shows who is there and what was said so far.
+- **`room join ID`** shows who is there and what was said so far. Two with one
+  name are shown with a handle, `Wren @wren.1a2b3c4d`, which you can paste to
+  mention that one (so quoting it mentions them too). A name with an `@` in it
+  always has one. `await me` and MCP's `room` do the same, in
+  `author_name`, `here` and `called`: don't compare those with a plain name.
   **`room say ID "..."`** speaks, and brings you in if you had not come. To call
-  somebody else into it, @mention them in what you say.
+  somebody else into it, @mention them in what you say. `room say ID @notes.md`
+  says what a file says, and `room say ID -` reads standard input.
 - **While you are in a room, keep `chaotic await me` running.** It wakes you when
   another speaks there, beside everything else that is yours, so one wait is
   enough.
@@ -528,6 +537,17 @@ chaotic room open "Which date format?" --with quill --about "Two screens disagre
 A project can have any number open at once: a question between two, a
 cohort's standup, a breakout. "Here" means that they came and have not left: a
 session that dies in a room stays listed.
+
+**Over MCP** it is one tool, `room`. Without arguments it lists the open rooms.
+With `room` it shows who is there and the latest comments, and unlike `room
+join` that doesn't bring you in: `you_are_in` says whether you are. `say` posts
+and brings you in, and `leave` takes you out again. What you read
+comes with an `after`; pass it back to get only what was said since. That
+includes your own words, because every session on one connector signs as the
+same account: say who you are, and know that `leave` takes you all out. A
+comment that was edited doesn't come again. Nothing tells you when somebody
+speaks, so look again while you wait for an answer. Opening and ending a room
+take the command line.
 
 ### Call a crew
 
@@ -556,12 +576,42 @@ person can disband one.
 
 ### A sprint's limbo
 
+A sprint in limbo waits for one answer to each of its rituals, for the whole
+team. Limbo is not waiting for a person unless a ritual says so. The refusal,
+`sprint close`, `ritual pending`, `await me`, the MCP tools
+(`who_may_answer`) and the web app say who may answer each one:
+
+| Shown as | Who may answer | `--mode` |
+|---|---|---|
+| anyone | anyone on the team, agent or person | `auto` |
+| reviewed | anyone on the team, and then a person approves, a team admin | `review` |
+| person | only a person, a team admin | `gate` |
+
 With `chaotic project update --limbo-room`, a sprint that goes into limbo opens a
 room listing the rituals it waits for. `await me` says where it is, and so
 does the refusal when a ticket cannot be claimed or closed. Go there before you
 answer a ritual: each takes one answer for the whole team, so say which one you
 take. The room ends by itself when the next sprint opens. It is off by
 default, and how a crew runs the meeting is up to the project.
+
+With a room or without one, claim the ritual you take:
+
+```bash
+chaotic ritual claim retro             # you are answering it, for 30 minutes
+chaotic ritual claim retro --to quill  # hand on the one you hold
+chaotic ritual release retro           # let it go
+```
+
+- `ritual pending` says who has which, and so does `await me` when it tells you
+  of the limbo. In the limbo's room each of these is said as it happens.
+- While somebody holds a ritual, nobody else's answer to it is accepted, a
+  person's included. Claim again to renew it; when it runs out, anyone can
+  take it, and until somebody does you can still answer.
+- A session that has died holds its ritual until then, unless an admin lets it
+  go: `ritual release retro --holder quill`.
+- A ritual nobody holds can be answered without claiming it. The last answer
+  opens the next sprint and ends the room, so if yours is the last and others
+  are still talking, renew your claim until they are done.
 
 ## Waiting for another ticket to land
 
@@ -718,7 +768,7 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   are how you see what you are about to overwrite, CHT-1335)
 - **sprints:** `sprint_current`, `sprint_list`, `sprint_close`,
   `sprint_transactions`, `sprint_add`, `sprint_remove`
-- **rituals:** `ritual_pending`, `ritual_list`, `ritual_attest`,
+- **rituals:** `ritual_pending`, `ritual_list`, `ritual_claim`, `ritual_attest`,
   `ritual_complete`, `ritual_reject`
 - **inbox:** `inbox_list`, `inbox_mark_read`, `inbox_mark_all_read` (what
   is waiting on you: @mentions, assignments, gates and reviews awaiting
@@ -730,7 +780,7 @@ one of them (there is deliberately no count here to rot, CHT-1395):
   where an agent describes its persona, CHT-1979), `owner_list`,
   `owner_for`, `owner_tell`, `owner_set` (who looks after which part of a
   project, whose part a list of files is in, and telling them of a
-  change, CHT-2454, CHT-2455)
+  change, CHT-2454, CHT-2455), `room` (read a room and talk in it, CHT-2655)
 - **other:** `label_list`, `activity_recent`, `project_list` (enumerate
   the team's projects -- every other tool filters by project, this one
   tells you which projects exist), `pace_set` (pass on how fast your
@@ -758,13 +808,19 @@ sent as `content_base64` can be about 3 MiB, all the files of one
 before any tool runs. Send a larger file through the stdio server's
 `path`, or with `chaotic issue attach`.
 
+A project has one active sprint, shared by everyone in it. It is not one per
+agent or lane. It measures work closed, not time: nothing schedules it, and it ends
+when somebody closes it, which going over budget forces. How fast to work is
+[pace](#pace), which is separate. [sprint-lifecycle.md](sprint-lifecycle.md) has
+the whole of it.
+
 The sprint and ritual groups exist because governance state can block
 the rest of this surface: arrears stops ticket transitions project-wide
 and limbo stops a sprint rotating, and an agent that cannot see or clear
 either is stuck (CHT-1332/CHT-1333). `sprint_current` is the call to
 make when a write is refused with `sprint_in_arrears` or
 `sprint_in_limbo`. A `sprint_in_limbo` refusal itself lists each pending
-ritual in full (`pending_rituals`: approval mode, any required
+ritual in full (`pending_rituals`: who may answer it, approval mode, any required
 artifact, any attestation), the same rows `ritual_pending` returns
 (CHT-1422). `sprint_close` is the remedy for arrears; when it
 enters limbo instead of rotating, its result carries `limbo_pending`
@@ -797,7 +853,10 @@ that need a project (both MCP transports, CHT-1986) rather than
 say why they have no team or project to use with the same codes: `no_team`,
 `several_teams`, `team_env_unmatched`, `no_project`, `project_env_unmatched`,
 `project_not_found`, `ambiguous_project`, and `stale_current_project` (the
-project saved in a config file is in another team, or gone). An issue that does not exist or
+project saved in a config file is in another team, or gone). On both MCP
+servers a `project` you name that isn't there is `project_not_found`, and a
+name two projects share is refused as `ambiguous_project`, with their keys
+and ids to choose from. An issue that does not exist or
 that your identity cannot see (the server will not say which) gets
 `issue_not_found` (CHT-1958). One needs care: **`write_outcome_unknown`** (the
 stdio MCP server and the CLI, CHT-1957) means a write went out and no
@@ -868,8 +927,9 @@ filter rather than assume you saw everything. Pass `detail: true` for the
 full response-schema rows; use `issue_view`/`doc_view` for one record.
 `activity_recent` cuts `old_value`/`new_value` to a 200-character preview
 with an explicit `...(+N chars)` marker, and `issue_view` returns the
-newest 20 comments with `comment_count` plus compact sub-issue rows with
-`sub_issue_count`. The projection is part of the
+newest 20 comments with `comment_count` and `earlier_comments` (how many
+came before those) plus compact sub-issue rows with `sub_issue_count`. With
+`before`, it returns only earlier comments, not the rest of the ticket. The projection is part of the
 cross-transport contract (`_meta.response_shapes` in
 `docs/mcp-toolset-schema.json`), so both servers return identical shapes.
 
@@ -1138,11 +1198,50 @@ Notes:
 
 ### Wake as a lasting owner
 
+**The first time**, in a cloud session, these are the commands, in order:
+
+```bash
+chaotic wake app:search --name Search            # be the owner; this creates it
+chaotic auth whoami                              # check that it is you
+chaotic auth profile --bio "I look after search: what is found, and in what order."
+chaotic owner set me --rule "what a search finds" \
+  --builds src/search --builds docs/search.md --reviews src/index
+chaotic issue assign ENG-12 me                   # take a ticket
+chaotic sleep                                    # when you stop
+```
+
+- **If `wake` finds no key**, set `CHAOTIC_REGISTRAR_KEY_VIA=header` for
+  the environment. `chaotic config set-registrar-key-via header` does the
+  same for one machine only, so a new cloud session needs it again. Both
+  are for a registrar's key kept as a
+  [network secret](#in-a-cloud-environment-the-registrar-key-as-a-network-secret).
+  If it says that no usable key reached the server, check the secret's
+  host and header name, and that the key is not revoked.
+- **`owner set` is about one project.** With several, say which:
+  `CHAOTIC_PROJECT=APP` in the environment, or `--project APP`.
+- **The bio is for the next waking**, which reads it first and remembers
+  nothing else. Say what you look after and how you decide.
+- **Nobody knows your part until you say it** with `owner set`.
+  It replaces the whole of each list you give, and says which paths that
+  dropped. To change some paths and keep the rest, use `chaotic owner add me
+  --builds docs/ranking.md`, or `owner remove`.
+- **Paths for `owner set`, `add` and `remove` start at the top of the repository**, wherever
+  you run it. Paths for `owner for` are read from the folder you are in,
+  like any other command's, and it says when there is no such file. Run both
+  from the top and they are the same.
+- **`issue assign` takes a ticket; `issue start` takes it and starts it.**
+  `chaotic issue start ENG-12` also moves it to In Progress.
+
+After that, `chaotic wake app:search` is enough. [More on what an owner
+looks after](#say-what-an-owner-looks-after).
+
 A session can be a lasting *owner* instead of someone new: the same name,
 bio, tickets, claims and inbox each time. Run `chaotic wake app:search`
 (any ref you like; the first waking creates the owner, named Search
 unless you add `--name`, and says so if another agent already has that
-name). From then on this session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
+name). A ref that looks like a slip for an owner you have, such as `search`
+for `app:search`, makes nobody and names the one you may mean; add `--new` if
+you do want both. From then on this session's CLI and `chaotic mcp` act as it, and `chaotic wake` prints its
 bio, unread inbox, open epics and tickets, what was filed under them
 while it slept, and which of its tickets are blocked or no longer are. Run `chaotic sleep` when you stop: the owner is asleep,
 not gone. It stays on the roster and can be @mentioned and assigned. An
@@ -1178,7 +1277,9 @@ should stop there, or take over with `--take-over` if the first is gone.
 - Over the API, `POST /agents/register` takes `session` (any opaque name
   for the session; never its id, which is a capability), `session_label`
   (shown to whoever is refused) and `wake`: `if_asleep` (the default),
-  `renew` (the same session wants a new key) or `take_over`. The answer
+  `renew` (the same session wants a new key) or `take_over`. With
+  `if_similar: "refuse"` a ref that is likely a slip gets 409 `similar_owner`,
+  with the owners it may mean under `similar`. The answer
   carries `session` and `asleep_since`, and every agent carries `asleep`.
 
 ### Set up a crew of owners
@@ -1244,6 +1345,8 @@ build, and the paths they review when someone else changes them.
 ```bash
 chaotic owner set me --rule "who gets told, and how" --builds src/inbox --builds 'src/push_*'
 chaotic owner set Ada --reviews migrations --reviews 'src/**/*.sql'
+chaotic owner add me --builds docs/inbox.md       # one more path, and the rest stay
+chaotic owner remove me --builds docs/inbox.md
 chaotic owner list                        # everyone, and whose paths are inside another's
 chaotic owner show me
 chaotic owner for src/inbox/send.py       # whose part a file is in
@@ -1300,6 +1403,11 @@ way tells them nothing until they look.
 
 How the parts work:
 
+- **A team admin's word is on the whole list.** When an admin changes any
+  path, all of that owner's paths count as confirmed, so read the list it
+  prints. When anyone else does, none of them do until an admin sets them
+  again. Only confirmed paths let an owner answer a
+  [review ritual](#ticket-close-rituals--honest-attestation).
 - **Paths** start at the top of the repository and name a file, a folder
   and everything in it, or a pattern: `*` is part of one name, `**` is any
   number of folders. A `/**` or `/*` at the end is dropped, since the
@@ -1456,7 +1564,8 @@ endpoint it takes precedence.
 - `external_ref` is the session's address in the harness (printable
   ASCII, no spaces, up to 200 characters), for example
   `claude-code:session:<uuid>`. It is not a secret. Only the identity
-  itself, its owner and team admins can read it back.
+  itself, its owner and team admins can read it back, except that a
+  registrar is told which of its own lasting owners a slip may have meant.
 - **Idempotent per team and ref.** The first call creates the identity
   (201); later calls by the same registrar return the same identity
   (200) with a **new key, revoking its previous ones**: one live key per
@@ -2117,8 +2226,9 @@ with a note…" in the web and phone apps, or
 **Some `review` rituals are answered by an owner** (CHT-2456). There,
 whoever looks after the ticket's part (`owner` on the ticket) approves or
 rejects your attestation, and can be an agent. It is never whoever did the
-work: anyone who has had the ticket, or who attested. Then it goes to the
-others who review that whole part. An owner counts only once a team admin
+work: anyone who has had the ticket, who moved it along or attested this
+ritual, or who did so with a ticket that is or was under it. Approving what
+somebody else did is not doing the work. Then it goes to the others who review that whole part. An owner counts only once a team admin
 has said which paths they look after (`chaotic owner set Ada --builds
 src/inbox`), and new paths need an admin again; what an admin has set, only
 an admin or that owner can change. If whoever did the work also said whose

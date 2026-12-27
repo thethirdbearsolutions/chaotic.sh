@@ -3,10 +3,10 @@
  * can skip. All the judging is here, in functions of the data alone.
  */
 import type { Activity, Approval, Comment, Entry, Issue, Person, Principal, Project, Sprint } from './types.ts';
-import { count, lasting, plain, points, priorityRank, when } from './words.ts';
+import { count, lasting, plain, points, priorityRank, statusName, when } from './words.ts';
 
 export interface World {
-    me: string; projects: Project[]; people: ReadonlyMap<string, Person>; issues: ReadonlyMap<string, Issue>; sprints: Sprint[];
+    me: string; projects: Project[]; people: ReadonlyMap<string, Person>; /** Those no longer on the roster too. */ known: ReadonlyMap<string, { name: string; is_agent: boolean }>; issues: ReadonlyMap<string, Issue>; sprints: Sprint[];
     comments: ReadonlyMap<string, Comment[]>; inbox: Entry[];
     /** What waits for you to approve, and what waits for anybody. */ approvals: ReadonlyMap<string, Approval[]>; waiting: ReadonlyMap<string, Approval[]>;
     /** Every comment in the team since then is here. Of older ones, some are. */ heard: string;
@@ -24,7 +24,7 @@ export interface Line {
     who: string | null; issue?: Issue; entries: Entry[]; fresh: boolean;
     /** Said to you: shown first, in full. */ words?: Words; said?: (Words & { issue: Issue })[];
     /** Remembered when it's put away, for it stays away until it would be about something else. */ asides?: string[]; /** When it was last about something new. */ news?: string;
-    project?: Project; sprint?: Sprint; report?: Report; sections?: Section[];
+    /** The document it's about. */ paper?: string; project?: Project; sprint?: Sprint; report?: Report; sections?: Section[];
 }
 export interface Words { by: string | null; text: string; at: string; asks: boolean }
 
@@ -32,14 +32,16 @@ const HOUR = 3600e3;
 const age = (at: string) => Date.now() - Date.parse(at);
 const open = (i: Issue) => i.status !== 'done' && i.status !== 'canceled';
 /** People leave the roster, and so do agents nobody has used for a week. What they did still says which they were. */
-const agent = (w: World, id: string | null, as?: Principal | null) => !!id && (w.people.get(id)?.is_agent ?? !!as?.is_agent);
-const nameOf = (w: World, id: string | null, name?: string | null) => (id && w.people.get(id)?.name) || name || 'Someone';
+const agent = (w: World, id: string | null, as?: Principal | null) => !!id && (w.known.get(id)?.is_agent ?? !!as?.is_agent);
+const nameOf = (w: World, id: string | null, name?: string | null) => (id && w.known.get(id)?.name) || name || 'Someone';
 /** Whose name it is, where that's all there is to go by. `likely` settles it between two of one name. */
-export function byName(people: ReadonlyMap<string, Person>, name: string, likely?: string | null): string | null {
-    if (likely && people.get(likely)?.name === name) return likely;
-    const all = [...people.values()].filter((p) => p.name === name);
-    return all.length === 1 ? all[0].user_id : null;
+export function byName(w: Pick<World, 'people' | 'known'>, name: string, likely?: string | null): string | null {
+    if (likely && w.known.get(likely)?.name === name) return likely;
+    const called = (all: ReadonlyMap<string, { name: string }>) => [...all].filter(([, p]) => p.name === name), here = called(w.people), all = here.length ? here : called(w.known);
+    return all.length === 1 ? all[0][0] : null;
 }
+/** Who waits for your approval. An older server gives no id; a notice that asks for a review is from whoever attested. */
+export const asker = (w: Pick<World, 'people' | 'known'>, a: Approval, issue: Issue, notice?: Entry) => a.requested_by ?? (notice?.kind === 'review_requested' ? notice.source_user_id : null) ?? byName(w, a.requested_by_name, issue.assignee_id);
 /**
  * Does it want something from you? A guess, so it errs towards yes, and what it
  * says no to is still shown as having been said to you, never as skippable.
@@ -54,6 +56,13 @@ export function asks(text: string | null) {
 /** Does it speak to somebody, and not to you? */
 const elsewhere = (w: World, text: string) => { const to = [...text.matchAll(/(?<![\w.])@([\w.:-]*\w)/g)].map((m) => m[1].toLowerCase()), me = w.people.get(w.me)?.mention_handle?.toLowerCase(); return to.length > 0 && !(me && to.includes(me)); };
 export const unplaced = (i: Issue) => i.status === 'backlog' && i.priority === 'no_priority' && !i.assignee_id && i.issue_type !== 'epic';
+/** What a row in triage says of a ticket: nothing while it's new. Thrown away or finished isn't placed. */
+export const markOf = (i: Issue) => (unplaced(i) ? null : i.status === 'backlog' ? 'Placed' : statusName[i.status]);
+/** How many are left to place, of those shown and of them all. */
+export function leftToPlace(shown: Issue[], all: number, filtered: boolean) {
+    const n = shown.filter(unplaced).length;
+    return filtered ? `${n} of ${all} to place` : all ? `${all} to place` : shown.length ? 'None left to place' : '';
+}
 
 // ---- did the work go where you asked? ----------------------------------------------
 export interface Report { asked: Issue[]; unasked: Issue[]; doing: Issue[]; goals: { epic: Issue; done: number; doing: number }[]; drifting: boolean }
@@ -145,22 +154,22 @@ export function desk(w: World): Line[] {
     }
     // Every notice about one ticket is one line.
     const by = new Map<string, Entry[]>();
-    for (const e of w.inbox) { const k = (e.issue_id && w.issues.has(e.issue_id) ? e.issue_id : e.id); (by.get(k) ?? by.set(k, []).get(k)!).push(e); }
+    for (const e of w.inbox) { const k = (e.issue_id && w.issues.has(e.issue_id) ? e.issue_id : e.document_id && e.document_title ? e.document_id : e.id); (by.get(k) ?? by.set(k, []).get(k)!).push(e); }
     for (const all of by.values()) all.sort((a, b) => b.created_at.localeCompare(a.created_at));
     // What waits for your approval, whether or not you were ever told.
     for (const [id, [a]] of w.approvals) {
         const issue = w.issues.get(id), entries = by.get(id) ?? [], e = entries.find((x) => x.ritual_id === a?.ritual_id && x.source_user_id);
         if (!issue || !a) continue;
-        const who = e?.source_user_id ?? byName(w.people, a.requested_by_name, issue.assignee_id);
-        add({ id, part: 'needs', kind: 'approve', issue, entries, who, at: a.requested_at ?? e?.created_at ?? issue.updated_at, title: issue.title, line: idle(who) ? `${a.requested_by_name} is stopped until you decide` : `${a.requested_by_name} asks for your approval` });
+        const who = asker(w, a, issue, e);
+        add({ id, part: 'needs', kind: 'approve', issue, entries, who, at: a.requested_at ?? e?.created_at ?? issue.updated_at, title: issue.title, line: idle(who) ? `${a.requested_by_name} asks for your approval, with nothing else on` : `${a.requested_by_name} asks for your approval` });
     }
     for (const [id, entries] of by) {
         if (had.has(id)) continue;
         const issue = w.issues.get(id), mine = !!issue && issue.assignee_id === w.me && open(issue);
         const said = (e: Entry): Words => ({ by: e.source_user_id, text: e.body ?? '', at: e.created_at, asks: asks(e.body) }), who = (e: Entry) => nameOf(w, e.source_user_id, e.source_user_name);
-        const line = (e: Entry, more: Pick<Line, 'part' | 'kind' | 'line'> & Partial<Line>, to = lines) => add({ id, issue, entries, who: e.source_user_id, at: e.created_at, title: issue?.title ?? e.title, ...more }, to);
+        const line = (e: Entry, more: Pick<Line, 'part' | 'kind' | 'line'> & Partial<Line>, to = lines) => add({ id, issue, entries, who: e.source_user_id, at: e.created_at, title: issue?.title ?? e.document_title ?? e.title, paper: !issue && e.document_title ? e.document_id! : undefined, ...more }, to);
         const speaks = (e: Entry) => ({ kind: 'question', line: `${who(e)}: ${plain(e.body ?? '')}`, words: said(e), asides: mine ? heardOut(id) : [] }) as const;
-        const mentions = entries.filter((e) => e.kind === 'mention' && !answered(w, id, e.created_at)), mention = mentions.find((e) => mine || asks(e.body) || !agent(w, e.source_user_id));
+        const mentions = entries.filter((e) => e.kind === 'mention' && !answered(w, id, e.created_at)), mention = mentions.find((e) => mine || asks(e.body) || !agent(w, e.source_user_id, e.source_user));
         let e: Entry | undefined;
         if ((e = entries.find((x) => x.kind === 'sprint_ritual'))) line(e, { part: 'needs', kind: 'notice', line: plain(e.body ?? '') || e.title });
         else if ((e = entries.find((x) => x.kind === 'gate_rejected' && x.state !== 'resolved'))) line(e, { part: 'needs', kind: 'back', line: `${who(e)} sent it back: ${plain(e.body ?? '')}`, words: said(e) });

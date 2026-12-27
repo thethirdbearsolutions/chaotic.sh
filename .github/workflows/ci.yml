@@ -1,6 +1,7 @@
 name: CI
 
-# By hand and at a release, not on every push or PR (CHT-2140): Actions
+# By hand and at a release published by hand (one that publish-cli.yml makes
+# starts no workflow: run this on the bump's branch first), not on every push or PR (CHT-2140): Actions
 # minutes cost money, and `just ci` runs the same suites locally before a
 # push. Run it here with `gh workflow run CI --ref <branch>`. The secret
 # scan (secret-scan.yml) still runs on every push: this repo is public.

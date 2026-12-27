@@ -41,6 +41,66 @@ class TestStatus:
         # bare `chaotic` (main.py's no-subcommand welcome banner).
         assert 'chaotic quickstart' in _flat(result.output)
 
+    @pytest.mark.parametrize("env, wakes", [
+        ({"CLAUDE_CODE_SESSION_ID": "s-1", "CHAOTIC_REGISTRAR_KEY_VIA": "header"}, True),
+        ({"CHAOTIC_REGISTRAR_KEY_VIA": "header"}, False),  # not in a session: `wake` refuses
+        ({"CLAUDE_CODE_SESSION_ID": "s-1"}, False),  # no registrar's key
+        ({"CLAUDE_CODE_SESSION_ID": "s-1", "CHAOTIC_REGISTRAR_KEY_VIA": "header",
+          "CHAOTIC_SESSION_IDENTITY": "off"}, False),  # `wake` refuses
+    ])
+    def test_a_session_that_could_wake_is_told_so(self, cli_runner, monkeypatch, env, wakes):
+        """CHT-2519: there, `chaotic wake` signs in and quickstart would make
+        a new account. Said by status, by bare `chaotic` and by any command
+        that needs a login."""
+        from cli.output import Fail
+        from cli.main import cli
+
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        with patch('cli.main.get_token', return_value=None), \
+             patch('cli.main.get_api_key', return_value=None), \
+             patch('cli.main.get_current_team', return_value=None), \
+             patch('cli.main.get_current_project', return_value=None), \
+             patch('cli.main.find_local_config', return_value=None), \
+             patch('cli.main.get_effective_profile', return_value='default'):
+            status = cli_runner.invoke(cli, ['status'])
+            refused = cli_runner.invoke(cli, ['auth', 'whoami'])
+            bare = cli_runner.invoke(cli, [])
+            as_json = json.loads(cli_runner.invoke(cli, ['--json', 'status']).stdout)
+            refused_json = json.loads(cli_runner.invoke(cli, ['--json', 'auth', 'whoami']).stdout)
+            # A profile that isn't there comes first (CHT-2336), and needs no quickstart.
+            with patch('cli.main.missing_profile', side_effect=lambda: Fail("No such profile.", "profile_not_found")):
+                misnamed = [cli_runner.invoke(cli, args).output for args in (['status'], ['auth', 'whoami'])]
+
+        assert status.exit_code == 0 and refused.exit_code == 1
+        assert 'Not logged in' in status.output and 'Not authenticated' in refused.output
+        for said in (_flat(status.output), _flat(refused.output), _flat(bare.output)):
+            assert ("chaotic wake <ref>" in said) is wakes
+            assert ("chaotic quickstart" in said) is not wakes
+        assert as_json["authenticated"] is False
+        assert as_json.get("user_error_code") == ("not_authenticated" if wakes else None)
+        assert refused_json["error_code"] == "not_authenticated"
+        for said in map(_flat, misnamed):
+            assert "No such profile." in said
+            assert "chaotic wake" not in said and "chaotic quickstart" not in said
+
+    def test_could_wake_agrees_with_wake(self, monkeypatch, tmp_path):
+        """The profile's setting counts too; a mistyped one, or a server that
+        only this directory's .chaotic names, is what `wake` refuses."""
+        from cli import config, session_identity as si
+
+        profile, here = {"registrar_key_via": "header"}, {}
+        monkeypatch.setattr(config, "load_global_config", lambda: profile)
+        monkeypatch.setattr(config, "load_local_config", lambda: here)
+        monkeypatch.delenv("CHAOTIC_API_URL", raising=False)
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-1")
+        assert si.could_wake()
+        here["api_url"] = "https://elsewhere.example.com/api"
+        assert not si.could_wake()
+        here.clear()
+        profile["registrar_key_via"] = "heder"
+        assert not si.could_wake()
+
     def test_status_logged_in(self, cli_runner):
         """status shows user name and email."""
         from cli.main import cli, client

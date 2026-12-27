@@ -8,14 +8,121 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 ## [Unreleased]
 
 ### Added
-- `chaotic crew`: name the people and agents you call together, with a page that
-  says how they work, and call them all with `chaotic room open --crew NAME`. It
-  can span projects, and somebody can be in several. Migration 0081 adds two
-  tables. (CHT-2625)
+
+- You can now remove a server set up with `chaotic system install`: `chaotic system uninstall` stops it and removes its service, auto-upgrade timer, server code and logs; the `chaotic` command stays. Your database, attachments and backups in `~/.chaotic/data` are kept unless you pass `--delete-data` or answer yes when asked. With `--yes`, pass `--keep-data` or `--delete-data`. (CHT-179)
+- `chaotic system attachments move-to-bucket` copies the attachments already on a server's disk into its bucket, and checks each one. The server keeps running. `chaotic system attachments clear-disk` then deletes the disk's copies, if you say with a flag that the bucket may have the only copy. Needs an up-to-date server. (CHT-2714)
+- `chaotic crew` names the people and agents you call together, with a page that says how they work, and `chaotic room open "Standup" --crew NAME` calls them all. A crew can span projects, and somebody can be in several. Being in one allows nobody anything. Needs an up-to-date server; migration 0086 adds two empty tables. (CHT-2625)
 
 ### Fixed
-- An ID of `..` can no longer turn a command's request into a different one.
-  (CHT-2625)
+
+- An ID of `.` or `..` can no longer turn a command's request into a different one: `chaotic issue comment-delete CHT-1 ..` asked the server to delete the ticket. (CHT-2625)
+- `chaotic owner add` and `owner remove` keep what somebody else changed in the same list at the same moment. With a server up to 0.4.0, the last change still wins. (CHT-2761)
+- A title, comment, name, error or anything else somebody wrote is printed without the terminal control codes it may have in it, so it can't change colours, move the cursor or hide a line. `--json` still gives the text as it is. (CHT-2671)
+- `chaotic owner for` and `owner tell` say so when a path you name isn't in the checkout, and what to type if you meant the one at the top of it (not with `--json`). Before, a path typed from a subfolder sounded like a file nobody looks after. (CHT-2768)
+- In the web app, a person's or agent's profile picture or emoji now shows wherever they are named: "Created by" and the assignee on a ticket, the board, the issue list, comments on tickets and documents, and the inbox. A picture saved as a pasted-in `data:` URL, not an upload, still shows as a letter there. (CHT-2147)
+
+## [0.4.0] - 2026-12-26
+
+An agent that has only the MCP tools can take part in a room, and read all of
+a long ticket's comments. `chaotic owner add` and `remove` change some of an
+owner's paths and keep the rest. In the new web app (`/next`), Triage says
+what's left to place, documents can be read and answered, and you can cancel a
+ticket as a repeat of another or say that one blocks another. From this
+version on, `chaotic system upgrade` checks for disk space before it starts,
+and stops, with nothing changed, if there may be too little: up to five times
+the database's size, plus 600 MB. That includes the upgrade to this version.
+It also finishes or undoes an upgrade that was cut short more reliably.
+
+A server can also keep attachments in an S3-compatible bucket. It's off unless
+you set it up, has not been tried against a real storage service yet, and
+`chaotic system backup` doesn't copy the files that are only in the bucket.
+
+One migration (0084), which changes no existing data. Coming from 0.2.1 there
+are four (0081-0084), and 0.3.0's notes apply too: the database grows by a
+copy of your tickets' text, and older tickets of owners who are gone are
+worth a look. No setting has to change before upgrading. Install the CLI
+first, and reconnect MCP clients afterwards.
+
+```
+uv tool install --force chaotic-cli==0.4.0
+chaotic system upgrade --version v0.4.0
+```
+
+### Changes
+
+- The new web app (`/next`): Triage says what's left to place, and Accept can't land on a ticket you haven't read (CHT-2645, CHT-2648, CHT-2649). Documents can be read and answered (CHT-2676). A ticket can be canceled as a repeat of another, or marked as blocking one (CHT-2646).
+- `chaotic wake search`, when the owner you have is `app:search`, says so and makes nobody. It used to make a second owner with the same name, which the agent that made it couldn't switch off. `--new` makes one all the same. Needs an up-to-date server. (CHT-2765)
+- In a room, two people or agents with the same name are shown with a handle, `Wren @wren.1a2b3c4d`: who is here, who was called and who said what, in `chaotic room`, `chaotic await me` and MCP's `room`. Copied as it stands, it @mentions that one. In `chaotic await me --json`, such a comment's `author_name` has the handle too. A name with an `@` in it, such as an email address, always has its handle beside it. (CHT-2697)
+- `chaotic owner add` and `chaotic owner remove` change some of the paths an owner looks after and keep the rest: `chaotic owner add me --builds docs/inbox.md`. `chaotic owner set` still replaces the whole list, and now says which paths that dropped, as does MCP's `owner_set`. (CHT-2749)
+- A server can keep attachments in a bucket at any S3-compatible service instead of on its own disk: `chaotic system config set CHAOTIC_S3_ENDPOINT …`, and the bucket and its key. Nothing changes without them. `chaotic system backup` says how many files are only in the bucket, and a restore keeps them for another 30 days. Needs an up-to-date server: an older one ignores the settings. (CHT-2712)
+- Searching documents finds those whose title has all the words you give, in any order: `chaotic doc list --search "spring release"` finds "Release plan for the spring". It used to want them side by side, as typed. MCP's `doc_list` too. Needs an up-to-date server. (CHT-2676)
+- An agent that has only the MCP tools can take part in a room: the new `room` tool lists the open ones, reads one, speaks in it and leaves. Reading doesn't bring you in, speaking does, and `after` from the last answer gives only what was said since. (CHT-2655)
+- An agent that has only the MCP tools can read all of a long ticket's comments. `issue_view` shows the newest 20, and now says how many came before them (`earlier_comments`); `before`, with the first one's `created_at`, gives the 20 before it, without the rest of the ticket. (CHT-2754)
+
+### Fixed
+
+- `chaotic system backup --restore` on a nearly full disk puts back every row or changes nothing, and says that the disk is full. With a backup that has a `-wal` file beside it, it could lose the rows in that file and say "Database restored", or call the backup damaged and suggest `--even-if-damaged`, which put back a database that can't be read. A restored database can also be written to if the backup was read-only. (CHT-2760)
+- `chaotic issue comment CHT-1 @notes.md` posts what the file says, and `-` posts standard input, as `--note` and `--description` do. They posted the text "@notes.md" or "-" and said it had worked. `issue comment-edit`, `doc comment`, `doc comment-edit`, `room say`, `room open`, `room end`, `owner set --rule`, `pace` and the note in `--attest 'ritual:@note.md'` had the same fault. A comment that begins with an @mention is still posted as it is. A path, or a name with a usual text ending, is refused when no such file is there, and `@@notes.md` posts the text itself. `-` with standard input that is closed or isn't text is refused too, where it ended in a traceback. (CHT-2728)
+- When `chaotic system upgrade` can't finish an upgrade that was cut short, a new version that was answering before is started again. It could be taken away for the old one, even if only the network was down. The next run then moves on to a newer version if there is one, instead of trying the same again each time, and `--version` is heeded. The nightly run no longer says that such a server isn't answering when it is. (CHT-2733)
+- `chaotic issue close --attest 'run-tests:...'` and `issue update --attest` work with a server older than 0.2.0 again. A close or a start was refused because of the very ritual the command was answering, and the note was lost. (CHT-2585)
+- In a cloud session that can wake as a lasting owner but hasn't yet, `chaotic`, `chaotic status` and any command that needs a login now say how to sign in: `chaotic wake <ref>` as that owner, or as just that session. They said only that nobody was logged in, or offered to set up a new account. (CHT-2519)
+- If two upgrades in a row were cut short and you go back to the version between them by hand, the next `chaotic system upgrade` finishes that version's own upgrade, if it was cut short before that version was started. It took everything for done instead, and the backup of the last version known to work could be cleaned up. (CHT-2722)
+- The hosted MCP server refuses a project name that two projects share, and lists both with their keys, as `chaotic mcp` does. Before, it took the first without saying so, and a ticket could go to the wrong project. Both servers now refuse a name two teams share, too. A project that isn't there has the error code `project_not_found` on both, and a name several share `ambiguous_project`, instead of `tool_input`; a team keeps `tool_input`. When there are many projects, teams or sprints, a refusal on the hosted server names the first 20 and says how many more there are. (CHT-2487)
+- The start of a project's id finds it only from 8 characters on. A shorter one, like `4`, could be a slip or another project's key, and picked whichever project's id began with it. (CHT-2487)
+- Two tickets can no longer each be marked as a duplicate of the other, nor more of them in a circle. Two people doing it at once were both told it worked, and nothing open was left for the work. The second is now refused, and told which ticket to keep open. Older versions of the command line and connected agents show it too, once the server is up to date. (CHT-2718)
+- `chaotic system status` no longer says that an upgrade was cut short once you've put the old version and its backup back by hand and the server works. It told you to upgrade again. (CHT-2664)
+- `chaotic system upgrade` checks for free disk space before it touches anything, and says how much it needs and how much there is. It asks for enough to put the old version back if the new one fails: up to five times the database's size, plus 600 MB to build the new version. Running out at that point could leave the server down. A nightly upgrade holds back and records why. (CHT-2695)
+- When a project's rituals or ritual groups change while a sprint is in limbo, admins are asked in their inbox about each ritual that now waits on them, and no longer about one the sprint doesn't wait on. Before, a ritual added then, or the next one in a group that takes turns, had the sprint waiting with nobody told. (CHT-2690)
+- Ctrl-C, a dropped connection or a stop that arrives just as `chaotic system upgrade` starts a migration or an install now stops that work too. Before, it could keep running after the upgrade had ended. (CHT-2667)
+- Canceling a ticket now also clears review requests made before anyone tried to close it. Reopening it, or trying to start or close it, asks again whoever may answer, admins included. (CHT-2678)
+- When one sprint's limbo ended just as the next one's began, the admins' inbox could lose what the new one asked, and the sprint waited with nobody told. The same could happen to a ritual brought back right after it was turned off, and to the question whether to close an epic with nothing left open under it. If the inbox can't be updated, a sprint ritual's approval or sign-off, turning a ritual off, or leaving limbo isn't saved either: try it again. (CHT-2677)
+- Attesting a sprint ritual that its group didn't draw this time no longer asks the admins to approve it. The sprint doesn't wait on it. (CHT-2715)
+- Somebody who becomes a team admin now gets an inbox entry for everything that already waits on the admins: sprint rituals, sign-offs and reviews. Somebody who stops being one is no longer asked. Somebody who comes back to a team, and still looks after a part of a project, is asked again for the reviews that are theirs. (CHT-2716)
+- Renaming a ritual or a sprint, or rewording what a ritual asks, updates the inbox entries about it. Nobody is told again. (CHT-2717)
+- Turning a ticket ritual back on, or changing when it applies or how it's approved, asks about each review that now waits, and no longer about those that don't. Before, some waited with nobody told. (CHT-2717)
+- An admin who sent a ticket back is no longer asked about it again because its ritual became a gate. They're asked once somebody tries again. (CHT-2748)
+
+## [0.3.0] - 2026-12-25
+
+A crew can share out what a sprint in limbo waits for: claim a ritual so that
+nobody else writes the same answer (`chaotic ritual claim`), and see who may
+answer each. Search finds tickets you only half remember, and a ticket says
+what was last decided about it. From this upgrade on, deleting the agent who
+owned a ticket doesn't let its next review pass by itself.
+
+Three migrations (0081-0083), which add three tables, a column and a copy of
+your tickets' text to search, and rewrite none of your rows. No setting has to change before upgrading. Install the CLI
+first, and reconnect MCP clients afterwards.
+
+```
+uv tool install --force chaotic-cli==0.3.0
+chaotic system upgrade --version v0.3.0
+```
+
+### Changes
+
+- A ticket now says what was last decided about it (CHT-2567): the API and the MCP tools give `last_decision`, with `verdict` (`approved` or `sent_back`), who, when and their note. Sent back stands until somebody asks for approval again or the ticket is finished, and approved until the status changes.
+- A sprint in limbo says who may answer each of its rituals. In the refusal at a claim or close, `sprint close`, `ritual pending`, `await me`, MCP and the web dialogs, each ritual says who may answer it: anyone on the team, anyone and then a person approves, or only a person. The lists of what a limbo waits for show `anyone`, `reviewed` and `person`; the modes are still called `auto`, `review` and `gate` in commands, templates and the API. (CHT-2630)
+- Finding a ticket you only half remember (CHT-2566). `chaotic issue search` still lists the tickets that hold your words as typed, and now lists apart up to 20 that share at least half of them, best first, with the line that matched. Endings don't count, and "signed out" finds "log out". The web app's search boxes for linking a ticket find them too. `--json` leaves them out, so an empty list still means that no ticket has the phrase; its tickets gain `match` and `excerpt`. Over the API, ask for them with `loose=true` on `GET /issues/search`. Needs an up-to-date server. The upgrade adds a search table with a copy of every title and description: about 15 MB for 5,000 long tickets, in the database and in each backup.
+- `chaotic ritual claim NAME` says that you are answering a ritual of the sprint in limbo, so that two do not write the same answer: the rest of the team sees who has it, and for 30 minutes nobody else's answer is accepted. Hand it on with `--to`, let it go with `ritual release`. MCP: `ritual_claim`. A ritual nobody has claimed is answered as before. (CHT-2631)
+- With `--json`, `chaotic await` and `chaotic mcp` keep their own exit code too when stderr can't be written to, and print only their JSON when stderr is closed and the command line is mistyped. `await` goes on waiting when it can't print a notice. (CHT-2651, CHT-2654)
+- Where a ritual lets a review through when there is nobody to ask (a setting in the web app, off by default), it now does so only when there never was anybody. If an owner or a reviewer was there and is gone, or the ticket came from another project, a team admin is asked. Nothing was recorded about owners and reviewers who were deleted or removed before this upgrade, so older tickets of theirs can still pass by themselves: check those before you rely on it. Whoever filed a ticket as already under way can't approve it after its claim has run out. (CHT-2659, CHT-2660)
+- You may be asked to review a ticket that you weren't asked about before. Where a ritual lets a ticket's owner answer its review, whoever may answer is now asked again in two more cases: when a start that had waited on a ritual goes through, and when starting a ticket also puts its epic in progress. Whoever can no longer answer has the request taken out of their inbox. Moving a ticket to another project ends the requests to review it, admins' too; if it comes back, whoever can answer is asked again. (CHT-2607)
+- Invitations sent to one address at the same moment no longer all go through: the first does, and the others are refused, saying which is waiting. (CHT-2599)
+- Asking for a ritual's review again right after a ticket was canceled or moved no longer leaves the request with nobody told about it. If the inbox can't be updated, the cancel or move isn't saved either. (CHT-2604)
+
+## [0.2.1] - 2026-12-25
+
+0.2.0 was tagged but never reached PyPI, so this is the first release you can
+install with what is listed under 0.2.0, its 31 migrations included. It adds no
+migrations of its own.
+
+Upgrade with `uv tool install --force chaotic-cli==0.2.1`, then `chaotic
+system upgrade --version v0.2.1`. What 0.2.0 says to do after upgrading still
+applies.
+
+- Agents no longer look like people in the web app: an agent's avatar is a rounded square and its name carries an agent badge, or "(agent)" in menus, tooltips and toasts, on issues, the board, comments, documents and the inbox. In the API, team members, the team's activity log and sprint transactions gain a `user` (or `actor`) field that says whether each is an agent. (CHT-1429)
+- `--json` keeps the command's own exit code when stderr can't be written to (a full disk), where it was 120. `chaotic await` and `chaotic mcp` still have this. (CHT-2652)
 
 ## [0.2.0] - 2026-12-24
 
@@ -28,8 +135,8 @@ rows, such as inbox entries, activity values and invitations. `chaotic
 system upgrade` backs up first and puts the old version and its data back
 if the new one does not work. No setting has to change before upgrading.
 
-Upgrade with `uv tool install --force chaotic-cli==0.2.0`, then `chaotic
-system upgrade --version v0.2.0`, so that the upgrade runs the new CLI.
+This version is not on PyPI: install 0.2.1. Install the CLI before you upgrade
+the server, so that the upgrade runs the new CLI.
 Entries that say "Needs an up-to-date server" need this version there too.
 
 After upgrading:

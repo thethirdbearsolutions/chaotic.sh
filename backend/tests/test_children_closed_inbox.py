@@ -2,6 +2,8 @@
 on gets an inbox entry for its owner (CHT-1909): a cleared intent's
 auto-close, or a delete. A PATCH close asks its caller instead
 (parent_prompt), so it writes no entry."""
+import asyncio
+
 import pytest
 
 from app.enums import InboxEntryKind, IssueStatus, LimboType
@@ -322,4 +324,75 @@ async def test_a_resolved_entry_does_not_block_a_new_one(client, auth_headers, t
     other = await _create(client, auth_headers, test_project.id, title="Another", parent_id=epic["id"])
     await waiting_move.apply(other["id"], LimboType.CLOSE, agent_user.id)
     assert len(await _entries(epic["id"])) == 2
+    assert len(await _entries(epic["id"], resolved_at=None)) == 1
+
+
+async def _meanwhile(monkeypatch, change, then):
+    """`change()`, with `then()` begun by somebody else as soon as it has
+    counted the open sub-issues, and given time to finish first if it can
+    (CHT-2677)."""
+    real, others = epics.open_child_count, []
+
+    async def count(parent_id):
+        found = await real(parent_id)
+        if not others:
+            others.append(asyncio.create_task(then()))
+            await asyncio.wait(others, timeout=0.5)
+        return found
+    monkeypatch.setattr(epics, "open_child_count", count)
+    await change()
+    assert others
+    await others[0]
+
+
+@pytest.mark.asyncio
+async def test_the_last_sub_issue_goes_while_the_old_question_is_settled(
+    client, auth_headers, test_project, test_user, db, monkeypatch,
+):
+    """Reopened, and emptied again at once: the question stands."""
+    epic, child = await _epic_with_child(client, auth_headers, test_project)
+    await tell(SubIssuesDone(
+        parent=await issue_lookup.get_by_id(epic["id"]), team_id=test_project.team_id, by_id=test_user.id, how="closed"))
+
+    async def empty_it():
+        await IssueService().delete(await issue_lookup.get_by_id(child["id"]), actor_id=test_user.id)
+    await _meanwhile(monkeypatch, lambda: epics.settle_children_closed(epic["id"], only_if_reopened=True), empty_it)
+
+    assert len(await _entries(epic["id"], resolved_at=None)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_sub_issue_comes_while_the_question_is_asked(
+    client, auth_headers, test_project, test_user, db, monkeypatch,
+):
+    epic, child = await _epic_with_child(client, auth_headers, test_project)
+
+    async def one_more():
+        await _create(client, auth_headers, test_project.id, title="One more", parent_id=epic["id"])
+    async def delete():
+        await IssueService().delete(await issue_lookup.get_by_id(child["id"]), actor_id=test_user.id)
+    await _meanwhile(monkeypatch, delete, one_more)
+
+    assert await _entries(epic["id"], resolved_at=None) == []
+
+
+@pytest.mark.asyncio
+async def test_a_parent_reopened_as_its_close_settles_is_asked_about_again(
+    client, auth_headers, test_project, test_user, db, monkeypatch,
+):
+    epic, child = await _epic_with_child(client, auth_headers, test_project)
+    await client.delete(f"/api/issues/{child['id']}", headers=auth_headers)
+    assert len(await _entries(epic["id"], resolved_at=None)) == 1
+    path, look = f"/api/issues/{epic['id']}", InboxService.has_unresolved_children_closed
+
+    async def then_reopen(self, issue_id):
+        found = await look(self, issue_id)
+        monkeypatch.setattr(InboxService, "has_unresolved_children_closed", look)
+        assert (await client.patch(path, headers=auth_headers, json={"status": "todo"})).status_code == 200
+        more = await _create(client, auth_headers, test_project.id, title="One more", parent_id=epic["id"])
+        await client.delete(f"/api/issues/{more['id']}", headers=auth_headers)
+        return found
+    monkeypatch.setattr(InboxService, "has_unresolved_children_closed", then_reopen)
+    assert (await client.patch(path, headers=auth_headers, json={"status": "done"})).status_code == 200
+
     assert len(await _entries(epic["id"], resolved_at=None)) == 1

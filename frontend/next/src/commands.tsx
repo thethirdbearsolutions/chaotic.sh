@@ -3,13 +3,22 @@
  * The keyboard, the command box, the help sheet and the hints all read it.
  */
 import { flushSync } from 'react-dom';
-import { activeSprint, archive, asksFor, named, sameAsk, change, changed, changes, childrenOf, closeSprint, data, decide, dismiss, drafts, flush, gate, issueOf, markRead, nameOf, redo, signOut, toast, undo, until } from './data.ts';
+import { archive, change, closeSprint, decide, gate, markRead, redo, relate, undo } from './acts.ts';
+import { activeSprint, named, changes, childrenOf, data, isOpen, issueOf, nameOf, tiesOf } from './data.ts';
+import { asksFor, sameAsk } from './kinds.ts';
+import { loadTies } from './load.ts';
+import { changed, until } from './redraw.ts';
+import { dismiss, toast } from './toasts.ts';
+import { signOut } from './visit.ts';
+import { drafts, flush } from './writing.ts';
 import { movedTo, unplaced } from './desk.ts';
-import { ask, askNow, go, leaveIssue, listKey, openIssue, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject } from './screen.ts';
+import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject, isPage, openAgent } from './screen.ts';
+import { plainly, recaller, type Hit } from './recall.ts';
+import { api } from './server.ts';
 import { say, type Part, type Said, type Word } from './say.ts';
-import type { Approval, Issue, Patch, Priority, Status } from './types.ts';
+import type { Approval, Issue, Paper, Patch, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
-import { KIND, PRIORITY, STATUS, match, points, statusName, kindName, plain } from './words.ts';
+import { KIND, PRIORITY, STATUS, ago, match, points, statusName, kindName, plain } from './words.ts';
 
 // ---- the thing in front of you -----------------------------------------------
 /** What a list tells us about itself while it is on the screen. */
@@ -19,18 +28,20 @@ const at = () => place(listKey(where()));
 export function targets(): string[] {
     const w = where();
     if (w.view === 'issue') { const i = issueOf(w.key!); return i ? [i.id] : []; }
+    // A document may be on the way back to a ticket. It isn't in front of you.
+    if (isPage(w)) return [];
     const p = at();
     // Looking at one, that's the one you mean.
     if (p.picked.size && !screen.peek) return [...p.picked];
     return p.focus && data.issues.has(p.focus) ? [p.focus] : [];
 }
 /** As they are now, not as they were when a menu opened: several labels can be picked from one. */
-const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
+export const real = (ids: string[]): Subject => ({ get issues() { return ids.map((id) => data.issues.get(changes.real(id))!).filter(Boolean); }, apply: (patch, label) => {
     const p = at();
-    if (where().view === 'triage') { if (ids.length === 1) p.stay.add(ids[0]); }
+    if (where().view === 'triage') for (const id of ids) p.stay.add(id);
     p.whole = undefined;
     change(ids, patch, label);
-    if (where().view === 'triage') for (const id of ids) { const i = data.issues.get(changes.real(id)); if (i) p.mine.set(id, how(i)); }
+    if (where().view === 'triage') for (const id of ids) { const i = data.issues.get(changes.real(id)); if (i) p.mine.set(id, (p.mine.get(id) ?? new Set()).add(how(i))); }
 } });
 export const subject = (): Subject => current.draft ?? real(targets());
 const some = () => !!(current.draft || targets().length);
@@ -73,38 +84,105 @@ export const pickEpic = picker('epic', 'Set epic…', (s) => [
 ]);
 
 const issueItem = (i: Issue, run: () => void, section?: string): Item => ({ id: i.id, label: i.title, note: i.identifier, icon: <StatusIcon is={i.status} />, section, run });
+/** What shares the most words with these titles, the rarer the better: likely what they repeat. */
+export function alike(of: Issue[]) {
+    const mine = new Set(of.flatMap((i) => wordsOf(i.title.replace(/[^\p{L}\p{N}]+/gu, ' ')).filter((w) => w.length > 3))), seen = new Map<string, number>();
+    const has = [...data.issues.values()].map((i) => { const words = new Set(wordsOf(i.title.replace(/[^\p{L}\p{N}]+/gu, ' '))), hits = [...mine].filter((w) => words.has(w)); for (const w of hits) seen.set(w, (seen.get(w) ?? 0) + 1); return { i, hits }; });
+    const score = (hits: string[]) => hits.reduce((n, w) => n + 1 / seen.get(w)!, 0);
+    // One word that half the tickets have says nothing.
+    return has.filter((x) => x.hits.length > 1 || x.hits.some((w) => seen.get(w)! < 4)).map((x) => ({ i: x.i, s: score(x.hits) })).sort((a, b) => b.s - a.s || b.i.updated_at.localeCompare(a.i.updated_at)).map((x) => x.i);
+}
+/** Which ticket these have this to do with. Those they have it to do with already are ticked, and picking one takes it off. */
+export const pickTie = (how: 'blocks' | 'blocked_by' | 'duplicates' | 'relates_to', hint: string, s = subject()): MenuSpec => {
+    recalled.forget();
+    const was = s.issues.map((i) => i.id), near = alike(s.issues), back = (i: Issue) => how === 'duplicates' && tiesOf(i.id, how).some((id) => was.map(changes.real).includes(id));
+    // A list knows of open blockers only. What else there is joins, and gets its tick.
+    void Promise.all(was.slice(0, 30).map(loadTies)).then(changed, () => {});
+    // Nothing looks like it: then Enter doesn't choose for you.
+    return { hint, about: about(s), wide: true, ranked: true, none: looking, unsure: how === 'duplicates' && !near.some((i) => !was.includes(i.id) && !back(i)), items: (q) => {
+        // It may have got its number since.
+        const ids = was.map(changes.real), mine = new Set(ids), has = (id: string) => ids.filter((i) => tiesOf(i, how).includes(id)).length, now = [...new Set(ids.flatMap((i) => tiesOf(i, how)))];
+        const item = (i: Issue, section?: string): Item => ({ ...issueItem(i, () => {
+            const p = at();
+            p.whole = undefined;
+            if (relate(ids, how, i.id) && how === 'duplicates' && where().view === 'triage') p.picked = new Set(ids.filter((id) => data.issues.has(id) && isOpen(data.issues.get(id)!)));
+        }, section), checked: has(i.id) === ids.length });
+        const list = (all: Issue[], section?: string) => all.filter((i) => !mine.has(i.id)).map((i) => item(i, section));
+        if (q.trim()) return [...list(find(q)), ...list((further(q) ?? []).map((x) => x.issue), 'Shares some of the words')];
+        const ticked = now.flatMap((id) => data.issues.get(id) ?? []), rest = (all: Issue[]) => all.filter((i) => !now.includes(i.id)), like = rest(near).filter((i) => !mine.has(i.id) && !back(i)).slice(0, 6);
+        return [...list(ticked, 'Now'), ...list(like, 'Alike'), ...list(rest(find('')).filter((i) => !like.includes(i)), 'Recently changed')];
+    } };
+};
+export const pickRepeat = (on?: Issue) => pickTie('duplicates', 'Cancel as a repeat of…', on && real([on.id]));
 /** What was found just now: the same key asks what to show and how many there are. */
-let just: { q: string; strict: boolean; hits: Issue[] } | null = null;
-/** `strict`: only what has every word. */
-export function find(q: string, most = 50, strict = false) {
-    if (just?.q === q && just.strict === strict) return just.hits.slice(0, most);
-    const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const list = [...data.issues.values()];
-    if (!words.length) return list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12);
-    const best = (test: (i: Issue) => number) => list.map((i) => ({ i, s: test(i) })).filter((x) => x.s).sort((a, b) => b.s - a.s).map((x) => x.i);
-    const exact = best((i) => match(i, words));
-    // Half remembered means one of the words may be wrong.
-    const hits = exact.length || words.length < 2 || strict ? exact : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n)))));
+let just: { q: string; hits: Issue[] } | null = null;
+const wordsOf = (q: string) => q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+const best = (test: (i: Issue) => number) => [...data.issues.values()].map((i) => ({ i, s: test(i) })).filter((x) => x.s).sort((a, b) => b.s - a.s).map((x) => x.i);
+/** What has every word, found here and at once. */
+export function find(q: string, most = 50) {
+    if (just?.q === q) return just.hits.slice(0, most);
+    const words = wordsOf(q);
+    if (!words.length) return [...data.issues.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 12);
+    const hits = best((i) => match(i, words));
     if (!just) queueMicrotask(() => { just = null; });
-    just = { q, strict, hits };
+    just = { q, hits };
     return hits.slice(0, most);
 }
+/** Where the server has nothing, or can't be asked: what has all of them but one. It also takes a part of a word, which the server doesn't. */
+const guess = (q: string) => { const words = wordsOf(q).slice(0, 12); return words.length < 2 ? [] : best((i) => Math.max(...words.map((_, n) => match(i, words.filter((_w, m) => m !== n))))); };
+/** The server takes 200 characters, and half of one is none. */
+const asking = () => recaller((q) => api<Hit[]>('GET', `/issues/search?team_id=${data.team!.id}&loose=true&q=${encodeURIComponent([...q].slice(0, 200).join(''))}`), changed);
+/** What's typed in a box asks by itself, and so does a page of what was found, or each would put off the other. */
+const recalled = asking(), listed = asking();
+/** What shares some of the words, best first; null while the server is being asked. */
+export function further(q: string, most = Infinity, by = recalled): { issue: Issue; why?: string }[] | null {
+    const answer = by.of(q);
+    if (!answer) return null;
+    const here = new Set(find(q, Infinity)), all: { issue: Issue; why?: string }[] = answer.hits.flatMap((h) => { const issue = data.issues.get(h.id); return issue ? [{ issue, why: h.excerpt ?? undefined }] : []; });
+    if (!all.length && !here.size) all.push(...guess(q).map((issue) => ({ issue })));
+    return all.filter((x) => !here.has(x.issue)).slice(0, most);
+}
+const looking = (q: string, by = recalled) => { const a = by.of(q); return !a ? 'Looking further…' : a.failed ? 'Nothing here has these words, and the server can’t be asked just now' : undefined; };
+/** For a page of what was found, that wasn't opened from a box. */
+export const listedFurther = (q: string) => further(q, Infinity, listed), listedLooking = (q: string) => looking(q, listed);
 /** What was found, as a list like any other. `from`: with this one and the next selected. */
-const found: MenuSpec['list'] = {
+const listOf = (all: (q: string) => Issue[]): MenuSpec['list'] => ({
     // Dots alone can't be an address: they mean the folder above.
-    count: (q) => (/^[\s.]*$/.test(q) ? 0 : find(q, Infinity).length),
+    count: (q) => (/^[\s.]*$/.test(q) ? 0 : all(q).length),
     open(q, from) {
-        const words = q.trim().replace(/\s+/g, ' '), ids = find(q, Infinity).map((i) => i.id), n = ids.indexOf(from ?? ''), origin = searchedFrom();
-        Object.assign(place(`search//${words}`), { ids, origin, focus: ids[Math.min(n + 1, ids.length - 1)] ?? null, picked: new Set(n < 0 ? [] : ids.slice(n, n + 2)), scroll: 0, filters: [], group: undefined, order: undefined });
+        const words = q.trim().replace(/\s+/g, ' '), ids = all(q).map((i) => i.id), n = ids.indexOf(from ?? ''), origin = searchedFrom();
+        Object.assign(place(`search//${words}`), { ids, origin, asked: true, focus: ids[Math.min(n + 1, ids.length - 1)] ?? null, picked: new Set(n < 0 ? [] : ids.slice(n, n + 2)), scroll: 0, filters: [], group: undefined, order: undefined });
         show(null);
         go(`/next/search/${encodeURIComponent(words)}`);
         history.replaceState({ ...history.state, origin: origin.path }, '');
     },
+});
+const both = (q: string) => [...find(q, Infinity), ...(further(q) ?? []).map((x) => x.issue)];
+const search = (): MenuSpec => {
+    recalled.forget(); shelved.forget();
+    return { hint: data.projects.length > 1 ? 'Search issues in every project…' : 'Search issues…', wide: true, ranked: true, list: listOf(both), none: looking, items: (q) => {
+        const hits = find(q), more = further(q) ?? [], ids = [...hits, ...more.map((x) => x.issue)].map((i) => i.id);
+        const item = (i: Issue, section?: string) => issueItem(i, () => openIssue(i.id, { ids, title: 'Search' }), section);
+        return [...hits.map((i) => item(i, q ? undefined : 'Recently changed')), ...more.map((x) => ({ ...item(x.issue, 'Shares some of the words'), why: x.why })), ...(plainly(q).length > 2 ? (shelved.of(q)?.hits ?? []).map((h) => paperItem(h.id, 'Documents')) : [])];
+    } };
 };
-const search = (): MenuSpec => ({ hint: 'Search issues…', wide: true, ranked: true, list: found, items: (q) => {
-    const hits = find(q);
-    return hits.map((i) => issueItem(i, () => openIssue(i.id, { ids: hits.map((h) => h.id), title: 'Search' }), q ? undefined : 'Recently changed'));
-} });
+
+/** Documents are asked for by title. They aren't kept here, so the server finds them. */
+const titles = new Map<string, Paper>();
+let recent: string[] | null = null;
+const listPapers = async (search: string) => { const some = await api<Paper[]>('GET', `/teams/${data.team.id}/documents?limit=12${search && `&search=${encodeURIComponent([...search].slice(0, 200).join(''))}`}`); for (const p of some) titles.set(p.id, p); return some.map(({ id }) => ({ id })); };
+const shelved = recaller(listPapers, changed, 1);
+const paperItem = (id: string, section?: string): Item => { const p = titles.get(id)!; return { id, label: p.title, note: `${data.known.get(p.author_id ?? '')?.name ?? p.author_name ?? ''} · ${ago(p.updated_at)}`, icon: p.icon ? <span>{p.icon}</span> : <Icon is="page" />, section, run: () => openPaper(id) }; };
+function papers(): MenuSpec {
+    let failed = false;
+    shelved.forget();
+    void listPapers('').then((l) => { recent = l.map((x) => x.id); }, () => { failed = true; }).then(changed);
+    // Those changed last are here already, and stay on top when the server's come in under them.
+    const here = (q: string) => (recent ?? []).filter((id) => { const t = titles.get(id)!.title.toLowerCase(); return plainly(q).split(' ').every((w) => t.includes(w)); });
+    return { hint: 'Open a document: any words of its title…', wide: true, ranked: true,
+        none: (q) => (!plainly(q) ? (failed ? 'The server can’t be asked just now' : !recent ? 'Looking…' : 'There are no documents yet') : !shelved.of(q) ? 'Looking…' : shelved.of(q)!.failed ? 'The server can’t be asked just now' : 'No document has these words in its title'),
+        items: (q) => { const near = here(q); return !plainly(q) ? near.map((id) => paperItem(id, 'Recently changed')) : [...near, ...(shelved.of(q)?.hits ?? []).map((h) => h.id).filter((id) => !near.includes(id))].map((id) => paperItem(id)); } };
+}
 
 const toggle = (field: string, label: string, v: { id: string; label: string }) => {
     const p = at(), now = p.filters.find((x) => x.field === field), had = now?.values.some((x) => x.id === v.id);
@@ -142,10 +220,10 @@ const display = (): MenuSpec => ({ hint: 'Group or order by…', at: document.qu
 
 // ---- commands ----------------------------------------------------------------------
 export interface Command { id: string; title: string; keys?: string[]; section: string; icon?: React.ReactNode; when?: () => boolean; run: () => MenuSpec | void; typing?: boolean; hide?: boolean }
-const inList = () => !['issue', 'desk'].includes(where().view);
-const onIssue = () => where().view === 'issue';
+const inList = () => !['issue', 'desk', 'document', 'agent'].includes(where().view);
+const onIssue = () => where().view === 'issue', onPaper = () => where().view === 'document', onAgent = () => where().view === 'agent', onPage = () => isPage(where());
 /** By part of a screenful, or by that many pixels. */
-const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
+export const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
 const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text).then(() => toast(`${what} copied`, { detail: text.length < 80 ? text : undefined }), () => toast('The browser would not copy', { bad: true })); };
 const only = () => (targets().length === 1 ? data.issues.get(targets()[0]) : undefined);
 
@@ -236,13 +314,20 @@ function openLine() {
     const l = line(), ids = [...(l?.sections?.flatMap((s) => s.issues) ?? []), ...(l?.said?.map((x) => x.issue) ?? [])].map((i) => i.id);
     if (l?.kind === 'new') go(`/next/${l.project!.key}/triage`);
     else if (ids.length) openIssue(ids[0], { ids, title: l!.title });
+    else if (l?.paper) openPaper(l.paper);
     else toast('Nothing to open', { detail: 'All there is to it is on the right.' });
 }
 const triaging = () => where().view === 'triage' && targets().length > 0;
 
 const nav = (id: string, title: string, key: string, path: () => string, icon: React.ReactNode): Command => ({ id, title, keys: [key], section: 'Go to', icon, run: () => (data.projects.length || !path().includes('undefined') ? go(path()) : void toast('There are no projects here yet', { detail: 'Make one in the current app first.' })) });
+/** Those on the ticket in front of you come first. */
+const agents = (): MenuSpec => {
+    const has = only()?.assignee_id;
+    return { hint: 'Open an agent’s page…', none: () => 'No agent of that name', items: () => [...data.known].filter(([, p]) => p.is_agent).sort(([a, p], [b, q]) => Number(b === has) - Number(a === has) || p.name.localeCompare(q.name))
+        .map(([id, p]) => ({ id, label: p.name, note: id === has ? 'has this ticket' : p.owner_name ? `agent of ${p.owner_name}` : undefined, icon: <Face id={id} />, run: () => openAgent(id) })) };
+};
 const here = (view: string) => () => `/next/${project()?.key}/${view}`;
-const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void): Command => ({ id, title, keys, section: 'Issue', icon, when: some, run });
+const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void): Command => ({ id, title, keys, section: 'Issue', icon, when: keys[0].startsWith('m ') ? () => !current.draft && some() : some, run });
 
 export const COMMANDS: Command[] = [
     { id: 'first', title: 'Approve or accept', keys: ['1'], section: 'Decide', icon: <Icon is="check" />, when: () => !!decision() || triaging() || stopped(), run: () => first() },
@@ -254,13 +339,19 @@ export const COMMANDS: Command[] = [
     prop('labels', 'Change labels…', ['l'], <Icon is="tag" />, pickLabels),
     prop('estimate', 'Change estimate…', ['shift+e'], <Icon is="point" />, pickEstimate),
     prop('epic', 'Set epic…', ['mod+shift+p'], <Icon is="parent" />, pickEpic),
+    prop('repeat', 'Cancel as a repeat of…', ['m m'], <Icon is="twice" />, () => pickRepeat()),
+    prop('blockedby', 'Blocked by…', ['m b'], <Icon is="blocked" />, () => pickTie('blocked_by', 'Blocked by…')),
+    prop('blocking', 'Blocks…', ['m x'], <Icon is="blocked" />, () => pickTie('blocks', 'Blocks…')),
+    prop('related', 'Related to…', ['m r'], <Icon is="link" />, () => pickTie('relates_to', 'Related to…')),
     prop('sprint', 'Move to sprint…', ['shift+c'], <Icon is="sprint" />, pickSprint),
     prop('kind', 'Change type…', ['shift+t'], <Icon is="kind" />, pickKind),
-    { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => !!only() && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
+    { id: 'reply', title: 'Reply', keys: ['r', 'mod+shift+m'], section: 'Issue', icon: <Icon is="reply" />, when: () => (!!only() || (onPage() && !!document.querySelector('.issue .reply'))) && !current.draft, run: () => { if (document.querySelector('.issue .reply')) current.reply(); else { const id = targets()[0]; flushSync(() => openIssue(id, { ids: current.ids, title: current.title })); current.reply(); } } },
     { id: 'edit', title: 'Edit title', keys: ['e'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.issue textarea.name'), run: () => current.editTitle() },
     { id: 'describe', title: 'Edit description', keys: ['shift+d'], section: 'Issue', icon: <Icon is="edit" />, when: () => !!document.querySelector('.description'), run: () => { current.describe(); } },
     { id: 'copyid', title: 'Copy issue ID', keys: ['mod+.'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => data.issues.get(t)!.identifier).join(', '), 'ID') },
     { id: 'copyurl', title: 'Copy issue link', keys: ['mod+shift+c'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => `${location.origin}/next/issue/${data.issues.get(t)!.identifier}`).join('\n'), 'Link') },
+    { id: 'copypaper', title: 'Copy document link', keys: ['mod+shift+c'], section: 'Document', icon: <Icon is="link" />, when: onPaper, run: () => copy(`${location.origin}${screen.path}`, 'Link') },
+    { id: 'copyagent', title: 'Copy a link to this page', keys: ['mod+shift+c'], section: 'Agent', icon: <Icon is="link" />, when: onAgent, run: () => copy(`${location.origin}${screen.path}`, 'Link') },
     { id: 'parent', title: 'Open its epic', keys: ['mod+shift+up'], section: 'Issue', icon: <Icon is="up" />, when: () => !!only()?.parent_id, run: () => openIssue(only()!.parent_id!) },
     { id: 'sub', title: 'New issue under this one', keys: ['mod+shift+o'], section: 'Issue', icon: <Icon is="plus" />, when: () => !!only() && !screen.draft, run: () => { draft({ parent_id: only()!.id }, `new:under:${only()!.id}`); } },
 
@@ -278,14 +369,16 @@ export const COMMANDS: Command[] = [
     nav('backlog', 'Backlog', 'g b', here('backlog'), <Icon is="list" />),
     nav('all', 'All issues', 'g e', here('all'), <Icon is="list" />),
     nav('current', 'Current sprint', 'g v', here('sprint'), <Icon is="sprint" />),
+    { id: 'paper', title: 'Open a document…', keys: ['g o'], section: 'Go to', icon: <Icon is="page" />, run: papers },
+    { id: 'agent', title: 'Open an agent’s page…', keys: ['g w'], section: 'Go to', icon: <Icon is="person" />, run: agents },
     { id: 'project', title: 'Switch project…', keys: ['g p'], section: 'Go to', icon: <Icon is="list" />, run: () => ({ hint: 'Go to project…', items: () => data.projects.map((p) => ({ id: p.id, label: p.name, note: p.key, icon: <Dot c={p.color} />, checked: p.key === screen.project, run: () => go(`/next/${p.key}/active`) })) }) },
     { id: 'team', title: 'Switch team…', section: 'Go to', icon: <Icon is="person" />, when: () => data.teams.length > 1, run: () => ({ hint: 'Go to team…', items: () => data.teams.map((t) => ({ id: t.id, label: t.name, checked: t.id === data.team.id, run: () => { localStorage.setItem('chaotic_next_team', t.id); location.assign('/next'); } })) }) },
 
     { id: 'archive', title: 'Put away', keys: ['backspace'], section: 'Desk', icon: <Icon is="trash" />, when: () => where().view === 'desk' && !!at().focus, run: () => putAway() },
     { id: 'readall', title: 'Mark everything read', keys: ['alt+u'], section: 'Desk', icon: <Icon is="inbox" />, when: () => where().view === 'desk', run: () => markRead(data.inbox) },
 
-    { id: 'line', title: 'Scroll down a little', keys: ['down'], section: 'Moving', hide: true, when: onIssue, run: () => scroll(80) },
-    { id: 'lineup', title: 'Scroll up a little', keys: ['up'], section: 'Moving', hide: true, when: onIssue, run: () => scroll(-80) },
+    { id: 'line', title: 'Scroll down a little', keys: ['down'], section: 'Moving', hide: true, when: () => onIssue() || onPage(), run: () => scroll(80) },
+    { id: 'lineup', title: 'Scroll up a little', keys: ['up'], section: 'Moving', hide: true, when: () => onIssue() || onPage(), run: () => scroll(-80) },
     { id: 'down', title: 'Next', keys: ['j', 'down'], section: 'Moving', hide: true, run: () => (onIssue() ? step(1) : current.move(1)) },
     { id: 'up', title: 'Previous', keys: ['k', 'up'], section: 'Moving', hide: true, run: () => (onIssue() ? step(-1) : current.move(-1)) },
     { id: 'page', title: 'Read on', keys: ['space', 'pagedown'], section: 'Moving', hide: true, when: () => !inList() || where().view === 'triage', run: () => scroll(0.8) },
@@ -302,6 +395,7 @@ export const COMMANDS: Command[] = [
         if (screen.help) screen.help = false;
         else if (screen.peek) screen.peek = false;
         else if (onIssue()) return leaveIssue();
+        else if (onPage()) return leavePaper();
         else if (at().picked.size) at().picked = new Set();
         // Where you searched from.
         else if (where().view === 'search') { const from = at().origin ?? toldFrom(); screen.list = from.list; go(from.path); return; }
@@ -312,7 +406,7 @@ export const COMMANDS: Command[] = [
     { id: 'undo', title: 'Undo', keys: ['mod+z'], section: 'App', icon: <Icon is="undo" />, run: undo },
     { id: 'redo', title: 'Redo', keys: ['mod+shift+z'], section: 'App', icon: <Icon is="undo" />, run: redo },
     { id: 'menu', title: 'Command box', keys: ['mod+k'], section: 'App', hide: true, typing: true, run: () => box() },
-    { id: 'details', title: 'Show or hide details', keys: ['mod+i'], section: 'App', icon: <Icon is="side" />, when: () => where().view !== 'desk', run: () => { screen.details = !screen.details; changed(); } },
+    { id: 'details', title: 'Show or hide details', keys: ['mod+i'], section: 'App', icon: <Icon is="side" />, when: () => where().view !== 'desk' && !onAgent(), run: () => { screen.details = !screen.details; changed(); } },
     { id: 'side', title: 'Show or hide the sidebar', keys: ['['], section: 'App', icon: <Icon is="side" />, run: () => { screen.side = !screen.side; localStorage.setItem('chaotic_next_side', screen.side ? 'open' : 'shut'); changed(); } },
     { id: 'theme', title: 'Switch between light and dark', section: 'App', icon: <Icon is="theme" />, run: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('chaotic_next_theme', t); } },
     { id: 'help', title: 'Keyboard shortcuts', keys: ['?'], section: 'App', icon: <Icon is="keys" />, run: () => { screen.help = !screen.help; changed(); } },
@@ -367,8 +461,13 @@ export function box(): MenuSpec {
     // The pickers' own values, for this: which are ticked is worked out once, here.
     const to: Subject | null = s && { issues: s.issues, apply: (patch, label) => { if (noted && typeof patch !== 'function') noted.push([patch, label]); else s.apply(patch, label); } };
     const deep: Value[] = to ? PICKERS.flatMap(([part, make, word]) => make(to).items('').map((i) => ({ ...i, part, value: i.label, raw: i.id, id: word + i.id, label: `${word}: ${i.label}`, words: `${i.label} ${i.words ?? ''} change set` }))) : [];
+    // Among the commands, the server is asked only when the page finds no ticket itself.
+    recalled.forget();
     const words: Known[] = deep.map((item) => ({ item, part: item.part, names: calls(item) }));
-    return { hint: s ? 'Search, or say what it should be: “high todo”' : 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: found, none: (q) => (s && /\S\s+\S/.test(q) ? say(q, words).why : undefined), items: (q) => {
+    return { hint: s ? 'Search, or say what it should be: “high todo”' : 'Type a command or search…', wide: true, about: s ? about(s) : undefined, ranked: true, list: listOf((q) => { const here = find(q, Infinity); return here.length ? here : both(q); }), none: (q) => {
+        const why = s && /\S\s+\S/.test(q) ? say(q, words).why : undefined, l = looking(q);
+        return !why || (l && !recalled.of(q)) ? l : l ? `${why}. The server can’t be asked for tickets just now` : why;
+    }, items: (q) => {
         const typed = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
         if (!typed.length) return first;
         const heard = s && typed.length > 1 ? say(q, words) : null, said = heard ? heard.readings.map((r) => told(s!, r)) : [];
@@ -381,8 +480,8 @@ export function box(): MenuSpec {
         }).filter((x) => x.s).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 12);
         // A command you're typing the name of comes before what else the words may mean.
         const named = fit.filter((x) => x.s === 9), rest = fit.filter((x) => x.s < 9 && !said.some((y) => y.id === x.i.id)), bare = (x: { i: Item }) => ({ ...x.i, section: undefined });
-        const hits = find(q, 8);
-        return [...named.map(bare), ...said.filter((y) => !named.some((x) => x.i.id === y.id)), ...rest.map(bare), ...hits.map((i) => issueItem(i, () => openIssue(i.id, { ids: hits.map((h) => h.id), title: 'Search' }), 'Issues'))];
+        const hits = find(q, 8), more = hits.length ? (recalled.rest(), []) : further(q, 8) ?? [];
+        return [...named.map(bare), ...said.filter((y) => !named.some((x) => x.i.id === y.id)), ...rest.map(bare), ...hits.map((i) => issueItem(i, () => openIssue(i.id, { ids: hits.map((h) => h.id), title: 'Search' }), 'Issues')), ...more.map((x) => ({ ...issueItem(x.issue, () => openIssue(x.issue.id, { ids: more.map((y) => y.issue.id), title: 'Search' }), 'Shares some of the words'), why: x.why }))];
     } };
 }
 
@@ -436,8 +535,10 @@ export const onPointer = () => { field = null; };
  * next press Enter or Space, and it would press that button again. A dialog keeps
  * it, for its own keys.
  */
-export const onRelease = () => { const el = document.activeElement as HTMLElement | null; if (el?.closest('button, a') && !el.closest('[role=dialog]')) el.blur(); };
+export const onRelease = () => { const el = document.activeElement as HTMLElement | null; if (el?.closest('button, a, [role=button]') && !el.closest('[role=dialog]')) el.blur(); };
 export function onKey(e: KeyboardEvent) {
+    // A picture is open over the page, whatever has the focus.
+    if (document.querySelector('dialog[open]')) return;
     if (['Shift', 'Meta', 'Control', 'Alt'].includes(e.key) || e.isComposing) return;
     const el = e.target as HTMLElement;
     const typing = el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
@@ -455,12 +556,12 @@ export function onKey(e: KeyboardEvent) {
     if (screen.menu || screen.prompt) return;
     if (typing && !(mod && !['mod+z', 'mod+shift+z', 'mod+a', 'mod+i', 'mod+backspace'].includes(key))) return;
     // A button or link you have tabbed to keeps its own Enter and Space.
-    if ((key === 'enter' || key === 'space') && el.closest('button, a') && !el.closest('[role=option]') && el.matches(':focus-visible')) return;
+    if ((key === 'enter' || key === 'space') && el.closest('button, a, [role=button]') && !el.closest('[role=option]') && el.matches(':focus-visible')) return;
     const full = chord ? `${chord} ${key}` : key;
     chord = '';
     clearTimeout(chordTimer);
     const fits = (k: string) => COMMANDS.find((c) => c.keys?.includes(k) && (!c.when || c.when()) && (!screen.draft || (c.section === 'Issue' && !['edit', 'describe', 'reply'].includes(c.id)) || c.id === 'menu') && (!typing || c.typing || !!screen.draft));
-    if (!typing && !screen.draft && full === 'g') { chord = 'g'; chordTimer = window.setTimeout(() => { chord = ''; }, 1500); e.preventDefault(); return; }
+    if (!typing && !screen.draft && (full === 'g' || full === 'm')) { chord = full; chordTimer = window.setTimeout(() => { chord = ''; }, 1500); e.preventDefault(); return; }
     const c = fits(full);
     if (!c) {
         // It's a key somewhere, so say why it does nothing here.

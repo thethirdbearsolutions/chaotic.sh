@@ -5,6 +5,8 @@
  * Each handler is self-contained and subscribes to specific events.
  */
 
+import { getAssigneeById } from './assignees.js';
+import { principalLabel } from './principal.js';
 import { upsertIssue, removeIssue } from './issue-store.js';
 import { subscribe } from './ws.js';
 import { getIssues, setIssues, getDetailNavContext, setDetailNavContext, getCurrentUser, setCurrentUser, setCurrentTeam, getCurrentView, getCurrentDetailIssue } from './state.js';
@@ -12,7 +14,7 @@ import { getMyIssues, setMyIssues, renderMyIssues, loadMyIssues, loadDashboardAc
 import { renderIssues } from './issue-list.js';
 import { loadIssues } from './issues-view.js';
 import { loadBoard, scheduleBoardRefresh } from './board.js';
-import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds } from './sprints.js';
+import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds, refreshOpenLimbo } from './sprints.js';
 import { loadProjects, renderProjects } from './projects.js';
 import { loadEpics } from './epics.js';
 import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
@@ -156,9 +158,11 @@ function handleLiveFeedForbidden() {
 /**
  * "You" for the signed-in user, else the name the event carries.
  */
-function actorName(id, name) {
+function actorName(id, name, principal = null) {
     if (id && id === getCurrentUser()?.id) return 'You';
-    return name || 'Someone';
+    // A broadcast may carry only the id and name: the team directory
+    // still knows whether it is an agent (CHT-1429).
+    return principalLabel(principal || (id ? getAssigneeById(id) : null), { name, fallback: 'Someone' });
 }
 
 /**
@@ -167,7 +171,7 @@ function actorName(id, name) {
  * "New issue: CHT-N", which said that something happened and nothing else.
  */
 export function describeCreatedIssue(data) {
-    const who = actorName(data.creator_id, data.creator_name);
+    const who = actorName(data.creator_id, data.creator_name, data.creator);
     const head = data.title
         ? `${who} created ${data.identifier}: ${data.title}`
         : `${who} created ${data.identifier}`;
@@ -180,7 +184,7 @@ export function describeCreatedIssue(data) {
     if (data.assignee_id) {
         facts.push(data.assignee_id === getCurrentUser()?.id
             ? 'assigned to you'
-            : `assigned to ${data.assignee_name || 'someone'}`);
+            : `assigned to ${principalLabel(data.assignee, { name: data.assignee_name })}`);
     }
     if (data.parent_identifier) facts.push(`under ${data.parent_identifier}`);
     return facts.length ? [head, facts.join(' · ')] : [head];
@@ -190,7 +194,8 @@ export function describeCreatedIssue(data) {
 export function describeDeletedIssue(data, title) {
     const label = title ? `${data.identifier}: ${title}` : data.identifier;
     if (data.deleted_by_id || data.deleted_by_name) {
-        return [`${actorName(data.deleted_by_id, data.deleted_by_name)} deleted ${label}`];
+        const who = actorName(data.deleted_by_id, data.deleted_by_name, data.deleted_by);
+        return [`${who} deleted ${label}`];
     }
     return [`Issue ${label} was deleted`];
 }
@@ -485,6 +490,8 @@ async function runDetailRefresh(issueId) {
 
 /** Test hook: cancel pending detail refreshes (cf. ws.js resetWsState). */
 export function resetDetailRefreshes() {
+    if (feedRefresh.timer) clearTimeout(feedRefresh.timer);
+    Object.assign(feedRefresh, { timer: null, again: false });
     for (const entry of detailRefreshes.values()) {
         if (entry.timer) clearTimeout(entry.timer);
     }
@@ -550,6 +557,10 @@ function handleRelation(data) {
 }
 
 function handleAttestation(data) {
+    if (data.sprint_id) {
+        refreshOpenLimbo();
+        return;
+    }
     if (isViewingIssueDetail(data.issue_id)) {
         refreshOpenDetail(data.issue_id);
     }
@@ -578,10 +589,27 @@ function handleInbox(data, context) {
     }
 }
 
-function handleActivity(data) {
-    if (getCurrentView() === 'my-issues') {
-        loadDashboardActivity({ showLoading: false });
+// Many tickets can change at once, when claims run out or an epic moves:
+// the first event loads the feed, and those that follow within
+// DETAIL_REFRESH_DELAY_MS share one more load (CHT-2607).
+const feedRefresh = { timer: null, again: false };
+
+function refreshDashboardFeed() {
+    if (getCurrentView() !== 'my-issues') return;
+    if (feedRefresh.timer) {
+        feedRefresh.again = true;
+        return;
     }
+    loadDashboardActivity({ showLoading: false });
+    feedRefresh.timer = setTimeout(() => {
+        const again = feedRefresh.again;
+        Object.assign(feedRefresh, { timer: null, again: false });
+        if (again) refreshDashboardFeed();
+    }, DETAIL_REFRESH_DELAY_MS);
+}
+
+function handleActivity(data) {
+    refreshDashboardFeed();
     if (isViewingIssueDetail(data.issue_id)) {
         refreshOpenDetail(data.issue_id);
     }
@@ -679,6 +707,7 @@ function handleSprint(data, { type } = {}) {
     // view) so an Issues view filtering by Current Sprint re-resolves
     // instead of silently querying the now-completed sprint (CHT-1212).
     clearCachedCurrentSprintIds();
+    refreshOpenLimbo(); // it may be over, cleared by an admin (CHT-2668)
     // A renamed sprint shows its new name on sprint documents (CHT-2171).
     noteSprintChanged(data);
     if (getCurrentView() === 'sprints') {
@@ -722,6 +751,7 @@ function handleReconnected() {
     // The unread badge is visible from every view, not just 'inbox', so
     // refresh it unconditionally on any reconnect (cheap: one count query).
     refreshInboxUnreadCount();
+    refreshOpenLimbo();
     if (view === 'issues') {
         loadIssues().catch(e => console.error('Failed to resync issues:', e));
     } else if (view === 'my-issues') {

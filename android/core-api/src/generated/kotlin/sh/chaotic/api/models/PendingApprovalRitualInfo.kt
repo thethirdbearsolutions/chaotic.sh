@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.PrincipalSummary
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
@@ -45,7 +46,11 @@ import kotlinx.serialization.encoding.Encoder
  * @param requestedByName 
  * @param requestedAt 
  * @param attestationNote 
+ * @param requestedBy 
+ * @param requester 
+ * @param rejectedBy 
  * @param rejectedByName 
+ * @param rejecter 
  * @param rejectedAt 
  * @param rejectionNote 
  */
@@ -80,8 +85,20 @@ data class PendingApprovalRitualInfo (
     @SerialName(value = "attestation_note")
     val attestationNote: kotlin.String?,
 
+    @SerialName(value = "requested_by")
+    val requestedBy: kotlin.String? = null,
+
+    @SerialName(value = "requester")
+    val requester: PrincipalSummary? = null,
+
+    @SerialName(value = "rejected_by")
+    val rejectedBy: kotlin.String? = null,
+
     @SerialName(value = "rejected_by_name")
     val rejectedByName: kotlin.String? = null,
+
+    @SerialName(value = "rejecter")
+    val rejecter: PrincipalSummary? = null,
 
     @SerialName(value = "rejected_at")
     val rejectedAt: kotlin.String? = null,

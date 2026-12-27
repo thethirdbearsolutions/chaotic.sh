@@ -23,6 +23,7 @@ from app.oxyde_models.issue import (
     OxydeIssue,
     OxydeIssueComment,
     OxydeIssueActivity,
+    OxydeIssueFormerParent,
     OxydeIssueRelation,
     OxydeIssueCommentRecipient,
     OxydeIssueLabel,
@@ -34,6 +35,7 @@ from app.oxyde_models.ritual import (
     OxydeRitual,
     OxydeRitualGroup,
     OxydeRitualAttestation,
+    OxydeRitualClaim,
     OxydeRitualRejection,
 )
 from app.oxyde_models.inbox import OxydeInboxEntry
@@ -49,6 +51,7 @@ from app.oxyde_models.push import OxydePushDevice, OxydePushPreference
 from app.oxyde_models.idempotency import OxydeIdempotencyRecord
 from app.oxyde_models.email_verification import OxydeEmailVerificationCode
 from app.oxyde_models.attachment import OxydeAttachment
+from app.oxyde_models.stored_file import OxydeStoredFile
 from app.oxyde_models.issue_alias import OxydeIssueAlias
 from app.oxyde_models.access_policy import OxydeAccessPolicy
 from app.oxyde_models.quota import OxydeQuotaReading
@@ -60,6 +63,7 @@ from app.oxyde_models.room import OxydeRoom, OxydeRoomPerson
 __all__ = [
     "OxydeAccessPolicy",
     "OxydeAttachment",
+    "OxydeStoredFile",
     "OxydeIssueAlias",
     "OxydeEmailVerificationCode",
     "OxydeIdempotencyRecord",
@@ -90,6 +94,7 @@ __all__ = [
     "OxydeIssue",
     "OxydeIssueComment",
     "OxydeIssueActivity",
+    "OxydeIssueFormerParent",
     "OxydeIssueRelation",
     "OxydeIssueCommentRecipient",
     "OxydeIssueLabel",
@@ -99,6 +104,7 @@ __all__ = [
     "OxydeRitual",
     "OxydeRitualGroup",
     "OxydeRitualAttestation",
+    "OxydeRitualClaim",
     "OxydeRitualRejection",
     "OxydeInboxEntry",
     "OxydeTemplate",

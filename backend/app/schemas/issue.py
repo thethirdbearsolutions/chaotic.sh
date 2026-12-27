@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.schemas.error import ErrorSummary
 from app.schemas.partial import PartialUpdate
 from app.enums import IssueStatus, IssuePriority, IssueType, ActivityType, IssueRelationType
-from app.schemas.authorship import name_deleted_author
+from app.schemas.authorship import name_actor, name_deleted_author
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.web_link import HasWebLink
 from app.utils import DateTimeUTC
@@ -105,6 +105,18 @@ class IssueUpdate(PartialUpdate):
         return self
 
 
+class IssueDecision(BaseModel):
+    """What a person decided about a ticket's work (CHT-2567)."""
+
+    verdict: str = Field(description="`approved` or `sent_back`. There may be more kinds later.")
+    ritual_id: str
+    ritual_name: str
+    by_id: str | None = Field(description="Who decided. Null if their account is gone.")
+    by_name: str | None
+    at: DateTimeUTC
+    note: str | None = Field(description="What they said with it: always there when they sent it back.")
+
+
 class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     """Schema for issue response."""
 
@@ -152,6 +164,10 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     # cannot close until a person approves, and a rejection undoes the
     # claim. Filled in by app.services.issue_responses.issues_to_responses.
     claim_pending_review: bool = False
+    last_decision: IssueDecision | None = Field(default=None, description=(
+        "What was last decided about the work, while it's news: sent back, until somebody asks for approval again or it's finished; "
+        "or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting."
+    ))
     created_at: DateTimeUTC
     updated_at: DateTimeUTC
     labels: list["LabelResponse"] = []
@@ -176,6 +192,19 @@ class IssueResponse(HasPrincipals, HasWebLink, BaseModel):
     @model_validator(mode="after")
     def _name_deleted_author(self):
         return name_deleted_author(self, "creator_id", "creator_name")
+
+
+class IssueSearchResult(IssueResponse):
+    """A ticket a search found, and why (CHT-2566)."""
+
+    match: str = Field(default="phrase", description=(
+        "How it matched: `phrase`, the query as typed, or `words`, which only shares some of its words. "
+        "There may be more kinds later."
+    ))
+    excerpt: str | None = Field(default=None, description=(
+        "The part of the description that matched, as plain text. It may be null, as when only the title "
+        "matched. People wrote it: escape it."
+    ))
 
 
 class ParentPrompt(HasWebLink, BaseModel):
@@ -433,7 +462,7 @@ class IssueActivityResponse(HasPrincipals, BaseModel):
 
     @model_validator(mode="after")
     def _name_deleted_author(self):
-        return name_deleted_author(self, "user_id", "user_name")
+        return name_actor(self)
 
 
 class IssueActivityFeedResponse(HasPrincipals, HasWebLink, BaseModel):
@@ -475,13 +504,16 @@ class IssueActivityFeedResponse(HasPrincipals, HasWebLink, BaseModel):
     # an `await` poll pays nothing for it; [] elsewhere. On that feed a
     # comment's new_value is its current text, null once deleted.
     recipients: list[CommentRecipient] = Field(default_factory=list)
+    # Whose move this was, when `user_id` only gave the answer it waited for.
+    # Filled only on a one-principal feed that asks for it (``with_asked``).
+    asked_by_id: str | None = None
     created_at: DateTimeUTC
 
     model_config = ConfigDict(from_attributes=True)
 
     @model_validator(mode="after")
     def _name_deleted_author(self):
-        return name_deleted_author(self, "user_id", "user_name")
+        return name_actor(self)
 
 
 class TeamCommentResponse(HasPrincipals, HasWebLink, BaseModel):

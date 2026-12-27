@@ -121,6 +121,6 @@ data class SprintCard(
     val budget: Int?,
     val pointsSpent: Int,
     val limbo: Boolean,
-    /** The rituals a sprint in limbo is waiting on, by name. Empty unless [limbo]. */
+    /** What a sprint in limbo is waiting on: each ritual, and who may answer it. Empty unless [limbo]. */
     val pendingRituals: List<String> = emptyList(),
 )

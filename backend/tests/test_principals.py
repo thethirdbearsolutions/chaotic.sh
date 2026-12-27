@@ -32,13 +32,14 @@ def _is_agent_of(principal, agent, owner):
         "owner_id": owner.id, "owner_name": owner.name,
         # A hand-made agent (CHT-1498): no registrar.
         "kind": "assistant", "registered_by_id": None, "registered_by_name": None,
+        "avatar_url": None,
     }
 
 
 def _is_person(principal, user):
     assert principal == {
         "id": user.id, "name": user.name, "is_agent": False, "owner_id": None, "owner_name": None,
-        "kind": None, "registered_by_id": None, "registered_by_name": None,
+        "kind": None, "registered_by_id": None, "registered_by_name": None, "avatar_url": None,
     }
 
 
@@ -82,6 +83,69 @@ class TestLoadPrincipals:
         await fill_principals([row])
         assert row.attestation.attester.is_agent and row.attestation.attester.owner_id == test_user.id
         assert row.attestation.approver.id == test_user.id
+
+
+class TestAvatars:
+    """A summary carries the principal's avatar, so every place that names
+    them can show it (CHT-2147); never an inline image, which would be
+    copied into every row."""
+
+    @pytest.mark.parametrize("stored, carried", [
+        ("\U0001f43b", "\U0001f43b"),
+        ("https://example.com/a.png", "https://example.com/a.png"),
+        ("/api/avatars/" + "a" * 64, "/api/avatars/" + "a" * 64),
+        ("data:image/png;base64,iVBORw0KGgo=", None),
+        ("DATA:image/png;base64,iVBORw0KGgo=", None),
+        ("https://example.com/" + "a" * 3000, None),
+        ("https://example.com/" + "a" * (2048 - 20), "https://example.com/" + "a" * (2048 - 20)),
+        ("https://example.com/" + "a" * (2049 - 20), None),
+        # Saved before the server refused them (CHT-2003): never passed on.
+        ("http://example.com/a.png", None),
+        ("javascript://x", None),
+        ("//example.com/a.png", None),
+        ("/etc/passwd", None),
+        # Text is drawn in a letter-sized box.
+        ("\U0001f468\u200d\U0001f469\u200d\U0001f467", "\U0001f468\u200d\U0001f469\u200d\U0001f467"),
+        ("x" * 16, "x" * 16),
+        ("x" * 17, None),
+        ("", None),
+        (None, None),
+    ])
+    def test_summary_avatar(self, stored, carried):
+        from app.schemas.principal import summary_avatar
+        assert summary_avatar(stored) == carried
+
+    async def test_people_and_agents_carry_theirs(self, test_user, agent):
+        test_user.avatar_url = "/api/avatars/" + "b" * 64
+        await test_user.save(update_fields={"avatar_url"})
+        agent.avatar_url = "\U0001f916"
+        await agent.save(update_fields={"avatar_url"})
+
+        got = await load_principals([test_user.id, agent.id])
+        assert got[test_user.id].avatar_url == "/api/avatars/" + "b" * 64
+        assert got[agent.id].avatar_url == "\U0001f916"
+
+    async def test_an_inline_image_is_left_out(self, test_user):
+        test_user.avatar_url = "data:image/png;base64," + "A" * 50_000
+        await test_user.save(update_fields={"avatar_url"})
+        got = await load_principals([test_user.id])
+        assert got[test_user.id].avatar_url is None
+
+    async def test_team_members_carry_theirs(self, client, auth_headers, test_user, test_team):
+        """The web app's assignee list (board, issue list, pickers) reads it here."""
+        test_user.avatar_url = "\U0001f43b"
+        await test_user.save(update_fields={"avatar_url"})
+        members = _ok(await client.get(f"/api/teams/{test_team.id}/members", headers=auth_headers))
+        me = next(m for m in members if m["user_id"] == test_user.id)
+        assert me["user"]["avatar_url"] == "\U0001f43b"
+
+    async def test_an_issue_says_who_made_it_with_their_face(
+        self, client, auth_headers, test_user, test_issue,
+    ):
+        test_user.avatar_url = "https://example.com/me.png"
+        await test_user.save(update_fields={"avatar_url"})
+        one = _ok(await client.get(f"/api/issues/{test_issue.id}", headers=auth_headers))
+        assert one["creator"]["avatar_url"] == "https://example.com/me.png"
 
 
 class TestIssueSurfaces:
@@ -312,3 +376,70 @@ async def test_pending_rituals_load_principals_once_for_all_rows(
         _is_agent_of(att["attester"], agent, test_user)
         assert att["attested_by_name"] == agent.name
     assert len(loads) <= 2, f"{len(loads)} principal loads for one response"
+
+
+class TestTeamSurfaces:
+    """Team members, the team's admin log and a sprint's transactions name
+    their principal as a summary too (CHT-1429)."""
+
+    async def test_team_members(self, client, auth_headers, test_user, test_team, agent):
+        from app.enums import TeamRole
+        from app.oxyde_models.team import OxydeTeamMember
+
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=agent.id, role=TeamRole.MEMBER)
+        members = _ok(await client.get(f"/api/teams/{test_team.id}/members", headers=auth_headers))
+        by_id = {m["user_id"]: m for m in members}
+        _is_person(by_id[test_user.id]["user"], test_user)
+        _is_agent_of(by_id[agent.id]["user"], agent, test_user)
+
+    async def test_team_activity(self, client, auth_headers, test_user, test_team, agent):
+        from app.enums import TeamActivityAction
+        from app.oxyde_models.team import OxydeTeamActivity
+
+        await OxydeTeamActivity.objects.create(
+            team_id=test_team.id, action=TeamActivityAction.MEMBER_REMOVED,
+            actor_id=agent.id, target_user_id=test_user.id,
+        )
+        rows = _ok(await client.get(f"/api/teams/{test_team.id}/activity", headers=auth_headers))
+        row = next(r for r in rows if r["actor_id"] == agent.id)
+        _is_agent_of(row["actor"], agent, test_user)
+        _is_person(row["target_user"], test_user)
+
+    async def test_budget_transactions(self, client, auth_headers, test_user, test_sprint, agent):
+        from app.oxyde_models.issue import OxydeBudgetTransaction
+
+        await OxydeBudgetTransaction.objects.create(
+            sprint_id=test_sprint.id, user_id=agent.id, points=2, issue_identifier="ENG-1",
+            issue_title="t", sprint_name=test_sprint.name,
+        )
+        await OxydeBudgetTransaction.objects.create(
+            sprint_id=test_sprint.id, user_id=None, points=1, issue_identifier="ENG-2",
+            issue_title="u", sprint_name=test_sprint.name,
+        )
+        rows = _ok(await client.get(f"/api/sprints/{test_sprint.id}/transactions", headers=auth_headers))
+        by_issue = {r["issue_identifier"]: r for r in rows}
+        _is_agent_of(by_issue["ENG-1"]["user"], agent, test_user)
+        assert by_issue["ENG-2"]["user"] is None
+
+    async def test_a_deleted_user_on_the_admin_log(self, client, auth_headers, test_team):
+        from app.enums import TeamActivityAction
+        from app.oxyde_models.team import OxydeTeamActivity
+
+        await OxydeTeamActivity.objects.create(
+            team_id=test_team.id, action=TeamActivityAction.MEMBER_REMOVED,
+            actor_id="gone-user", target_user_id="gone-user",
+        )
+        rows = _ok(await client.get(f"/api/teams/{test_team.id}/activity", headers=auth_headers))
+        row = next(r for r in rows if r["actor_id"] == "gone-user")
+        assert row["actor"] is None and row["target_user"] is None and row["actor_name"] is None
+
+    async def test_a_role_change_names_the_member(self, client, auth_headers, test_user, test_team, agent):
+        from app.enums import TeamRole
+        from app.oxyde_models.team import OxydeTeamMember
+
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=agent.id, role=TeamRole.MEMBER)
+        changed = _ok(await client.patch(
+            f"/api/teams/{test_team.id}/members/{agent.id}", json={"role": "admin"}, headers=auth_headers,
+        ))
+        _is_agent_of(changed["user"], agent, test_user)
+        assert changed["user_name"] == agent.name

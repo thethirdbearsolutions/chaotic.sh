@@ -108,10 +108,12 @@
       "pace_set",
       "project_list",
       "ritual_attest",
+      "ritual_claim",
       "ritual_complete",
       "ritual_list",
       "ritual_pending",
       "ritual_reject",
+      "room",
       "sprint_add",
       "sprint_close",
       "sprint_current",
@@ -128,7 +130,7 @@
         "properties": {
           "limit": {
             "default": 20,
-            "description": "Maximum number of activity entries to return.",
+            "description": "Most activity entries to return.",
             "maximum": 200,
             "minimum": 1,
             "title": "Limit",
@@ -255,7 +257,7 @@
           },
           "limit": {
             "default": 50,
-            "description": "Maximum number of documents to return.",
+            "description": "Most documents to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -284,7 +286,7 @@
               }
             ],
             "default": null,
-            "description": "Search documents by title.",
+            "description": "Only documents whose title has all these words, in any order.",
             "title": "Search"
           }
         },
@@ -327,7 +329,7 @@
           },
           "limit": {
             "default": 20,
-            "description": "Maximum number of revisions to return.",
+            "description": "Most revisions to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -468,7 +470,7 @@
           },
           "limit": {
             "default": 20,
-            "description": "Maximum number of entries to return.",
+            "description": "Most entries to return.",
             "maximum": 199,
             "minimum": 1,
             "title": "Limit",
@@ -567,7 +569,7 @@
       }
     },
     "issue_block": {
-      "description": "Relate two issues: by default, `identifier` blocks `blocked`.\n\nDirection matters for `blocks`: the second one stops showing up in\nissue_ready.\n\nTo close a duplicate: relation_type='duplicates', then issue_comment,\nthen issue_update status='canceled'.\n\nRepeating a relation is a no-op. A plain relates_to on the pair is\nupgraded to the 'blocks' or 'duplicates' you ask for; asking for\n'relates_to' on a pair already related returns that relation. Turning\n'blocks' into 'duplicates' (or the reverse) is refused: issue_unblock\nfirst.",
+      "description": "Relate two issues: by default, `identifier` blocks `blocked`.\n\nDirection matters for `blocks`: the second one stops showing up in\nissue_ready.\n\nTo close a duplicate: relation_type='duplicates', then issue_comment,\nthen issue_update status='canceled'.\n\nRepeating a relation is a no-op. A plain relates_to on the pair is\nupgraded to the 'blocks' or 'duplicates' you ask for; asking for\n'relates_to' on a pair already related returns that relation. Turning\n'blocks' into 'duplicates' (or the reverse) is refused, and so is a\ncircle of either: issue_unblock first.",
       "inputSchema": {
         "properties": {
           "blocked": {
@@ -601,7 +603,7 @@
       }
     },
     "issue_comment": {
-      "description": "Add a comment to an issue, optionally assigning it in the same call.\n\n`url` is the issue's page, for telling a person where you replied.\n`warnings` names an @handle that reached nobody, with the handles to use\ninstead when it was ambiguous.\n\nIf a file in `attach` or the assignment is refused, nothing is posted, so\nthe call can be retried without a duplicate.\n\nThis is also how to ask a person to decide something. When `assign_to`\ngives them the ticket, the web app shows them this comment at the top of\nit until they reply, with a button that answers and hands the ticket\nback. So make it stand alone: what you need, what you recommend, and\nwhat happens if they agree. A ticket that was theirs already shows no\nquestion and notifies nobody: `warnings` says so; @mention them.",
+      "description": "Add a comment to an issue, optionally assigning it in the same call.\n\n`url` is the issue's page, to give a person.\n`warnings` names an @handle that reached nobody, with the handles to use\ninstead when it was ambiguous.\n\nIf a file in `attach` or the assignment is refused, nothing is posted, so\nthe call can be retried without a duplicate.\n\nThis is also how to ask a person to decide something. When `assign_to`\ngives them the ticket, the web app shows them this comment at the top of\nit until they reply, with a button that answers and hands the ticket\nback. So make it stand alone: what you need, what you recommend, and\nwhat happens if they agree. A ticket that was theirs already shows no\nquestion and notifies nobody: `warnings` says so; @mention them.",
       "inputSchema": {
         "$defs": {
           "AttachmentInput": {
@@ -799,7 +801,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name. Defaults to the parent's project when `parent` is given, else the configured current project.",
+            "description": "Project id, key, or name. Defaults to the parent's project when `parent` is given, else the current project.",
             "title": "Project"
           },
           "status": {
@@ -879,12 +881,12 @@
       }
     },
     "issue_list": {
-      "description": "List issues in a project (or team-wide with all_projects=true), with filters.\n\nCompact rows plus `count` and `truncated`; truncated=true means `limit`\ncut the list: narrow the filter rather than assume you saw everything.\nWith `where` there is also `total` (every match) and `where` (the query\nas the server read it).",
+      "description": "List issues in a project (or team-wide with all_projects=true), with filters.\n\nCompact rows plus `count` and `truncated`; truncated=true means `limit`\ncut the list: narrow the filter.\nWith `where` there is also `total` (every match) and `where` (the query\nas the server read it).",
       "inputSchema": {
         "properties": {
           "all_projects": {
             "default": false,
-            "description": "List across every project in the team instead of just the current project. Ignored when `project` is passed explicitly; cannot be combined with `sprint`.",
+            "description": "Every project in the team, not just the current one. Ignored when `project` is passed explicitly; cannot be combined with `sprint`.",
             "title": "All Projects",
             "type": "boolean"
           },
@@ -898,7 +900,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by assignee: 'me', a user/agent id, or a name/email.",
+            "description": "'me', a user/agent id, or a name/email.",
             "title": "Assignee"
           },
           "detail": {
@@ -917,7 +919,7 @@
               }
             ],
             "default": null,
-            "description": "Filter to sub-issues of this epic/parent issue identifier (e.g. CHT-12).",
+            "description": "Only sub-issues of this epic/parent identifier (e.g. CHT-12).",
             "title": "Epic"
           },
           "label": {
@@ -930,12 +932,12 @@
               }
             ],
             "default": null,
-            "description": "Filter by label name.",
+            "description": "Label name.",
             "title": "Label"
           },
           "limit": {
             "default": 50,
-            "description": "Maximum number of issues to return.",
+            "description": "Most issues to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -971,7 +973,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by one or more priorities (OR'd together).",
+            "description": "Any of these priorities.",
             "title": "Priority"
           },
           "project": {
@@ -984,7 +986,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name to list in. Defaults to the configured current project. Passing this always scopes to that one project, even if all_projects is also set.",
+            "description": "Project id, key, or name. Defaults to the current project. Wins over all_projects.",
             "title": "Project"
           },
           "search": {
@@ -1024,7 +1026,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by sprint: a sprint name, 'current', 'next', or a sprint id.",
+            "description": "Sprint name or id, 'current' or 'next'.",
             "title": "Sprint"
           },
           "status": {
@@ -1048,7 +1050,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by one or more statuses (OR'd together).",
+            "description": "Any of these statuses.",
             "title": "Status"
           },
           "where": {
@@ -1134,7 +1136,7 @@
           },
           "limit": {
             "default": 20,
-            "description": "Maximum number of issues to return.",
+            "description": "Most issues to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -1216,7 +1218,7 @@
           },
           "limit": {
             "default": 20,
-            "description": "Maximum number of revisions to return.",
+            "description": "Most revisions to return.",
             "maximum": 500,
             "minimum": 1,
             "title": "Limit",
@@ -1432,7 +1434,7 @@
               }
             ],
             "default": null,
-            "description": "Parent issue identifier (e.g. CHT-12): moves this issue under it as a sub-issue, replacing any current parent. Works on existing issues, not only at creation.",
+            "description": "Parent issue identifier (e.g. CHT-12): moves this issue under it as a sub-issue, replacing any current parent.",
             "title": "Parent"
           },
           "priority": {
@@ -1498,9 +1500,22 @@
       }
     },
     "issue_view": {
-      "description": "Show full issue detail: fields, description, the newest comments\n(up to 20, with `comment_count`), and compact rows for its sub-issues\n(with `sub_issue_count`).",
+      "description": "Show full issue detail: fields, description, the newest 20 comments\n(`earlier_comments` more: see `before`), and compact rows for its\nsub-issues (with `sub_issue_count`).",
       "inputSchema": {
         "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The 20 comments before the first one's full `created_at`.",
+            "title": "Before"
+          },
           "identifier": {
             "description": "Issue identifier, e.g. CHT-123.",
             "title": "Identifier",
@@ -1547,7 +1562,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name. Defaults to the configured current project.",
+            "description": "Project id, key, or name. Defaults to the current project.",
             "title": "Project"
           }
         },
@@ -1572,7 +1587,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name. Defaults to the configured current project.",
+            "description": "Project id, key, or name. Defaults to the current project.",
             "title": "Project"
           }
         },
@@ -1581,7 +1596,7 @@
       }
     },
     "owner_set": {
-      "description": "Say what a person or an agent looks after in a project, or change\nit. Only the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`. `overlaps`, when present, says where the\n`builds` you gave meet another builder's (see owner_list): agree with\nthem who has it.\n\nA path is a file, a folder, or a pattern (`*` part of one name, `**` any\nfolders), from the top of the repository. A list you pass replaces the\nwhole list; [] empties it.\n\nYours to say for yourself; for someone else, ask them first. It locks\nnobody out of those files.",
+      "description": "Say or change what a person or an agent looks after in a project.\nOnly the fields you pass change. Returns the owner, or\n`{\"cleared\": <user id>}`. `overlaps` says where the `builds` you gave\nmeet another builder's (see owner_list): agree with them who has it.\n\nA path is a file, a folder, or a pattern (`*` part of one name, `**` any\nfolders), from the top of the repository. A list you pass replaces the\nwhole list; [] empties it. `dropped` says what that took out.\n\nFor someone else, ask them first. It locks nobody out of those files.",
       "inputSchema": {
         "properties": {
           "always_review": {
@@ -1632,7 +1647,7 @@
               }
             ],
             "default": null,
-            "description": "Project id, key, or name. Defaults to the configured current project.",
+            "description": "Project id, key, or name. Defaults to the current project.",
             "title": "Project"
           },
           "reviews": {
@@ -1949,7 +1964,7 @@
       }
     },
     "ritual_attest": {
-      "description": "Attest a ritual: confirm you did the thing it asks about.\n\nPass `identifier` for a ticket's close or claim ritual; omit it for a\nsprint ritual. By approval_mode (see ritual_list):\n\n- `auto`: attesting clears it.\n- `review`: attesting asks a human to approve it, so don't wait for a\n  sign-off first; write an honest note.\n- `gate`: refused. Only a human can clear it, with ritual_complete.\n\n`approved` says which happened and `next` what comes next.\n\nA ritual with an `artifact` also needs `document` or `url`; a note alone\ndoes not clear it.\n\n`warnings`, when present: the answer is saved, but the ticket or sprint\nit should have moved did not move, and why.",
+      "description": "Attest a ritual: confirm you did the thing it asks about.\n\nPass `identifier` for a ticket's close or claim ritual; omit it for a\nsprint ritual. By approval_mode (see ritual_list):\n\n- `auto`: anyone on the team may answer, and attesting clears it.\n- `review`: anyone on the team may answer, and somebody else then approves\n  it, so don't wait for a sign-off first; write an honest note. `next` says who.\n- `gate`: refused. Only a human can clear it, with ritual_complete.\n\n`approved` says which happened and `next` what comes next.\n\nA ritual with an `artifact` also needs `document` or `url`; a note alone\ndoes not clear it.\n\n`warnings`, when present: the answer is saved, but the ticket or sprint\nit should have moved did not move, and why.",
       "inputSchema": {
         "properties": {
           "document": {
@@ -2027,6 +2042,55 @@
           "ritual"
         ],
         "title": "ritual_attestArguments",
+        "type": "object"
+      }
+    },
+    "ritual_claim": {
+      "description": "Say that you are answering a ritual of the sprint in limbo, so that\nnobody else does. Then answer it with ritual_attest (a gate, which only\na person can answer, with ritual_complete).\n\nIt holds for 30 minutes, and claiming again renews it. Until then only\nyou can answer it. ritual_pending shows who has which, under `claim`.\n\n`claim.room_id`, when set, is the limbo's room (see `room`), where the others were told.",
+      "inputSchema": {
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project id, key, or name. Defaults to the current project.",
+            "title": "Project"
+          },
+          "release": {
+            "default": false,
+            "description": "Let go of the one you hold, so that anyone can take it.",
+            "title": "Release",
+            "type": "boolean"
+          },
+          "ritual": {
+            "description": "Name (or id) of a sprint ritual, from ritual_pending.",
+            "title": "Ritual",
+            "type": "string"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Hand on the one you hold, to this teammate (id, email, name or handle).",
+            "title": "To"
+          }
+        },
+        "required": [
+          "ritual"
+        ],
+        "title": "ritual_claimArguments",
         "type": "object"
       }
     },
@@ -2141,7 +2205,7 @@
       }
     },
     "ritual_pending": {
-      "description": "Show which rituals are blocking you, and what each one asks.\n\nWithout `identifier`: the project's pending sprint rituals. With it: the\nones that gate claiming or closing that ticket. Each has its `prompt`\n(what your note must answer), `approval_mode`, and any `attestation`.\n\n`approval_notes`, when present, is what people said when approving this\nticket's rituals, such as which option they picked: read it before you\ncarry on.",
+      "description": "Show which rituals are blocking you, and what each one asks.\n\nWithout `identifier`: the project's pending sprint rituals. With it: the\nones that gate claiming or closing that ticket. Each has its `prompt`\n(what your note must answer), `approval_mode`, and any `attestation`.\n\nA sprint ritual takes one answer, for the whole team. `who_may_answer`\nsays from whom, and `claim` who is answering it (ritual_claim).\n\n`approval_notes`, when present, is what people said when approving this\nticket's rituals, such as which option they picked: read it before you\ncarry on.",
       "inputSchema": {
         "properties": {
           "identifier": {
@@ -2217,6 +2281,73 @@
         "type": "object"
       }
     },
+    "room": {
+      "description": "Read, or talk in, a room where a crew settles something, like a limbo.\n\nReading doesn't bring you in: `you_are_in` says if you are. Nothing\ntells you of new comments, so look again with `after`. `earlier`: older\ncomments not shown (all of them: `opened_at` as `after`); `more`: newer\nones, call again. Anyone not in the room hears only an @mention.",
+      "inputSchema": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "`after` from your last answer: only what was said since.",
+            "title": "After"
+          },
+          "leave": {
+            "default": false,
+            "description": "Leave, after any `say`. Sessions on one connector leave together.",
+            "title": "Leave",
+            "type": "boolean"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whose rooms to list. Default: the current project.",
+            "title": "Project"
+          },
+          "room": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Room id. Omit to list the open rooms.",
+            "title": "Room"
+          },
+          "say": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Markdown to post; brings you in.",
+            "title": "Say"
+          }
+        },
+        "title": "roomArguments",
+        "type": "object"
+      }
+    },
     "server_info": {
       "description": "Which server this is, and whether your tools match it.\n\nCall it when a field looks stale or a tool is missing. Compare\n`mcp_tool_count` with `client_tool_count` and with the number of Chaotic\ntools you were given: a mismatch means a client cached an older toolset\nand must reconnect. The fingerprint changes when any tool's shape does.\n`git_sha` is what is deployed; `git_dirty` true means with uncommitted\nedits. A null field: the server predates it or could not compute it.\n\nWhen `web_base_url_is_local` is true, links to issues and documents open\nonly on the server's own machine: don't send them to people elsewhere.\n\n`last_auto_upgrade` is where the server's own latest upgrade stands\n(null: it has made none): `outcome` is waiting, running, upgraded,\nnothing_new, held, skipped or failed, with a `reason` unless all is well.",
       "inputSchema": {
@@ -2272,7 +2403,7 @@
       }
     },
     "sprint_close": {
-      "description": "Close a sprint and rotate to the next planned one. This changes\neveryone's budget accounting: look at sprint_current first.\n\nIt is the remedy for `sprint_in_arrears`. Pass the refusal's\n`project_id` as `project`, its `team_id` as `team` and its `sprint_id` as\n`sprint`: closing another project's sprint releases nothing, and naming\nthe sprint makes a repeated close fail instead of closing the fresh one.\n\nIf the project has per-sprint rituals, the sprint enters LIMBO instead of\nrotating: `entered_limbo` is true, `now_active` null, `limbo_pending`\nlists the rituals and `unattested` the ones to attest next. Check\n`entered_limbo` rather than assume it rotated. With `lookup_error`, the\nclose went through and only the report after it failed.",
+      "description": "Close a sprint and rotate to the next planned one. It is the whole\nproject's sprint, so this changes everyone's budget accounting: look at\nsprint_current first.\n\nIt is the remedy for `sprint_in_arrears`. Pass the refusal's\n`project_id` as `project`, its `team_id` as `team` and its `sprint_id` as\n`sprint`: closing another project's sprint releases nothing, and naming\nthe sprint makes a repeated close fail instead of closing the fresh one.\n\nIf the project has per-sprint rituals, the sprint enters LIMBO instead of\nrotating: `entered_limbo` is true, `now_active` null, `limbo_pending`\nlists the rituals and `unattested` the ones to attest next. They\nare answered then, not before the close. Check\n`entered_limbo` rather than assume it rotated. With `lookup_error`, the\nclose went through and only the report after it failed.",
       "inputSchema": {
         "properties": {
           "project": {
@@ -2307,7 +2438,7 @@
       }
     },
     "sprint_current": {
-      "description": "Show the active sprint: budget, points spent, limbo and arrears state.\n\nCall this when a write is refused with `sprint_in_arrears` or\n`sprint_in_limbo` -- it reports what's actually blocking, which\nnothing else on this surface does. Pass the refusal's `project_id`\nas `project` (and its `team_id` as `team`): arrears and limbo belong\nto the refused ticket's project, which need not be the current one.\n\nOnly closed tickets accrue budget: completing an issue charges the\nproject's currently-active sprint (estimate points, or 1 point if\nunestimated), whichever sprint the ticket itself belonged to.\nGoing over budget blocks moving any ticket to in_progress/done/\ncanceled project-wide until the sprint is closed.",
+      "description": "Show the active sprint: budget, points spent, limbo and arrears state.\n\nA project has one active sprint, shared by everyone in it: not one per\nagent or lane. It measures work closed, not time: nothing schedules it, and\nit ends when somebody closes it, which going over budget forces. How fast to\nwork is pace (pace_set), which is separate.\n\nCall this when a write is refused with `sprint_in_arrears` or\n`sprint_in_limbo` -- it reports what's actually blocking, which\nnothing else on this surface does. Pass the refusal's `project_id`\nas `project` (and its `team_id` as `team`): arrears and limbo belong\nto the refused ticket's project, which need not be the current one.\n\nOnly closed tickets accrue budget: completing an issue charges the\nproject's currently-active sprint (estimate points, or 1 point if\nunestimated), whichever sprint the ticket itself belonged to.\nGoing over budget blocks moving any ticket to in_progress/done/\ncanceled project-wide until the sprint is closed.",
       "inputSchema": {
         "properties": {
           "project": {

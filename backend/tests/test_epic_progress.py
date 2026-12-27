@@ -2,6 +2,7 @@
 import pytest
 
 from app.enums import SprintStatus
+from app.oxyde_models.document import OxydeDocument
 
 
 async def _create(client, headers, project_id, **fields):
@@ -327,11 +328,13 @@ async def test_sql_counts_match_the_walk_on_a_random_forest(test_project, test_t
 @pytest.mark.asyncio
 async def test_a_cycle_under_many_issues_stays_cheap(test_project, test_user, db):
     """A corrupt cycle used to cost the depth bound for every issue on or
-    under it; UNION ends it after one lap (CHT-1922 review)."""
-    import time
+    under it; UNION ends it after one lap (CHT-1922 review). The steps are
+    counted: how long they take is up to the machine (CHT-2687)."""
+    from oxyde import execute_raw
+
     from app.enums import IssueType
     from app.oxyde_models.issue import OxydeIssue
-    from app.services.epic_progress import epic_progress
+    from app.services.epic_progress import _EPIC, _owner_cte, epic_progress
 
     a = await OxydeIssue.objects.create(project_id=test_project.id, identifier="T-1", number=1,
                                         title="a", issue_type=IssueType.TASK, creator_id=test_user.id)
@@ -343,9 +346,12 @@ async def test_a_cycle_under_many_issues_stays_cheap(test_project, test_user, db
         await OxydeIssue.objects.create(project_id=test_project.id, identifier=f"T-{n}", number=n,
                                         title="c", parent_id=a.id, issue_type=IssueType.TASK,
                                         creator_id=test_user.id)
-    started = time.monotonic()
+    # raw: the recursive query itself. The LIMIT ends one that never would.
+    steps = await execute_raw(
+        _owner_cte("?", "project_id = ?") + "SELECT COUNT(*) AS n FROM (SELECT 1 FROM walk LIMIT 5000)",
+        [test_project.id, *_EPIC, test_project.id])
+    assert steps[0]["n"] == 302 * 2  # each of the two in the loop, once for every issue
     got = await epic_progress([test_project.id])
-    assert time.monotonic() - started < 2
     assert got.untracked[0].open == 302
 
 
@@ -429,6 +435,7 @@ async def test_in_flight_is_capped_but_counted(client, interactive_headers, test
 
 
 @pytest.mark.asyncio
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_awaiting_human_lists_review_and_gate_rituals(
     client, interactive_headers, test_project, test_user, db, review_close_ritual, gate_close_ritual, make_ritual,
 ):
@@ -486,13 +493,15 @@ async def test_awaiting_human_lists_review_and_gate_rituals(
         (gated["identifier"], "gate_close", "gate"),
     }
     for a in row["awaiting_human"]:
-        assert a["requested_by_name"] == test_user.name
+        assert a["requested_by_name"] == a["requester"]["name"] == test_user.name
+        assert a["requested_by"] == test_user.id
         assert a["since"] is not None
     [untracked] = data["untracked"]
     assert [a["identifier"] for a in untracked["awaiting_human"]] == [loose["identifier"]]
 
 
 @pytest.mark.asyncio
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_awaiting_human_keeps_open_work_under_a_closed_epic(
     client, interactive_headers, test_project, test_user, db, review_close_ritual,
 ):
@@ -579,6 +588,7 @@ async def test_epic_overview_covers_the_whole_tree(client, interactive_headers, 
     assert full["Task"]["description"] is None
     assert "priority" in full["Task"] and "labels" in full["Task"]
     docs = {d["title"]: d["linked_to"] for d in data["documents"]}
+    assert all(d["author_id"] and d["author"]["id"] == d["author_id"] for d in data["documents"])
     assert docs == {"Plan": [goal["identifier"], leaf["identifier"]], "Spec": [leaf["identifier"]]}
     issues_seen = {a["issue_id"] for a in data["activities"]}
     assert leaf["id"] in issues_seen and goal["id"] in issues_seen
@@ -615,7 +625,7 @@ async def test_epic_overview_leaves_out_documents_the_caller_cannot_open(
 ):
     """A link does not grant access (CHT-1780): a document the caller could
     not open by id is not listed, though it is linked into the tree."""
-    import app.api.issues as issues_api
+    from app.services import epic_overview
     h = interactive_headers
     goal = await _create(client, h, test_project.id, title="Goal", issue_type="epic")
     ids = []
@@ -624,10 +634,14 @@ async def test_epic_overview_leaves_out_documents_the_caller_cannot_open(
                                json={"title": title, "content": "x"})).json()
         await client.post(f"/api/documents/{d['id']}/issues/{goal['id']}", headers=h)
         ids.append(d["id"])
-    real = issues_api.can_access_document
+    real = epic_overview.can_access_document
 
     async def deny_hidden(user, doc):
         return doc.id != ids[1] and await real(user, doc)
-    monkeypatch.setattr(issues_api, "can_access_document", deny_hidden)
+    monkeypatch.setattr(epic_overview, "can_access_document", deny_hidden)
     data = (await client.get(f"/api/issues/{goal['id']}/epic-overview", headers=h)).json()
     assert [d["title"] for d in data["documents"]] == ["Open"]
+    # Whoever wrote it may have deleted their account.
+    await OxydeDocument.objects.filter(id=ids[0]).update(author_id=None)
+    [doc] = (await client.get(f"/api/issues/{goal['id']}/epic-overview", headers=h)).json()["documents"]
+    assert doc["author_id"] is doc["author"] is doc["author_name"] is None

@@ -56,7 +56,7 @@ from app.services.agent_service import AgentService
 from . import test_oauth_authorize
 from .mcp_principal import acting_as
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.asks_by_hand("its rows are written by hand")]
 
 PRINCIPALS = ["project_agent", "team_b_agent", "team_b_human"]
 
@@ -393,6 +393,8 @@ ROUTES = [
     ("PATCH", "/api/rituals/{ritual}", {"name": "x"}, "ritual"),
     ("DELETE", "/api/rituals/{ritual}", None, "ritual"),
     ("POST", "/api/rituals/{ritual}/attest", {"note": "x"}, "ritual"),
+    ("POST", "/api/rituals/{ritual}/claim", {}, "ritual"),
+    ("DELETE", "/api/rituals/{ritual}/claim", None, "ritual"),
     ("POST", "/api/rituals/{ritual}/approve", None, "ritual"),
     ("POST", "/api/rituals/{ritual}/complete", {"note": "x"}, "ritual"),
     ("POST", "/api/rituals/{ritual}/attest-issue/{issue}", {"note": "x"}, "ritual"),
@@ -811,6 +813,9 @@ NOT_ROW_KEYED = {
     ) for method in ("GET", "PATCH", "DELETE")},
     ("GET", "/api/teams/invitations/{token}", "token"): _INVITE_TOKEN,
     ("POST", "/api/teams/invitations/{token}/accept", "token"): _INVITE_TOKEN,
+    ("DELETE", "/api/rituals/{ritual_id}/claim", "holder_id"): (
+        "compared with who holds the ritual, never looked up: anybody else answers `released: false` (CHT-2631)"
+    ),
     ("POST", "/api/inbox/{entry_id}/read", "entry_id"): _OWN_INBOX,
     ("POST", "/api/inbox/{entry_id}/archive", "entry_id"): _OWN_INBOX,
     ("POST", "/api/inbox/{entry_id}/reply", "entry_id"): _OWN_INBOX,
@@ -1145,6 +1150,8 @@ MCP_PROBES = [
     ("owner_set", {"who": "me", "rule": "x", "project": "{project_key}"}, "project_key"),
     ("owner_set", {"who": "me", "rule": "x", "project": "NOPE", "team": "{team}"}, "team"),
     ("owner_set", {"who": "{user}", "rule": "x", "project": "{own_project}"}, "user"),
+    *[("ritual_claim", {"ritual": "{own_ritual_name}", "to": "{" + p + "}"}, p)
+      for p in ("user", "user_email", "user_name", "agent", "agent_email", "agent_name")],
     ("issue_unblock", {"identifier": "{own_identifier}", "related": "{identifier}"}, "identifier"),
     ("issue_unblock", {"identifier": "{own_identifier}", "relation_id": "{relation}"}, "relation"),
     ("issue_create", {"title": "x", "parent": "{identifier}"}, "identifier"),
@@ -1159,6 +1166,12 @@ MCP_PROBES = [
     ("sprint_remove", {"identifiers": ["{identifier}"]}, "identifier"),
     ("ritual_pending", {"identifier": "{identifier}"}, "identifier"),
     ("doc_view", {"document_id": "{document}"}, "document"),
+    ("room", {"room": "{document}"}, "document"),
+    ("room", {"room": "{document}", "say": "x"}, "document"),
+    ("room", {"room": "{document}", "leave": True}, "document"),
+    ("room", {"project": "{project}"}, "project"),
+    ("room", {"project": "{project_key}"}, "project_key"),
+    ("room", {"project": "NOPE", "team": "{team}"}, "team"),
     ("doc_view", {"document_id": "{team_doc}"}, "team_doc"),
     ("doc_view", {"document_id": "{doc_title}"}, "doc_title"),
     ("doc_revisions", {"document_id": "{document}"}, "document"),
@@ -1224,6 +1237,7 @@ MCP_PROBES = [
             ("ritual_attest", {"note": "x", "identifier": "{own_identifier}"}),
             ("ritual_complete", {"note": "x", "identifier": "{own_identifier}"}),
             ("ritual_reject", {"note": "x", "identifier": "{own_identifier}"}),
+            ("ritual_claim", {}),
         ]
         for placeholder in ("ritual", "ritual_name")
     ],
@@ -1253,6 +1267,7 @@ MCP_PROBES = [
             ("ritual_pending", {}), ("ritual_list", {}), ("activity_recent", {}),
             ("ritual_attest", {"ritual": "NOPE"}), ("ritual_complete", {"ritual": "NOPE"}),
             ("ritual_reject", {"ritual": "NOPE", "identifier": "NOPE-9999", "note": "x"}),
+            ("ritual_claim", {"ritual": "NOPE"}),
         ]
         for placeholder in ("project", "project_key")
     ],
@@ -1266,6 +1281,7 @@ MCP_PROBES = [
             ("inbox_list", {}), ("inbox_mark_all_read", {}),
             ("ritual_attest", {"ritual": "NOPE"}), ("ritual_complete", {"ritual": "NOPE"}),
             ("ritual_reject", {"ritual": "NOPE", "identifier": "NOPE-9999", "note": "x"}),
+            ("ritual_claim", {"ritual": "NOPE"}),
             ("team_roster", {}), ("team_member", {"who": "me"}),
         ]
         for placeholder in ("team", "team_key")
@@ -1286,6 +1302,8 @@ MCP_NOT_ROW_KEYED = {
         "status", "priority", "estimate", "title", "description", "issue_type", "no_parent",
         "follow_children")},
     ("issue_comment", "content"): _MCP_VALUE,
+    ("issue_view", "before"): _MCP_VALUE,
+    **{("room", a): _MCP_VALUE for a in ("say", "after", "leave")},
     ("issue_comment", "attach"): "files the tool uploads (CHT-1996), names no row",
     **{("issue_attach", a): "the file the tool uploads (CHT-1996), names no row" for a in (
         "path", "content_base64", "filename")},
@@ -1306,6 +1324,7 @@ MCP_NOT_ROW_KEYED = {
     ("ritual_list", "include_inactive"): _MCP_VALUE,
     **{(tool, a): _MCP_VALUE for tool in ("ritual_attest", "ritual_complete") for a in ("note", "url")},
     ("ritual_reject", "note"): _MCP_VALUE,
+    ("ritual_claim", "release"): _MCP_VALUE,
     ("inbox_list", "unread"): _MCP_VALUE,
     **{("inbox_list", a): _MCP_PAGING for a in ("limit", "detail")},
     ("inbox_mark_read", "entry_id"): _OWN_INBOX,

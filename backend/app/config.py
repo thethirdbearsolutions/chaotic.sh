@@ -228,6 +228,23 @@ class Settings(BaseSettings):
             "CHAOTIC_ATTACHMENT_SWEEP_INTERVAL_SECONDS", "attachment_sweep_interval_seconds",
         ),
     )
+    # A bucket to keep attachment files in, at any S3-compatible service,
+    # instead of on disk (CHT-2712; app.services.attachment_bucket). The
+    # first four go together. A bucket belongs to one server.
+    s3_endpoint: str = Field("", validation_alias=AliasChoices("CHAOTIC_S3_ENDPOINT", "s3_endpoint"))
+    s3_bucket: str = Field("", validation_alias=AliasChoices("CHAOTIC_S3_BUCKET", "s3_bucket"))
+    s3_access_key_id: str = Field("", validation_alias=AliasChoices("CHAOTIC_S3_ACCESS_KEY_ID", "s3_access_key_id"))
+    s3_secret_access_key: str = Field(
+        "", repr=False, validation_alias=AliasChoices("CHAOTIC_S3_SECRET_ACCESS_KEY", "s3_secret_access_key"),
+    )
+    # What the service calls its region: AWS insists, others mostly take "auto".
+    s3_region: str = Field("auto", min_length=1, validation_alias=AliasChoices("CHAOTIC_S3_REGION", "s3_region"))
+    # Disk space for files read from the bucket lately. Those read in the
+    # last minute stay, so many large ones at once may take more.
+    attachment_cache_bytes: int = Field(
+        256 * 1024 * 1024, ge=0,
+        validation_alias=AliasChoices("CHAOTIC_ATTACHMENT_CACHE_BYTES", "attachment_cache_bytes"),
+    )
 
     # Agent self-registration (CHT-1498). A key minted by POST
     # /agents/register expires after this many seconds (7 days); the
@@ -253,7 +270,8 @@ class Settings(BaseSettings):
     mcp_legacy_shared_key_ids: str = ""
     mcp_legacy_retire_date: str = ""
 
-    model_config = SettingsConfigDict(env_file=".env")
+    # Without the input: an error about a setting would quote the secrets.
+    model_config = SettingsConfigDict(env_file=".env", hide_input_in_errors=True)
 
     @field_validator("forwarded_allow_ips")
     @classmethod
@@ -347,6 +365,48 @@ class Settings(BaseSettings):
         if not self.attachments_dir and not self.database_url.startswith("sqlite"):
             raise ValueError("CHAOTIC_ATTACHMENTS_DIR must be set when DATABASE_URL is not a SQLite database")
         return self
+
+    @model_validator(mode="after")
+    def _check_s3(self) -> "Settings":
+        """Each of the bucket's settings that is there must be usable. One
+        that is not there stops nothing here: see ``s3_missing``."""
+        for name, value in {**self._s3_needed, "CHAOTIC_S3_REGION": self.s3_region}.items():
+            if not re.fullmatch(r"[!-~]*", value):
+                raise ValueError(f"{name} may hold only plain ASCII characters, and no spaces")
+        if self.s3_bucket and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,62}", self.s3_bucket):
+            raise ValueError("CHAOTIC_S3_BUCKET must be a bucket's name")
+        if not self.s3_endpoint:
+            return self
+        url = urlsplit(self.s3_endpoint)
+        try:
+            url.port
+        except ValueError as exc:
+            raise ValueError("CHAOTIC_S3_ENDPOINT's port is not one") from exc
+        if url.scheme not in ("https", "http") or not url.hostname or url.username is not None \
+                or url.path.strip("/") or set("?#") & set(self.s3_endpoint):
+            raise ValueError("CHAOTIC_S3_ENDPOINT must be like https://s3.example.com, without the bucket")
+        return self
+
+    @property
+    def _s3_needed(self) -> dict[str, str]:
+        return {
+            "CHAOTIC_S3_ENDPOINT": self.s3_endpoint, "CHAOTIC_S3_BUCKET": self.s3_bucket,
+            "CHAOTIC_S3_ACCESS_KEY_ID": self.s3_access_key_id,
+            "CHAOTIC_S3_SECRET_ACCESS_KEY": self.s3_secret_access_key,
+        }
+
+    @property
+    def s3_wanted(self) -> bool:
+        """Whether attachments belong in a bucket: any of its settings is
+        there. With only some of them no file can be stored or fetched, and
+        the callers hear so; one kept on the disk instead would go
+        unnoticed (CHT-2712)."""
+        return any(self._s3_needed.values())
+
+    @property
+    def s3_missing(self) -> list[str]:
+        """The settings the bucket still needs."""
+        return [name for name, value in self._s3_needed.items() if not value] if self.s3_wanted else []
 
     @model_validator(mode="after")
     def _check_oauth_issuer(self) -> "Settings":

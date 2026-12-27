@@ -7,6 +7,7 @@ import { appendPendingRows } from './issue-list.js';
 import { api } from './api.js';
 import { initEventDelegation, registerActions } from './event-delegation.js';
 import { initAttachmentImages } from './attachments.js';
+import { initAvatarFallback } from './utils.js';
 import { focusViewFilter } from './view-filter.js';
 import { closeModal, isModalOpen, showToast, closeInlineDropdownsFromEscape, isModalDirty, focusModalFirstField, modalCloseQuestion } from './ui.js';
 import { showAuthScreen, logout, initAuth, updateUserInfo } from './auth.js';
@@ -672,6 +673,7 @@ async function bootApp() {
 document.addEventListener('DOMContentLoaded', async () => {
     initEventDelegation();
     initAttachmentImages();
+    initAvatarFallback();
     initAuth();
     initSidebarNav();
     initModal();

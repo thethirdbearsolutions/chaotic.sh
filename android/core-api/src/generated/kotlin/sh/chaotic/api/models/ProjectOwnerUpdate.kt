@@ -40,6 +40,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param builds What they build. Where two builders' paths meet, the more specific has it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders.
  * @param reviews What they review when someone else changes it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders.
  * @param alwaysReview Whoever changes these needs their review, without having to ask for it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders.
+ * @param ifUpdatedAt The `updated_at` of the part this change was made from, null when they had none. If it has changed since, nothing is saved and the answer is 409 `owner_changed`. Leave it out to save whatever happened since.
  */
 @Serializable
 
@@ -59,7 +60,11 @@ data class ProjectOwnerUpdate (
 
     /* Whoever changes these needs their review, without having to ask for it. Paths from the top of the repository: a file, a folder (and everything in it), or a pattern, where * is any run of characters in one name and ** any number of folders. */
     @SerialName(value = "always_review")
-    val alwaysReview: kotlin.collections.List<kotlin.String>? = null
+    val alwaysReview: kotlin.collections.List<kotlin.String>? = null,
+
+    /* The `updated_at` of the part this change was made from, null when they had none. If it has changed since, nothing is saved and the answer is 409 `owner_changed`. Leave it out to save whatever happened since. */
+    @SerialName(value = "if_updated_at")
+    val ifUpdatedAt: kotlin.String? = null
 
 ) {
 

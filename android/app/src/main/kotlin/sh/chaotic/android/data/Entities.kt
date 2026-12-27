@@ -256,7 +256,7 @@ data class SprintCardEntity(
     val budget: Int?,
     val pointsSpent: Int,
     val limbo: Boolean,
-    /** Ritual names, one per line (a name never holds a newline: it is a single-line field). */
+    /** A line for each ritual: its name, and who may answer it. */
     val pendingRituals: String,
 ) {
     fun toCard() = SprintCard(

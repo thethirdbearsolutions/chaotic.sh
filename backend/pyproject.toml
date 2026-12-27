@@ -42,6 +42,12 @@ dev = [
     "pytest-asyncio>=0.23.3",
     # Sharded runs (`-n auto` in pytest.ini, CHT-1413).
     "pytest-xdist>=3.8,<4",
+    # An S3 server for the tests, which checks signatures (CHT-2712).
+    # moto[server] brings every AWS service's needs: its server and S3 take
+    # only these.
+    "moto[s3]>=5.2,<6",
+    "flask>=3,<4",
+    "flask-cors>=5",
     # Pinned to a compatible range so a `uv lock` refresh cannot adopt a
     # new ruff release (and its F-rule changes) unreviewed. Bump deliberately.
     "ruff>=0.16.6,<0.17",

@@ -559,7 +559,7 @@ function renderSprintFocus({ sprint, statusCounts, countsFailed }) {
         : total ? `${total} issue${total === 1 ? '' : 's'}` : 'No issues planned';
     const meta = [days ? `Day ${days}` : '', issuesText].filter(Boolean).join(' · ');
     let note = '';
-    if (sprint.limbo) note = 'Closed and waiting on sprint rituals before the next sprint starts.';
+    if (sprint.limbo) note = 'Closed. Each ritual needs one answer, for the whole team, before the next sprint starts.';
     else if (b.overBudget) note = 'Over budget. Close the sprint to keep moving tickets.';
     // Inner pieces are spans: a <button> may hold only phrasing content.
     return `

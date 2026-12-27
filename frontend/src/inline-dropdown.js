@@ -3,6 +3,7 @@
  * Extracted from app.js for testability
  */
 
+import { principalAvatar, renderPrincipal } from './principal.js';
 import { handleCloseFollowups } from './epic-prompt.js';
 import { api } from './api.js';
 import { getIssues, setIssues, getLabels, setLabels, getCurrentTeam, getCurrentUser, getCurrentProject, getCurrentDetailIssue, setCurrentDetailIssue, getCurrentDetailSprints } from './state.js';
@@ -11,7 +12,7 @@ import { upsertIssue, getStoredIssue } from './issue-store.js';
 import { getGroupByValue } from './issues-filter.js';
 import { closeAllDropdowns, registerDropdownClickOutside, setDropdownKeyHandler, showToast, showApiError, markModalDirty } from './ui.js';
 import { getStatusIcon, getPriorityIcon, renderIssueRow, renderIssues } from './issue-list.js';
-import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar } from './utils.js';
+import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { unfoldFor } from './detail-sidebar.js';
 import { renderLabelChips } from './issue-fields.js';
 import { registerActions } from './event-delegation.js';
@@ -188,7 +189,7 @@ export function renderAssigneeOptions(options, attrs, selected) {
                 <div class="dropdown-empty">No team members or agents found</div>
             ` : options.map(({ assignee, indent }) => `
                 <button class="${cls(assignee.id)}" ${attrs(assignee.id, formatAssigneeName(assignee) || 'User')} data-search-text="${escapeAttr(searchText([assignee.name, assignee.email, assignee.mention_handle, assignee.parent_user_name]))}">
-                    ${renderAvatar(assignee, 'avatar-small')}
+                    ${principalAvatar(assignee)}
                     <span>${formatAssigneeOptionLabel(assignee, indent)}</span>
                 </button>
             `).join('')}
@@ -1133,9 +1134,8 @@ export function updateDetailViewField(field, updatedIssue) {
         `;
     } else if (field === 'assignee_id') {
         const assignee = updatedIssue.assignee_id ? getAssigneeById(updatedIssue.assignee_id) : null;
-        const assigneeName = assignee ? formatAssigneeName(assignee) : null;
-        valueButton.innerHTML = assigneeName
-            ? `${renderAvatar(assignee, 'avatar-small')}<span>${escapeHtml(assigneeName)}</span>`
+        valueButton.innerHTML = assignee
+            ? renderPrincipal(assignee, { avatar: true, fallback: 'User', nameClass: '' })
             : `<span class="text-muted">Unassigned</span>`;
     } else if (field === 'sprint_id') {
         const currentDetailSprints = getCurrentDetailSprints();

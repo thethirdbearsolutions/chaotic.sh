@@ -196,8 +196,8 @@ class CacheRefresher(
 
     /**
      * The current sprint card of every project in [teamId]. A project
-     * whose sprint is in limbo also gets the names of the rituals it waits
-     * on. All or nothing: a failure part-way keeps the cards already
+     * whose sprint is in limbo also gets what each ritual it waits on
+     * needs next. All or nothing: a failure part-way keeps the cards already
      * cached.
      */
     @Suppress("ReturnCount") // signed out, fresh, and a failed project list each end the refresh

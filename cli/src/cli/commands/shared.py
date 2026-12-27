@@ -5,6 +5,7 @@ lookups), display helpers, and other shared utilities. Decorators and resolvers
 that call config functions (get_current_team, get_token, etc.) remain in
 cli.main because existing tests patch those via the cli.main namespace.
 """
+import os
 import re
 import sys
 
@@ -13,7 +14,8 @@ from chaotic_mcp_tools import lookup
 from chaotic_mcp_tools.estimates import off_scale_warning
 from chaotic_mcp_tools.shapes import with_budget_state
 from ..config import require_profile_choice
-from ..markup import LineConsole, esc
+from ..markup import LineConsole, esc, plain
+from ..output import Fail
 
 
 # ── Duration parsing ─────────────────────────────────────────────────────────
@@ -148,7 +150,7 @@ def parse_attest_specs(attest_specs):
     ``ritual-name:note text`` into (name, note) pairs. Split on the
     FIRST colon so notes may contain colons; both halves must be
     non-empty (attesting without a note is what the note_required gate
-    exists to prevent)."""
+    exists to prevent). A note may be @FILE or - (CHT-2728)."""
     parsed = []
     for spec in attest_specs or ():
         name, sep, note = spec.partition(":")
@@ -158,7 +160,7 @@ def parse_attest_specs(attest_specs):
                 f"Invalid --attest value {spec!r}. "
                 "Use --attest 'ritual-name:note text' (the note is required)."
             )
-        parsed.append((name, note))
+        parsed.append((name, resolve_said_value(None, None, note)))
     return parsed
 
 
@@ -222,6 +224,19 @@ def print_ritual_prompt(prompt):
 # ── Click parameter callbacks ────────────────────────────────────────────────
 
 
+def _read_stdin() -> str:
+    if sys.stdin is None:
+        raise click.UsageError("Could not read standard input: it is closed")
+    try:
+        text = sys.stdin.read()
+        # In some locales Python lets bytes that aren't text through, as
+        # surrogates that nothing can send.
+        text.encode("utf-8")
+    except UnicodeError as exc:
+        raise click.UsageError(f"Could not read standard input: not valid UTF-8 text ({exc})") from exc
+    return text
+
+
 def resolve_content_value(ctx, param, value):
     """Click callback: resolve a long-text option value via curl-style conventions.
 
@@ -240,7 +255,7 @@ def resolve_content_value(ctx, param, value):
         return value
     if value == "-":
         require_profile_choice()  # Not after the text is used up.
-        return sys.stdin.read()
+        return _read_stdin()
     if value.startswith("@@"):
         return "@" + value[2:]
     if value.startswith("@"):
@@ -262,6 +277,66 @@ def resolve_content_value(ctx, param, value):
                 f"Could not read content from {path!r}: {exc.strerror or exc}"
             )
     return value
+
+
+# Endings that make `@name.md` a file, there or not. A handle may hold a dot
+# too (`@ada.smith`, `@quill.1a2b3c4d`), so not every dot does.
+_FILE_ENDINGS = tuple("""
+    .md .mdx .markdown .txt .text .rst .adoc .org .log .out .err .json .jsonl .yaml .yml .toml .ini .cfg .csv
+    .tsv .xml .html .htm .css .patch .diff .sql .sh .py .js .ts .tsx .jsx .rs .go .java .kt .c .h .cpp .rb
+""".split())
+
+# `/`, `./`, `../`, `~/`, or the same on Windows: only a path begins so.
+_PATH_START = re.compile(r"(\.{0,2}|~|[A-Za-z]:)[/\\]")
+
+
+def _names_a_file(path: str) -> bool:
+    """Whether `@PATH`, all that somebody said, is a file's name. The file
+    need not be there: then it is a slip, to be refused and not sent."""
+    if "\n" in path:
+        return False
+    if _PATH_START.match(path) or path.lower().endswith(_FILE_ENDINGS) and not re.search(r"\s", path):
+        return True
+    if not re.search(r"[/\\]", path) and not re.search(r"\s", path):
+        return False  # A mention.
+    # `docs/notes`, `my notes.md`: with a space it is a file only if it is
+    # there, for "@quill see src/main.py" is not one.
+    return not re.search(r"\s", path) or os.path.isfile(path)
+
+
+def resolve_said_value(ctx, param, value):
+    """Click callback: `resolve_content_value` for words that may well begin
+    with an @mention (CHT-2728). The rules are in the README, under
+    "Long-text values from a file or stdin".
+
+    What could be either is refused, never guessed: a wrong guess sends a
+    file nobody meant to, or a file's name in place of what it says.
+    """
+    if not value:
+        return value
+    if value in ("-", "@-"):
+        text, source = resolve_content_value(ctx, param, "-"), "standard input"
+    elif value.startswith("@@"):
+        rest = value[2:]
+        # Not a pasted diff's "@@ -1 +1 @@".
+        return value[1:] if rest and (not re.search(r"\s", rest) or _names_a_file(rest)) else value
+    elif value.startswith("@") and _names_a_file(value[1:]):
+        try:
+            text, source = resolve_content_value(ctx, param, value), repr(value[1:])
+        except click.UsageError as exc:
+            raise click.UsageError(f"{exc.format_message()}. Nothing was sent. To send it as it stands, write @{value}")
+    else:
+        # A handle with a dot in it, and a file called just that.
+        if value.startswith("@") and "." in value and not re.search(r"\s", value) and os.path.isfile(value[1:]):
+            raise click.UsageError(
+                f"{value} may be a mention or the file here. Nothing was sent. "
+                f"Write @./{value[1:]} for the file, or @{value} for the text."
+            )
+        return value
+    if not text.strip():
+        once = " It can be read only once in a command." if source == "standard input" else ""
+        raise click.UsageError(f"Nothing was sent: {source} has no text in it.{once}")
+    return text.rstrip("\r\n")
 
 
 def status_color_markup(status: str) -> str:
@@ -313,7 +388,7 @@ def print_sprint_panel(result: dict, title: str = "Sprint"):
     if source:
         budget_info_markup += f"\nBudget source: {esc(source)}"
 
-    limbo_info_markup = "\n[yellow]IN LIMBO - pending rituals[/yellow]" if result.get("limbo") else ""
+    limbo_info_markup = "\n[yellow]IN LIMBO - `chaotic ritual pending` says what it waits for, and who may answer[/yellow]" if result.get("limbo") else ""
 
     console.print(Panel(
         f"[bold]{esc(result['name'])}[/bold]\n"
@@ -592,7 +667,7 @@ def _warn_off_scale_estimate(project_id, estimate):
         return
     warning = off_scale_warning(estimate, scale)
     if warning:
-        click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
+        click.echo(click.style(f"Warning: {plain(warning)}", fg="yellow"), err=True)
 
 
 def print_warnings(result) -> None:
@@ -600,7 +675,7 @@ def print_warnings(result) -> None:
     ``warnings``: an @handle that reached nobody (CHT-2270), a ticket that
     did not move when its last ritual was answered (CHT-2425)."""
     for warning in (result or {}).get("warnings") or []:
-        click.echo(click.style(f"Warning: {warning}", fg="yellow"), err=True)
+        click.echo(click.style(f"Warning: {plain(warning)}", fg="yellow"), err=True)
 
 
 def _report_close_followups(result) -> None:
@@ -614,7 +689,7 @@ def _report_close_followups(result) -> None:
     prompt = result.get("parent_prompt")
     if prompt:
         ident = prompt.get("identifier", "")
-        click.echo(click.style(prompt.get("message", ""), fg="cyan"), err=True)
+        click.echo(click.style(plain(prompt.get("message", "")), fg="cyan"), err=True)
         click.echo(
             f"  Close it:  chaotic issue close {ident}\n"
             f"  Add more:  chaotic issue create \"...\" --parent {ident}",
@@ -622,7 +697,7 @@ def _report_close_followups(result) -> None:
         )
     warning = result.get("open_children")
     if warning:
-        click.echo(click.style(f"Warning: {warning.get('message', '')}", fg="yellow"), err=True)
+        click.echo(click.style(f"Warning: {plain(warning.get('message', ''))}", fg="yellow"), err=True)
 
 
 def page_hint(command: str, flags: list[str], rows: list, limit: int, before: str | None) -> str | None:
@@ -642,3 +717,15 @@ def page_hint(command: str, flags: list[str], rows: list, limit: int, before: st
         return None
     return " ".join([command, *flags, "--before", rows[-1]["id"]])
 
+
+def _named(rows: list, name: str, kind: str = "ritual", see: str | None = None, any_case: bool = False) -> dict:
+    """The ritual (or ritual group) called `name`, or the one error for a
+    name that isn't there."""
+    def same(row_name):
+        return row_name == name or (any_case and row_name.lower() == name.lower())
+
+    row = next((r for r in rows if same(r["name"])), None)
+    if row is None:
+        raise Fail(f"{kind.capitalize()} '{name}' not found.", kind.replace(" ", "_") + "_not_found",
+                   hint=f"Run `{see}` to see them." if see else f"Run `chaotic {kind} list` to see available {kind}s.")
+    return row

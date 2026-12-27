@@ -25,6 +25,7 @@ async def _accepts(resolving):
 
 
 @pytest.mark.parametrize("caller", ACTING)
+@pytest.mark.asks_by_hand("its rows are written by hand")
 async def test_mcp_and_rest_open_the_same_teams_and_projects(client, table_world, caller):  # noqa: F811
     user, headers = table_world.principals[caller].user, table_world.headers[caller]
 

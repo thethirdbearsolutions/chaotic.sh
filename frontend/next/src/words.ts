@@ -1,6 +1,8 @@
 /** What things are called, in one place, in the order people read them. */
 import type { Issue, Kind, Priority, Status } from './types.ts';
 
+/** What to say when a step was taken back, or done again: all of it, part of it (`some`), or none. */
+export const turned = (undid: boolean, did: 'all' | 'some' | 'none') => (undid ? { all: 'Undone', some: 'Only partly undone', none: 'Could not undo' } : { all: 'Done again', some: 'Only partly done again', none: 'Could not do again' })[did];
 export const STATUS: [Status, string][] = [['backlog', 'Backlog'], ['todo', 'Todo'], ['in_progress', 'In Progress'], ['in_review', 'In Review'], ['done', 'Done'], ['canceled', 'Canceled']];
 export const PRIORITY: [Priority, string][] = [['no_priority', 'No priority'], ['urgent', 'Urgent'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']];
 export const KIND: [Kind, string][] = [['task', 'Task'], ['bug', 'Bug'], ['feature', 'Feature'], ['chore', 'Chore'], ['docs', 'Docs'], ['tech_debt', 'Tech debt'], ['refactor', 'Refactor'], ['epic', 'Epic']];

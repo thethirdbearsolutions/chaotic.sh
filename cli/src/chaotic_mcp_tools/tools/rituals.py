@@ -113,6 +113,9 @@ async def ritual_pending(
     ones that gate claiming or closing that ticket. Each has its `prompt`
     (what your note must answer), `approval_mode`, and any `attestation`.
 
+    A sprint ritual takes one answer, for the whole team. `who_may_answer`
+    says from whom, and `claim` who is answering it (ritual_claim).
+
     `approval_notes`, when present, is what people said when approving this
     ticket's rituals, such as which option they picked: read it before you
     carry on.
@@ -148,6 +151,7 @@ async def ritual_pending(
     return {
         "scope": "sprint",
         "in_limbo": bool(status.get("in_limbo")),
+        **({"room_id": status["room_id"]} if status.get("room_id") else {}),
         "pending_rituals": rituals,
         "unattested": [r["name"] for r in rituals if not r.get("attestation")],
     }
@@ -234,9 +238,9 @@ async def ritual_attest(
     Pass `identifier` for a ticket's close or claim ritual; omit it for a
     sprint ritual. By approval_mode (see ritual_list):
 
-    - `auto`: attesting clears it.
-    - `review`: attesting asks a human to approve it, so don't wait for a
-      sign-off first; write an honest note.
+    - `auto`: anyone on the team may answer, and attesting clears it.
+    - `review`: anyone on the team may answer, and somebody else then approves
+      it, so don't wait for a sign-off first; write an honest note. `next` says who.
     - `gate`: refused. Only a human can clear it, with ritual_complete.
 
     `approved` says which happened and `next` what comes next.
@@ -282,6 +286,39 @@ async def ritual_attest(
     if not out["approved"]:
         out["next"] = AWAITING_APPROVAL_NEXT_SPRINT
     return _with_warnings(out)
+
+
+async def ritual_claim(
+    backend: Backend,
+    ritual: Annotated[str, Field(description="Name (or id) of a sprint ritual, from ritual_pending.")],
+    to: Annotated[
+        str | None,
+        Field(description="Hand on the one you hold, to this teammate (id, email, name or handle).")
+    ] = None,
+    release: Annotated[bool, Field(description="Let go of the one you hold, so that anyone can take it.")] = False,
+    project: Annotated[
+        str | None,
+        Field(description="Project id, key, or name. Defaults to the current project.")
+    ] = None,
+    team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
+) -> dict:
+    """Say that you are answering a ritual of the sprint in limbo, so that
+    nobody else does. Then answer it with ritual_attest (a gate, which only
+    a person can answer, with ritual_complete).
+
+    It holds for 30 minutes, and claiming again renews it. Until then only
+    you can answer it. ritual_pending shows who has which, under `claim`.
+
+    `claim.room_id`, when set, is the limbo's room (see `room`), where the others were told.
+    """
+    if to and release:
+        raise ToolInputError("Pass `to` or `release`, not both.")
+    project_id, team_id = await backend.resolve_project(project, team)
+    rit = await _find_ritual(backend, project_id, ritual)
+    if release:
+        return {"ritual": rit["name"], **await backend.release_ritual(rit["id"])}
+    user_id = await backend.resolve_assignee(to, team_id, project_id) if to else None
+    return {"ritual": rit["name"], "claim": await backend.claim_ritual(rit["id"], user_id)}
 
 
 async def ritual_complete(

@@ -42,6 +42,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param session 
  * @param sessionLabel 
  * @param wake 
+ * @param ifSimilar 
  * @param kind 
  * @param projectId 
  * @param teamId 
@@ -67,6 +68,9 @@ data class AgentRegister (
 
     @SerialName(value = "wake")
     val wake: AgentRegister.Wake? = Wake.if_asleep,
+
+    @SerialName(value = "if_similar")
+    val ifSimilar: AgentRegister.IfSimilar? = IfSimilar.create,
 
     @SerialName(value = "kind")
     val kind: AgentRegister.Kind? = Kind.session,
@@ -102,6 +106,31 @@ data class AgentRegister (
         }
 
         override fun serialize(encoder: Encoder, value: Wake) {
+            encoder.encodeSerializableValue(kotlin.String.serializer(), value.value)
+        }
+    }
+    /**
+     * 
+     *
+     * Values: create,refuse,unknown_default_open_api
+     */
+    @Serializable(with = IfSimilarSerializer::class)
+    enum class IfSimilar(val value: kotlin.String) {
+        @SerialName(value = "create") create("create"),
+        @SerialName(value = "refuse") refuse("refuse"),
+        @SerialName(value = "unknown_default_open_api") unknown_default_open_api("unknown_default_open_api");
+    }
+
+    internal object IfSimilarSerializer : KSerializer<IfSimilar> {
+        override val descriptor = kotlin.String.serializer().descriptor
+
+        override fun deserialize(decoder: Decoder): IfSimilar {
+            val value = decoder.decodeSerializableValue(kotlin.String.serializer())
+            return IfSimilar.entries.firstOrNull { it.value == value }
+                ?: IfSimilar.unknown_default_open_api
+        }
+
+        override fun serialize(encoder: Encoder, value: IfSimilar) {
             encoder.encodeSerializableValue(kotlin.String.serializer(), value.value)
         }
     }

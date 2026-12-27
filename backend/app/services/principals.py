@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from app.enums import AgentKind
 from app.oxyde_models.user import OxydeUser
-from app.schemas.principal import HasPrincipals, PrincipalSummary
+from app.schemas.principal import HasPrincipals, PrincipalSummary, summary_avatar
 
 
 def _get(row, key):
@@ -33,7 +33,7 @@ async def load_principals(ids: Iterable[str | None]) -> dict[str, PrincipalSumma
         return {}
     # Named columns, never whole rows: a user row carries the password hash.
     rows = await OxydeUser.objects.filter(id__in=list(wanted)).values(
-        "id", "name", "is_agent", "parent_user_id", "kind", "registered_by_id",
+        "id", "name", "is_agent", "parent_user_id", "kind", "registered_by_id", "avatar_url",
     ).all()
     found = {_get(r, "id"): r for r in rows}
 
@@ -61,6 +61,7 @@ async def load_principals(ids: Iterable[str | None]) -> dict[str, PrincipalSumma
             kind=_kind(_get(r, "kind")) if is_agent else None,
             registered_by_id=registrar_id,
             registered_by_name=names.get(registrar_id) if registrar_id else None,
+            avatar_url=summary_avatar(_get(r, "avatar_url")),
         )
     return out
 

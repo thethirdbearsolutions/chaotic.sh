@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askedFor, asks, desk, life, movedTo, reportOn, type Line, type World } from './desk.ts';
+import { askedFor, asks, desk, leftToPlace, life, markOf, movedTo, reportOn, type Line, type World } from './desk.ts';
 import type { Activity, Approval, Comment, Entry, Issue, Person, Sprint } from './types.ts';
 
 /** So many hours ago, by one clock: two calls a millisecond apart mean the same moment. */
@@ -12,7 +12,8 @@ const person = (id: string, is_agent: boolean): [string, Person] => [id, { user_
 const world = (issues: Issue[], x: Partial<Omit<World, 'comments'>> & { comments?: Comment[] } = {}): World => {
     const comments = new Map<string, Comment[]>();
     for (const c of x.comments ?? []) comments.set(c.issue_id, [...(comments.get(c.issue_id) ?? []), c]);
-    return { me: 'ada', projects: [{ id: 'p', key: 'ENG', name: 'Eng', color: '' }], people: new Map([person('ada', false), person('bob', false), person('wren', true), person('rook', true)]),
+    const people = x.people ?? new Map([person('ada', false), person('bob', false), person('wren', true), person('rook', true)]);
+    return { me: 'ada', projects: [{ id: 'p', key: 'ENG', name: 'Eng', color: '' }], people, known: people,
         issues: new Map(issues.map((i) => [i.id, i])), sprints: [], approvals: new Map(), waiting: x.approvals ?? new Map(), inbox: [], since: h(24), heard: '', away: new Map(), activity: new Map(), ...x, comments };
 };
 const did = (user_id: string, activity_type: string, at: string, new_value: string | null = null): Activity => ({ id: `a${++n}`, user_id, user_name: null, activity_type, field_name: null, old_value: null, new_value, sprint_name: null, created_at: at });
@@ -20,6 +21,21 @@ const approval = (requested_by_name: string, x: Partial<Approval> = {}): Approva
 /** What putting these lines away leaves behind. */
 const away = (...lines: Line[]) => new Map(lines.flatMap((l) => (l.asides ?? []).map((a) => [a, h(0)] as const)));
 const at = (w: World, id: string) => desk(w).find((l) => l.id === id);
+
+it('judges an agent the same when it has dropped off the roster', () => {
+    const [a, b] = [issue({ status: 'in_review', assignee_id: null }), issue()], here = new Map([person('ada', false), person('wren', true)]);
+    const x = { approvals: new Map([[a.id, [approval('Wren')]]]), inbox: [entry('mention', b, 'done, cc @ada', { source_user: { id: 'wren', name: 'Wren', is_agent: true } })] };
+    const on = world([a, b], { ...x, people: here }), off = world([a, b], { ...x, people: new Map([person('ada', false)]), known: here });
+    const lines = (w: World) => desk(w).map((l) => [l.id, l.part, l.kind, l.who, l.line]);
+    expect(lines(off)).toEqual(lines(on));
+    expect(at(off, a.id)).toMatchObject({ who: 'wren', line: 'Wren asks for your approval, with nothing else on' });
+    expect(at(off, b.id)).toMatchObject({ part: 'look', kind: 'told' });
+    // A notice may leave the name out.
+    const nameless = [entry('mention', b, '@ada is this safe?', { source_user_name: null })];
+    expect(at({ ...off, inbox: nameless }, b.id)!.line).toMatch(/^Wren: /);
+    // Its notice says what it is, even where nothing else does.
+    expect(at({ ...off, known: off.people }, b.id)!.part).toBe('look');
+});
 
 describe('what needs you', () => {
     it('takes approvals, questions and what was sent back, and leaves an agent who tells you something to be looked at', () => {
@@ -40,6 +56,14 @@ describe('what needs you', () => {
         expect(at(w, 'told')!.said!.map((x) => x.issue.id).sort()).toEqual(all.map((i) => i.id).sort());
         expect(at(w, 'told')!.entries).toHaveLength(3);
     });
+    it('has one line for a document, by its title, with the words', () => {
+        const on = { document_id: 'd', document_title: 'Release plan' }, w = world([], { inbox: [entry('mention', null, '@ada is a week enough?', { ...on, created_at: h(1) }), entry('mention', null, 'done, cc @ada', on), entry('mention', null, '@ada and this?', { document_id: 'x', document_title: null, title: 'Mentioned' })] });
+        expect(desk(w)).toHaveLength(2);
+        expect(at(w, 'd')).toMatchObject({ part: 'needs', title: 'Release plan', paper: 'd', words: { text: '@ada is a week enough?', asks: true } });
+        expect(at(w, 'd')!.entries).toHaveLength(2);
+        // One that's outside what you may see has no title, and no page to go to.
+        expect(desk(w).find((l) => l.title === 'Mentioned')!.paper).toBeUndefined();
+    });
     it('skips what was handed over and is closed, answered, or settled', () => {
         const [a, b, c] = [issue({ status: 'done', assignee_id: 'ada', completed_at: h(99) }), issue(), issue()];
         const w = world([a, b, c], { inbox: [entry('assignment', a), entry('mention', b, 'which?'), entry('review_requested', c)], comments: [said(b, 'ada', 'The first.')] });
@@ -48,7 +72,14 @@ describe('what needs you', () => {
     });
     it('has an approval whether or not there was ever a notice of it, and names who asks', () => {
         const i = issue({ assignee_id: 'bob' }), w = (x: Partial<Approval>) => world([i], { approvals: new Map([[i.id, [approval('Rook', x)]]]) });
-        for (const mode of ['gate', 'review'] as const) expect(at(w({ approval_mode: mode }), i.id)).toMatchObject({ kind: 'approve', who: 'rook', line: 'Rook is stopped until you decide' });
+        for (const mode of ['gate', 'review'] as const) expect(at(w({ approval_mode: mode }), i.id)).toMatchObject({ kind: 'approve', who: 'rook', line: 'Rook asks for your approval, with nothing else on' });
+    });
+    it('goes by who the server says it was, not by the name or by who sent it back before', () => {
+        const i = issue(), a = approval('Rook', { requested_by: 'rook-2' }), back = entry('gate_rejected', i, 'no tests', { ritual_id: 'r', source_user_id: 'bob' });
+        for (const inbox of [[], [back]]) expect(desk(world([i], { inbox, approvals: new Map([[i.id, [a]]]) }))[0].who).toBe('rook-2');
+        // An older server gives no id. Whoever a notice says asked, asked; whoever sent it back didn't.
+        const old = (kind: string) => desk(world([i], { inbox: [entry(kind, i, '', { ritual_id: 'r', source_user_id: 'bob' })], approvals: new Map([[i.id, [approval('Rook')]]]) }))[0].who;
+        expect([old('review_requested'), old('gate_rejected')]).toEqual(['bob', 'rook']);
     });
     it('has nothing for somebody who may not approve, and doesn’t call the one who waits quiet', () => {
         const i = issue({ status: 'in_progress', assignee_id: 'wren', updated_at: h(9) });
@@ -67,7 +98,7 @@ describe('what needs you', () => {
         const [a, b] = [issue(), issue()], w = world([a, b, issue({ status: 'in_progress', assignee_id: 'rook' })], { approvals: new Map([[a.id, [approval('Rook', { requested_at: h(9) })]], [b.id, [approval('Wren')]]]) });
         const needs = desk(w).filter((l) => l.part === 'needs');
         expect(needs.map((l) => l.id)).toEqual([b.id, a.id]);
-        expect(needs[0].line).toBe('Wren is stopped until you decide');
+        expect(needs[0].line).toBe('Wren asks for your approval, with nothing else on');
         expect(needs[1].line).toBe('Rook asks for your approval');
     });
     it('is one line for a ticket, however much happened on it', () => {
@@ -78,7 +109,7 @@ describe('what needs you', () => {
     });
     it('counts an agent as stopped while the ticket it asks about is still under way', () => {
         const i = issue({ status: 'in_progress', assignee_id: 'wren' }), approvals = new Map([[i.id, [approval('Wren')]]]);
-        expect(at(world([i], { approvals }), i.id)!.line).toBe('Wren is stopped until you decide');
+        expect(at(world([i], { approvals }), i.id)!.line).toBe('Wren asks for your approval, with nothing else on');
         expect(at(world([{ ...i, claim_pending_review: true }], { approvals }), i.id)!.line).toBe('Wren asks for your approval');
     });
     it('takes the last word on your ticket for a question only if it is one, and for you', () => {
@@ -280,5 +311,23 @@ describe('drift', () => {
     it('ends with what you can skip', () => {
         const i = issue(), w = world([i, done('ada', null), issue({ status: 'backlog', priority: 'no_priority', creator_id: 'wren', created_at: h(1) })], { inbox: [entry('assignment', i)] });
         expect(desk(w).at(-1)!.kind).toBe('skip');
+    });
+});
+
+describe('triage', () => {
+    const fresh = () => issue({ status: 'backlog', priority: 'no_priority', assignee_id: null });
+    it('says placed only of what is in the backlog with a priority, an owner or work under it', () => {
+        expect(markOf(fresh())).toBe(null);
+        for (const x of [{ priority: 'low' }, { assignee_id: 'bob' }, { issue_type: 'epic' }] as Partial<Issue>[]) expect(markOf({ ...fresh(), ...x })).toBe('Placed');
+        expect(markOf({ ...fresh(), status: 'canceled' })).toBe('Canceled');
+        expect(markOf({ ...fresh(), status: 'done', priority: 'high' })).toBe('Done');
+    });
+    it('counts what is left, and with a filter what is left of it', () => {
+        const placed = { ...fresh(), priority: 'high' as const };
+        expect(leftToPlace([fresh(), fresh(), placed], 2, false)).toBe('2 to place');
+        expect(leftToPlace([fresh(), placed], 2, true)).toBe('1 of 2 to place');
+        expect(leftToPlace([], 2, true)).toBe('0 of 2 to place');
+        expect(leftToPlace([placed], 0, false)).toBe('None left to place');
+        expect(leftToPlace([], 0, false)).toBe('');
     });
 });

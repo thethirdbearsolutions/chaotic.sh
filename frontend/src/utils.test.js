@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+    handleAvatarError,
   formatStatus,
   formatPriority,
   formatDate,
@@ -786,4 +787,58 @@ describe('fallback avatar initial (CHT-2005)', async () => {
   it('uses the email when the name is only whitespace', () => {
     expect(renderAvatar({ name: '   ', email: 'bob@example.com' })).toBe('<div class="avatar-small">B</div>');
   });
+});
+
+// CHT-2147: a picture avatar that fails to load shows its initial.
+describe('handleAvatarError', () => {
+    const fire = (html) => {
+        const host = document.createElement('div');
+        host.innerHTML = html;
+        handleAvatarError({ target: host.querySelector('img') });
+        return host;
+    };
+
+    it('turns a sized avatar into its initial box, keeping its classes', () => {
+        const host = fire('<img class="avatar-small principal-agent avatar-img" src="https://x.invalid/a.png" alt="Bot" data-initial="B" title="AI agent of Ada">');
+        const box = host.firstElementChild;
+        expect(box.tagName).toBe('DIV');
+        expect(box.className).toBe('avatar-small principal-agent');
+        expect(box.textContent).toBe('B');
+        expect(box.title).toBe('AI agent of Ada');
+    });
+
+    it('leaves the bare letter inside the caller\'s own box', () => {
+        const host = fire('<div class="comment-avatar"><img class="avatar-img" src="https://x.invalid/a.png" alt="" data-initial="&lt;"></div>');
+        expect(host.querySelector('.comment-avatar').innerHTML).toBe('&lt;');
+    });
+
+    it('ignores other images, and avatars that name no initial', () => {
+        const other = fire('<img class="attachment" src="https://x.invalid/a.png" data-initial="A">');
+        expect(other.querySelector('img')).not.toBeNull();
+        const bare = fire('<img class="avatar-img" src="https://x.invalid/a.png">');
+        expect(bare.querySelector('img')).not.toBeNull();
+    });
+
+    it('renderAvatar names the initial for it', async () => {
+        const { renderAvatar } = await import('./utils.js');
+        expect(renderAvatar({ name: 'zed', avatar_url: 'https://example.com/z.png' })).toContain('data-initial="Z"');
+    });
+});
+
+describe('initAvatarFallback', () => {
+    it('catches a real error event in the capture phase, once installed', async () => {
+        const { initAvatarFallback } = await import('./utils.js');
+        const spy = vi.spyOn(document, 'addEventListener');
+        initAvatarFallback();
+        initAvatarFallback(); // twice installs one listener
+        expect(spy.mock.calls.filter(([type, , capture]) => type === 'error' && capture === true)).toHaveLength(1);
+        spy.mockRestore();
+        const box = document.createElement('div');
+        box.className = 'inbox-row-avatar';
+        box.innerHTML = '<img class="avatar-img" src="https://x.invalid/a.png" alt="" data-initial="Q">';
+        document.body.appendChild(box);
+        box.querySelector('img').dispatchEvent(new Event('error')); // error does not bubble
+        expect(box.innerHTML).toBe('Q');
+        box.remove();
+    });
 });

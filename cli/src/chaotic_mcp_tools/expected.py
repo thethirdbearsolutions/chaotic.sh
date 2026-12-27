@@ -56,10 +56,12 @@ EXPECTED_TOOLS: dict[str, bool] = {
     "project_list": True,
     "quota_report": False,
     "ritual_attest": True,
+    "ritual_claim": True,
     "ritual_complete": True,
     "ritual_list": True,
     "ritual_pending": True,
     "ritual_reject": True,
+    "room": True,
     "server_info": False,
     "sprint_add": True,
     "sprint_close": True,
@@ -82,7 +84,7 @@ EXPECTED_TEAM_SCOPED: frozenset[str] = frozenset(n for n, takes_team in EXPECTED
 GROUP_ORDER: tuple[str, ...] = ("issues", "docs", "sprints", "rituals", "inbox", "team", "other")
 _PREFIX_TO_GROUP = {
     "issue": "issues", "doc": "docs", "sprint": "sprints", "ritual": "rituals", "inbox": "inbox",
-    "team": "team", "profile": "team", "owner": "team",
+    "team": "team", "profile": "team", "owner": "team", "room": "team",
 }
 OTHER_TOOLS: frozenset[str] = frozenset({
     "label_list", "activity_recent", "project_list", "pace_set", "quota_report", "server_info",

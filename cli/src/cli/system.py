@@ -1,10 +1,10 @@
 """System commands for self-hosted server management.
 
 The system commands manage the lifecycle of a local Chaotic server installation:
-install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, audit.
+install, status, start, stop, reconfigure, config, logs, upgrade, auto-upgrade, backup, attachments, audit, uninstall.
 
 There is no standalone `migrate` command -- migrations run automatically
-inside install/upgrade -- and no `uninstall` command.
+inside install/upgrade.
 
 These commands orchestrate existing tools (git, systemd/launchd, just, uv)
 rather than bundling the server.
@@ -24,12 +24,15 @@ import shutil
 import contextlib
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import uuid
-from datetime import datetime
+from collections.abc import Callable, Iterator
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -37,9 +40,9 @@ import click
 from rich.markup import escape
 
 from .markup import LineConsole, esc
-from .output import is_json_output, needs_yes
+from .output import Fail, is_json_output, needs_yes
 
-from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, require_profile_choice, set_api_url
+from .config import GLOBAL_CONFIG_DIR, DEFAULT_PORT, load_global_config, require_profile_choice, save_global_config, set_api_url
 from . import auto_upgrade, server_ops, server_settings, upgrade, upgrade_journal
 from .system_audit import system_audit
 from .server_ops import ServerOps
@@ -291,6 +294,52 @@ def _kill_group(proc: subprocess.Popen) -> bool:
     return False
 
 
+@contextlib.contextmanager
+def _signals_held() -> Iterator[Callable[[], None]]:
+    """Ctrl-C, a hangup or a stop that arrives in here waits until the
+    function this yields is called, or the block ends.
+
+    A signal raises wherever Python happens to be. Between a child's start
+    and the `try` that stops it, that left the child running with nobody to
+    stop it (CHT-2667): a moment, but a long one on a busy machine.
+
+    The handlers are changed and put back with the signals blocked, all or
+    none: one that raised halfway would leave the others swallowed for good."""
+    signals = (signal.SIGINT, *_upgrade_lock_signals())
+    held: list[int] = []
+    previous = {}
+
+    @contextlib.contextmanager
+    def blocked() -> Iterator[None]:
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+        try:
+            yield
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+    def release() -> None:
+        if previous:
+            with blocked():
+                while previous:
+                    signal.signal(*previous.popitem())
+        while held:
+            signal.raise_signal(held.pop(0))
+
+    try:
+        # Only the main thread may set handlers, and only it runs them.
+        if threading.current_thread() is threading.main_thread() and hasattr(signal, "pthread_sigmask"):
+            with blocked():
+                for signum in signals:
+                    handler = signal.getsignal(signum)
+                    # One left to its default ends the CLI at once, as it always did.
+                    if callable(handler):
+                        previous[signum] = handler
+                        signal.signal(signum, lambda n, _frame: held.append(n))
+        yield release
+    finally:
+        release()
+
+
 def _run_in_own_group(cmd: list[str], cwd: Path | None, check: bool, timeout: int | None,
                       env: dict | None) -> subprocess.CompletedProcess:
     """subprocess.run, but the command leads a new session, and a timeout or
@@ -303,28 +352,30 @@ def _run_in_own_group(cmd: list[str], cwd: Path | None, check: bool, timeout: in
     a session of its own also keeps the terminal's Ctrl-C from reaching
     the migration mid-write; the CLI stops it here instead, then rolls back.
     """
-    proc = subprocess.Popen(
-        cmd, cwd=cwd, env=env, text=True, errors="replace", start_new_session=True,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        # CHT-1977: work done for a lock holder holds the lock as long as
-        # it runs, even if the CLI is killed outright.
-        pass_fds=upgrade_lock_pass_fds(),
-    )
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        gone = _kill_group(proc)
-        stdout, stderr = _drain(proc)
-        if not gone:
-            # Also seen when only unreaped zombies are left (a container
-            # whose PID 1 does not reap), so this is a note, not an alarm.
-            console.print(f"[yellow]Could not confirm that every process started by "
-                          f"{escape(' '.join(cmd))} has exited (process group {esc(proc.pid)}).[/yellow]")
-        raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr) from None
-    except BaseException:  # KeyboardInterrupt above all
-        _kill_group(proc)
-        _drain(proc)
-        raise
+    with _signals_held() as release:
+        proc = subprocess.Popen(
+            cmd, cwd=cwd, env=env, text=True, errors="replace", start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            # CHT-1977: work done for a lock holder holds the lock as long as
+            # it runs, even if the CLI is killed outright.
+            pass_fds=upgrade_lock_pass_fds(),
+        )
+        try:
+            release()
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            gone = _kill_group(proc)
+            stdout, stderr = _drain(proc)
+            if not gone:
+                # Also seen when only unreaped zombies are left (a container
+                # whose PID 1 does not reap), so this is a note, not an alarm.
+                console.print(f"[yellow]Could not confirm that every process started by "
+                              f"{escape(' '.join(cmd))} has exited (process group {esc(proc.pid)}).[/yellow]")
+            raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr) from None
+        except BaseException:  # KeyboardInterrupt above all
+            _kill_group(proc)
+            _drain(proc)
+            raise
     if check and proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, cmd, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
@@ -1154,9 +1205,10 @@ _upgrade_lock_previous_handlers: dict[int, object] = {}
 # `chaotic system `. Read back only if it is one of these, so a garbled
 # or foreign file never ends up in the refusal message.
 UPGRADE_LOCK_LABELS = ("upgrade", "reconfigure", "install", "start", "stop", "backup",
-                       "backup --restore", "config set", "config unset", "config adopt")
+                       "backup --restore", "config set", "config unset", "config adopt",
+                       "attachments move-to-bucket", "attachments clear-disk", "uninstall")
 # Holders that can sit at a confirmation prompt, holding the lock.
-_UPGRADE_LOCK_PROMPTING = ("upgrade", "reconfigure", "install")
+_UPGRADE_LOCK_PROMPTING = ("upgrade", "reconfigure", "install", "uninstall")
 # How many times a lock file deleted or replaced between our open and our
 # flock is reopened before giving up.
 _UPGRADE_LOCK_ATTEMPTS = 5
@@ -1886,6 +1938,8 @@ def attachments_backup_for(backup_path: Path) -> Path:
     return backup_path.with_name(f"attachments.backup-{stamp}.tar")
 
 
+# How long the server keeps a file in the bucket that no attachment names.
+_BUCKET_KEEPS_DAYS = 30
 _BLOB_SHARD = re.compile(r"[0-9a-f]{2}")
 _BLOB_NAME = re.compile(r"[0-9a-f]{64}")
 
@@ -2024,6 +2078,16 @@ _SQLITE_COMPANIONS = ("-journal", "-wal", "-shm")
 _REPLACED = "chaotic.db.replaced-"
 
 
+def _made_at(backup: Path) -> float:
+    """When a backup was made, by its name: one copied from another machine
+    has the date of the copying. By its date if the name does not say."""
+    stamp = backup.name.removeprefix(_REPLACED).removeprefix("chaotic.db.backup-")
+    try:
+        return datetime.strptime(stamp[:15], "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return backup.stat().st_mtime
+
+
 def list_replaced() -> list[Path]:
     """The databases that restores and failed upgrades replaced, newest first."""
     return sorted((path for path in DATA_DIR.glob(f"{_REPLACED}*") if not path.name.endswith(_SQLITE_COMPANIONS)),
@@ -2069,9 +2133,18 @@ def _cut_off(backup_path: Path) -> bool:
         return False
 
 
-def _clear_unfinished_backups() -> None:
-    """Remove what killed backups left: they can be as big as the database.
-    Only with UPGRADE_LOCK held, as every command that makes a backup does:
+def free_space(path: Path) -> int | None:
+    """Bytes this user may still write where `path` is, or None if that
+    cannot be told."""
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def unfinished_backups() -> list[Path]:
+    """What killed backups left: it can be as big as the database.
+    To be removed only with UPGRADE_LOCK held, as every command that makes a backup does:
     without it, one of these could be another command's, being written."""
     cut_off = [path for path in DATA_DIR.glob("chaotic.db.backup-*")
                if not path.name.endswith(_SQLITE_COMPANIONS) and _cut_off(path)]
@@ -2080,9 +2153,12 @@ def _clear_unfinished_backups() -> None:
     # name (CHT-2507). The archive first: a kill in here must not lose track of it.
     named = [get_backup_path(path.name.removeprefix(_UNFINISHED_BACKUP)) for path in unfinished]
     archives = [attachments_backup_for(backup) for backup in named if not os.path.lexists(backup)]
-    leftovers = [*archives, *unfinished, *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
-                 *(path.with_name(path.name + "-journal") for path in cut_off)]
-    for path in leftovers:
+    return [*archives, *unfinished, *DATA_DIR.glob("attachments.backup-*.tar.partial"), *cut_off,
+            *(path.with_name(path.name + "-journal") for path in cut_off)]
+
+
+def _clear_unfinished_backups() -> None:
+    for path in unfinished_backups():
         try:
             path.unlink(missing_ok=True)
         except OSError:
@@ -2134,6 +2210,8 @@ def _snapshot(target: Path, timeout: float = BACKUP_TIMEOUT) -> bool:
             # The copy inherits the WAL flag from the live file; flip the
             # backup to a rollback journal so it is one self-contained
             # file that never grows -wal/-shm sidecars of its own.
+            # Without a -shm file even now: no room for that kills the process.
+            dst.execute("PRAGMA locking_mode=EXCLUSIVE")
             dst.execute("PRAGMA journal_mode=DELETE")
             return dst.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         finally:
@@ -2200,16 +2278,56 @@ def create_backup(timeout: float = BACKUP_TIMEOUT, attachments: bool = True,
     return backup_path
 
 
-def _copy_database(source: Path, target: Path) -> None:
-    """Copy a database that nothing has open, damaged or not, as one file if
-    SQLite can make it one. What is still in its WAL then, SQLite could not
-    write into the database."""
+def _copy_writable(source: Path, target: Path) -> None:
     shutil.copy(source, target)  # not copy2: these are sorted by their time
+    target.chmod(target.stat().st_mode | stat.S_IWUSR)
+
+
+def _copy_database(source: Path, target: Path) -> str | None:
+    """Copy a database that nothing has open, damaged or not, as one file if
+    SQLite can make it one. If not, what is still in its WAL then is missing
+    from the file, which may be half written: returns why."""
+    _copy_writable(source, target)
     wal = _sidecars(source)[0]
     if wal.exists() and wal.stat().st_size > 0:
-        shutil.copy(wal, _sidecars(target)[0])
-    with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(target)) as conn:
-        conn.execute("PRAGMA journal_mode=DELETE")
+        _copy_writable(wal, _sidecars(target)[0])
+    why = "SQLite could not write its -wal file into it"
+    try:
+        with contextlib.closing(sqlite3.connect(target)) as conn:
+            # Without a -shm file: no room for that would kill the process.
+            conn.execute("PRAGMA locking_mode=EXCLUSIVE")
+            conn.execute("PRAGMA journal_mode=DELETE")
+    except sqlite3.Error as e:
+        why = str(e)
+    return why if _unwritten(target) else None
+
+
+def _need_room(path: Path, size: int) -> None:
+    """Raises OSError unless `size` bytes can be written there. By doing it:
+    SQLite may keep a full disk to itself, and a quota shows nowhere."""
+    with open(path, "wb") as f:
+        path.unlink()  # so that a kill leaves nothing behind
+        while size > 0:
+            size -= f.write(os.urandom(min(size, 1 << 20)))  # a disk that compresses gains nothing
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _need_room_for(backup: Path, target: Path) -> None:
+    """For a copy of it, if a -wal has to be written into that: at most the
+    size of the -wal again. Without one, copying says it if there is none."""
+    wal = _sidecars(backup)[0]
+    if wal.exists() and (size := wal.stat().st_size):
+        try:
+            _need_room(target, backup.stat().st_size + 2 * size + (1 << 16))
+        except OSError as e:
+            raise OSError(f"{e.strerror or e}. The backup was not changed; free some space and try again") from e
+
+
+def _unwritten(database: Path) -> bool:
+    """True if a -wal or -journal beside it has something the file needs."""
+    return any(path.exists() and path.stat().st_size > 0
+               for path in (database.with_name(database.name + end) for end in ("-wal", "-journal")))
 
 
 def _keep_database() -> Path | None:
@@ -2274,6 +2392,33 @@ def _keep_attachments_longer(store: Path) -> None:
                     os.utime(path)
 
 
+def _keep_bucket_files_longer(database: Path) -> None:
+    """The same for those in a bucket (CHT-2712), whose days are counted in
+    the database itself: in the one being put back they may be long over,
+    or a deletion begun, for a file that has been attached again since.
+    Done before it takes its place, so that no server starts on it as it
+    is. If it cannot be done, say so, and restore all the same."""
+    try:
+        with contextlib.closing(sqlite3.connect(database)) as conn, conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stored_files'").fetchone():
+                # In the form the server writes and compares.
+                conn.execute("UPDATE stored_files SET last_used_at = strftime('%Y-%m-%d %H:%M:%S', 'now'), deleting_at = NULL")
+    except sqlite3.Error as e:
+        console.print(f"[yellow]Could not date the attachments in the bucket anew ({esc(e)}). The server may delete "
+                      "some that only the database being replaced still needs.[/yellow]")
+
+
+def _files_in_bucket(database: Path) -> int:
+    """How many files that attachments use a database has in a bucket.
+    Nothing may have the database open."""
+    try:
+        with contextlib.closing(sqlite3.connect(f"{database.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+            return conn.execute("SELECT COUNT(*) FROM stored_files f WHERE EXISTS "
+                                "(SELECT 1 FROM attachments a WHERE a.sha256 = f.sha256)").fetchone()[0]
+    except sqlite3.Error:  # no such table: from before there were buckets
+        return 0
+
+
 def database_in_use(port: int | None = None, host: str = "127.0.0.1") -> bool:
     """True if something that could hold the database open is still running:
     the managed service, or (when a port is given) any process on the port.
@@ -2335,13 +2480,25 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
     wal = _sidecars(DATABASE_PATH)[0]
     kept = None
     try:
-        _copy_database(backup_path, staging)
-        with open(staging, "rb") as f:
-            os.fsync(f.fileno())
-        damage = _damage(staging)
+        # A journal that a restore killed halfway left beside its copy would
+        # be applied to this one.
+        _remove_database(staging)
+        _need_room_for(backup_path, staging)
+        incomplete = _copy_database(backup_path, staging)
+        if incomplete:
+            # From the start: SQLite may name an index of the backup after it.
+            if re.match("database or disk is full|disk I/O error|unable to open|database is locked|attempt to write a readonly",
+                        incomplete):
+                raise OSError(f"{incomplete}. The backup was not changed. The disk may be full or failing")
+            _remove_database(staging)
+            _need_room_for(backup_path, staging)  # or it filled up meanwhile, which SQLite may not say
+            _copy_writable(backup_path, staging)  # SQLite may have begun to write into the other
+        damage = incomplete or _damage(staging)
         cut_off = _cut_off(backup_path)
         if damage and even_if_damaged and not cut_off:
             console.print(f"[yellow]This backup is damaged ({esc(damage)}). Putting it back all the same.[/yellow]")
+            if incomplete:
+                console.print(f"[yellow]What is in {esc(_sidecars(backup_path)[0].name)} could not be read, and is left out.[/yellow]")
         elif damage or cut_off:
             # Better the database that is there than one nothing can read.
             _remove_database(staging)
@@ -2361,6 +2518,11 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
                 console.print("Free some space and try again. Or add --no-copy to go on without: everything "
                               "written since the backup is then gone for good.")
                 return False
+        _keep_bucket_files_longer(staging)
+        if _unwritten(staging):
+            raise OSError("SQLite could not finish writing it. Free some space and try again")
+        with open(staging, "rb") as f:
+            os.fsync(f.fileno())
         # The sidecars belong to the file being replaced, and a WAL replayed
         # onto the restored one would undo the restore. Remove them (durably)
         # BEFORE the rename, so there is no moment, crash included, in which
@@ -2372,11 +2534,6 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
             raise OSError(f"{wal.name} is still there after removing it")
         os.replace(staging, DATABASE_PATH)
         _fsync_dir(DATABASE_PATH.parent)
-        # What is there now was chosen: no later repair may replace it.
-        upgrade_journal.not_served_file().unlink(missing_ok=True)
-        if kept is not None:
-            console.print(f"The database it replaced is kept in {esc(kept)}.")
-            console.print(f"  [dim]To go back to it: {esc(_restore_command(kept))}[/dim]")
     except OSError as e:
         _remove_database(staging)
         if kept is not None:
@@ -2384,7 +2541,21 @@ def restore_backup(backup_path: Path, port: int | None = None, host: str = "127.
         console.print(f"[red]Could not restore {esc(backup_path.name)}: {esc(e)}. "
                       f"The database file {esc(DATABASE_PATH)} was not replaced.[/red]")
         return False
+    # Replaced: nothing that fails from here on changes that.
+    with contextlib.suppress(OSError):
+        _remove_database(staging)  # an empty -wal or -shm may be left
+    with contextlib.suppress(OSError):
+        # What is there now was chosen: no later repair may replace it.
+        upgrade_journal.not_served_file().unlink(missing_ok=True)
+    if kept is not None:
+        console.print(f"The database it replaced is kept in {esc(kept)}.")
+        console.print(f"  [dim]To go back to it: {esc(_restore_command(kept))}[/dim]")
     return True
+
+
+# SQLite 3.44.0 to 3.45.0 can't check a full-text table in a file opened
+# read-only, and says so as if it were damage (CHT-2566).
+_NOT_CHECKED = re.compile(r"unable to validate the inverted index for FTS\d table .*: attempt to write a readonly database")
 
 
 def _damage(db_path: Path) -> str | None:
@@ -2392,10 +2563,10 @@ def _damage(db_path: Path) -> str | None:
     or None. Leaves no -wal or -shm beside it."""
     try:
         with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
-            found = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+            found = [str(row[0]) for row in conn.execute("PRAGMA quick_check(20)")]
     except sqlite3.Error as e:
         return str(e)
-    return None if found == "ok" else str(found)
+    return next((line for line in found if line != "ok" and not _NOT_CHECKED.search(line)), None)
 
 
 def _fsync_dir(directory: Path) -> None:
@@ -4145,10 +4316,29 @@ def _print_unfinished_upgrade() -> None:
     commit = get_current_commit()
     if commit and commit not in (entry.from_commit, entry.to_commit):
         return  # moved on by hand since
-    if entry.phase != upgrade_journal.CHANGING and upgrade_journal.answers(server_ops.for_command(), commit):
+    reopens = upgrade_journal.reopens(entry, commit)
+    if entry.phase != upgrade_journal.CHANGING and not reopens and upgrade_journal.answers(server_ops.for_command(), commit):
         return
+    if entry.phase == upgrade_journal.CHANGING and commit == entry.from_commit and not reopens:
+        # The old version and its backup may have been put back by hand (CHT-2664).
+        if not is_service_running():
+            console.print("[red]An upgrade was cut short. To finish it: chaotic system upgrade --yes[/red]\n"
+                          "If you have put the old version and its backup back since, start it instead: chaotic system start")
+            return
+        if _works_as(commit):
+            return
     console.print("[red]An upgrade was cut short and left the server between two versions. "
                   "To put it right: chaotic system upgrade --yes[/red]")
+
+
+def _works_as(commit: str) -> bool:
+    """The server is up as `commit`, reads its database, and has no files of
+    another version. Only if sure: the journal may hold the only way back."""
+    info = load_server_json()
+    health = get_health(info.get("port", DEFAULT_PORT), host=info.get("host", "127.0.0.1")) or {}
+    sha = str(health.get("git_sha") or "")
+    return (health.get("db") == "ok" and len(sha) >= _MIN_SHA_PREFIX and commit.startswith(sha)
+            and upgrade_journal._checkout_is_whole(server_ops.for_command()))
 
 
 def _upgrade_lock_taken() -> bool:
@@ -4249,6 +4439,339 @@ def system_stop():
         if up or service_state() not in _STOPPED_STATES:
             raise SystemExit(1)
     _mark_stopped_by_hand()
+
+
+@system.command("uninstall")
+@click.option("--keep-data/--delete-data", "keep_data", default=None,
+              help="Keep or delete the database, attachments and backups in ~/.chaotic/data. "
+                   "Asked if not given; required with --yes.")
+@click.option("--yes", "-y", is_flag=True, help="Skip the confirmation prompt")
+@click.pass_context
+@_releases_upgrade_lock
+def system_uninstall(ctx, keep_data, yes):
+    """Remove the local server: stop it, take away its service and
+    auto-upgrade timer, and delete its code and logs.
+
+    The database, attachments and backups are deleted only if you say so,
+    with --delete-data or yes when asked. If they are kept, a later
+    `chaotic system install` uses them again. The `chaotic` command
+    itself stays (`uv tool uninstall chaotic-cli` or `pipx uninstall
+    chaotic-cli` removes it)."""
+    # Refused here, before anything is removed, when several profiles
+    # leave it unclear whose api_url to clear.
+    require_profile_choice()
+    if yes:
+        ctx.ensure_object(dict)["yes"] = True
+    unattended = bool(ctx.obj and ctx.obj.get("yes")) or is_json_output()
+
+    service_path = _service_file_or_none()
+    timer = _auto_upgrade_timer_present()
+    # Only what install made: its checkout (with the justfile) or its service.
+    if not is_server_installed() and service_path is None and not timer:
+        _uninstall_leftovers(keep_data)
+        return
+
+    if keep_data is None and unattended and DATA_DIR.exists():
+        # Deleting the data deletes its backups too: never by default.
+        failure = Fail("Say what to do with the data: --keep-data or --delete-data.", "data_choice_required",
+                       f"{DATA_DIR} holds the database, attachments and backups. Nothing was changed.")
+        failure.exit_code = 2  # a usage error, like a missing --yes
+        raise failure
+
+    # A killed upgrade left the database half done; the next upgrade puts
+    # it right from this record (CHT-2369). Keeping data in that state
+    # would keep it broken.
+    if UPGRADE_JOURNAL.exists() and keep_data is not False:
+        raise Fail("An upgrade did not finish, so the data isn't in a state worth keeping yet.", "upgrade_unfinished",
+                   "Run `chaotic system upgrade` to finish it, then uninstall. To drop the data instead, "
+                   f"copy {DATA_DIR} somewhere safe first: --delete-data deletes it, backups and all.")
+
+    # Before the questions, so nobody answers them for nothing: not while
+    # an upgrade, backup or another system command is at work.
+    _refuse_if_upgrade_locked("uninstall")
+
+    server_info = load_server_json()
+    port = server_info.get("port", DEFAULT_PORT)
+    console.print("This removes the local Chaotic server:")
+    if service_path is not None:
+        console.print(f"  its service ({esc(service_path)}), stopped first")
+    if timer:
+        console.print("  its auto-upgrade timer")
+    console.print(f"  its code ({esc(SERVER_DIR)}), logs ({esc(LOGS_DIR)}) and old service files")
+    console.print(f"  its settings ({esc(SERVER_JSON)}), kept with the data if you keep that")
+    if keep_data is False:
+        console.print(f"  its data ({esc(DATA_DIR)}): the database, attachments stored there and every backup")
+    elsewhere = _attachments_elsewhere(server_info)
+    if elsewhere and keep_data is not True:
+        console.print(f"  [yellow]Not removed, if you delete the data: attachments kept in {esc(elsewhere)}.[/yellow]")
+    if not _confirm_action("Remove the server?", default=False):
+        console.print("Nothing was changed.")
+        return
+    if keep_data is None:
+        keep_data = not DATA_DIR.exists() or not click.confirm(
+            f"Also delete its data in {DATA_DIR} (the database, attachments stored there and every backup)? "
+            "This cannot be undone.", default=False)
+
+    # A checkout with no service file can be a server somebody runs by
+    # hand (as install's resume knows): never delete code under it.
+    if service_path is None and is_port_in_use(port, server_info.get("host", "127.0.0.1")):
+        console.print(f"[red]Something is serving on port {esc(port)}, and there is no service file to stop it "
+                      "with. Stop it first; nothing was removed.[/red]")
+        raise SystemExit(1)
+
+    # The server first: if it won't stop, nothing has been taken away yet.
+    # Asked to stop whatever state it reads as: a crash-looping unit or a
+    # loaded launchd job that isn't running would otherwise be left loaded.
+    if service_path is not None and not stop_service() and not _service_stopped_now():
+        console.print("[red]The server did not stop, so nothing was removed.[/red]")
+        console.print("Check with: chaotic system status")
+        raise SystemExit(1)
+
+    if timer:
+        try:
+            with auto_upgrade._units_lock():
+                removed = auto_upgrade._remove_units()
+        except OSError:
+            removed = False
+        if not removed:
+            console.print("[red]The auto-upgrade timer is still running. Stop it with: "
+                          f"systemctl --user stop {esc(auto_upgrade.TIMER)}[/red]")
+            console.print("then run this command again. The server is stopped and the timer's unit files may be gone; "
+                          "its code and data are untouched.")
+            raise SystemExit(1)
+        console.print("Auto-upgrade timer removed.")
+
+    if service_path is not None:
+        _remove_service_file(service_path)
+        console.print("Service removed.")
+
+    problems = _remove_server_files()
+    if keep_data:
+        kept_settings = _keep_server_json()
+        if DATA_DIR.exists():
+            console.print(f"Kept {esc(DATA_DIR)}.")
+        if kept_settings is not None:
+            console.print(f"Kept the old server's settings (any bucket keys among them) in {esc(kept_settings)}. "
+                          "A new install doesn't read them: it makes a new secret key, so sign-ins, push "
+                          "subscriptions and remembered devices start afresh; give it the settings you need "
+                          "with --config.")
+        _say_cli_still_points(port)
+    else:
+        data_problems = _delete_data()
+        if not data_problems:
+            _forget_local_server(port)
+        problems += data_problems
+    if problems:
+        for problem in problems:
+            console.print(f"[red]{esc(problem)}[/red]")
+        console.print("[red]The server is stopped, but not everything could be removed.[/red]")
+        raise SystemExit(1)
+    console.print("[green]The local Chaotic server is uninstalled.[/green]")
+
+
+def _service_stopped_now() -> bool:
+    """After a stop that reported failure: is it stopped all the same? On
+    Linux the stop may still be running inside systemd (the CLI's wait
+    ran out), so it waits for the unit to settle; never on a guess."""
+    if get_os() == "linux":
+        return wait_for_service_settled() in _STOPPED_STATES and not _socket_active()
+    return not is_service_running()
+
+
+def _remove_tree(path: Path) -> list[str]:
+    """Delete `path`, saying what couldn't be. A symlink is removed as a
+    link: what it points at is not install's to delete."""
+    if path.is_symlink():
+        target = os.readlink(path)
+        path.unlink()
+        return [f"{path} was a link to {target}: the link is removed, {target} is left as it is."]
+    if not path.exists():
+        return []
+    failed: list[str] = []
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=lambda _f, p, e: failed.append(f"Could not remove {p}: {e}"))
+    else:
+        shutil.rmtree(path, onerror=lambda _f, p, e: failed.append(f"Could not remove {p}: {e[1]}"))
+    return failed[:5] + ([f"... and {len(failed) - 5} more."] if len(failed) > 5 else [])
+
+
+def _remove_file(path: Path) -> list[str]:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        return [f"Could not remove {path}: {e}"]
+    return []
+
+
+def _remove_server_files() -> list[str]:
+    problems: list[str] = []
+    for path in (SERVER_DIR, LOGS_DIR, SERVICE_BACKUP_DIR, STAGING_DIR):
+        problems += _remove_tree(path)
+    for path in (DEPLOY_HOLD, DEPLOY_GATE, STOPPED_BY_HAND, UPGRADE_JOURNAL):
+        problems += _remove_file(path)
+    if not problems:
+        console.print("Server code and logs removed.")
+    return problems
+
+
+def _keep_server_json() -> Path | None:
+    """Move server.json in with the kept data, never over an earlier one."""
+    if not SERVER_JSON.exists():
+        return None
+    home = DATA_DIR if DATA_DIR.is_dir() else GLOBAL_CONFIG_DIR
+    target = home / KEPT_SERVER_JSON
+    if target.exists():
+        target = home / f"{KEPT_SERVER_JSON}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+    os.replace(SERVER_JSON, target)
+    return target
+
+
+def _attachments_elsewhere(server_info: dict) -> str | None:
+    """Where attachments live if not under DATA_DIR: a directory or bucket
+    the operator chose, which uninstall never deletes."""
+    settings = server_settings.stored_settings(server_info)
+    bucket = settings.get("CHAOTIC_S3_BUCKET")
+    if bucket:
+        return f"the bucket {bucket}"
+    folder = settings.get("CHAOTIC_ATTACHMENTS_DIR")
+    if folder and not Path(folder).expanduser().resolve().is_relative_to(DATA_DIR.resolve()):
+        return folder
+    return None
+
+
+def _auto_upgrade_timer_present() -> bool:
+    """The auto-upgrade timer's units are there, or systemd still runs it
+    (a run that could not stop it has already deleted its files)."""
+    if get_os() != "linux":
+        return False
+    if any((auto_upgrade._units_dir() / unit).exists() for unit in (auto_upgrade.TIMER, auto_upgrade.SERVICE)):
+        return True
+    try:
+        return auto_upgrade._systemctl("is-active", auto_upgrade.TIMER).stdout.strip() == "active"
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+
+
+# Where --keep-data puts the old server.json, inside the kept data.
+KEPT_SERVER_JSON = "server.json.uninstalled"
+
+
+def _delete_data() -> list[str]:
+    problems = _remove_tree(DATA_DIR)
+    for path in [SERVER_JSON, UPGRADE_JOURNAL, *GLOBAL_CONFIG_DIR.glob(f"{KEPT_SERVER_JSON}*")]:
+        problems += _remove_file(path)
+    if not problems:
+        console.print("Data removed.")
+    return problems
+
+
+def _uninstall_leftovers(keep_data: bool | None) -> None:
+    """No server is installed. What an interrupted run left goes, if you
+    agree; data an earlier `uninstall --keep-data` kept goes too if
+    --delete-data says so."""
+    console.print("Chaotic server is not installed here.")
+    if SERVER_DIR.exists():
+        console.print(f"{esc(SERVER_DIR)} is there but isn't an install (no justfile): "
+                      "it is left alone; remove it yourself if it was one.")
+    leftovers = [p for p in (LOGS_DIR, SERVICE_BACKUP_DIR, STAGING_DIR, DEPLOY_HOLD, STOPPED_BY_HAND)
+                 if p.exists() or p.is_symlink()]
+    problems: list[str] = []
+    if leftovers:
+        console.print(f"An earlier run left: {esc(', '.join(str(p) for p in leftovers))}.")
+        _refuse_if_upgrade_locked("uninstall")
+        if _confirm_action("Remove them?", default=False):
+            for path in leftovers:
+                problems += _remove_tree(path) if path.is_dir() and not path.is_symlink() else _remove_file(path)
+            if not problems:
+                console.print("Removed them.")
+    data_left = DATA_DIR.exists() or SERVER_JSON.exists() or any(GLOBAL_CONFIG_DIR.glob(f"{KEPT_SERVER_JSON}*"))
+    if not data_left:
+        if not leftovers:
+            console.print("Nothing to remove.")
+    elif keep_data is not False:
+        console.print(f"Its data is still in {esc(DATA_DIR)}. "
+                      "`chaotic system uninstall --delete-data` deletes it.")
+    else:
+        _refuse_if_upgrade_locked("uninstall")
+        if not _confirm_action(f"Delete {DATA_DIR} (the database, attachments stored there and every backup)? "
+                               "This cannot be undone.", default=False):
+            console.print("Nothing was changed.")
+        else:
+            port = _kept_port()
+            data_problems = _delete_data()
+            problems += data_problems
+            if not data_problems:
+                if port is not None:
+                    _forget_local_server(port)
+                else:
+                    console.print("The chaotic command's settings were left alone: "
+                                  "which port the server used isn't known.")
+    for problem in problems:
+        console.print(f"[red]{esc(problem)}[/red]")
+    if problems:
+        raise SystemExit(1)
+
+
+def _kept_port() -> int | None:
+    """The port of the server whose data was kept: from server.json, or
+    the newest copy --keep-data kept; None if none says."""
+    kept = [*DATA_DIR.glob(f"{KEPT_SERVER_JSON}*"), *GLOBAL_CONFIG_DIR.glob(f"{KEPT_SERVER_JSON}*")]
+    kept.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in [SERVER_JSON, *kept]:
+        try:
+            port = json.loads(path.read_text()).get("port", DEFAULT_PORT)
+        except (OSError, ValueError, AttributeError):
+            continue
+        return port if isinstance(port, int) else None
+    return None
+
+
+def _service_file_or_none() -> Path | None:
+    """The service file install wrote, if it is there; None on an OS
+    without one."""
+    try:
+        path = get_service_file_path()
+    except RuntimeError:
+        return None
+    return path if path.exists() else None
+
+
+def _remove_service_file(path: Path) -> None:
+    """Disable and delete the service file (and chaotic.socket), already
+    stopped. On Linux the enable link goes with `disable`, and by hand in
+    case systemd could not be reached."""
+    if get_os() == "linux":
+        try:
+            run_command(["systemctl", "--user", "disable", SYSTEMD_SERVICE], check=False, timeout=30)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        _remove_socket_file()
+        (get_systemd_user_dir() / "default.target.wants" / SYSTEMD_SERVICE).unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        _daemon_reload()
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _say_cli_still_points(port) -> None:
+    """Data kept: the CLI keeps its address and sign-in, for a reinstall."""
+    if load_global_config().get("api_url") == f"http://localhost:{port}/api":
+        console.print(f"The chaotic command still points at http://localhost:{esc(port)}/api. "
+                      "After a new install, sign in again.")
+
+
+def _forget_local_server(port: int) -> None:
+    """The data is gone, so this profile's sign-in to it is too: install
+    set api_url to the server, and its token and current team and project
+    were for accounts that no longer exist."""
+    config = load_global_config()
+    if config.get("api_url") != f"http://localhost:{port}/api":
+        return
+    for key in ("api_url", "token", "current_team", "current_project"):
+        config.pop(key, None)
+    save_global_config(config)
+    console.print("Signed this profile of the chaotic command out of it and cleared its address. "
+                  "`chaotic config show` says where it points now; `chaotic config set-url URL` changes it.")
 
 
 def _mark_stopped_by_hand() -> None:
@@ -4956,6 +5479,10 @@ def _restore_by_hand(restore_timestamp: str, keep: bool, even_if_damaged: bool) 
         attachments_failed = False
         archive = attachments_backup_for(backup_path)
         store = attachments_dir()
+        in_bucket = _files_in_bucket(backup_path)
+        if in_bucket and time.time() - _made_at(backup_path) > _BUCKET_KEEPS_DAYS * 86400:
+            console.print(f"[yellow]This backup is more than {esc(_BUCKET_KEEPS_DAYS)} days old. Attachments deleted since "
+                          "may be gone from the bucket for good; those answer 410.[/yellow]")
         if archive.exists() and _configured_attachments_dir() and not store.is_dir():
             # A moved store that is not there is a typo or an unmounted
             # disk: filling a new directory there would hide the files
@@ -5106,6 +5633,9 @@ def system_backup(list_mode, restore_timestamp, no_copy, even_if_damaged):
             files_mb = archive.stat().st_size / (1024 * 1024)
             console.print(f"[green]Attachments archived: {esc(archive.name)} ({files_mb:.1f} MB) "
                           f"from {esc(store)}[/green]")
+        if in_bucket := _files_in_bucket(backup_path):
+            console.print(f"[yellow]Not in this backup: {esc(in_bucket)} attachment file(s) in the bucket. "
+                          "The bucket has the only copy.[/yellow]")
         cleanup_old_backups()
         if store_missing:
             # A moved store that is not there is most likely a mistyped
@@ -5117,6 +5647,99 @@ def system_backup(list_mode, restore_timestamp, no_copy, even_if_damaged):
     else:
         console.print("[red]Failed to create backup.[/red]")
         raise SystemExit(1)
+
+
+# --- Attachments in a bucket (CHT-2714) -------------------------------------
+
+
+@system.group("attachments")
+def system_attachments():
+    """Move attachments from this machine's disk into the bucket.
+
+    For a server whose CHAOTIC_S3_* settings are set, and which was
+    restarted since. The server keeps running, and every attachment opens
+    before, during and after.
+    """
+
+
+_STOPPING_SEC = 10
+
+
+def _move_attachments(label: str, *args: str) -> None:
+    """Run the backend's side of it, with the environment the server gets."""
+    if not is_server_installed():
+        console.print("[red]Chaotic server is not installed.[/red]")
+        raise SystemExit(1)
+    backend = PROJECT_DIR / "backend"
+    if not (backend / "app" / "services" / "attachment_move.py").exists():
+        console.print("[red]The installed server is too old for this. Upgrade it first: chaotic system upgrade[/red]")
+        raise SystemExit(1)
+    # Not while an upgrade replaces the code or a restore the database.
+    _refuse_if_upgrade_locked(label)
+    server_info = _require_installed()
+    unit = _service_file_env()
+    settings = _setting_env(unit) if unit is not None else server_settings.valid_settings(server_info)
+    # What this shell happens to have set is not the server's, which knows
+    # CHAOTIC_X as X too.
+    env = {k: v for k, v in os.environ.items()
+           if not {k.upper(), f"CHAOTIC_{k.upper()}"} & server_settings.KNOWN.keys()}
+    env.update(settings)
+    env.update(_setting_env({name: value for name, (value, _) in _dropin_env().items()}))
+    env["DATABASE_URL"] = f"sqlite+aiosqlite:///{DATABASE_PATH}"
+    try:
+        proc = subprocess.Popen(
+            ["uv", "run", "--frozen", "--no-sync", "python", "-m", "app.services.attachment_move", *args],
+            cwd=backend, env=env,
+            # It keeps the lock until it ends, even if this is killed.
+            pass_fds=upgrade_lock_pass_fds(),
+        )
+    except OSError as e:
+        console.print(f"[red]Could not run it: {esc(e)}[/red]")
+        raise SystemExit(1)
+    try:
+        code = proc.wait()
+    except KeyboardInterrupt:
+        # Ctrl-C reached it too, and it says so itself; a signal to this
+        # process alone did not. Not back to the prompt before it has ended.
+        try:
+            code = proc.wait(timeout=_STOPPING_SEC)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            proc.terminate()
+            code = proc.wait()
+    raise SystemExit(code if code >= 0 else 128 - code)
+
+
+@system_attachments.command("move-to-bucket")
+@_releases_upgrade_lock
+def system_attachments_move():
+    """Copy the attachments on this disk into the bucket.
+
+    Each file is read back from there and checked. Nothing is deleted from
+    the disk. Stop it whenever you like and run it again: it goes on with
+    what is missing. It also says which attachments have no file in either
+    place.
+    """
+    _move_attachments("attachments move-to-bucket", "move")
+
+
+@system_attachments.command("clear-disk")
+@click.option("--bucket-has-the-only-copy", "agreed", is_flag=True,
+              help="Say that you know: afterwards the bucket has the only copy")
+@_releases_upgrade_lock
+def system_attachments_clear(agreed):
+    """Delete from this disk the attachments that are in the bucket.
+
+    Reads every one of them back from the bucket first, and deletes nothing
+    unless all are there and whole. After that the bucket has the only copy:
+    `chaotic system backup` does not include it.
+    """
+    if not agreed:
+        console.print("Nothing was deleted. This would delete the attachments from this disk once each was checked in "
+                      "the bucket. The bucket would then have the only copy, and 'chaotic system backup' does not "
+                      "include it. Better wait until you have another copy of the bucket.")
+        console.print("To do it all the same: chaotic system attachments clear-disk --bucket-has-the-only-copy")
+        raise SystemExit(1)
+    _move_attachments("attachments clear-disk", "clear")
 
 
 # --- Server settings (CHT-1592) -------------------------------------------

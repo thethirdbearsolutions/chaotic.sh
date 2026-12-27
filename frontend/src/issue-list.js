@@ -3,12 +3,13 @@
  * Extracted from app.js for testability
  */
 
+import { principalAvatar, renderPrincipal } from './principal.js';
 import { reviewChip } from './review-chip.js';
 import { getIssues, getSelectedIssueIndex, setSelectedIssueIndex, getCurrentUser } from './state.js';
 import { getAssigneeById, formatAssigneeName, getAssigneeOptionList } from './assignees.js';
 import { formatEstimate, isOutOfScale } from './projects.js';
 import { getSprintCache } from './sprints.js';
-import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor, renderAvatar } from './utils.js';
+import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { getGroupByValue, getTotalFilterCount } from './issues-view.js';
 import { registerActions } from './event-delegation.js';
 import { showInlineDropdown } from './inline-dropdown.js';
@@ -485,16 +486,15 @@ function renderGroupedByAssignee(list, issues) {
         const groupIssues = groups[assignee.id];
         if (!groupIssues || groupIssues.length === 0) return;
 
-        const name = formatAssigneeName(assignee) || 'Unknown';
-        const extra = assignee.is_agent ? (assignee.parent_user_name ? ` (${assignee.parent_user_name})` : ' (agent)') : '';
+        const owner = assignee.is_agent && assignee.parent_user_name ? ` (${escapeHtml(assignee.parent_user_name)})` : '';
         html += `
             <div class="issue-group" data-group="${escapeAttr(assignee.id)}">
                 <div class="issue-group-header" role="button" tabindex="0" aria-expanded="true" data-action="toggle-group" data-group="${escapeAttr(assignee.id)}">
                     <svg class="group-toggle-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
                         <path d="M4 6l4 4 4-4"/>
                     </svg>
-                    <span class="group-icon">${renderAvatar(assignee, 'avatar-small')}</span>
-                    <span class="group-title">${escapeHtml(name)}${escapeHtml(extra)}</span>
+                    <span class="group-icon">${principalAvatar(assignee)}</span>
+                    <span class="group-title">${renderPrincipal(assignee, { nameClass: '' })}${owner}</span>
                     <span class="group-count">${groupIssues.length}</span>
                     <span class="group-points">${sumEstimates(groupIssues)}pt</span>
                 </div>
@@ -809,7 +809,7 @@ export function renderIssueRow(issue) {
                 </button>
                 <span class="issue-date">${createdDate}</span>
                 <button class="issue-icon-btn assignee-btn" data-action="show-inline-dropdown" data-dropdown-type="assignee" data-issue-id="${escapeAttr(issue.id)}" title="${escapeAttr(assigneeName || 'Unassigned')}">
-                    ${assigneeName ? renderAvatar(assignee, 'avatar-small') : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>`}
+                    ${assigneeName ? principalAvatar(assignee) : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>`}
                 </button>
             </div>
         </div>

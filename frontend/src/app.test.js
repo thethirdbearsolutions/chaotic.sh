@@ -249,6 +249,7 @@ vi.mock('./utils.js', () => ({
     escapeAttr: vi.fn(s => s),
     formatTimeAgo: vi.fn(),
     formatStatus: vi.fn(),
+    initAvatarFallback: vi.fn(),
 }));
 
 // Import mocked modules so we can assert on them

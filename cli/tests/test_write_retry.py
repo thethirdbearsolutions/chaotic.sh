@@ -735,10 +735,11 @@ class TestAwaitSurvivesReadTimeout:
     def test_without_timeout_an_unreachable_server_is_given_up_on(self, monkeypatch):
         client = MagicMock()
         client.get_me.side_effect = httpx.ConnectError("refused")
-        await_cmd = self._patch(monkeypatch, client)
+        from cli.commands import await_poll
+        self._patch(monkeypatch, client)
         result = CliRunner().invoke(self._root(), ["await", "team"])
         assert result.exit_code == 1
-        assert client.get_me.call_count == await_cmd._MAX_CONNECT_TRIES
+        assert client.get_me.call_count == await_poll._MAX_CONNECT_TRIES
         assert "cannot reach the server" in result.stderr
 
     def test_a_refusal_is_still_exit_1(self, monkeypatch):

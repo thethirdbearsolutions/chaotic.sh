@@ -50,6 +50,23 @@
 - **Post the full review as a PR comment FIRST**, before responding with fixes
 - Address or ticket every issue found - fix, ticket, or pushback with explanation
 - Don't merge until review is complete and all issues addressed
+- Push, then run `just before-merge` as the last thing before merging: two
+  branches can each add a migration with the same number, git merges both, and
+  main is broken (CHT-2672). It takes a few seconds. It also refuses while main
+  is held or its last full run was red (CHT-2702). The mend of a red main goes
+  in with `--anyway "why"`, and says so on its PR. So does the release a hold
+  is for; anybody else asks first, on the ticket the hold names.
+- To hold main, `just hold-main "the release, CHT-XX"`, and `--lift` when
+  you're done; it ends by itself after two hours. The reason is public: name
+  the ticket, nobody and nothing else. A message is not a hold.
+- After merging, run `just check-main --last`. If no run is recorded, or three
+  or more were merged since the last one, start one: `just check-main`
+  (CHT-2703). If it's red, mend it or revert what broke it, then run it again:
+  main stays red for everybody until a run is green. A run that fails tries
+  the last green main on the same machine too, which takes as long again, and
+  records red only if that one does better (CHT-2758). If main still wasn't at
+  fault (a download failed, or a test that fails now and then: file that one),
+  run it again.
 
 ### 6. This Repo Is Public
 Any Chaotic instance, including the one this project is tracked in, may
@@ -290,11 +307,32 @@ environment sets `BCRYPT_ROUNDS=4`
 fixture user costs ~1 ms instead of ~250 ms, and pytest-xdist spreads the
 tests across cores (CHT-1413). Coverage is combined across workers before the 90%
 gate. Run `just ci` locally before every push: GitHub Actions CI runs
-only by hand (`gh workflow run CI --ref <branch>`) and at releases, not
+only by hand (`gh workflow run CI --ref <branch>`) and at releases
+published by hand, not
 on pushes or PRs (CHT-2140), so the local run is the gate. Add
 `just ci-android` when a change touches `android/`. The cli suite takes
 about a minute on four cores, two on Python 3.10 (serial with `-n 0`, like
 the backend's), e2e about two, frontend about one; all of `just ci` takes about 14.
+
+## Releasing the CLI
+
+Number it roughly by semver: anything new that people can use moves the middle
+number (0.2.1 to 0.3.0), and a release of only fixes moves the last (0.3.0 to
+0.3.1).
+
+Merging a new version in `cli/pyproject.toml` to main is the release
+(CHT-2657): `publish-cli.yml` runs the tests, uploads to PyPI, then makes the
+`v*` tag and the GitHub release. Nobody pushes a tag. In the same PR, move
+`[Unreleased]` in `cli/CHANGELOG.md` under the version (its text up to the
+first `###` becomes the release notes) and refresh the three `uv.lock` files
+(`just lock`). If the run fails, nothing is tagged: merge the fix, then
+`gh workflow run publish-cli.yml --ref main`. If only the tag failed, the top
+of that file says what to do. Before merging the bump, run CI
+on its branch (`gh workflow run CI --ref <branch>`): some tests only run on
+Linux. Run `just check-versions` there too: it runs this checkout's CLI
+against the two newest releases' servers, and their CLIs against this server
+(CHT-2762, a few minutes). Name others, such as the one a live server runs, as
+arguments. Hold main (`just hold-main`) from then until the release is out.
 
 ## Project Structure
 

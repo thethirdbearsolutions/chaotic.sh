@@ -372,6 +372,7 @@ class TestSprintApproveEnforcesTrigger:
 
 class TestModeChangeProtectsExistingAttestations:
     @pytest.mark.asyncio
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_review_to_auto_does_not_silently_approve_pending(
         self, db, test_issue, test_user, review_close_ritual
     ):

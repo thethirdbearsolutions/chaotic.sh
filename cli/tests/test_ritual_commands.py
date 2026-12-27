@@ -554,7 +554,7 @@ class TestRitualArtifact:
         ])
         client.attest_ritual = MagicMock(return_value={"approved_at": "now"})
         client.get_limbo_status = MagicMock(return_value={"in_limbo": False, "pending_rituals": []})
-        with patch("cli.commands.ritual_cmd.resolve_document_id", return_value="doc-42") as resolve:
+        with patch("cli.commands.ritual_answers.resolve_document_id", return_value="doc-42") as resolve:
             result = cli_runner.invoke(cli, ["ritual", "attest", "retro", "--document", "Sprint 9 retro"])
         assert result.exit_code == 0, result.output
         assert resolve.call_args[0][0] == "Sprint 9 retro"

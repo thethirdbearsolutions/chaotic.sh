@@ -433,6 +433,35 @@ class RitualAnsweredResponse(RitualAttestationResponse):
     warnings: list[str] = Field(default_factory=list)
 
 
+class RitualClaimCreate(BaseModel):
+    """Take a sprint ritual, or, with `to`, hand on the one you hold."""
+
+    to: str | None = None  # The user id of whoever takes it over
+
+
+class RitualClaimResponse(HasPrincipals, BaseModel):
+    """Who is answering a sprint ritual, and until when (CHT-2631)."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"user": "user_id"}
+
+    user_id: str
+    user: PrincipalSummary | None = None
+    expires_at: DateTimeUTC
+
+
+class RitualClaimedResponse(RitualClaimResponse):
+    """A claim just made, renewed or handed on."""
+
+    # The limbo's room, when the others were told there.
+    room_id: str | None = None
+
+
+class RitualReleasedResponse(BaseModel):
+    """`released` is false when they did not hold it."""
+
+    released: bool
+
+
 class PendingRitualResponse(BaseModel):
     """Schema for a pending ritual (not yet attested for current sprint)."""
 
@@ -441,12 +470,17 @@ class PendingRitualResponse(BaseModel):
     prompt: str
     trigger: RitualTrigger | None = None  # ticket_close, ticket_claim, or every_sprint (limbo rows)
     approval_mode: ApprovalMode
+    # The mode in words, for a sprint ritual (CHT-2630); None for a ticket's.
+    who_may_answer: str | None = None
     note_required: bool
     artifact: RitualArtifact | None = None  # What the attestation must carry (CHT-1359)
     claim_before_approval: bool = False  # Attested is enough to claim; the review comes after (CHT-1379)
     conditions: dict | None = None  # Django-style conditions
     # If attested but pending approval
     attestation: RitualAttestationResponse | None = None
+    # Who is answering it, for a sprint ritual (CHT-2631); None when nobody
+    # is, or they have answered.
+    claim: RitualClaimResponse | None = None
     # The newest rejection of this ritual on this ticket (CHT-1606), so the
     # attester reads why before trying again. Kept after a re-attest
     # (superseded_at set) as context for the reviewer; None for sprint
@@ -571,15 +605,19 @@ class RitualAttestationHistoryItem(HasPrincipals, HasWebLink, BaseModel):
     rejecter: PrincipalSummary | None = None
 
 
-class PendingGateRitualInfo(BaseModel):
+class PendingGateRitualInfo(HasPrincipals, BaseModel):
     """Info about a pending GATE ritual on an issue in limbo."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"requester": "requested_by"}
 
     ritual_id: str
     ritual_name: str
     ritual_prompt: str
     trigger: str  # ticket_close or ticket_claim
     limbo_type: str  # claim or close
-    requested_by_name: str  # Who is waiting for approval
+    requested_by: str | None = None  # Who is waiting for approval
+    requested_by_name: str
+    requester: PrincipalSummary | None = None
     requested_at: str | None  # ISO timestamp of when they tried
 
 
@@ -599,8 +637,10 @@ class PendingGateIssueResponse(HasWebLink, BaseModel):
     pending_gates: list[PendingGateRitualInfo]
 
 
-class PendingApprovalRitualInfo(BaseModel):
+class PendingApprovalRitualInfo(HasPrincipals, BaseModel):
     """Info about a pending approval (GATE or REVIEW) on an issue."""
+
+    principal_fields: ClassVar[dict[str, str]] = {"requester": "requested_by", "rejecter": "rejected_by"}
 
     ritual_id: str
     ritual_name: str
@@ -608,13 +648,17 @@ class PendingApprovalRitualInfo(BaseModel):
     trigger: str  # ticket_close or ticket_claim
     approval_mode: str  # gate or review
     limbo_type: str | None  # claim or close (GATE only)
-    requested_by_name: str  # Who is waiting (GATE: who tried, REVIEW: who attested)
+    requested_by: str | None = None  # Who is waiting (GATE: who tried, REVIEW: who attested)
+    requested_by_name: str
+    requester: PrincipalSummary | None = None
     requested_at: str | None  # ISO timestamp
     attestation_note: str | None  # The attestation content (REVIEW only)
     # GATE only (CHT-1606): an outstanding rejection of this request. The
     # gate stays listed (a human may still complete it), marked as sent
     # back until the requester asks again.
+    rejected_by: str | None = None
     rejected_by_name: str | None = None
+    rejecter: PrincipalSummary | None = None
     rejected_at: str | None = None
     rejection_note: str | None = None
 

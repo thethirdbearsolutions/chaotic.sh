@@ -3,8 +3,14 @@ from __future__ import annotations
 
 import click
 
-from .room_cmd import _line, _main, _name, _say
+from chaotic_mcp_tools.names import told_apart_in
+
+from .room_cmd import _line, _main, _say
 from .shared import resolve_document_id
+
+
+def _name(person: dict) -> str:
+    return _line((person["user"] or {}).get("name")) or "Someone"
 
 
 def _state(person: dict) -> str:
@@ -20,21 +26,25 @@ def _show(crew: dict) -> None:
     _say(f"{crew['name']} ({len(crew['people'])})")
     if crew["page"]:
         _say(f"  How they work: {_line(crew['page']['title'])}  {crew['page']['url']}")
+    names = told_apart_in(crew)
     for person in crew["people"]:
-        _say(f"  {_name(person['user'])}  {_state(person)}")
+        # The handle beside a name tells two of one name apart; whoever is gone has none.
+        name = _name(person) if person["handle"] else names.get(person["user_id"], "Someone")
+        _say(f"  {name}  {_state(person)}")
 
 
 def callable_in(crew: dict, project_id: str, me: str) -> tuple[list[str], list[str]]:
     """The handles of those in ``crew`` a room in the project can call, and
     a line about each it cannot. Whoever is calling is neither."""
-    handles, left_out = [], []
+    handles, left_out, names = [], [], told_apart_in(crew)
     for person in crew["people"]:
+        name = names.get(person["user_id"], "Someone")
         if person["user_id"] == me:
             continue
         if not person["handle"]:
-            left_out.append(f"{_name(person['user'])} is no longer here")
+            left_out.append(f"{name} is no longer here")
         elif person["project_id"] not in (None, project_id):
-            left_out.append(f"{_name(person['user'])} works only in another project")
+            left_out.append(f"{name} works only in another project")
         else:
             handles.append(person["handle"])
     return handles, left_out
@@ -134,7 +144,7 @@ def register(cli):
             # Here first: somebody who left the team is found nowhere else.
             said = each.lower().removeprefix("@")
             found = [p["user_id"] for p in there
-                     if said in (p["user_id"], (p["handle"] or "").lower(), _name(p["user"]).lower())]
+                     if said in (p["user_id"], (p["handle"] or "").lower(), _name(p).lower())]
             if len(found) > 1:
                 raise click.ClickException(f"{each} is {len(found)} of those in {name}. Say which by ID: {', '.join(found)}")
             return found[0] if found else m.resolve_assignee_id(each)

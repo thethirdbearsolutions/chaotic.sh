@@ -73,13 +73,16 @@ class UnattendedRun:
         self.outcome: str | None = None
         self.reason: str | None = None
         self.notes: list[str] = []  # what a finished upgrade left undone
+        self.short_of_disk = False  # and went on: the server was down
         self.stopped = False  # the server was taken down
         self.blame = False  # the new version ran, so a failure is its own
         self.intact = True  # the old version and its data are as they were
         self.answering = True
+        self.finishing: str | None = None  # the version of an earlier upgrade, which may stay
         # What earlier runs left, read before this one writes anything.
         before = read_record()
         self.failed = {key: before.get(key) for key in ("failed_commit", "failed_at", "failed_step")}
+        self.failed_earlier = self.failed
         # The server may be down because of an earlier run: one that ended
         # not knowing, or was killed and so left "running" (which is this
         # run's own after a hand-over).
@@ -152,6 +155,11 @@ def phase(name: str, *, from_commit: str | None = None, to_commit: str | None = 
 def rolled_back(complete: bool) -> None:
     if _run is not None:
         _run.intact = complete
+
+
+def finishing(commit: str) -> None:
+    if _run is not None:
+        _run.finishing = commit
 
 
 def frontend(ok: bool, message: str) -> None:
@@ -283,6 +291,17 @@ def check_server(ops: ServerOps, commit: str | None, unfinished: bool = False) -
         raise SystemExit(1)
 
 
+def it_answers() -> None:
+    """The version of an unfinished upgrade does, after all."""
+    if _run is not None:
+        _run.answering = True
+
+
+def handed_over_to() -> str | None:
+    """The version that the installed CLI handed this run over to install."""
+    return os.environ.get(HANDED_OVER_ENV) if _run is not None else None
+
+
 def failed_before(commit: str) -> bool:
     """Whether an earlier nightly run got as far as starting `commit` and
     failed, or died."""
@@ -323,6 +342,16 @@ def nothing_new() -> None:
 
 def by_hand(commit: str) -> str:
     return f"`chaotic system upgrade --version {commit[:12]}`"
+
+
+def not_enough_space() -> None:
+    if _run is not None:
+        _stop("held", "There is not enough free disk space on the server to upgrade it safely.")
+
+
+def going_on_short_of_disk() -> None:
+    if _run is not None:
+        _run.short_of_disk = True
 
 
 def check_holds(ops: ServerOps, target_commit: str) -> None:
@@ -520,6 +549,8 @@ def _finish(ops: ServerOps, run: UnattendedRun, code: int) -> int:
             reason += " The server was not stopped." if run.answering else f" {_NOT_ANSWERING}"
         else:
             reason += f" {_state_after(ops, run)}"
+        if run.short_of_disk:
+            reason += " There may not have been enough free disk space."
         if run.blame and interrupted:
             failed = {}  # being told to stop is not the version's fault
         console.print(f"[red]{esc(reason)}[/red]")
@@ -530,6 +561,9 @@ def _finish(ops: ServerOps, run: UnattendedRun, code: int) -> int:
 def _state_after(ops: ServerOps, run: UnattendedRun) -> str:
     """What is running now that a stopped upgrade failed, checked rather
     than assumed."""
+    if run.finishing and _answers_as(ops, run.finishing):
+        run.down = False
+        return f"The server is still running {run.finishing[:8]}, and answers. The next run tries again."
     short = (run.from_commit or "")[:8]
     back = _answers_as(ops, run.from_commit)
     # One that was dead before, and was put back whole, is as this run found
@@ -664,17 +698,28 @@ def _units_lock():
         yield
 
 
-def server_upgraded(from_commit: str | None, to_commit: str) -> None:
-    """The new version answers. Called by every upgrade, by hand too."""
+def _another_that_failed(before: dict, to_commit: str, failed: list[str]) -> dict:
+    """What the record says of a version that `failed`, if this upgrade went
+    back to finish one from before that (CHT-2722). Else the next night would
+    try it again."""
+    if before.get("failed_commit") == to_commit or before.get("failed_commit") not in failed:
+        return {}
+    return {key: before.get(key) for key in ("failed_commit", "failed_at", "failed_step")}
+
+
+def server_upgraded(from_commit: str | None, to_commit: str, failed: list[str]) -> None:
+    """The new version answers. Called by every upgrade, by hand too.
+    `failed`: what the journal said had failed."""
     if _run is not None:
-        _run.failed, _run.down = {}, False
+        _run.failed, _run.down = _another_that_failed(_run.failed_earlier, to_commit, failed), False
         if not _run.answering:
             _run.notes.append("The server was not answering before, so it was started.")
         # What follows can take minutes: a kill then is not its fault.
-        write_record("running", from_commit=_run.from_commit, to_commit=_run.to_commit)
+        write_record("running", from_commit=_run.from_commit, to_commit=_run.to_commit, **_run.failed)
     elif read_record().get("outcome", "off") != "off":
         # What the last run said (held, failed) is no longer so.
-        write_record("upgraded", from_commit=from_commit, to_commit=to_commit, reason="It was upgraded by hand.")
+        write_record("upgraded", from_commit=from_commit, to_commit=to_commit, reason="It was upgraded by hand.",
+                     **_another_that_failed(read_record(), to_commit, failed))
     refresh_units()
 
 

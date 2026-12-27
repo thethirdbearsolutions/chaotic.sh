@@ -178,12 +178,11 @@ class TestDescriptionEdit:
         assert renamed.json()["warnings"] == []
 
     async def test_create_warns_the_author_only(self, client, db, test_project, auth_headers, monkeypatch):
-        from app.api import issues as issues_api
         sent = []
 
         async def record(team_id, event, data, **kwargs):
             sent.append(data)
-        monkeypatch.setattr(issues_api, "broadcast_issue_event", record)
+        monkeypatch.setattr("app.websocket.broadcast_issue_event", record)
         resp = await client.post(
             f"/api/projects/{test_project.id}/issues", headers=auth_headers,
             json={"title": "T", "description": "ask @nobody"},

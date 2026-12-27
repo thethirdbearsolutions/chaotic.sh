@@ -21,6 +21,11 @@ async def sprint_current(
 ) -> dict:
     """Show the active sprint: budget, points spent, limbo and arrears state.
 
+    A project has one active sprint, shared by everyone in it: not one per
+    agent or lane. It measures work closed, not time: nothing schedules it, and
+    it ends when somebody closes it, which going over budget forces. How fast to
+    work is pace (pace_set), which is separate.
+
     Call this when a write is refused with `sprint_in_arrears` or
     `sprint_in_limbo` -- it reports what's actually blocking, which
     nothing else on this surface does. Pass the refusal's `project_id`
@@ -73,8 +78,9 @@ async def sprint_close(
     ] = None,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
 ) -> dict:
-    """Close a sprint and rotate to the next planned one. This changes
-    everyone's budget accounting: look at sprint_current first.
+    """Close a sprint and rotate to the next planned one. It is the whole
+    project's sprint, so this changes everyone's budget accounting: look at
+    sprint_current first.
 
     It is the remedy for `sprint_in_arrears`. Pass the refusal's
     `project_id` as `project`, its `team_id` as `team` and its `sprint_id` as
@@ -83,7 +89,8 @@ async def sprint_close(
 
     If the project has per-sprint rituals, the sprint enters LIMBO instead of
     rotating: `entered_limbo` is true, `now_active` null, `limbo_pending`
-    lists the rituals and `unattested` the ones to attest next. Check
+    lists the rituals and `unattested` the ones to attest next. They
+    are answered then, not before the close. Check
     `entered_limbo` rather than assume it rotated. With `lookup_error`, the
     close went through and only the report after it failed.
     """

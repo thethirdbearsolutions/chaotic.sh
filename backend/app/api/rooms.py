@@ -2,7 +2,6 @@
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.deps import CurrentUser, can_access_document
-from app.api.documents import build_document_response
 from app.api.idempotency import IdempotentRoute, idempotent
 from app.api.paging import LimitParam, SkipParam
 from app.api.visibility import not_found, visible_document, visible_project
@@ -10,8 +9,7 @@ from app.auth.access import reads, writes
 from app.auth.authorize import authorize
 from app.schemas.room import RoomEnd, RoomOpen, RoomResponse
 from app.services import room_service
-from app.services.principals import fill_principals
-from app.websocket import broadcast_document_event
+from app.services.document_service import announce
 
 # Idempotency-Key (CHT-2548): the @idempotent routes.
 router = APIRouter(route_class=IdempotentRoute)
@@ -50,9 +48,7 @@ async def open_room(project_id: str, room_in: RoomOpen, current_user: CurrentUse
         document = await room_service.open_room(current_user, project, room_in)
     except room_service.NobodyCalled as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
-    shown = await fill_principals(build_document_response(document))
-    await broadcast_document_event(
-        document.team_id, "created", shown.model_dump(mode="json"), project_id=document.project_id)
+    await announce(document, "created")
     return await room_service.show(document)
 
 

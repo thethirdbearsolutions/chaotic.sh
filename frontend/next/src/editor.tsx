@@ -5,9 +5,11 @@ import { EditorState } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { data, issueOf } from './data.ts';
+import { toast } from './toasts.ts';
+import { again, fileOf, mark, open, show } from './files.ts';
 import { safeHtml } from './prose.ts';
 import { RICH, editable } from './rich.ts';
-import { openIssue } from './screen.ts';
+import { follow, inside } from './links.ts';
 import { Face } from './ui.tsx';
 
 interface Props { value: string; hint: string; label: string; focus?: boolean; /** `before`: the text this editor started from, which may not be what the server has by now. */ onChange: (md: string, before: string) => void; onSend?: (how: 'send' | 'send+') => void; onLeave?: () => void; onEscape?: () => void; /** Hands over how to go there, and how to empty it. */ into?: (h: Hand) => void }
@@ -35,8 +37,8 @@ function Plain(p: Props) {
     useLayoutEffect(() => { if (text !== null) { field.current!.focus(); field.current!.setSelectionRange(text.length, text.length); } }, [text === null]);
     useEffect(() => { p.into?.({ focus: start, clear: () => setText(null) }); });
     if (text === null) return (
-        <div tabIndex={0} role="textbox" aria-label={p.label} aria-multiline onMouseDown={() => { mouse.current = true; }} onFocus={() => { if (!mouse.current) start(); }}
-            onClick={(e) => { mouse.current = false; if (!(e.target as HTMLElement).closest('a, summary') && getSelection()?.isCollapsed !== false) start(); }}><Prose md={p.value} /></div>
+        <div tabIndex={0} role="textbox" aria-label={p.label} aria-multiline onMouseDown={() => { mouse.current = true; }} onFocus={(e) => { if (!mouse.current && e.target === e.currentTarget) start(); }}
+            onClick={(e) => { mouse.current = false; if (!(e.target as HTMLElement).closest('a, summary, [data-file]') && getSelection()?.isCollapsed !== false) start(); }}><Prose md={p.value} /></div>
     );
     return <>
         <textarea ref={field} className="plain" aria-label={p.label} placeholder={p.hint} value={text} onChange={(e) => { setText(e.target.value); p.onChange(e.target.value, given.current); }} onBlur={() => { if (away(field.current)) return; setText(null); p.onLeave?.(); }}
@@ -76,6 +78,8 @@ function Rich(props: Props) {
         content: props.value, contentType: 'markdown',
         editorProps: {
             attributes: { class: 'prose', 'aria-label': props.label, role: 'textbox' },
+            // A file's address needs the token, which another tab wouldn't send.
+            handleClick: (_v, _at, e) => { const a = (e.target as HTMLElement).closest('a'), id = a && fileOf(a.getAttribute('href')); if (id) { void open(id, a); return true; } return !!a && follow(a, e); },
             handleKeyDown: (_v, e) => {
                 const { folk: f, at: n, ask: a } = live.current;
                 if (!a || !f.length) return false;
@@ -129,17 +133,49 @@ export function Prose({ md }: { md: string }) {
             if (parts.length < 2) continue;
             t.replaceWith(...parts.map((p) => {
                 if (p[0] === '@' && handles.has(p.slice(1).toLowerCase())) { const s = box.ownerDocument.createElement('span'); s.className = 'at'; s.textContent = p; return s; }
-                if (/^[A-Z]/.test(p) && issueOf(p)) { const a = box.ownerDocument.createElement('a'); a.href = `/next/issue/${p}`; a.dataset.issue = p; a.textContent = p; return a; }
+                if (/^[A-Z]/.test(p) && issueOf(p)) { const a = box.ownerDocument.createElement('a'); a.href = `/next/issue/${p}`; a.textContent = p; return a; }
                 return p;
             }));
         }
+        for (const a of box.querySelectorAll<HTMLAnchorElement>('a[href]')) { const to = inside(a.getAttribute('href')); if (to) a.setAttribute('href', to.path); }
+        mark(box);
         return box.innerHTML;
     }, [md]);
-    return <div className="prose" dangerouslySetInnerHTML={{ __html: html }} onClick={(e) => {
+    return <Shown html={html} />;
+}
+export const headings = (el: Element) => [...el.querySelectorAll<HTMLElement>('h1, h2, h3')].filter((h) => h.textContent?.trim());
+/** What a heading is called in a link to it, as GitHub does it. */
+const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+/** Go to the part of a text that the end of a link names. The second of two with one name is `name-1`. */
+export function toPart(box: Element, hash: string) {
+    const wanted = decode(hash.slice(1)).toLowerCase(), seen = new Map<string, number>(), page = box.closest('.issue');
+    const at = [...box.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')].find((h) => { const s = slug(h.textContent ?? ''), n = seen.get(s) ?? 0; seen.set(s, n + 1); return (n ? `${s}-${n}` : s) === wanted; });
+    if (at) return reach(at);
+    page?.querySelector('.scroll')?.scrollTo({ top: 0 });
+    // Its own title may have been the first heading, which isn't said twice.
+    if (wanted && slug(page?.getAttribute('aria-label') ?? '') !== wanted) toast('That part isn’t here', { detail: 'The heading the link names may have been changed.' });
+}
+/** To a heading, with the keyboard and a screen reader as well. */
+export function reach(h: HTMLElement) { h.tabIndex = -1; h.focus({ preventScroll: true }); h.scrollIntoView({ block: 'start' }); }
+const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+/** Safe HTML on the page, with its files. */
+export function Shown({ html, className = 'prose' }: { html: string; className?: string }) {
+    const box = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => show(box.current!), [html]);
+    useEffect(again, [data.caught]);
+    const fileAt = (e: { target: EventTarget }) => { const el = e.target as HTMLElement; /* Inside a link, the link is what you press. */ return el.closest<HTMLElement>('a[href]') ?? el.closest<HTMLElement>('img[data-file]'); };
+    const press = (e: React.SyntheticEvent) => { const el = fileAt(e); if (!el?.dataset.file) return false; e.preventDefault(); void open(el.dataset.file, el); return true; };
+    return <div ref={box} className={className} dangerouslySetInnerHTML={{ __html: html }} onAuxClick={(e) => { if (e.button === 1) press(e); }} onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('img[data-file]')) press(e); }} onClick={(e) => {
+        if (press(e)) return;
         const a = (e.target as HTMLElement).closest('a');
-        if (!a || e.metaKey || e.ctrlKey) return;
-        const i = a.dataset.issue && issueOf(a.dataset.issue);
+        if (!a) return;
+        const to = a.getAttribute('href') ?? '';
+        // To another part of the same text.
+        const [page, part] = (to[0] === '#' ? to : inside(to)?.path ?? '').split('#');
+        if (part && !e.metaKey && !e.ctrlKey && (!page || page === location.pathname)) { e.preventDefault(); toPart((page && document.querySelector('.paper')) || box.current!, `#${part}`); return; }
+        if (follow(a, e)) return;
+        if (e.metaKey || e.ctrlKey) return;
         e.preventDefault();
-        if (i) openIssue(i.id); else window.open(a.href, '_blank', 'noopener');
+        window.open(a.href, '_blank', 'noopener');
     }} />;
 }

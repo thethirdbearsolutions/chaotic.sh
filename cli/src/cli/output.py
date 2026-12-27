@@ -26,6 +26,8 @@ import traceback
 
 import click
 
+from .markup import plain
+
 OWN_CONTRACT = ("await", "mcp")
 
 # How much of what a command printed goes in the JSON when it said nothing
@@ -47,7 +49,7 @@ class Fail(click.ClickException):
     def show(self, file=None):
         super().show(file)
         if self.hint:
-            click.echo(self.hint, file=file or sys.stderr)
+            click.echo(plain(self.hint), file=file or sys.stderr)
 
 
 def needs_yes(prompt: str) -> Fail:
@@ -95,6 +97,23 @@ class _Tee:
 
     def __getattr__(self, name):
         return getattr(self._stream, name)
+
+
+def _let_go(stream) -> None:
+    """What `stream` could not write stays in its buffer, and Python tries
+    it again as it shuts down: failing there turns the exit code into 120.
+    Point it at nowhere, so that the code stays the command's own."""
+    if not stream:
+        return
+    try:
+        stream.flush()
+    except (OSError, ValueError):
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            fd = stream.fileno()
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            if devnull != fd:
+                os.dup2(devnull, fd)
+                os.close(devnull)
 
 
 def _isatty(stream) -> bool:
@@ -178,6 +197,7 @@ def json_run(invoke, error_fields) -> int:
             return code
     finally:
         _run = before
+        _let_go(sys.stderr)
 
 
 def own_contract_run(invoke, error_fields) -> int:
@@ -187,12 +207,18 @@ def own_contract_run(invoke, error_fields) -> int:
         value = invoke()
     except click.ClickException as e:
         output_json(error_fields(e))
-        e.show()
+        if sys.stderr:  # None when the caller closed it: Click would use stdout
+            with contextlib.suppress(OSError):
+                e.show()
         return e.exit_code
     except click.exceptions.Abort:
         output_json({"error": "Aborted.", "error_code": "aborted"})
-        click.echo("Aborted!", err=True)
+        if sys.stderr:
+            with contextlib.suppress(OSError):
+                click.echo("Aborted!", err=True)
         return 1
+    finally:
+        _let_go(sys.stderr)
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 

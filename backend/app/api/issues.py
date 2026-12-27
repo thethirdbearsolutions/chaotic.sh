@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Annotated
 
+from chaotic_mcp_tools.limbo import ONE_ANSWER, what_it_waits_for
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import ValidationError
 from app.auth.access import reads, writes
@@ -24,7 +25,7 @@ from app.api.deps import (
 from app.auth.reach import accessible_project_ids
 from app.api.visibility import (
     team_data_refused,
-    can_see_label, can_see_project, not_found, project_filter_in_team, shown_emails, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
+    can_see_label, can_see_project, not_found, project_filter_in_team, visible_issue, visible_issue_by_identifier, visible_project, visible_sprint,
 )
 from app.db import write_queue
 from app.db.transactions import atomic, take_writer_lock
@@ -37,6 +38,7 @@ from app.schemas.issue import (
     IssueUpdate,
     IssueCreateResponse,
     IssueResponse,
+    IssueSearchResult,
     IssueUpdateResponse,
     ParentPrompt,
     OpenChildrenWarning,
@@ -49,7 +51,6 @@ from app.schemas.issue import (
     IssueCommentUpdate,
     IssueCommentCreated,
     IssueCommentResponse,
-    CommentRecipient,
     IssueActivityResponse,
     IssueActivityFeedResponse,
     IssueDescriptionRevisionListItem,
@@ -67,22 +68,18 @@ from app.services import epics
 from app.services import label_service
 from app.services import issue_relations
 from app.services.issue_responses import issue_response, issue_to_response, issues_to_responses
-from app.services import issue_lists
+from app.services import issue_lists, issue_search
 from app.services import issue_comments
-from app.services import issue_history
+from app.services import activity_feed, epic_overview, issue_history
 from app.services import claim_leases
 from app.services import ready_rules
 from app.services.issue_move_service import IssueMoveError, move_issue
-from app.schemas.epic import EpicOverviewResponse, OverviewDocument
-from app.services.epic_progress import epic_overview_activity_ids, epic_overview_links, epic_overview_rows
-from app.oxyde_models.document import OxydeDocument
-from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity, OxydeIssueComment, OxydeTicketLimbo
+from app.schemas.epic import EpicOverviewResponse
+from app.oxyde_models.issue import OxydeTicketLimbo
 from app.schemas.issue_query import IssueQueryFieldsResponse, IssueQueryResponse
 from app.services import issue_query
 from app.oxyde_models.ritual import OxydeRitual
-from app.services import presence
-from app.services.ritual_service import RitualService
-from app.services import room_service, waiting_move
+from app.services import ritual_answers, ritual_responses, room_service, waiting_move
 from app.services.waiting_move import (
     ClaimRitualsError,
     ClaimUnreviewedError,
@@ -91,9 +88,10 @@ from app.services.waiting_move import (
     held_intents,
 )
 from app.services.document_service import DocumentService
-from app.api import rituals as rituals_api
-from app.api.rituals import pending_ritual_responses, pending_sprint_ritual_responses
-from app.services.issue_relations import RelationConflictError, RelationCycleError
+from app.services.ritual_responses import pending_ritual_responses, pending_sprint_ritual_responses
+from app.services.issue_relations import (
+    RelationAcrossTeamsError, RelationConflictError, RelationCycleError, RelationToItselfError,
+)
 from app.services.issue_errors import CannotPointAtError, RequirementMissingError
 from app.services.issue_service import (
     IssueService,
@@ -103,36 +101,14 @@ from app.services.issue_service import (
 from app.services.principals import fill_principals
 from app.services.project_service import ProjectService
 from app.services.sprint_gate import SprintInArrearsError, SprintInLimboError, limbo_heal_failed_message
-from app.services.sprint_service import SprintService
 from app.services.team_service import TeamService
 from app.oxyde_models.project import OxydeProject
-from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, ActivityType, LimboType
-from app.enums import DocumentActivityType
-
-
-def _activity_type_value(raw, enum_cls):
-    """Convert a raw activity_type (possibly .name) to the .value string."""
-    if isinstance(raw, str):
-        # Already a .value?
-        if raw in {e.value for e in enum_cls}:
-            return raw
-        # Try as .name
-        try:
-            return enum_cls[raw].value
-        except KeyError:
-            logger.warning("Unknown %s activity_type: %r", enum_cls.__name__, raw)
-    elif hasattr(raw, 'value'):
-        return raw.value
-    return raw
+from app.enums import ApprovalMode, IssueStatus, IssuePriority, IssueType, LimboType
 from app.services.issue_service import Issue
 from app.websocket import broadcast_issue_event, broadcast_comment_event, broadcast_activity_event, broadcast_relation_event
 
 # Idempotency-Key on the app's writes (CHT-1621): the @idempotent routes.
 router = APIRouter(route_class=IdempotentRoute)
-
-
-def _is_epic(issue) -> bool:
-    return issue.issue_type == IssueType.EPIC
 
 
 _CLOSED = (IssueStatus.DONE, IssueStatus.CANCELED)
@@ -221,7 +197,8 @@ async def _limbo_detail(e: SprintInLimboError) -> dict:
         "error_code": "sprint_in_limbo",
         "message": (
             limbo_heal_failed_message(where) if e.heal_failed
-            else f"Sprint is in limbo{where}. Complete pending rituals to continue."
+            else f"Sprint is in limbo{where}. {ONE_ANSWER} "
+                 + "; ".join(f"{r['name']}: {what_it_waits_for(r)}" for r in pending) + "."
         ),
         "sprint_id": e.sprint_id,
         # Where the crew is settling it, if the project has a room for that
@@ -480,27 +457,15 @@ async def create_issue(
     # Ritual and constraint checks are now enforced in create() when status
     # is DONE or IN_PROGRESS (CHT-536)
     warnings: list[str] = []
+    shown: list[IssueResponse] = []
     try:
-        issue = await issue_service.create(issue_in, project, current_user.id, is_human_request, warnings=warnings)
+        issue = await issue_service.create(
+            issue_in, project, current_user.id, is_human_request, warnings=warnings, shown=shown)
     except REFUSED as e:
         raise await _refusal(e, created_as=issue_in.status) from e
 
-    base = await issue_response(issue)
-    response = IssueCreateResponse(**base.model_dump(), warnings=warnings)
-
-    # Auto-link cross-referenced issues (CHT-133)
-    try:
-        await issue_relations.create_cross_references(
-            issue.id, issue_in.description, project_id=confined_project_id(current_user),
-        )
-    except Exception:
-        logger.warning("Failed to create cross-references for issue %s", issue.id, exc_info=True)
-
-    # Broadcast real-time updates
-    await broadcast_issue_event(project.team_id, "created", base.model_dump(mode="json"), project_id=project.id)
-    await broadcast_activity_event(project.team_id, "created", {"issue_id": issue.id}, project_id=project.id)
-
-    return response
+    base = shown[0] if shown else await issue_response(issue)
+    return IssueCreateResponse(**base.model_dump(), warnings=warnings)
 
 
 @reads
@@ -800,7 +765,7 @@ async def get_issue_query_fields(current_user: CurrentUser) -> IssueQueryFieldsR
     return issue_query.vocabulary()
 
 
-@router.get("/search", response_model=list[IssueResponse])
+@router.get("/search", response_model=list[IssueSearchResult])
 @reads
 async def search_issues(
     team_id: str,
@@ -811,8 +776,14 @@ async def search_issues(
     skip: SkipParam = 0,
     limit: LimitParam = 50,
     statuses: Annotated[list[IssueStatus] | None, Query(alias="status")] = None,
-):
+    loose: bool = False,
+) -> list[IssueSearchResult]:
     """Search issues by title, description, or identifier.
+
+    They are those that hold ``q`` as typed, the last changed first. With
+    ``loose``, up to 20 that share at least half of its words follow, best
+    first, and their ``match`` is ``words`` (CHT-2566); show them as the
+    guesses they are. A ``q`` that looks like an identifier gets none.
 
     ``status`` filters by status and may be repeated, as on every list;
     ``issue_status`` is its older name here, for one value, and counts
@@ -832,8 +803,12 @@ async def search_issues(
         raise await team_data_refused(current_user, team_id)
 
     wanted = statuses or ([issue_status] if issue_status else None)
-    issues = await issue_lists.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted)
-    return await issues_to_responses(issues)
+    found = await issue_search.search(team_id, q, skip, limit, project_id=project_id, statuses=wanted, loose=loose)
+    responses = await issues_to_responses([f.issue for f in found])
+    return [
+        IssueSearchResult.model_validate({**dict(response), "match": f.match, "excerpt": f.excerpt})
+        for response, f in zip(responses, found)
+    ]
 
 
 # How long one POST /issues/batch goes on, standing in line included, before
@@ -1004,12 +979,16 @@ async def list_team_activities(
     since: datetime | None = None,
     for_me: bool = False,
     user_id: str | None = None,
+    with_asked: bool = False,
 ) -> list[IssueActivityFeedResponse]:
     """List recent activities for a team (issues and documents), newest first.
 
     ``user_id`` keeps one principal's rows, with whom each of their
     comments was addressed to (``recipients``): an agent's logbook
     (CHT-2252). A principal outside the team simply has no rows here.
+    ``with_asked`` adds the moves they asked for that somebody else's
+    answer to a ritual carried out: those rows have the answerer's
+    ``user_id`` and this principal as ``asked_by_id`` (CHT-2785).
 
     A poll (``since``) by an agent names where it is listening: the
     issue, or else the project. It is noted in this process's memory
@@ -1038,8 +1017,6 @@ async def list_team_activities(
         )
     if since is not None and since.tzinfo is None:
         since = since.replace(tzinfo=timezone.utc)
-    sprint_service = SprintService()
-    document_service = DocumentService()
 
     # As in search_issues: project access for one project's feed (what a
     # project-scoped agent's `chaotic await` polls), team access for the
@@ -1060,111 +1037,10 @@ async def list_team_activities(
     # backed by migration 0011's partial index and capped by scan_limit.
     await claim_leases.release_expired_leases(team_id=team_id)
 
-    # Fetch both issue and document activities (CHT-639), merge, sort,
-    # then page. Each source must supply its first skip + limit rows: the
-    # page could be drawn entirely from either. (This used to fetch
-    # limit * 2 from each, so pages past that depth came back short or
-    # empty, CHT-2246.) A one-issue or one-document feed reads one side.
-    # Rows are ordered by (created_at, id), here and in both sources, so
-    # equal timestamps page deterministically.
-    # After the access checks above: a refused poll records nothing.
-    if since is not None and current_user.is_agent:
-        presence.record(
-            current_user.id, team_id, issue_id=issue_id, project_id=project_id, document_id=document_id,
-        )
-
-    window = skip + limit
-    issue_rows = [] if document_id else await issue_history.list_team_activities(
-        team_id, 0, window, project_id=project_id, issue_id=issue_id, since=since,
-        addressed_to=current_user.id if for_me else None, user_id=user_id,
+    return await activity_feed.of_team(
+        current_user, team_id, skip, limit, project_id=project_id, issue_id=issue_id, document_id=document_id,
+        since=since, for_me=for_me, user_id=user_id, with_asked=with_asked,
     )
-    doc_rows = [] if issue_id or for_me else await document_service.list_team_activities(
-        team_id, 0, window, project_id=project_id, document_id=document_id, since=since,
-        user_id=user_id,
-    )
-    merged = [(ensure_utc(a.created_at), a.id, False, a) for a in issue_rows]
-    merged += [(ensure_utc(a.created_at), a.id, True, a) for a in doc_rows]
-    merged.sort(key=lambda row: (row[0], row[1]), reverse=True)
-    page = merged[skip:skip + limit]
-
-    # Everything below is per row of the page only, not the whole window.
-    issue_activities = [a for _, _, is_doc, a in page if not is_doc]
-    doc_activities = [a for _, _, is_doc, a in page if is_doc]
-
-    # Batch lookup sprint names for sprint-related activities
-    sprint_ids = set()
-    moved_to_sprint_val = ActivityType.MOVED_TO_SPRINT.value
-    removed_from_sprint_val = ActivityType.REMOVED_FROM_SPRINT.value
-    for a in issue_activities:
-        act_type = _activity_type_value(a.activity_type, ActivityType)
-        if act_type == moved_to_sprint_val and a.new_value:
-            sprint_ids.add(a.new_value)
-        elif act_type == removed_from_sprint_val and a.old_value:
-            sprint_ids.add(a.old_value)
-    sprint_names = await _visible_sprint_names(current_user, sprint_ids, sprint_service)
-
-    def get_sprint_name(activity):
-        """Get sprint name for sprint-related activities."""
-        act_type = _activity_type_value(activity.activity_type, ActivityType)
-        if act_type == moved_to_sprint_val:
-            return sprint_names.get(activity.new_value)
-        elif act_type == removed_from_sprint_val:
-            return sprint_names.get(activity.old_value)
-        return None
-
-    # A session identity's address hides with its external_ref (CHT-1864).
-    emails = await shown_emails(current_user, [a.user for a in issue_activities + doc_activities])
-
-    # A logbook shows whom each comment reached, and the comment as it is
-    # now: rows of comments edited or deleted before CHT-2255 still have
-    # the first text (PR #645 review 5). A poll asks for neither.
-    comment_ids = [a.comment_id for a in issue_activities if a.comment_id] if user_id else []
-    reached = await issue_comments.comment_recipients(comment_ids) if comment_ids else {}
-    live = {
-        c["id"]: c["content"] for c in await OxydeIssueComment.objects.filter(id__in=comment_ids)
-        .values("id", "content").all()
-    } if comment_ids else {}
-
-    def body(a):
-        if not (user_id and a.comment_id):
-            return a.new_value
-        return live.get(a.comment_id)  # None: the comment was deleted
-
-    def issue_response(a) -> IssueActivityFeedResponse:
-        return IssueActivityFeedResponse(
-            id=a.id,
-            issue_id=a.issue_id,
-            issue_identifier=a.issue.identifier if a.issue else None,
-            issue_title=a.issue.title if a.issue else None,
-            user_id=a.user_id,
-            user_name=a.user.name if a.user else None,
-            user_email=emails.get(a.user.id) if a.user else None,
-            activity_type=_activity_type_value(a.activity_type, ActivityType),
-            field_name=a.field_name,
-            old_value=a.old_value,
-            new_value=body(a),
-            sprint_name=get_sprint_name(a),
-            comment_id=a.comment_id,
-            recipients=[CommentRecipient(id=rid, name=name) for rid, name in reached.get(a.comment_id, [])],
-            created_at=ensure_utc(a.created_at),
-        )
-
-    def doc_response(a) -> IssueActivityFeedResponse:
-        return IssueActivityFeedResponse(
-            id=a.id,
-            document_id=a.document_id,
-            document_title=a.document_title or (a.document and a.document.title),
-            document_icon=a.document_icon or (a.document and a.document.icon),
-            user_id=a.user_id,
-            user_name=a.user and a.user.name,
-            user_email=emails.get(a.user.id) if a.user else None,
-            activity_type=_activity_type_value(a.activity_type, DocumentActivityType),
-            created_at=ensure_utc(a.created_at),
-        )
-
-    return await fill_principals([
-        doc_response(a) if is_doc else issue_response(a) for _, _, is_doc, a in page
-    ])
 
 
 @router.get("/comments", response_model=list[TeamCommentResponse])
@@ -1421,7 +1297,7 @@ async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[
     so a call can be repeated. Returns the rituals recorded now, the
     names that wait for a person's approval, and what the answers should
     have set going and did not (CHT-2425)."""
-    status_ = await rituals_api.get_pending_ticket_rituals(issue.id, current_user)
+    status_ = await ritual_responses.ticket_status(issue)
     pending = {r.name: r for r in status_.pending_rituals}
     completed = {r.name for r in status_.completed_rituals}
     unknown = [name for name in attest if name not in pending and name not in completed]
@@ -1443,11 +1319,16 @@ async def _attest_by_name(issue, attest: dict[str, str], current_user) -> tuple[
             continue
         attestation = ritual.attestation
         if attestation is None:
-            gate = ritual.approval_mode == ApprovalMode.GATE
-            record = rituals_api.complete_gate_ritual_for_issue if gate else rituals_api.attest_ritual_for_issue
-            attestation = await record(ritual.id, issue.id, RitualAttestationCreate(note=note), current_user)
+            answer = RitualAttestationCreate(note=note)
+            # Read again each time: the answer before may have moved the ticket.
+            issue, project = await visible_issue(current_user, issue.id)
+            row = await OxydeRitual.objects.get(id=ritual.id)
+            if ritual.approval_mode == ApprovalMode.GATE:
+                attestation = await ritual_answers.complete_gate(row, issue, project, answer, current_user)
+            else:
+                attestation = await ritual_answers.attest(row, issue, answer, current_user)
             unmoved += attestation.warnings
-            recorded.append(await OxydeRitual.objects.get(id=ritual.id))
+            recorded.append(row)
         if attestation.approved_at is None:
             awaiting.append(name)
     return recorded, awaiting, unmoved
@@ -1496,7 +1377,6 @@ async def _update_issue(
     label_ids = await ready_rules.label_ids_of(issue.id) if issue_in.label_ids is not None else ()
     await authorize(issue_update_actions(issue_in, IssueState.of(issue, label_ids), current_user.id), issue)
     old_status = issue.status
-    old_work = (issue.owner_id, issue.assignee_id, issue.status)
 
     # Ritual/estimate exemption requires BOTH a human account AND an
     # interactive caller (CHT-1302, hybrid gate): see create_issue.
@@ -1505,40 +1385,18 @@ async def _update_issue(
     is_human_request = actor_is_human_request() and not current_user.is_agent
 
     warnings: list[str] = []
+    shown: list[IssueResponse] = []
     try:
         issue = await issue_service.update(
-            issue, issue_in, current_user.id, is_human_request=is_human_request, warnings=warnings,
+            issue, issue_in, current_user.id, is_human_request=is_human_request, warnings=warnings, shown=shown,
         )
     except REFUSED as e:
         raise await _refusal(e) from e
 
-    if (issue.owner_id, issue.assignee_id, issue.status) != old_work:
-        # After the commit: the change stands whether or not they hear of it.
-        try:
-            await RitualService.ask_again(project.id, issue_id=issue.id)
-        except Exception:
-            logger.exception("Failed to ask who answers the reviews of issue=%s", issue.id)
-
-    base = await issue_response(issue)
-    # The warnings are the editor's alone: the broadcast sends `base`.
-    response = IssueUpdateResponse(
+    base = shown[0] if shown else await issue_response(issue)
+    return IssueUpdateResponse(
         **base.model_dump(), **await _close_followups(issue, old_status), warnings=warnings,
     )
-
-    # Auto-link cross-referenced issues when description changes (CHT-133)
-    if issue_in.description is not None:
-        try:
-            await issue_relations.create_cross_references(
-                issue.id, issue_in.description, project_id=confined_project_id(current_user),
-            )
-        except Exception:
-            logger.warning("Failed to create cross-references for issue %s", issue.id, exc_info=True)
-
-    # Broadcast real-time updates
-    await broadcast_issue_event(project.team_id, "updated", base.model_dump(mode="json"), project_id=project.id)
-    await broadcast_activity_event(project.team_id, "created", {"issue_id": issue.id}, project_id=project.id)
-
-    return response
 
 
 @router.delete("/{issue_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -1663,54 +1521,7 @@ async def get_epic_overview(
     and the activity across all of it, newest first, a page at a time.
     Works for any issue with children, not only an epic."""
     issue, project = await visible_issue(current_user, issue_id)
-    tickets = await epic_overview_rows(issue.id, project.id)
-    # The sprint a ticket closed in comes from its budget transaction,
-    # which stays with a moved ticket: one of another project's sprints is
-    # left out for a caller who can't see that project (CHT-2131 review).
-    hidden = await _hidden_sprint_ids(current_user, {t.closed_in.id for t in tickets if t.closed_in})
-    if hidden:
-        tickets = [
-            t.model_copy(update={"closed_in": None}) if t.closed_in and t.closed_in.id in hidden else t
-            for t in tickets
-        ]
-    ticket_ids = [t.id for t in tickets]
-    full = []
-    for start in range(0, len(ticket_ids), 500):  # bounded IN lists
-        full += await OxydeIssue.objects.filter(id__in=ticket_ids[start:start + 500]).join("creator").prefetch("labels").all()
-    order = {i: n for n, i in enumerate(ticket_ids)}
-    full.sort(key=lambda i: order[i.id])
-    issues = [r.model_copy(update={"description": None}) for r in await issues_to_responses(full)]
-
-    # Each document once, the issues it is linked to in tree order (the
-    # epic's own first); a link does not grant access (CHT-1780).
-    linked: dict[str, list[str]] = {}
-    for link in await epic_overview_links(issue.id, project.id):
-        linked.setdefault(link["document_id"], []).append(link["issue_id"])
-    identifiers = {issue.id: issue.identifier, **{t.id: t.identifier for t in tickets}}
-    docs = []
-    doc_ids = list(linked)
-    for start in range(0, len(doc_ids), 500):  # bounded IN lists
-        docs += await OxydeDocument.objects.filter(id__in=doc_ids[start:start + 500]).join("author").all()
-    docs.sort(key=lambda d: ensure_utc(d.updated_at), reverse=True)
-    documents = [
-        OverviewDocument(
-            id=doc.id, title=doc.title, icon=doc.icon,
-            author_name=doc.author and doc.author.name, updated_at=ensure_utc(doc.updated_at),
-            linked_to=[identifiers[i] for i in linked[doc.id] if i in identifiers],
-        )
-        for doc in docs
-        if await can_access_document(current_user, doc)
-    ]
-
-    page = await epic_overview_activity_ids(issue.id, project.id, activity_skip, activity_limit + 1)
-    rows = await OxydeIssueActivity.objects.filter(id__in=page[:activity_limit]).join("user").all() if page else []
-    position = {a: n for n, a in enumerate(page)}
-    rows.sort(key=lambda a: position[a.id])
-    return EpicOverviewResponse(
-        tickets=tickets, issues=issues, documents=documents,
-        activities=await _activity_responses(current_user, rows),
-        more_activity=len(page) > activity_limit,
-    )
+    return await epic_overview.of(current_user, issue, project, activity_skip, activity_limit)
 
 
 @router.get("/{issue_id}/activities", response_model=list[IssueActivityResponse])
@@ -1725,87 +1536,7 @@ async def list_activities(
     issue, project = await visible_issue(current_user, issue_id)
 
     activities = await issue_history.list_activities(issue_id, skip, limit)
-    return await _activity_responses(current_user, activities)
-
-
-async def _sprint_visibility(current_user, sprint_ids, sprint_service=None) -> tuple[dict[str, str], set[str]]:
-    """``(names, hidden)`` for ``sprint_ids``: the names of the sprints
-    whose project the caller can see, and the ids of those that exist in a
-    project it can't. A moved issue's history names sprints of the project
-    it left (CHT-2131); a caller who can see the new project but not the
-    old one (an agent scoped to the new project) gets no name for them, as
-    for a deleted sprint. One project lookup per project, not per sprint."""
-    sprint_service = sprint_service or SprintService()
-    names: dict[str, str] = {}
-    hidden: set[str] = set()
-    seen: dict[str, bool] = {}
-    for sprint_id in sprint_ids:
-        sprint = await sprint_service.get_by_id(sprint_id)
-        if not sprint:
-            continue
-        if sprint.project_id not in seen:
-            project = await ProjectService().get_by_id(sprint.project_id)
-            seen[sprint.project_id] = await can_see_project(current_user, project)
-        if seen[sprint.project_id]:
-            names[sprint_id] = sprint.name
-        else:
-            hidden.add(sprint_id)
-    return names, hidden
-
-
-async def _visible_sprint_names(current_user, sprint_ids, sprint_service) -> dict[str, str]:
-    return (await _sprint_visibility(current_user, sprint_ids, sprint_service))[0]
-
-
-async def _hidden_sprint_ids(current_user, sprint_ids) -> set[str]:
-    return (await _sprint_visibility(current_user, sprint_ids))[1]
-
-
-async def _activity_responses(current_user, activities) -> list[IssueActivityResponse]:
-    """Activity rows as the API answers them: sprint names filled in,
-    addresses hidden as the caller may see them."""
-    sprint_service = SprintService()
-
-    # Batch lookup sprint names for sprint-related activities
-    sprint_ids = set()
-    moved_val = ActivityType.MOVED_TO_SPRINT.value
-    removed_val = ActivityType.REMOVED_FROM_SPRINT.value
-    for a in activities:
-        act_type = _activity_type_value(a.activity_type, ActivityType)
-        if act_type == moved_val and a.new_value:
-            sprint_ids.add(a.new_value)
-        elif act_type == removed_val and a.old_value:
-            sprint_ids.add(a.old_value)
-    sprint_names = await _visible_sprint_names(current_user, sprint_ids, sprint_service)
-
-    def get_sprint_name(activity):
-        """Get sprint name for sprint-related activities."""
-        act_type = _activity_type_value(activity.activity_type, ActivityType)
-        if act_type == moved_val:
-            return sprint_names.get(activity.new_value)
-        elif act_type == removed_val:
-            return sprint_names.get(activity.old_value)
-        return None
-
-    # A session identity's address hides with its external_ref (CHT-1864).
-    emails = await shown_emails(current_user, [a.user for a in activities])
-
-    return await fill_principals([
-        IssueActivityResponse(
-            id=a.id,
-            issue_id=a.issue_id,
-            user_id=a.user_id,
-            user_name=a.user.name if a.user else None,
-            user_email=emails.get(a.user.id) if a.user else None,
-            activity_type=_activity_type_value(a.activity_type, ActivityType),
-            field_name=a.field_name,
-            old_value=a.old_value,
-            new_value=a.new_value,
-            sprint_name=get_sprint_name(a),
-            created_at=ensure_utc(a.created_at),
-        )
-        for a in activities
-    ])
+    return await activity_feed.of_issues(current_user, activities)
 
 
 def _description_revision_author_name(rev) -> str | None:
@@ -2102,27 +1833,11 @@ async def create_relation(
     await authorize("issue.relate", issue)
     await authorize("issue.relate", related_issue)
 
-    # Prevent cross-team relations
-    if project.team_id != related_project.team_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot create relations between issues in different teams",
-        )
-
-    # CHT-298: no self-relations (an issue can't block/duplicate/relate to itself).
-    if issue_id == relation_in.related_issue_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="An issue cannot have a relation to itself",
-        )
-
-    # CHT-298: a BLOCKS edge that would close a cycle is refused. The
-    # check lives in the service, inside the insert's transaction and
-    # behind the writer lock, so two concurrent inverse edges cannot both
-    # pass it (CHT-1311).
     try:
         relation = await issue_relations.create_relation(issue_id, relation_in)
-    except RelationCycleError as e:
+    except RelationAcrossTeamsError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except (RelationToItselfError, RelationCycleError) as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except RelationConflictError as e:
         raise HTTPException(
@@ -2140,26 +1855,9 @@ async def create_relation(
         {"source_issue_id": relation.issue_id, "target_issue_id": relation.related_issue_id},
         project_ids=[project.id, related_project.id],
     )
-    # Fill in the related-issue fields and "direction" that list_relations
-    # already computes, so create and list return the same shape (CHT-1223).
     # A relates_to asked for on a pair already related the other way is a
-    # no-op returning that row (CHT-2015): seen from this issue it is
-    # incoming, labelled as the list labels it ("blocked_by").
-    relation_type = (relation.relation_type if isinstance(relation.relation_type, str) else relation.relation_type.name).lower()
-    incoming = relation.issue_id != issue_id
-    if incoming and relation_type == "blocks":
-        relation_type = "blocked_by"
-    return IssueRelationResponse(
-        id=relation.id,
-        issue_id=issue_id,
-        related_issue_id=related_issue.id,
-        relation_type=relation_type,
-        created_at=relation.created_at,
-        related_issue_identifier=related_issue.identifier,
-        related_issue_title=related_issue.title,
-        related_issue_status=related_issue.status,
-        direction="incoming" if incoming else "outgoing",
-    )
+    # no-op returning that row (CHT-2015): from this issue it is incoming.
+    return IssueRelationResponse.model_validate(issue_relations.seen_from(issue_id, relation, related_issue))
 
 
 @router.get("/{issue_id}/relations", response_model=list[IssueRelationResponse])

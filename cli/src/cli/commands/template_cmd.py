@@ -16,7 +16,7 @@ from pathlib import Path
 
 import click
 import yaml
-from ..markup import Table, esc
+from ..markup import Table, esc, plain
 
 from .shared import _client, console, resolve_content_value
 
@@ -171,7 +171,7 @@ def _apply_with_confirmation(template: dict, project_id: str, yes: bool = False)
         for change in conflicts:
             fields = ", ".join(change.get("fields_changed") or [])
             if click.confirm(
-                f"Ritual '{change['name']}' already exists and differs "
+                f"Ritual '{plain(change['name'])}' already exists and differs "
                 f"({fields}). Update it from the template?",
                 err=True,
             ):

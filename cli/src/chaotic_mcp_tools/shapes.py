@@ -13,6 +13,8 @@ copy, used by both transports.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 # `url` is the page a person can open: a ticket mentioned to one should
 # be a link (CHT-1871).
 # `assignee`/`author`/`source_user` are principal summaries ({id, name,
@@ -91,6 +93,13 @@ DETAIL_PROJECT_DESC = (
     "Every field of each project, instead of compact rows, whose description is "
     f"a {TEXT_PREVIEW_CHARS}-char preview."
 )
+
+
+def as_time(value: str) -> datetime:
+    """An ISO time as a tool's answer gives it; one with no zone is UTC.
+    ValueError when it isn't one."""
+    at = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
 def preview(text, limit: int = TEXT_PREVIEW_CHARS):

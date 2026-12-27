@@ -3,13 +3,14 @@
  * Extracted from app.js for testability
  */
 
+import { principalAvatar, principalLabel } from './principal.js';
 import { reviewChip } from './review-chip.js';
 import { handleCloseFollowups } from './epic-prompt.js';
 import { api } from './api.js';
 import { showToast, showApiError } from './ui.js';
-import { escapeHtml, escapeAttr, formatPriority, debounce, renderAvatar, sanitizeColor } from './utils.js';
+import { escapeHtml, escapeAttr, formatPriority, debounce, sanitizeColor } from './utils.js';
 import { getPriorityIcon } from './issue-list.js';
-import { getAssigneeById, formatAssigneeName, onAssigneesChanged } from './assignees.js';
+import { getAssigneeById, onAssigneesChanged } from './assignees.js';
 import { registerActions } from './event-delegation.js';
 import { viewIssue } from './issue-detail-view.js';
 import { getCurrentProject, getCurrentView, subscribe, getSelectedBoardIndex, setSelectedBoardIndex, setDetailNavContext } from './state.js';
@@ -237,7 +238,7 @@ export function renderBoard() {
  */
 export function renderBoardCard(issue) {
     const assignee = issue.assignee_id ? getAssigneeById(issue.assignee_id) : null;
-    const assigneeName = assignee ? formatAssigneeName(assignee) : null;
+    const assigneeName = assignee ? principalLabel(assignee, { fallback: 'User' }) : null;
     const estimate = issue.estimate != null ? formatEstimate(issue.estimate, issue.project_id) : '';
     const outOfScale = isOutOfScale(issue.estimate, issue.project_id);
     const labels = (issue.labels || []).slice(0, 2);
@@ -245,7 +246,7 @@ export function renderBoardCard(issue) {
         <div class="kanban-card" draggable="true" data-action="board-card" data-id="${escapeAttr(issue.id)}" data-identifier="${escapeAttr(issue.identifier)}">
             <div class="kanban-card-top">
                 <span class="kanban-card-identifier">${escapeHtml(issue.identifier)}</span>
-                ${assigneeName ? `<span class="kanban-card-assignee" title="${escapeAttr(assigneeName)}">${renderAvatar(assignee, 'avatar-small')}</span>` : ''}
+                ${assigneeName ? `<span class="kanban-card-assignee" title="${escapeAttr(assigneeName)}">${principalAvatar(assignee)}</span>` : ''}
             </div>
             <div class="kanban-card-title">${escapeHtml(issue.title)}</div>
             <div class="kanban-card-meta">

@@ -1117,6 +1117,26 @@ textarea {
 /* Agent identity badge (CHT-1304) - marks AI-agent actors vs humans */
 .badge-agent { background: rgba(124, 58, 237, 0.15); color: #7c3aed; margin-left: 0.375rem; }
 
+/* An agent's avatar, wherever principal.js draws it (CHT-1429): a rounded
+   square where a person's is a circle, and the badge's colour where the
+   avatar has no colour of its own (a room keeps its per-identity hue). */
+.principal-agent,
+.principal-agent .avatar-img,
+img.principal-agent { border-radius: 28% !important; }
+.avatar-small.principal-agent:not(.avatar-emoji),
+.comment-avatar.principal-agent, .timeline-comment .comment-avatar.principal-agent,
+.inbox-row-avatar.principal-agent { background: #7c3aed; color: #fff; }
+/* A picture or emoji inside a comment or inbox box (CHT-2147): the box's own
+   colour stays behind an emoji, and a picture fills the box. */
+.comment-avatar, .inbox-row-avatar { overflow: hidden; }
+.comment-avatar .avatar-emoji, .inbox-row-avatar .avatar-emoji { background: none; color: inherit; white-space: nowrap; }
+.inbox-row-avatar .avatar-emoji { font-size: 13px; }
+.comment-avatar:has(> .avatar-img), .inbox-row-avatar:has(> .avatar-img),
+.timeline-comment .comment-avatar:has(> .avatar-img),
+.timeline-comment .comment-avatar.principal-agent:has(> .avatar-img),
+.comment-avatar.principal-agent:has(> .avatar-img),
+.inbox-row-avatar.principal-agent:has(> .avatar-img) { background: none; }
+
 /* ============================================================================
    8. MODALS & OVERLAYS
    ============================================================================ */

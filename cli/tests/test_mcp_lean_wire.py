@@ -57,3 +57,12 @@ def test_a_schema_loses_titles_and_null_defaults_but_no_argument():
 
 def test_a_notification_has_no_answer():
     assert send("tools/call", None) is None
+
+
+def test_a_principals_avatar_is_left_out():
+    """Only a screen can use it, and it can be 2 KB on every row (CHT-2147)."""
+    agent = {"id": "a", "name": "Bot", "is_agent": True, "registered_by_id": None, "avatar_url": "https://example.com/a.png"}
+    sent = send("tools/call", registry.tool_result({"creator": agent, "avatar_url": "kept: not a principal"}))
+    assert json.loads(sent["content"][0]["text"]) == {
+        "creator": {"id": "a", "name": "Bot", "is_agent": True}, "avatar_url": "kept: not a principal",
+    }

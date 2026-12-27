@@ -66,6 +66,8 @@ from .test_out_of_scope_is_not_found import (
     MCP_PROBES, ROUTES, _artifact_rituals, _call, _fill, _issue, _project_rows, _served_routes, _team_rows, _tool_args,
 )
 
+pytestmark = pytest.mark.asks_by_hand("its rows are written by hand")
+
 HERE = pathlib.Path(__file__).parent / "access_table"
 WRITING = os.environ.get("ACCESS_TABLE") == "write"
 
@@ -161,6 +163,9 @@ MORE_ROUTES = [
     ("POST", "/api/rituals/{pending}/reject-issue/{own_issue}", {"note": "x"}),
     ("POST", "/api/rituals/{gate}/complete-issue/{own_issue}", {"note": "x"}),
     ("POST", "/api/rituals/{sprint_review}/attest", {"note": "x"}),
+    ("POST", "/api/rituals/{sprint_review}/claim", {}),
+    ("POST", "/api/rituals/{sprint_gate}/claim", {}),
+    ("DELETE", "/api/rituals/{sprint_review}/claim?holder_id={user}", None),
     ("POST", "/api/rituals/{sprint_pending}/approve", None),
     ("POST", "/api/rituals/{sprint_gate}/complete", {"note": "x"}),
     ("PATCH", "/api/rituals/{ritual}", {"claim_before_approval": True}),
@@ -204,6 +209,7 @@ MORE_TOOLS = [
     ("issue_update", {"identifier": "{identifier}", "assignee": "{agent_name}"}),
     ("doc_create", {"title": "x", "content": "y"}),
     ("doc_create", {"title": "x", "content": "y", "project": "{project_key}"}),
+    ("room", {}),
     ("server_info", {}),
     ("inbox_mark_read", {"entry_id": "{entry}"}),
     ("inbox_mark_all_read", {}),
@@ -220,13 +226,21 @@ MORE_TOOLS = [
     ("ritual_attest", {"ritual": "PROJ-sprint_review", "note": "x", "project": "PROJ"}),
     ("ritual_complete", {"ritual": "PROJ-gate", "note": "x", "identifier": "{own_identifier}", "project": "PROJ"}),
     ("ritual_complete", {"ritual": "PROJ-sprint_gate", "note": "x", "project": "PROJ"}),
+    ("ritual_claim", {"ritual": "PROJ-sprint_review", "project": "PROJ"}),
+    ("ritual_claim", {"ritual": "PROJ-sprint_review", "release": True, "project": "PROJ"}),
     ("ritual_reject", {"ritual": "PROJ-pending", "note": "x", "identifier": "{own_identifier}", "project": "PROJ"}),
 ]
 # A change to nothing: the label was not on the issue, so the tool reads the
-# issue, writes nothing and gives it back.
+# issue, writes nothing and gives it back. `room` is a read until it is
+# given `say` or `leave`.
 WRITES_NOTHING = {
     'issue_label {"identifier": "{own_identifier}", "remove": ["{label}"]}',
     'issue_label {"identifier": "{own_identifier}", "remove": ["{label_name}"]}',
+    'room {"project": "NOPE", "team": "{team}"}',
+    'room {"project": "{own_project}", "room": "{document}"}',
+    'room {"project": "{project_key}"}',
+    'room {"project": "{project}"}',
+    'room {}',
 }
 
 

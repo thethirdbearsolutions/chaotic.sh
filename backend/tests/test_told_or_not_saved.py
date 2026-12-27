@@ -23,6 +23,7 @@ from app.services.issue_service import IssueService, TicketRitualsError
 from app.services.inbox_service import InboxService
 from app.services.notices import Mentioned, NotToldError, try_to_tell
 from app.services.ritual_service import RitualService
+from app.services import sprint_rotation
 from app.services.sprint_service import SprintService
 
 from .test_inbox import _add_distinct_member
@@ -263,6 +264,44 @@ async def test_a_sprint_approval_stands_when_its_note_is_not_delivered(
     with inbox_down:
         await RitualService().approve(attestation, owner.id, note="good")
     assert (await OxydeRitualAttestation.objects.get(id=attestation.id)).approved_at is not None
+
+
+@pytest.mark.parametrize("how", ["approved", "signed off", "deactivated", "deleted", "force-cleared"])
+async def test_an_answer_that_cannot_be_settled(
+    test_project, agent, owner, monkeypatch, how,  # noqa: F811
+):
+    """What was asked must not stay asked once it is answered (CHT-2677)."""
+    ritual, sprint = await _sprint_in_limbo(test_project)
+    rituals = RitualService()
+    attestation = await rituals.attest(ritual, sprint.id, agent.id, note="recorded")
+    if how == "signed off":
+        await rituals.update(ritual, RitualUpdate(approval_mode=ApprovalMode.GATE))
+
+    async def answer():
+        ritual_now = await OxydeRitual.objects.get(id=ritual.id)
+        await {
+            "approved": lambda: rituals.approve(attestation, owner.id),
+            "signed off": lambda: rituals.complete_gate_ritual(ritual_now, sprint.id, owner.id, note="done"),
+            "deactivated": lambda: rituals.update(ritual_now, RitualUpdate(is_active=False)),
+            "deleted": lambda: rituals.delete(ritual_now),
+            "force-cleared": lambda: sprint_rotation.finish_limbo(sprint),
+        }[how]()
+
+    async def refuse(*args, **kwargs):
+        raise InboxDown
+
+    with monkeypatch.context() as patch, pytest.raises(InboxDown):
+        patch.setattr(InboxService, "settle", refuse)
+        await answer()
+    assert (await OxydeRitual.objects.get(id=ritual.id)).is_active
+    assert (await OxydeRitualAttestation.objects.get(id=attestation.id)).approved_at is None
+    assert (await OxydeSprint.objects.get(id=sprint.id)).limbo is True
+
+    attestation = await OxydeRitualAttestation.objects.get(id=attestation.id)
+    await answer()
+    await sprint_rotation.check_limbo(test_project.id)  # a delete leaves moving on to the next look
+    assert (await OxydeSprint.objects.get(id=sprint.id)).limbo is False
+    assert not await OxydeInboxEntry.objects.filter(kind=InboxEntryKind.SPRINT_RITUAL, resolved_at=None).exists()
 
 
 async def _sprint_ritual(project, mode) -> OxydeRitual:

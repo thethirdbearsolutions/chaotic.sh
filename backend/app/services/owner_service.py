@@ -13,22 +13,43 @@ the one rule in ``chaotic_mcp_tools.owners``.
 """
 import asyncio
 import json
+import logging
+from collections.abc import Iterable
 from datetime import datetime, timezone
 
-from chaotic_mcp_tools.owners import MAX_STEPS, TooMuch, file_names, for_paths, shortened
+from chaotic_mcp_tools.owners import MAX_STEPS, TooMuch, file_names, for_paths, matches, shortened
 from fastapi import HTTPException
 
-from app.db.transactions import atomic
+from app.db.transactions import atomic, on_commit
+from app.enums import ActivityType
+from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.project_owner import OxydeProjectOwner
 from app.oxyde_models.team import OxydeTeamMember
 from app.oxyde_models.user import OxydeUser
 from app.schemas.owner import ChangedFiles, OwnersTold, ProjectOwnerResponse, ProjectOwnerUpdate
+from app.services import who_is_asked
 from app.services.agent_service import AgentService, is_asleep, is_idle
 from app.services.notices import PartsChanged, TouchedFiles, tell
 from app.services.principals import fill_principals
-from app.services.ritual_service import RitualService
-from app.services.team_service import TeamService, eligible_on_project_work
+from app.services.team_service import eligible_on_project_work
+
+logger = logging.getLogger(__name__)
+
+
+def _reviewed(row) -> set[str]:
+    return {*json.loads(row.reviews), *json.loads(row.always_review)} if row else set()
+
+
+def _built(row) -> set[str]:
+    return set(json.loads(row.builds)) if row else set()
+
+
+def _cut(before: set[str], after: set[str]) -> bool:
+    """Whether a path in ``before`` is outside every one in ``after``. A
+    ``**`` cut to ``*`` is not seen; it meets the same parts."""
+    return any(not any(matches(new, old) for new in after) for old in before)
+
 
 
 class OwnerService:
@@ -43,6 +64,7 @@ class OwnerService:
         """``user_id``: already checked to be someone who may work in the
         project, or to have a part of it."""
         sent = change.model_dump(exclude_unset=True)
+        unless_changed, made_from = "if_updated_at" in sent, sent.pop("if_updated_at", None)
         for paths in ("builds", "reviews", "always_review"):
             if paths in sent:
                 sent[paths] = json.dumps(sent[paths] or [], ensure_ascii=False)
@@ -50,7 +72,12 @@ class OwnerService:
         async with atomic():
             kept = await self._row(project.id, user_id)
             self._check_may_change(kept, actor, admin)
+            if unless_changed and made_from != (kept.updated_at if kept else None):
+                raise HTTPException(409, {
+                    "error_code": "owner_changed",
+                    "message": "What they look after has changed since you read it, so nothing was saved. Read it again first."})
             row = kept or OxydeProjectOwner(project_id=project.id, user_id=user_id)
+            reviewed, built = _reviewed(kept), _built(kept)
             for field, value in sent.items():
                 setattr(row, field, value)
             if row.rule is None and row.builds == row.reviews == row.always_review == "[]":
@@ -67,22 +94,70 @@ class OwnerService:
                 await row.save(update_fields=[*sent, "set_by_id", "set_by_admin", "updated_at"])
             else:
                 await OxydeProjectOwner.objects.create(**row.model_dump(exclude={"project", "user", "set_by"}))
+            if _cut(reviewed, _reviewed(row)) or _cut(built, _built(row)):
+                await self._a_reviewer_left([project.id])
             if not kept or sent.keys() & {"builds", "reviews", "always_review"}:
-                await RitualService.ask_again(project.id)
+                await self.ask_anew([project.id])
         return (await self._responses([project], [row]))[0]
 
     async def clear(self, actor, project, user_id: str) -> bool:
         """Whether they had a part."""
         admin = await self._is_admin(actor, project)
         async with atomic():
-            self._check_may_change(await self._row(project.id, user_id), actor, admin)
+            row = await self._row(project.id, user_id)
+            self._check_may_change(row, actor, admin)
+            if _reviewed(row) or _built(row):
+                await self._a_reviewer_left([project.id])
             had = bool(await OxydeProjectOwner.objects.filter(project_id=project.id, user_id=user_id).delete())
-            await RitualService.ask_again(project.id)
+            await self.ask_anew([project.id])
         return had
 
     @staticmethod
+    async def _a_reviewer_left(project_ids: list[str]) -> None:
+        await OxydeProject.objects.filter(id__in=project_ids).update(reviewers_left_at=datetime.now(timezone.utc))
+
+    async def leaving(self, user_ids: list[str]) -> list[str]:
+        """These accounts are about to be deleted, which takes their parts
+        with them and their name off their tickets. Write down what a
+        review needs to know of it (CHT-2659), in that transaction. The
+        answer is for ``ask_anew``, once they are gone."""
+        rows = await OxydeProjectOwner.objects.filter(user_id__in=user_ids).all()
+        if reviewed := list({row.project_id for row in rows if _reviewed(row)}):
+            await self._a_reviewer_left(reviewed)
+        tickets = await OxydeIssue.objects.filter(owner_id__in=user_ids).values("id", "owner_id").all()
+        if tickets:
+            await OxydeIssueActivity.objects.bulk_create([
+                OxydeIssueActivity(
+                    issue_id=t["id"], user_id=None, activity_type=ActivityType.UPDATED,
+                    field_name="owner_id", old_value=t["owner_id"])
+                for t in tickets
+            ], batch_size=500)  # one INSERT has room for 3,640 of them
+        return list({row.project_id for row in rows})
+
+    async def ask_anew(self, project_ids: Iterable[str] = (), *, of: Iterable[str] = (), in_team: str | None = None) -> None:
+        """Somebody left, or is back, or has another part: ask who can answer the reviews that
+        wait in these projects, and where ``of`` look after something (in
+        this team alone, when given). Once
+        the change is committed: it stands, whether or not they hear."""
+        async def ask():
+            try:
+                team = {"project__team_id": in_team} if in_team else {}
+                rows = await OxydeProjectOwner.objects.filter(user_id__in=list(of), **team).all() if of else []
+            except Exception:
+                logger.exception("Failed to look up where %s look after something", of)
+                rows = []
+            for project_id in {*project_ids, *(row.project_id for row in rows)}:
+                try:
+                    await who_is_asked.ask_again(project_id)
+                except Exception:
+                    logger.exception("Failed to ask who answers the reviews in project %s", project_id)
+        await on_commit(ask)
+
+    @staticmethod
     async def _is_admin(actor, project) -> bool:
-        return not actor.is_agent and await TeamService().is_team_admin(project.team_id, actor.id)
+        from app.auth.reach import is_person_admin  # it imports the services
+
+        return await is_person_admin(actor, project.team_id)
 
     @staticmethod
     def _check_may_change(row, actor, admin: bool) -> None:

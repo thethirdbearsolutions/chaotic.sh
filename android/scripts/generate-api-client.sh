@@ -70,13 +70,14 @@ PY
 )
 
 # 2. Generate.
+sha256() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; } # a Mac may lack the second
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/chaotic"
 jar="$cache/openapi-generator-cli-${GENERATOR_VERSION}.jar"
-if [ ! -f "$jar" ] || ! echo "$GENERATOR_SHA256  $jar" | sha256sum --check --status; then
+if [ ! -f "$jar" ] || ! echo "$GENERATOR_SHA256  $jar" | sha256 --check --status; then
     mkdir -p "$cache"
     curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
         --output "$jar.part" "$GENERATOR_URL"
-    if ! echo "$GENERATOR_SHA256  $jar.part" | sha256sum --check --status; then
+    if ! echo "$GENERATOR_SHA256  $jar.part" | sha256 --check --status; then
         rm -f "$jar.part"
         echo "error: openapi-generator-cli ${GENERATOR_VERSION} does not match the pinned SHA-256" >&2
         exit 1

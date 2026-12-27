@@ -8,11 +8,11 @@ from datetime import datetime, timezone
 
 from oxyde import execute_raw
 
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from app.enums import CLOSED_STATUSES, ActivityType, IssueStatus, IssueType
 from app.oxyde_models.issue import OxydeIssue, OxydeIssueActivity
 from app.oxyde_models.project import OxydeProject
-from app.services import issue_lookup, issue_responses
+from app.services import issue_lookup, ticket_changed
 from app.services.issue_history import activity_value
 from app.services.issue_pointers import PARENT_WALK_LIMIT
 from app.services.notices import SubIssuesAnswered, SubIssuesDone, tell
@@ -144,7 +144,8 @@ async def rederive_parents(parent_ids, actor_id: str | None = None) -> None:
             logger.exception("Failed to derive epic status for issue=%s", parent_id)
             continue
         if epic is not None:
-            await issue_responses.broadcast_issue_updated(epic)
+            # Who may answer its reviews is not changed by its following.
+            await ticket_changed.follow(epic, reviewers=False)
             if epic.parent_id:
                 queue.append(epic.parent_id)
 
@@ -166,15 +167,20 @@ async def notify_children_closed(parent_id: str | None, actor_id: str | None, ho
     if not parent_id:
         return
     try:
-        parent = await OxydeIssue.objects.get_or_none(id=parent_id)
-        if parent is None or parent.status in CLOSED_STATUSES:
-            return
         if await open_child_count(parent_id):
-            return
-        project = await OxydeProject.objects.get_or_none(id=parent.project_id)
-        if project is None:
-            return
-        await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=actor_id, how=how))
+            return  # as a rule, and without waiting for the lock
+        async with atomic():
+            # What is asked must still be so when it is written (CHT-2677).
+            await take_writer_lock()
+            parent = await OxydeIssue.objects.get_or_none(id=parent_id)
+            if parent is None or parent.status in CLOSED_STATUSES:
+                return
+            if await open_child_count(parent_id):
+                return
+            project = await OxydeProject.objects.get_or_none(id=parent.project_id)
+            if project is None:
+                return
+            await tell(SubIssuesDone(parent=parent, team_id=project.team_id, by_id=actor_id, how=how))
     except Exception:
         logger.exception("Failed to notify that issue=%s has no open children", parent_id)
 
@@ -188,8 +194,14 @@ async def settle_children_closed(issue_id: str, only_if_reopened: bool = False) 
 
         if not await InboxService().has_unresolved_children_closed(issue_id):
             return
-        if only_if_reopened and not await open_child_count(issue_id):
-            return
-        await tell(SubIssuesAnswered(issue_id=issue_id))
+        async with atomic():
+            # Look again: it may have been asked anew since (CHT-2677).
+            await take_writer_lock()
+            if only_if_reopened:
+                answered = await open_child_count(issue_id)
+            else:
+                answered = await OxydeIssue.objects.filter(id=issue_id, status__in=list(CLOSED_STATUSES)).exists()
+            if answered:
+                await tell(SubIssuesAnswered(issue_id=issue_id))
     except Exception:
         logger.exception("Failed to settle children-closed entries for issue=%s", issue_id)

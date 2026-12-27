@@ -26,6 +26,7 @@ package sh.chaotic.api.models
 import sh.chaotic.api.models.ApprovalMode
 import sh.chaotic.api.models.RitualArtifact
 import sh.chaotic.api.models.RitualAttestationResponse
+import sh.chaotic.api.models.RitualClaimResponse
 import sh.chaotic.api.models.RitualRejectionResponse
 import sh.chaotic.api.models.RitualTrigger
 
@@ -47,10 +48,12 @@ import kotlinx.serialization.encoding.Encoder
  * @param approvalMode 
  * @param noteRequired 
  * @param trigger 
+ * @param whoMayAnswer 
  * @param artifact 
  * @param claimBeforeApproval 
  * @param conditions 
  * @param attestation 
+ * @param claim 
  * @param lastRejection 
  */
 @Serializable
@@ -75,6 +78,9 @@ data class PendingRitualResponse (
     @Contextual @SerialName(value = "trigger")
     val trigger: RitualTrigger? = null,
 
+    @SerialName(value = "who_may_answer")
+    val whoMayAnswer: kotlin.String? = null,
+
     @Contextual @SerialName(value = "artifact")
     val artifact: RitualArtifact? = null,
 
@@ -86,6 +92,9 @@ data class PendingRitualResponse (
 
     @SerialName(value = "attestation")
     val attestation: RitualAttestationResponse? = null,
+
+    @SerialName(value = "claim")
+    val claim: RitualClaimResponse? = null,
 
     @SerialName(value = "last_rejection")
     val lastRejection: RitualRejectionResponse? = null

@@ -9,7 +9,6 @@ import contextlib
 import gc
 import subprocess
 import sys
-import time
 from contextlib import contextmanager
 
 import pytest
@@ -162,11 +161,10 @@ class TestStatementsOutsideATransaction:
         """The AsyncDatabase.execute patch: SQLite alone would let it wait
         for its busy timeout, five seconds."""
         async with atomic():
-            began = time.monotonic()
-            with pytest.raises(write_queue.WriterBusy, match="waited"):
+            # The line's words, and its own limit; SQLite's timeout says "another process".
+            with pytest.raises(write_queue.WriterBusy, match=r"waited 0\.2 s"):
                 await asyncio.create_task(
                     OxydeProject.objects.filter(id=test_project.id).update(description="x"))
-        assert time.monotonic() - began < 2
 
     async def test_reads_never_wait(self, pool_of_four, client, auth_headers, test_project, impatient):
         async with atomic():

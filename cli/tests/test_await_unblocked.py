@@ -9,7 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from cli.client import APIError
-from cli.commands import await_cmd
+from cli.commands import await_cmd, await_poll, await_unblocked
 
 
 def _blocker(n, status, title=None):
@@ -68,10 +68,12 @@ class Client:
 @pytest.fixture
 def run(monkeypatch):
     clock = Clock()
-    monkeypatch.setattr(await_cmd, "time", clock)
+    for module in (await_cmd, await_poll, await_unblocked):
+        monkeypatch.setattr(module, "time", clock)
 
     def _run(client, *extra):
-        monkeypatch.setattr(await_cmd, "_client", lambda: client)
+        for module in (await_cmd, await_unblocked):
+            monkeypatch.setattr(module, "_client", lambda: client)
 
         @click.group()
         def root():
@@ -209,9 +211,10 @@ def _pipe_run(run, monkeypatch, client, stream, *extra):
     def broken(*args, **kwargs):
         raise BrokenPipeError
     if stream == "stderr":
-        monkeypatch.setattr(await_cmd, "_stderr", broken)
+        for module in (await_poll, await_unblocked):
+            monkeypatch.setattr(module, "_stderr", broken)
     else:
-        monkeypatch.setattr(await_cmd.json, "dumps", broken)
+        monkeypatch.setattr(await_unblocked.json, "dumps", broken)
     return run(client, "--json", *extra)
 
 

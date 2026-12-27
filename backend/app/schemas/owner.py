@@ -2,7 +2,7 @@
 from typing import ClassVar
 
 from chaotic_mcp_tools.owners import MAX_FILES, MAX_PATHS, FileName, clean_path
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.user import _clean_text
@@ -32,6 +32,11 @@ class ProjectOwnerUpdate(BaseModel):
     always_review: list[str] | None = Field(
         default=None, max_length=MAX_PATHS,
         description=f"Whoever changes these needs their review, without having to ask for it. {_PATHS}",
+    )
+    if_updated_at: AwareDatetime | None = Field(
+        default=None,
+        description="The `updated_at` of the part this change was made from, null when they had none. If it has changed "
+        "since, nothing is saved and the answer is 409 `owner_changed`. Leave it out to save whatever happened since.",
     )
 
     @field_validator("rule")

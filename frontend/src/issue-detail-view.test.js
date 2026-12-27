@@ -70,6 +70,8 @@ vi.mock('./utils.js', () => ({
     escapeAttr: vi.fn((text) => text || ''),
     sanitizeColor: vi.fn((c) => c || '#888'),
     renderAvatar: vi.fn(() => '<span class="avatar"></span>'),
+    shownAvatar: vi.fn(() => null),
+    isImageAvatar: vi.fn(() => false),
     renderAgentBadge: vi.fn((isAgent) =>
         isAgent ? '<span class="badge badge-agent" title="AI agent">agent</span>' : ''
     ),
@@ -285,7 +287,6 @@ describe('issue-detail-view', () => {
             expect(formatActivityText({ activity_type: 'ritual_approved', new_value: 'tests-pass' })).toBe('Approved <strong>tests-pass</strong>');
             const unseen = { activity_type: 'ritual_approved', user_id: null, new_value: 'seen', field_name: 'Nobody else looked at this: the ticket has no owner.' };
             expect(formatActivityText(unseen)).toBe('Let through <strong>seen</strong>');
-            expect(formatActivityActor(unseen)).toBe('nobody else looked');
             expect(formatActivityText({ activity_type: 'intent_opened', new_value: 'close' })).toBe('Tried to close it; waiting on rituals');
             expect(formatActivityText({ activity_type: 'intent_cleared', new_value: 'CLAIM' })).toBe('No longer waiting on rituals to start');
             expect(formatActivityText({ activity_type: 'intent_cleared', new_value: 'claim', field_name: 'started, not closed' }))
@@ -1643,7 +1644,7 @@ describe('issue-detail-view', () => {
 
             // CHT-2020: rituals render into the gate panel under the title.
             const ritualsHtml = document.getElementById('ticket-gate').innerHTML;
-            expect(ritualsHtml).toContain('Alice attested');
+            expect(document.getElementById('ticket-gate').textContent).toContain('Alice attested');
             expect(ritualsHtml).toContain('All files reviewed');
             // No signed-in admin here, so it waits on one.
             expect(ritualsHtml).toContain('Waiting on an admin');

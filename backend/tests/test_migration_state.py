@@ -207,6 +207,8 @@ USER_FKS_ALLOWED_TO_CASCADE = {
     ("room_people", "user_id"),
     # That they were in a crew (CHT-2625).
     ("crew_members", "user_id"),
+    # That they are answering a ritual, for half an hour (CHT-2631).
+    ("ritual_claims", "user_id"),
     # A person's push registrations and notification choices are theirs
     # alone, and nothing else refers to them (CHT-1604, 0026).
     ("push_devices", "user_id"),

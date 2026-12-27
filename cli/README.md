@@ -215,7 +215,7 @@ Body content with `backticks`, $vars, em-dashes — all fine.
 EOF
 
 # Literal "@" prefix (escape with @@)
-chaotic issue comment CHT-11 --note @@alice
+chaotic issue comment CHT-11 "Done" --note @@alice
 ```
 
 Resolution rules:
@@ -229,6 +229,34 @@ Resolution rules:
 
 Stdin can only be consumed once per command; if multiple flags pass `-`,
 the second sees EOF.
+
+The commands that post what you say (`issue comment`, `doc comment`, their
+`comment-edit`, and `room open`, `say` and `end`) take `-` and `@FILE` too:
+
+```bash
+chaotic issue comment CHT-11 @./notes.md
+chaotic room say ROOM_ID - < notes.md
+```
+
+What you say may begin with an @mention, so there not every `@` is a file:
+
+| What you say                        | What is sent                              |
+|-------------------------------------|-------------------------------------------|
+| `@notes.md`, `@./notes`, `@/tmp/x`  | what the file says; refused if it isn't there or has no text |
+| `-` or `@-`                         | standard input; refused if it's empty     |
+| `@alice`, `@alice, please look`     | the words themselves, even where a file is called `alice` (`@./alice` reads that) |
+| `@ada.smith`, and a file is called that | nothing: it's refused, and says how to write either |
+| `@@./notes.md`, `@@alice`           | the text `@./notes.md`, `@alice`          |
+
+A name with a space in it (`@my notes.md`) is a file only when the file is
+there; write `@./my notes.md`, and a slip is refused. So is a slip in a name with a
+usual text ending, such as `.md`, `.txt` or `.json`. Any other name that isn't
+there (`@notes.pdf`) is sent as it stands. To send text you didn't
+write yourself, whatever it says, pipe it to `-`.
+
+The same goes for the note in `--attest 'ritual:@./note.md'`, for
+`owner set --rule` and for `pace`. `ritual create` takes its prompt from a file
+with `--prompt-file`, and its RITUAL_PROMPT is always the text itself.
 
 ## Which team and project a command is for
 
@@ -295,7 +323,7 @@ chaotic issue list --status in_progress   # Filter by status
 chaotic issue list --priority high        # Filter by priority
 chaotic issue mine                        # List issues assigned to me
 chaotic issue mine --status in_progress   # Filter my issues by status
-chaotic issue search "search term"        # Search issues across the team
+chaotic issue search "search term"        # Search issues, with near matches listed apart
 chaotic issue show CHT-123                # Show issue details
 chaotic issue view CHT-123                # Alias for 'show'
 chaotic issue show CHT-123 --last 5       # Only the newest 5 comments (all by default)
@@ -439,6 +467,8 @@ chaotic label delete <id>      # Delete a label
 ```bash
 chaotic owner set me --rule "who gets told, and how" --builds src/inbox   # a part of the project is yours
 chaotic owner set Ada --reviews migrations   # paths someone reviews when others change them
+chaotic owner add me --builds docs/inbox.md  # one more path; `owner set` replaces the whole list
+chaotic owner remove me --builds docs/inbox.md
 chaotic owner list                           # Everyone, and whose paths are inside another's
 chaotic owner show me
 chaotic owner for src/inbox/send.py          # Whose part a file is in
@@ -547,7 +577,7 @@ It takes `--project` (repeat it to watch several sprints), `--timeout` and
 `--json`, not the other flags below. Its JSON is
 `{"inbox": [...], "sprints": [...], "rooms": [...]}`: inbox entries as `chaotic inbox --json`
 gives them, and for each sprint an `event` of `limbo` (with `to_attest` and
-`awaiting_approval`, ritual names, and `room_id` if it has a room) or
+`awaiting_approval`, ritual names, `who_may_answer` by name, and `room_id` if it has a room) or
 `sprint_opened`; and for each room its `room_id`, `reason`, `comments`,
 how many `earlier` ones it left out (only in a room you have just come into) and
 whether it `ended`. An @mention in a room you are in is told there, not in
@@ -971,6 +1001,7 @@ registers them; the canonical descriptions and schemas are in
 | `sprint_remove` | `sprint remove` |
 | `ritual_pending` | `ritual pending` |
 | `ritual_list` | `ritual list` |
+| `ritual_claim` | `ritual claim`, `ritual release` |
 | `ritual_attest` | `ritual attest` |
 | `ritual_complete` | `ritual complete` |
 | `ritual_reject` | `ritual reject` |
@@ -983,7 +1014,8 @@ registers them; the canonical descriptions and schemas are in
 | `owner_list` | `owner list`, `owner show` |
 | `owner_for` | `owner for` |
 | `owner_tell` | `owner tell` |
-| `owner_set` | `owner set`, `owner clear` |
+| `owner_set` | `owner set`, `owner clear` (the whole list; `owner add` and `owner remove` change some paths) |
+| `room` | `room list`, `room join`, `room say`, `room leave` (reading doesn't join) |
 | `label_list` | `label list` |
 | `activity_recent` | `activity` |
 | `project_list` | `project list` |

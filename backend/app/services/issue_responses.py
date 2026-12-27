@@ -10,7 +10,7 @@ from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.project import OxydeProject
 from app.oxyde_models.sprint import OxydeSprint
 from app.schemas.issue import IssueResponse, LabelResponse
-from app.services import claim_review, issue_lookup
+from app.services import claim_review, decided, issue_lookup
 from app.services.principals import load_principals
 from app.utils import ensure_utc
 
@@ -82,6 +82,7 @@ async def issues_to_responses(issues) -> list[IssueResponse]:
     parents = await _lookup(OxydeIssue, {i.parent_id for i in issues}, "identifier")
     projects = await _lookup(OxydeProject, {i.project_id for i in issues}, "key")
     pending_review = await claim_review.waiting_issue_ids(i.id for i in issues)
+    decisions = await decided.last_decisions(i.id for i in issues)
 
     return [
         issue_to_response(issue).model_copy(update={
@@ -94,6 +95,7 @@ async def issues_to_responses(issues) -> list[IssueResponse]:
             "parent_identifier": parents.get(issue.parent_id),
             "project_key": projects.get(issue.project_id),
             "claim_pending_review": issue.id in pending_review,
+            "last_decision": decisions.get(issue.id),
         })
         for issue in issues
     ]
@@ -109,23 +111,29 @@ async def issue_response(issue: OxydeIssue) -> IssueResponse:
     return (await issues_to_responses([issue]))[0]
 
 
-async def broadcast_issue_updated(issue) -> None:
-    """Tell open pages how a ticket reads now, after a change made in
-    a service (CHT-1225): the same message a PATCH sends. A failure is
-    logged; the change has already been saved."""
+async def broadcast_issue(
+    issue, event: str = "updated", *, shown: list[IssueResponse] | None = None,
+) -> str | None:
+    """Tell open pages how a ticket reads now (CHT-1225), and return the
+    team told. A failure is logged; the change has already been saved.
+    After a change to a ticket call `ticket_changed.follow`, which does
+    the rest too. ``shown``, when given, gets what they were told, so that
+    whoever asked for the change needn't build it again (CHT-2696)."""
     try:
         project = await OxydeProject.objects.get_or_none(id=issue.project_id)
         if project is None:
-            return
+            return None
         response = await issue_response(issue)
+        if shown is not None:
+            shown.append(response)
         await websocket.broadcast_issue_event(
-            project.team_id, "updated", response.model_dump(mode="json"),
+            project.team_id, event, response.model_dump(mode="json"),
             project_id=project.id,
         )
+        return project.team_id
     except Exception:
-        logger.exception(
-            "Failed to broadcast issue update for issue=%s", issue.id,
-        )
+        logger.exception("Failed to broadcast issue=%s", issue.id)
+        return None
 
 
 async def show(issue_id: str, instead: OxydeIssue | None = None) -> None:
@@ -133,4 +141,4 @@ async def show(issue_id: str, instead: OxydeIssue | None = None) -> None:
     replaces its row with this. `instead`, if it is gone."""
     issue = await issue_lookup.get_by_id(issue_id) or instead
     if issue is not None:
-        await broadcast_issue_updated(issue)
+        await broadcast_issue(issue)

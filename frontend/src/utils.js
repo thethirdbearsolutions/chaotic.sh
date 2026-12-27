@@ -296,11 +296,47 @@ export function renderAvatar(assignee, sizeClass = 'avatar-small') {
     const avatar = shownAvatar(assignee?.avatar_url);
     if (avatar) {
         if (isImageAvatar(avatar)) {
-            return `<img class="${sizeClass} avatar-img" src="${escapeAttr(avatar)}" alt="${escapeAttr(name)}">`;
+            // data-initial: what initAvatarFallback shows if it fails to load (CHT-2147).
+            return `<img class="${sizeClass} avatar-img" src="${escapeAttr(avatar)}" alt="${escapeAttr(name)}" data-initial="${escapeAttr(initialOf(name, 'U'))}">`;
         }
         return `<div class="${sizeClass} avatar-emoji">${escapeHtml(avatar)}</div>`;
     }
     return `<div class="${sizeClass}">${avatarInitial(name)}</div>`;
+}
+
+/**
+ * A picture avatar that fails to load (a dead https link) shows its
+ * initial instead of the browser's broken-image icon (CHT-2147). One
+ * listener for the whole page: `error` does not bubble, so it listens in
+ * the capture phase, and acts only on an `img.avatar-img` that says its
+ * initial in `data-initial`. Its classes other than `avatar-img` (the
+ * size, the agent mark) move to the box that replaces it; with none left,
+ * it was inside the caller's own box and becomes the bare letter.
+ */
+export function handleAvatarError(event) {
+    const img = event.target;
+    if (!(img instanceof HTMLImageElement) || !img.classList.contains('avatar-img')) return;
+    const initial = img.dataset.initial;
+    if (initial === undefined) return;
+    const rest = [...img.classList].filter(c => c !== 'avatar-img');
+    if (!rest.length) {
+        img.replaceWith(document.createTextNode(initial));
+        return;
+    }
+    const box = document.createElement('div');
+    box.className = rest.join(' ');
+    if (img.title) box.title = img.title;
+    box.textContent = initial;
+    img.replaceWith(box);
+}
+
+let avatarFallbackInstalled = false;
+
+/** Install handleAvatarError on the document, once. */
+export function initAvatarFallback() {
+    if (avatarFallbackInstalled) return;
+    avatarFallbackInstalled = true;
+    document.addEventListener('error', handleAvatarError, true);
 }
 
 /**

@@ -121,7 +121,7 @@ def register(issue):
     @click.argument("identifier")
     @click.option("--attest", "attest_specs", multiple=True, metavar="RITUAL:NOTE",
                   help="Attest a pending ticket ritual with a note before closing "
-                       "(repeatable), e.g. --attest 'close-gate:ADR written'. "
+                       "(repeatable), e.g. --attest 'close-gate:ADR written'. The note may be @FILE, or - for stdin. "
                        "Lets non-interactive callers satisfy note-required close "
                        "rituals instead of stranding a blocked intent (CHT-1326).")
     @_main().require_auth
@@ -143,7 +143,7 @@ def register(issue):
     @click.argument("identifier")
     @click.option("--attest", "attest_specs", multiple=True, metavar="RITUAL:NOTE",
                   help="Attest a pending ticket ritual with a note before closing "
-                       "(repeatable). See 'issue close --help' (CHT-1326).")
+                       "(repeatable). The note may be @FILE, or - for stdin. See 'issue close --help' (CHT-1326).")
     @_main().require_auth
     @_main().handle_error
     def issue_complete(identifier, attest_specs):
@@ -199,7 +199,7 @@ def register(issue):
     @click.option("--attest", "attest_specs", multiple=True, metavar="RITUAL:NOTE",
                   help="Attest a pending claim ritual with a note before claiming "
                        "(repeatable), e.g. --attest 'claim-gate:branch cut'. "
-                       "See 'issue close --help' (CHT-1326).")
+                       "The note may be @FILE, or - for stdin. See 'issue close --help' (CHT-1326).")
     @_main().require_auth
     @_main().handle_error
     @_main().json_result(lambda identifier, **_: _client().get_issue_by_identifier(identifier))
@@ -239,7 +239,7 @@ def register(issue):
                        "Default: server-configured (CHT-1246).")
     @click.option("--attest", "attest_specs", multiple=True, metavar="RITUAL:NOTE",
                   help="Attest a pending claim ritual with a note before claiming "
-                       "(repeatable). See 'issue close --help' (CHT-1326).")
+                       "(repeatable). The note may be @FILE, or - for stdin. See 'issue close --help' (CHT-1326).")
     @_main().require_auth
     @_main().handle_error
     def issue_start(identifier, lease_spec, attest_specs):

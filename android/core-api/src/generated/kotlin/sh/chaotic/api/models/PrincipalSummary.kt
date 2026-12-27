@@ -45,6 +45,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param kind 
  * @param registeredById 
  * @param registeredByName 
+ * @param avatarUrl 
  */
 @Serializable
 
@@ -72,7 +73,10 @@ data class PrincipalSummary (
     val registeredById: kotlin.String? = null,
 
     @SerialName(value = "registered_by_name")
-    val registeredByName: kotlin.String? = null
+    val registeredByName: kotlin.String? = null,
+
+    @SerialName(value = "avatar_url")
+    val avatarUrl: kotlin.String? = null
 
 ) {
 

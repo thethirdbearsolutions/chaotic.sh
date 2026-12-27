@@ -9,7 +9,7 @@ from click.testing import CliRunner
 import cli.main  # noqa: F401 - await looks its helpers up there
 from cli import config, session_identity
 from cli.client import APIError
-from cli.commands import await_cmd, await_me
+from cli.commands import await_cmd, await_me, await_poll
 
 REAL_PROJECTS = await_me._projects
 
@@ -73,7 +73,8 @@ class Client:
 @pytest.fixture
 def run(monkeypatch, tmp_path):
     clock = Clock()
-    monkeypatch.setattr(await_cmd, "time", clock)
+    for module in (await_cmd, await_poll):
+        monkeypatch.setattr(module, "time", clock)
     monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path)
     monkeypatch.setenv(session_identity.SESSION_ENV, "one")
     monkeypatch.setattr(await_cmd, "_require_current_team", lambda: "t1")
@@ -149,6 +150,9 @@ def test_limbo_is_said_once_even_when_it_began_before_the_first_wait(run):
     limbo = lambda: Client(sprints=[sprint(1, limbo=True)], rituals=rituals)  # noqa: E731
     [said] = news(run(limbo(), "--json"))["sprints"]
     assert (said["event"], said["to_attest"], said["awaiting_approval"]) == ("limbo", ["retro"], ["sign-off"])
+    assert list(said["who_may_answer"]) == ["retro"]
+    gate = Client(sprints=[sprint(1), sprint(1, limbo=True)], rituals=[{"name": "sign-off", "approval_mode": "gate", "attestation": None}])
+    assert "  sign-off: only a person can answer: a team admin." in run(gate).stdout
     assert run(limbo()).exit_code == 124
 
 
@@ -380,6 +384,24 @@ ONE, MINE, TWO, LATE = said(1, "10:00:00"), said(2, "10:00:10", "me"), said(3, "
 
 def words(result):
     return [c["id"] for r in news(result)["rooms"] for c in r["comments"]]
+
+
+def test_a_speaker_with_my_name_is_told_apart(run):
+    """Who else is in the room comes from the room, not only from what was said."""
+    class Namesakes(Rooms):
+        def _room(self, *args, **kw):
+            return {**super()._room(*args, **kw), "people": [{"user_id": "me", "user": {"id": "me", "name": "Wren"}}]}
+
+    [room] = json.loads(run(Namesakes({"comments": [ONE]}), "--json").stdout)["rooms"]
+    assert [c["author_name"] for c in room["comments"]] == ["Wren @wren.wren"]
+
+
+def test_a_speaker_told_before_counts_too_and_a_deleted_one_keeps_their_label(run):
+    run(Rooms({"comments": [ONE]}))
+    gone = {**said(9, "10:00:30"), "author_id": None, "author_name": "Deleted user"}
+    other = {**said(8, "10:00:25", "0a0a0000-1"), "author_name": "Wren"}
+    [room] = json.loads(run(Rooms({"comments": [ONE, other, gone]}), "--json").stdout)["rooms"]
+    assert [c["author_name"] for c in room["comments"]] == ["Wren @wren.0a0a0000", "Deleted user"]
 
 
 def test_what_others_say_in_my_room_wakes_me_once(run):

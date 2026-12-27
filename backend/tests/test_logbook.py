@@ -242,3 +242,38 @@ async def test_presence_keeps_at_most_limit_principals(monkeypatch):
     presence.record("u2", "t", issue_id=None, project_id=None)  # a fresh poll moves it to the back
     presence.record("u5", "t", issue_id=None, project_id=None)
     assert sorted(p.user_id for p in presence.in_team("t")) == ["u2", "u4", "u5"]
+
+
+async def test_with_asked_credits_a_close_to_whoever_asked_for_it(
+    client, auth_headers, agent_headers, agent_user, test_team, test_project, test_issue, test_user,
+):
+    """A close that waited for a review is written under whoever approved it (CHT-2785)."""
+    r = await client.post(f"/api/projects/{test_project.id}/rituals", headers=auth_headers, json={
+        "name": "second-look", "prompt": "Look.", "trigger": "ticket_close", "approval_mode": "review",
+    })
+    assert r.status_code == 201, r.text
+    ritual = r.json()["id"]
+    await client.patch(f"/api/issues/{test_issue.id}", json={"status": "in_progress"}, headers=agent_headers)
+    blocked = await client.patch(f"/api/issues/{test_issue.id}", json={"status": "done"}, headers=agent_headers)
+    assert blocked.status_code == 409, blocked.text
+    r = await client.post(f"/api/rituals/{ritual}/attest-issue/{test_issue.id}", json={"note": "Looked."}, headers=agent_headers)
+    assert r.status_code == 200, r.text
+    r = await client.post(f"/api/rituals/{ritual}/approve-issue/{test_issue.id}", json={}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+    def closes(rows):
+        return [(row["user_id"], row["asked_by_id"]) for row in rows if row["new_value"] == "done"]
+
+    plain = await _feed(client, auth_headers, test_team.id, user_id=agent_user.id)
+    assert {row["user_id"] for row in plain} == {agent_user.id} and closes(plain) == []
+    theirs = await _feed(client, auth_headers, test_team.id, user_id=agent_user.id, with_asked="true")
+    assert closes(theirs) == [(test_user.id, agent_user.id)]
+    # In its place by time, and pages neither repeat nor skip a row.
+    assert [r["created_at"] for r in theirs] == sorted((r["created_at"] for r in theirs), reverse=True)
+    pages = [await _feed(client, auth_headers, test_team.id, user_id=agent_user.id, with_asked="true", limit=1, skip=n) for n in range(len(theirs))]
+    assert [r["id"] for [r] in pages] == [r["id"] for r in theirs]
+    # Whoever approved it can tell that the close wasn't their own work.
+    approver = await _feed(client, auth_headers, test_team.id, user_id=test_user.id, with_asked="true")
+    assert closes(approver) == [(test_user.id, agent_user.id)]
+    # Nobody else's feed says whose request it was.
+    assert closes(await _feed(client, auth_headers, test_team.id)) == [(test_user.id, None)]

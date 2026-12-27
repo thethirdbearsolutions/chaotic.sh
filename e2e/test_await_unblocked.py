@@ -46,7 +46,7 @@ def test_it_wakes_when_the_last_blocker_closes(api_client, auth_token, test_team
             time.sleep(0.5)
             person.patch(f"/issues/{second['id']}", json={"status": "canceled"}).raise_for_status()
 
-    with patch("cli.commands.await_cmd._UNBLOCKED_INTERVAL", 0.1):
+    with patch("cli.commands.await_unblocked._UNBLOCKED_INTERVAL", 0.1):
         thread = threading.Thread(target=others)
         thread.start()
         woke = wait("--timeout", "20s")

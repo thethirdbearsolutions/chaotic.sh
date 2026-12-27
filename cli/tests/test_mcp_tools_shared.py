@@ -70,6 +70,7 @@ class FakeBackend:
         self.pending_issue_rituals = {"pending_rituals": [], "completed_rituals": []}
         self.limbo = {"in_limbo": False, "pending_rituals": []}
         self.comment_total = 25
+        self.said, self.in_room = 0, False
         self.estimate_scale = "fibonacci"
         self.inbox = [
             {"id": "in-1", "kind": "mention", "title": "ethan mentioned you on CHT-1", "team_id": "team-1",
@@ -262,9 +263,35 @@ class FakeBackend:
         self._rec("get_document", document_id)
         return {"id": document_id, "title": "Doc"}
 
-    async def list_document_comments(self, document_id):
+    async def list_document_comments(self, document_id, *, skip=0, limit=100):
         self._rec("list_document_comments", document_id)
         return []
+
+    async def create_document_comment(self, document_id, content):
+        self._rec("create_document_comment", document_id, content)
+        return {"id": "dc-1", "created_at": "2026-12-25T10:00:00Z", "warnings": []}
+
+    def _room(self, here):
+        return {"id": "room-1", "reason": "Which format?", "about": None, "url": "u", "said": self.said,
+                "opened_at": "2026-12-25T09:00:00Z", "ended_at": None,
+                "people": [{"user_id": "user-me", "user": {"name": "Me"}, "wanted": False,
+                            "joined_at": "2026-12-25T09:00:00Z", "here": here}]}
+
+    async def list_rooms(self, project_id, *, limit):
+        self._rec("list_rooms", project_id)
+        return [self._room(False)]
+
+    async def get_room(self, room_id):
+        self._rec("get_room", room_id)
+        return self._room(self.in_room)
+
+    async def join_room(self, room_id):
+        self._rec("join_room", room_id)
+        return self._room(True)
+
+    async def leave_room(self, room_id):
+        self._rec("leave_room", room_id)
+        return self._room(False)
 
     async def list_document_issues(self, document_id):
         self._rec("list_document_issues", document_id)
@@ -319,6 +346,14 @@ class FakeBackend:
         # pass nothing, and the recorder shows exactly what each sent.
         self._rec("attest_ritual", ritual_id, project_id, note, **artifact)
         return {"id": "att-1", "approved_at": "now"}
+
+    async def claim_ritual(self, ritual_id, to=None):
+        self._rec("claim_ritual", ritual_id, to)
+        return {"user_id": to or "me", "room_id": None}
+
+    async def release_ritual(self, ritual_id):
+        self._rec("release_ritual", ritual_id)
+        return {"released": True}
 
     async def complete_gate_ritual(self, ritual_id, project_id, note, **artifact):
         # The ritual tools pass document_id/url explicitly; the issue tools
@@ -623,6 +658,7 @@ class TestBoundary:
         "doc_unlink": {"document_id": "d", "identifier": "CHT-1"},
         "doc_view": {"document_id": "d"},
         "ritual_attest": {"ritual": "retro", "note": "n"},
+        "ritual_claim": {"ritual": "retro"},
         "ritual_complete": {"ritual": "retro"},
         "ritual_reject": {"ritual": "close-gate", "identifier": "CHT-1", "note": "n"},
         "team_member": {"who": "@ada"},
@@ -822,11 +858,27 @@ class TestIssueViewBody:
     async def test_caps_comments_and_reports_counts(self, fake):
         result = await _tools(fake)["issue_view"]("CHT-1")
         assert result["comment_count"] == 25
+        assert result["earlier_comments"] == 5
         assert len(result["comments"]) == RESPONSE_SHAPES["issue_view_comment_cap"]
         assert result["comments"][-1] == {"id": "c24"}  # newest kept
         assert fake.calls_to("list_comments") == [(("i1", RESPONSE_SHAPES["issue_view_fetch_limit"]), {})]
         assert result["sub_issue_count"] == 1
         assert set(result["sub_issues"][0]) == set(RESPONSE_SHAPES["compact_issue_fields"])
+
+    async def test_comments_of_one_time_stay_on_one_page(self, fake, monkeypatch):
+        """Or `before` that time would skip those the page left out."""
+        stamps = [f"2026-01-01T00:00:{min(n, 8) if n < 12 else n:02}Z" for n in range(30)]  # 8 to 11 alike
+
+        async def comments(issue_id, limit, skip=0):
+            return [{"id": f"c{n}", "created_at": at} for n, at in enumerate(stamps)][skip:skip + limit]
+
+        monkeypatch.setattr(fake, "list_comments", comments)
+        view = _tools(fake)["issue_view"]
+        newest = await view("CHT-1")
+        assert [c["id"] for c in newest["comments"]] == [f"c{n}" for n in range(8, 30)]
+        assert newest["earlier_comments"] == 8
+        rest = await view("CHT-1", before="2026-01-01T02:00:08+02:00")  # the same time, in another zone
+        assert [c["id"] for c in rest["comments"]] == [f"c{n}" for n in range(8)]
 
     async def test_pages_past_the_fetch_limit(self, fake, monkeypatch):
         """Past one page the count and the newest comments stay right
@@ -1514,6 +1566,17 @@ class TestRitualBody:
         # Not approved yet: say what happens next (CHT-2133).
         assert "this approved nothing" in result["next"]
         assert fake.calls_to("attest_ritual_for_issue") == [(("r-ticket", "i1", "linked"), _NO_ARTIFACT)]
+
+    async def test_claim_hand_on_and_release(self, fake):
+        claim = _tools(fake)["ritual_claim"]
+        await claim(ritual="retro")
+        await claim(ritual="retro", to="ada")
+        assert (await claim(ritual="retro", release=True))["released"] is True
+        [mine, handed] = fake.calls_to("claim_ritual")
+        assert mine[0] == ("r-sprint", None) and handed[0][1]
+        assert len(fake.calls_to("release_ritual")) == 1
+        both = await claim(ritual="retro", to="ada", release=True)
+        assert both["error"]["error_code"] == "tool_input"
 
     async def test_ticket_ritual_without_identifier_is_refused(self, fake):
         result = await _tools(fake)["ritual_attest"](ritual="close-gate", note="x")
@@ -2607,6 +2670,18 @@ class TestOwnerTools:
         [(_, change)] = fake.calls_to("set_owner")
         assert change == {"builds": []}
 
+    def test_set_says_what_it_dropped(self):
+        """CHT-2749: the list is replaced whole."""
+        class Mine(FakeBackend):
+            async def list_owners(self, project_id):
+                ada, _ = await super().list_owners(project_id)
+                mine = {**ada, "user_id": "user-me", "builds": ["billing/a", "docs"], "reviews": ["db"]}
+                return [{**ada, "builds": ["billing", "web"]}, mine]
+
+        said = self._call("owner_set", Mine(), who="me", builds=["docs"])
+        assert said["dropped"]["builds"] == ["billing/a"] and said["overlaps"]
+        assert "dropped" not in self._call("owner_set", Mine(), who="me", rule="x")
+
     @pytest.mark.parametrize("args", [{}, {"clear": True, "rule": "x"}])
     def test_set_says_one_thing(self, args):
         fake = FakeBackend()
@@ -2641,3 +2716,54 @@ class TestOwnerTools:
         fake = FakeBackend()
         assert self._call("owner_set", fake, who="Gone", clear=True) == {"cleared": "u-gone"}
         assert not fake.calls_to("resolve_assignee")
+
+
+class TestRoom:
+    """`room` (CHT-2655). What it reads is in backend/tests/test_mcp_room.py."""
+
+    async def test_reading_writes_nothing(self):
+        fake = FakeBackend()
+        assert (await _tools(fake)["room"](room="room-1"))["you_are_in"] is False
+        assert not {"join_room", "leave_room", "create_document_comment"} & {c[0] for c in fake.calls}
+
+    async def test_a_failed_read_says_nothing(self):
+        fake = FakeBackend(fail_on={"list_document_comments": TransportError("Could not connect.", "connect_error")})
+        fake.said = 1
+        assert "error" in await _tools(fake)["room"](room="room-1", say="hello")
+        assert not {"join_room", "create_document_comment"} & {c[0] for c in fake.calls}
+
+    async def test_a_refused_comment_does_not_leave_them_in(self):
+        fake = FakeBackend(fail_on={"create_document_comment": BackendError("No.", http_status=422)})
+        assert "error" in await _tools(fake)["room"](room="room-1", say="hello")
+        assert [c[0] for c in fake.calls][-2:] == ["create_document_comment", "leave_room"]
+
+    async def test_a_refused_comment_leaves_in_who_was_in(self):
+        fake = FakeBackend(fail_on={"create_document_comment": BackendError("No.", http_status=422)})
+        fake.in_room = True
+        assert "error" in await _tools(fake)["room"](room="room-1", say="hello")
+        assert "leave_room" not in {c[0] for c in fake.calls}
+
+    async def test_the_refusal_is_told_even_if_leaving_fails(self):
+        fake = FakeBackend(fail_on={
+            "create_document_comment": BackendError("The real reason.", http_status=422),
+            "leave_room": TransportError("?", "write_outcome_unknown"),
+        })
+        assert (await _tools(fake)["room"](room="room-1", say="hello"))["error"]["message"] == "The real reason."
+
+    async def test_a_posted_comment_is_told_even_if_leaving_fails(self):
+        fake = FakeBackend(fail_on={"leave_room": TransportError("Timed out.", "timeout")})
+        answer = await _tools(fake)["room"](room="room-1", say="hello", leave=True)
+        assert (answer["said_id"], answer["you_are_in"], answer["comment_count"]) == ("dc-1", True, 1)
+        assert "is posted" in answer["warnings"][0] and "Timed out." in answer["warnings"][0]
+        assert "error" in await _tools(fake)["room"](room="room-1", leave=True)
+
+    async def test_why_leaving_failed_is_said_when_only_the_detail_says_it(self):
+        fake = FakeBackend(fail_on={"leave_room": BackendError(None, 503, {"error_code": "busy", "message": "Try again."})})
+        assert "Try again." in (await _tools(fake)["room"](room="room-1", say="hello", leave=True))["warnings"][0]
+
+    async def test_no_answer_to_a_comment_is_not_a_refusal(self):
+        """It may have landed, so they stay in."""
+        fake = FakeBackend(fail_on={"create_document_comment": TransportError("?", "write_outcome_unknown")})
+        result = await _tools(fake)["room"](room="room-1", say="hello")
+        assert result["error"]["error_code"] == "write_outcome_unknown"
+        assert "leave_room" not in {c[0] for c in fake.calls}

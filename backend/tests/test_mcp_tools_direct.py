@@ -500,6 +500,17 @@ class TestIssueRelationTools:
         rels = await tools.issue_relations(identifier=a["identifier"])
         assert rels["relations"][0]["relation_type"] == "duplicates"
 
+    async def test_a_duplicate_the_other_way_says_which_one_to_keep(self, test_project):
+        """CHT-2718."""
+        a = (await tools.issue_create(title="Dupe", status="todo"))["identifier"]
+        b = (await tools.issue_create(title="Original", status="todo"))["identifier"]
+        await tools.issue_block(identifier=a, blocked=b, relation_type="duplicates")
+
+        refused = await tools.issue_block(identifier=b, blocked=a, relation_type="duplicates")
+        assert refused["error"]["message"] == (
+            f"{a} is already a duplicate of {b}, so {b} can't be a duplicate of {a}. "
+            f"Keep {b} open until the work is done. If it's the other way round, remove that link first.")
+
     async def test_block_upgrades_the_auto_link_from_a_description(self, test_project):
         """CHT-2013: naming B in A's description auto-links A -> B as
         relates_to; issue_block must still set the block."""
@@ -1575,6 +1586,18 @@ class TestReviewRegressions:
         assert result["scope"] == "sprint"
         assert result["still_in_limbo"] is False
 
+    async def test_ritual_claim(self, test_project):
+        await self._ritual(test_project.id, "retro")
+        await tools.sprint_current()
+        await tools.sprint_close()
+        got = await tools.ritual_claim(ritual="retro")
+        assert got["claim"]["user"]["name"] == "Test User"
+        [row] = (await tools.ritual_pending())["pending_rituals"]
+        assert row["claim"]["user_id"] == got["claim"]["user_id"]
+        assert await tools.ritual_claim(ritual="retro", release=True) == {"ritual": "retro", "released": True}
+        [row] = (await tools.ritual_pending())["pending_rituals"]
+        assert row["claim"] is None
+
     async def test_an_answer_says_the_ticket_did_not_move(self, test_project, monkeypatch):
         """`warnings` is at the top of the result, once (CHT-2425)."""
         from app.enums import RitualTrigger
@@ -1671,6 +1694,7 @@ class TestReviewRegressions:
         assert "error" in again
         assert "Already rejected" in str(again["error"])
 
+    @pytest.mark.asks_by_hand("its rows are written by hand")
     async def test_ritual_reject_refuses_an_agent_key(self, test_team, test_project):
         """The same 403 as REST: an agent cannot send a review back, even
         one attested by someone else (PR #353 review finding 11)."""
@@ -1835,13 +1859,14 @@ class TestSweepCoverage:
         "issue_move",  # its output is IssueMoveResponse, identifiers and notes only; TestIssueMoveTool
         "doc_create", "doc_update", "doc_link", "doc_unlink",
         "sprint_add", "sprint_remove", "sprint_close",
-        "ritual_attest", "ritual_complete", "ritual_reject",
+        "ritual_claim", "ritual_attest", "ritual_complete", "ritual_reject",
         "inbox_mark_read", "inbox_mark_all_read",  # swept via inbox_list
         "pace_set",  # test_pace.py; its output is PaceList, with no enum in it
         "quota_report",  # test_quota.py; its output is QuotaStatus, with no enum in it
         "profile_update",  # swept via team_member, and for fields in TestNoLeakedInternalFields
         # read tools whose shape is asserted in their own tests
         "issue_view", "sprint_transactions",
+        "room",  # test_mcp_room.py; it picks each field by hand: names, times and what was said
     }
 
     def test_every_tool_is_swept_or_explicitly_excluded(self):
@@ -2158,6 +2183,28 @@ class TestCompactListing:
         assert [c["content"] for c in view["comments"]][-1] == "c104"
         assert len(view["comments"]) == tools.ISSUE_VIEW_COMMENT_CAP
 
+    async def test_every_comment_of_a_long_ticket_can_be_read(self, test_project):
+        """Only the newest 20 could be (CHT-2754)."""
+        iss = await tools.issue_create(title="Chatty", description="Long.")
+        for i in range(45):
+            await tools.issue_comment(iss["identifier"], content=f"c{i}")
+        page = await tools.issue_view(iss["identifier"])
+        read, pages = page["comments"], 1
+        while page["earlier_comments"]:
+            page = await tools.issue_view(iss["identifier"], before=page["comments"][0]["created_at"])
+            # Without the rest of the ticket, which would come again each time.
+            assert set(page) == {"identifier", "comment_count", "earlier_comments", "comments"}
+            assert page["comment_count"] == 45
+            read, pages = page["comments"] + read, pages + 1
+        assert [c["content"] for c in read] == [f"c{i}" for i in range(45)]
+        assert pages == 3
+        assert (await tools.issue_view(iss["identifier"], before=read[0]["created_at"]))["comments"] == []
+
+    async def test_before_must_be_a_time(self, test_project):
+        iss = await tools.issue_create(title="Chatty")
+        refused = await tools.issue_view(iss["identifier"], before="the start")
+        assert refused["error"]["error_code"] == "tool_input" and "created_at" in refused["error"]["message"]
+
     async def test_python_sorted_keys_probe_by_offset(self, test_project):
         """priority/status are re-sorted in Python after SQL LIMIT; the page
         must be the same rows as before the truncation probe existed."""
@@ -2265,13 +2312,13 @@ class TestErrorEnvelope:
         err = self._check(await tools.issue_list(all_projects=True, sprint="current"))
         assert err["error_code"] == "tool_input"
 
-    async def test_scope_errors_are_tool_input(self, test_project):
+    async def test_scope_errors_are_the_callers_to_put_right(self, test_project):
         """scope.py's resolvers raise ToolContextError; it must reach the
         shared boundary as a ToolInputError, or every multi-team
         disambiguation prompt on /mcp reads as `unexpected` (PR #271
         review, finding 1)."""
         err = self._check(await tools.sprint_current(project="no-such-project"))
-        assert err["error_code"] == "tool_input"
+        assert err["error_code"] == "project_not_found"
         assert "not found" in err["message"].lower()
         err = self._check(await tools.sprint_close(sprint="no-such-sprint"))
         assert err["error_code"] == "tool_input"

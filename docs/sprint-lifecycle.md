@@ -231,6 +231,7 @@ starts at 0 points spent.
 | List issues in the current sprint | `chaotic sprint issues` |
 | Audit trail of budget charges | `chaotic sprint transactions [SPRINT_ID]` |
 | See rituals blocking a limbo'd sprint | `chaotic ritual pending` |
+| Say that you are answering one, so nobody else does | `chaotic ritual claim RITUAL_NAME` |
 | Attest a pending ritual to clear limbo | `chaotic ritual attest RITUAL_NAME` |
 | Admin override to force-clear a stuck limbo | `chaotic ritual force-clear` |
 

@@ -253,6 +253,48 @@ class ApiRemoteTest {
         assertEquals("p1", requests.single().url.parameters["project_id"])
     }
 
+    /** CHT-2669: who may answer, who is, and what comes after an answer. */
+    @Test
+    fun limboSaysWhatEachRitualWaitsFor() = runTest {
+        val answered =
+            """"attestation": {"id": "a", "ritual_id": "r", "sprint_id": "s1", "issue_id": null, "note": null,
+               "attested_by": "u2", "attested_at": "2026-10-01T00:00:00Z", "approved_by": null, "approved_at": null}"""
+        val claim = """"claim": {"user_id": "u2", "expires_at": "2026-10-01T00:30:00Z",
+               "user": {"id": "u2", "name": "Wren"}}"""
+        fun ritual(name: String, mode: String, more: String) =
+            """{"id": "$name", "name": "$name", "prompt": "p", "approval_mode": "$mode",
+                "note_required": true, $more}"""
+        val api = remote {
+            json(
+                """{"in_limbo": true, "sprint_id": "s1", "completed_rituals": [], "pending_rituals": [
+                    ${ritual("retro", "auto", """"who_may_answer": "anyone can answer"""")},
+                    ${ritual("demo", "auto", claim)},
+                    ${ritual("notes", "auto", """"claim": {"user_id": "u3", "expires_at": "2026-10-01T00:30:00Z"}""")},
+                    ${ritual("poll", "auto", answered)},
+                    ${ritual("report", "review", "$answered, $claim")},
+                    ${ritual("sign-off", "gate", answered)}]}""",
+            )
+        }
+
+        val until = localTime(Timestamps.millis("2026-10-01T00:30:00Z"))
+        assertEquals(
+            Remote.Ok(
+                LimboInfo(
+                    true,
+                    listOf(
+                        "retro: anyone can answer",
+                        "demo: Wren is answering it until $until",
+                        "notes: somebody is answering it until $until",
+                        "poll: answered",
+                        "report: answered; a team admin approves it next",
+                        "sign-off: answered; a team admin completes it next",
+                    ),
+                ),
+            ),
+            api.limbo("p1"),
+        )
+    }
+
     @Test
     fun entriesCarryTheActionsTheAppCanSendAndNoOthers() = runTest {
         val actions = """,

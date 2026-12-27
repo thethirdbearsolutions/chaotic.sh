@@ -107,6 +107,16 @@ describe('renderTicketGatePanel', () => {
         expect(el.querySelector('[data-action="reject-ticket-ritual"]')).not.toBeNull();
     });
 
+    it('takes a sign-off, not an approval, on an answer to what is a gate now (CHT-2670)', () => {
+        const answered = { ...review, approval_mode: 'gate' };
+        expect(isAwaitingApproval(answered)).toBe(false);
+        const el = dom(renderTicketGatePanel({ pending_rituals: [answered], completed_rituals: [] }, 'i1', { canAct: true }));
+        expect([...el.querySelectorAll('.ticket-gate-actions [data-action]')].map(b => b.dataset.action))
+            .toEqual(['complete-ticket-ritual', 'reject-ticket-ritual']);
+        expect(el.querySelector('.ticket-gate-attestation')).not.toBeNull();
+        expect(classifyTicketRituals({ pending_rituals: [{ ...answered, attestation: { approved_at: '2026-01-01' } }] }, { canAct: true }).needsYou).toEqual([]);
+    });
+
     it('a sent-back gate waits on whoever asked for it, not on the admin', () => {
         const rejected = { ...gate, last_rejection: { rejected_by_name: 'Sam', note: 'Not yet', superseded_at: null } };
         const status = { pending_rituals: [rejected], completed_rituals: [] };

@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.PrincipalSummary
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
@@ -40,7 +41,9 @@ import kotlinx.serialization.encoding.Encoder
  * @param title 
  * @param linkedTo 
  * @param icon 
+ * @param authorId 
  * @param authorName 
+ * @param author 
  * @param updatedAt 
  */
 @Serializable
@@ -59,8 +62,14 @@ data class OverviewDocument (
     @SerialName(value = "icon")
     val icon: kotlin.String? = null,
 
+    @SerialName(value = "author_id")
+    val authorId: kotlin.String? = null,
+
     @SerialName(value = "author_name")
     val authorName: kotlin.String? = null,
+
+    @SerialName(value = "author")
+    val author: PrincipalSummary? = null,
 
     @SerialName(value = "updated_at")
     val updatedAt: kotlin.String? = null

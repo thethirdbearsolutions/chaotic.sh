@@ -4,7 +4,7 @@ from datetime import datetime
 
 import click
 
-from .shared import console
+from .shared import console, resolve_said_value
 from ..markup import esc
 
 
@@ -22,7 +22,7 @@ def register(cli):
     """Register the pace command on the CLI group."""
 
     @cli.command("pace")
-    @click.argument("words", required=False)
+    @click.argument("words", required=False, callback=resolve_said_value)
     @click.option("--project", "project", metavar="KEY", help="The project it is for (ID, key, or name).")
     @click.option("--all-projects", is_flag=True, help="It is for everything you have work in.")
     @click.option("--until", default=None, metavar="WHEN",
@@ -39,7 +39,7 @@ def register(cli):
         'issue start', beside the week's quota, until it ends. Nobody else
         does. It blocks nothing, and nothing measures whether it is kept.
         The last one said counts: one for everything covers a project's
-        earlier one while it lasts.
+        earlier one while it lasts. WORDS may be @FILE, or - for stdin.
 
         \b
         Examples: chaotic pace "30% of my usage per day" --project ENG

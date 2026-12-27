@@ -69,6 +69,7 @@ vi.mock('./sprints.js', () => ({
     viewSprint: vi.fn(() => Promise.resolve()),
     getCurrentSprintDetail: vi.fn(() => null),
     clearCachedCurrentSprintIds: vi.fn(),
+    refreshOpenLimbo: vi.fn(),
 }));
 
 // Mock projects.js
@@ -134,7 +135,7 @@ import { getMyIssues, setMyIssues, renderMyIssues, loadMyIssues, loadDashboardAc
 import { renderIssues } from './issue-list.js';
 import { loadIssues } from './issues-view.js';
 import { loadBoard, scheduleBoardRefresh } from './board.js';
-import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds } from './sprints.js';
+import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds, refreshOpenLimbo } from './sprints.js';
 import { loadProjects, renderProjects } from './projects.js';
 import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
 import { refreshDocumentsListIfActive, refreshDocumentDetailIfViewing, handleRemoteDocumentDeleted, noteSprintChanged } from './documents.js';
@@ -1106,7 +1107,19 @@ describe('ws-handlers.js', () => {
         });
     });
 
+    it("a sprint's change refreshes an open limbo (CHT-2668)", () => {
+        dispatch({ type: 'updated', entity: 'sprint', data: { id: 's1', name: 'Sprint 2' } });
+        expect(refreshOpenLimbo).toHaveBeenCalledOnce();
+    });
+
     describe('attestation', () => {
+        it('of a sprint ritual refreshes the limbo, and no ticket (CHT-2668)', () => {
+            openIssueDetail('issue-1');
+            dispatch({ type: 'ritual_claimed', entity: 'attestation', data: { ritual_id: 'r1', sprint_id: 's1' } });
+            expect(refreshOpenLimbo).toHaveBeenCalledOnce();
+            expect(viewIssue).not.toHaveBeenCalled();
+        });
+
         it('refreshes issue detail if viewing attested issue', () => {
             openIssueDetail('issue-1');
 
@@ -1127,6 +1140,24 @@ describe('ws-handlers.js', () => {
     });
 
     describe('activity', () => {
+        it('loads the feed twice, not fifty times, when fifty tickets change at once', () => {
+            getCurrentView.mockReturnValue('my-issues');
+            for (let i = 0; i < 50; i++) rawDispatch({ type: 'created', entity: 'activity', data: { issue_id: `issue-${i}` } });
+            expect(loadDashboardActivity).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(DETAIL_REFRESH_DELAY_MS);
+            expect(loadDashboardActivity).toHaveBeenCalledTimes(2);
+            vi.advanceTimersByTime(DETAIL_REFRESH_DELAY_MS * 4);
+            expect(loadDashboardActivity).toHaveBeenCalledTimes(2);
+        });
+
+        it('leaves the feed alone when the page was left before the second load', () => {
+            getCurrentView.mockReturnValue('my-issues');
+            for (let i = 0; i < 2; i++) rawDispatch({ type: 'created', entity: 'activity', data: { issue_id: 'issue-1' } });
+            getCurrentView.mockReturnValue('board');
+            vi.advanceTimersByTime(DETAIL_REFRESH_DELAY_MS);
+            expect(loadDashboardActivity).toHaveBeenCalledTimes(1);
+        });
+
         it('loads dashboard activity on my-issues view', () => {
             getCurrentView.mockReturnValue('my-issues');
             dispatch({ type: 'created', entity: 'activity', data: { issue_id: 'issue-1' } });

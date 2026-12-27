@@ -35,7 +35,7 @@ from app.oxyde_models.user import OxydeUser
 from app.enums import CLOSED_STATUSES, IssueStatus, IssueType, ActivityType
 from app.enums import LimboType
 from app.enums import RitualTrigger
-from app.services import claim_review, epics, issue_history, issue_lookup, issue_pointers, issue_responses, ready_rules, sprint_gate, start_and_close, waiting_move
+from app.services import claim_review, epics, issue_history, issue_lookup, issue_pointers, owner_review, ready_rules, sprint_gate, start_and_close, ticket_changed, waiting_move
 from app.services.issue_errors import (
     CannotPointAtError, LabelNotReadyError,
     NotChosenError, ParentProjectChangedError, RequirementMissingError,
@@ -60,6 +60,7 @@ from app.services.waiting_move import (
 )
 from app.schemas.issue import (
     IssueCreate,
+    IssueResponse,
     IssueUpdate,
 )
 
@@ -240,9 +241,11 @@ class _Change:
     # The ticket as it was read. `issue` has the new values once `update`
     # has set them, before its transaction.
     old_status: IssueStatus = field(init=False)
+    old_work: tuple = field(init=False)  # its owner, its holder, its status and its parent
     old_parent_id: str | None = field(init=False)
     old_assignee_id: str | None = field(init=False)
     was_claimed: bool = field(init=False)
+    reopens: bool = False  # it was canceled right before this wrote its status
 
     activities: list[dict] = field(default_factory=list)
     # Who this update (re)assigns the issue to, told in the same
@@ -275,6 +278,7 @@ class _Change:
         self.final_type = self.final("issue_type")
         self.follow_children = bool(self.asked.status_follows_children) and self.final_type == IssueType.EPIC
         self.old_status, self.old_parent_id = issue.status, issue.parent_id
+        self.old_work = (issue.owner_id, issue.assignee_id, issue.status, issue.parent_id)
         self.old_assignee_id, self.was_claimed = issue.assignee_id, issue.claimed_at is not None
 
     def final(self, name: str):
@@ -478,7 +482,6 @@ class IssueService:
             starter_id=requester,
         )
 
-        await issue_responses.broadcast_issue_updated(updated_issue)
         if new_status == IssueStatus.DONE:
             # Nobody is waiting on this response to ask "close the
             # parent, or add more?", so its owner's inbox asks (CHT-1909).
@@ -541,9 +544,11 @@ class IssueService:
     async def create(
         self, issue_in: IssueCreate, project, creator_id: str,
         is_human_request: bool = True, warnings: list[str] | None = None,
+        shown: list[IssueResponse] | None = None,
     ) -> OxydeIssue:
         """Create a new issue. `warnings`, when given, gets what the author
-        should know about @handles in the description (CHT-2270)."""
+        should know about @handles in the description (CHT-2270), and
+        `shown` the response that open pages were told (CHT-2696)."""
         project_id = project.id
         project_key = project.key
         await issue_pointers.check(issue_in, project, creator_id)
@@ -652,8 +657,11 @@ class IssueService:
                 await epics.rederive_parents([issue.parent_id], creator_id)
                 if warnings is not None:
                     warnings.extend(said)
+                await ticket_changed.link_named(issue.id, issue_in.description, creator_id)
                 # Reload with relations
-                return await issue_lookup.get_by_id(issue.id)
+                created = await issue_lookup.get_by_id(issue.id)
+                await ticket_changed.follow(created, reviewers=bool(created.parent_id), event="created", shown=shown)
+                return created
 
             except IntegrityError as e:
                 last_error = e
@@ -672,10 +680,12 @@ class IssueService:
         gate_intent_id: str | None = None,
         warnings: list[str] | None = None,
         starter_id: str | None = None,
+        shown: list[IssueResponse] | None = None,
     ) -> OxydeIssue:
         """Update an issue and log activity. `warnings`, when given, gets
         what the editor should know about @handles they added to the
-        description (CHT-2270).
+        description (CHT-2270). `shown`, when given, gets the response
+        that open pages were told, to answer with (CHT-2696).
 
         skip_ritual_check is used by the one-step intent transition: once
         an intent's limbo has fully cleared (rituals satisfied by
@@ -714,18 +724,32 @@ class IssueService:
         async with atomic():
             if gate_intent_id:
                 await waiting_move.take_move(gate_intent_id)
+                request = await OxydeTicketLimbo.objects.get_or_none(id=gate_intent_id)
+                for row in change.activities:
+                    if request and row["field_name"] == "status":
+                        row["asked_by_id"] = request.requested_by_id
             if change.moves:
                 await waiting_move.none_due(issue.id)
             await self._refuse_if_overtaken(change)
+            if change.fields.get("status") not in (None, IssueStatus.CANCELED):
+                # Read here: somebody may have canceled it since `check`.
+                change.reopens = await OxydeIssue.objects.filter(id=issue.id, status=IssueStatus.CANCELED).exists()
             await self._write_assignee(change)
             await self._write(change)
 
         await self._follow_up(change)
         if warnings is not None:
             warnings.extend(change.said)
+        await ticket_changed.link_named(issue.id, issue_in.description, user_id)
 
         # Reload with relations
-        return await issue_lookup.get_by_id(issue.id)
+        saved = await issue_lookup.get_by_id(issue.id)
+        if saved is None:
+            return None  # deleted meanwhile
+        await ticket_changed.follow(
+            saved, reopened=change.reopens, shown=shown,
+            reviewers=change.reopens or (saved.owner_id, saved.assignee_id, saved.status, saved.parent_id) != change.old_work)
+        return saved
 
     @staticmethod
     def _pin_or_follow(change: _Change) -> None:
@@ -765,7 +789,10 @@ class IssueService:
         issue, user_id = change.issue, change.user_id
         if not user_id:
             return
-        for field_name, new_value in change.fields.items():
+        # A start says nothing about who worked on an epic (owner_review), so
+        # one that comes with another type is written while it is no epic.
+        fields = sorted(change.fields.items(), key=lambda f: (f[0] == "issue_type") == (change.final_type == IssueType.EPIC))
+        for field_name, new_value in fields:
             if field_name == "status_pinned":
                 continue  # bookkeeping; the status change is the activity
             old_value = getattr(issue, field_name)
@@ -1105,6 +1132,10 @@ class IssueService:
             ).all():
                 await waiting_move.call_off(intent, user_id, reason=TICKET_CANCELED_REASON)
                 change.canceled_intents.append(intent)
+            # Nothing on the ticket waits on a decision now, a review asked
+            # for ahead of its close too (CHT-2678). In here, because asking
+            # again opens new ones (CHT-2604).
+            await tell(NothingToDecide(issue_ids=[issue.id], requests_only=not change.canceled_intents))
 
     @staticmethod
     async def _follow_up(change: _Change) -> None:
@@ -1122,14 +1153,11 @@ class IssueService:
                 issue, user_id, intent.limbo_type, how, extra={"intent_initiator_id": intent.requested_by_id},
             )
 
-        if change.canceled_intents:
-            for intent in change.canceled_intents:
-                await waiting_move.announce(
-                    issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
-                    extra={"intent_initiator_id": intent.requested_by_id, "reason": TICKET_CANCELED_REASON},
-                )
-            # Nothing on the ticket waits on a decision now (as force-clear).
-            await try_to_tell(NothingToDecide(issue_id=issue.id))
+        for intent in change.canceled_intents:
+            await waiting_move.announce(
+                issue, user_id, intent.limbo_type, ActivityType.INTENT_CANCELED,
+                extra={"intent_initiator_id": intent.requested_by_id, "reason": TICKET_CANCELED_REASON},
+            )
 
         # The epic(s) this ticket belongs to, or belonged to, may move
         # (CHT-1901); and an epic told to follow its children again, or
@@ -1228,8 +1256,10 @@ class IssueService:
         """
         parent_id = issue.parent_id
         was_open = issue.status not in CLOSED_STATUSES
+        above = await ticket_changed.tickets_above(issue.id)
         await self._delete_rows(issue)
-        await epics.rederive_parents([parent_id])
+        await ticket_changed.ask_above(issue.id, above=above)
+        await epics.rederive_parents([parent_id], actor_id)
         if was_open:
             await epics.notify_children_closed(parent_id, actor_id, "was deleted")
 
@@ -1238,6 +1268,7 @@ class IssueService:
         from app.oxyde_models.attachment import OxydeAttachment
 
         async with atomic():
+            await owner_review.deleting(issue_id=issue.id)
             # A project whose default epic this was stops defaulting
             # (CHT-1900); the column has no foreign key to do it.
             await OxydeProject.objects.filter(default_epic_id=issue.id).update(default_epic_id=None)

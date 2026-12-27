@@ -130,11 +130,27 @@ def reset_ws_refusal_limits():
     yield
 
 
+async def _assert_whoever_is_waited_on_was_told() -> None:
+    """After every test with a database: whoever a ticket or a sprint waits
+    on has an open inbox entry that says so, and nobody else does
+    (CHT-2706). A test that writes such rows itself, or stops the telling
+    on purpose, is marked ``asks_by_hand`` with the reason."""
+    from .who_was_told import mismatches
+
+    if wrong := await mismatches():
+        pytest.fail(
+            "the inbox and what waits on somebody (app/services/waits.py) don't agree:\n  " + "\n  ".join(wrong),
+            pytrace=False)
+
+
 @pytest_asyncio.fixture
-async def db(tmp_path, schema_template):
+async def db(request, monkeypatch, tmp_path, schema_template):
     """Initialize Oxyde with a fresh temp database for each test: a copy of
     the migrated template, so the schema under test IS the production
     schema (CHT-1208).
+
+    It takes ``monkeypatch`` so that it ends first: what a test patched (which
+    ritual a group draws, say) still stands for the checks after it.
 
     Yields None (kept as a fixture param for test signatures that
     reference 'db' even though Oxyde manages connections globally).
@@ -220,6 +236,8 @@ async def db(tmp_path, schema_template):
 
     try:
         await _assert_revision_history_current()
+        if not request.node.get_closest_marker("asks_by_hand"):
+            await _assert_whoever_is_waited_on_was_told()
     finally:
         # disconnect_all clears the registry so the next test can register 'default'
         await disconnect_all()
@@ -653,3 +671,32 @@ async def captured_broadcasts(db, monkeypatch):
     monkeypatch.setattr("app.websocket.manager.broadcast_to_team", _capture)
     yield captured
     await assert_tagged([message for _team_id, message in captured])
+
+
+@pytest.fixture(scope="session")
+def storage():
+    """An S3 server with one user, to whom alone it answers.
+    Here, so that there is one of it: a second could not make its user."""
+    import boto3
+    from moto import settings as moto_settings
+    from moto.core.authorization import ActionAuthenticatorMixin
+    from moto.server import ThreadedMotoServer
+
+    server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
+    server.start()
+    url = "http://%s:%s" % server.get_host_and_port()
+    root = {"region_name": "us-east-1", "endpoint_url": url, "aws_access_key_id": "a", "aws_secret_access_key": "b"}
+    iam = boto3.client("iam", **root)
+    iam.create_user(UserName="chaotic")
+    iam.put_user_policy(
+        UserName="chaotic", PolicyName="files",
+        PolicyDocument='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}',
+    )
+    key = iam.create_access_key(UserName="chaotic")["AccessKey"]
+    user = {**root, "aws_access_key_id": key["AccessKeyId"], "aws_secret_access_key": key["SecretAccessKey"]}
+    boto3.client("s3", **root).create_bucket(Bucket="files")
+    ActionAuthenticatorMixin.request_count = 0
+    before, moto_settings.INITIAL_NO_AUTH_ACTION_COUNT = moto_settings.INITIAL_NO_AUTH_ACTION_COUNT, 0
+    yield user
+    moto_settings.INITIAL_NO_AUTH_ACTION_COUNT = before
+    server.stop()

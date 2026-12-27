@@ -32,13 +32,17 @@ class InboxEntryAction(BaseModel):
     note: InboxActionNote = InboxActionNote.NONE
 
 
-class ClaimedWork(BaseModel):
+class ClaimedWork(HasPrincipals, BaseModel):
     """Work that went ahead of the review an entry asks for (CHT-1379):
     rejecting it costs whoever is doing it what they have done since."""
 
+    principal_fields: ClassVar[dict[str, str]] = {"claimer": "claimed_by"}
+
     since: DateTimeUTC  # when the ticket was claimed
     status: IssueStatus  # where it is now
-    claimed_by_name: str | None = None  # who has it now
+    claimed_by: str | None = None  # who has it now
+    claimed_by_name: str | None = None
+    claimer: PrincipalSummary | None = None
     comments: int = 0  # on the ticket since then
     last_comment: str | None = None  # the start of the newest of them
     last_comment_at: DateTimeUTC | None = None

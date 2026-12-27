@@ -134,6 +134,27 @@ class OxydeRitualAttestation(Model):
         ]
 
 
+class OxydeRitualClaim(Model):
+    """Who is answering a sprint ritual (CHT-2631), until ``expires_at``.
+    The row goes when the ritual is answered or let go; one past its time
+    holds nobody back (app.services.ritual_claims)."""
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()), db_pk=True)
+    ritual: OxydeRitual | None = Field(default=None, db_nullable=False, db_on_delete="CASCADE")
+    sprint: OxydeSprint | None = Field(default=None, db_nullable=False, db_on_delete="CASCADE")
+    user: OxydeUser | None = Field(default=None, db_nullable=False, db_on_delete="CASCADE")
+    expires_at: DateTimeUTC = Field()
+
+    class Meta:
+        is_table = True
+        table_name = "ritual_claims"
+        indexes = [
+            Index(("ritual_id", "sprint_id"), unique=True, name="ux_ritual_claims_ritual_sprint"),
+            Index(("sprint_id",), name="ix_ritual_claims_sprint_id"),
+            Index(("user_id",), name="ix_ritual_claims_user_id"),
+        ]
+
+
 class OxydeRitualRejection(Model):
     """A human sent a ticket-level GATE or REVIEW ritual back (CHT-1606).
 

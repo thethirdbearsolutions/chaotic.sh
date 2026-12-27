@@ -117,7 +117,7 @@ import io.ktor.http.ParametersBuilder
         /**
         * GET /api/attachments/{attachment_id}/content
         * Download Attachment
-        * An attachment&#39;s bytes. Raster images are served &#x60;&#x60;inline&#x60;&#x60;, so a page that fetched them can show them; anything else as an &#x60;&#x60;attachment&#x60;&#x60; to save. 410 &#x60;&#x60;attachment_blob_missing&#x60;&#x60; when the row is there but its file is not (a database restored without its attachments).
+        * An attachment&#39;s bytes. Raster images are served &#x60;&#x60;inline&#x60;&#x60;, so a page that fetched them can show them; anything else as an &#x60;&#x60;attachment&#x60;&#x60; to save. 410 &#x60;&#x60;attachment_blob_missing&#x60;&#x60; when the row is there but its file is not (a database restored without its attachments); 503 &#x60;&#x60;attachment_storage_unavailable&#x60;&#x60; when the server keeps its files in a bucket and cannot reach it (CHT-2712).
          * @param attachmentId  
          * @param ifNoneMatch  (optional)
          * @return void

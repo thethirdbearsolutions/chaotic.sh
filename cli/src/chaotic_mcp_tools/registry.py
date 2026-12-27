@@ -86,13 +86,15 @@ def _without_titles(schema):
 
 def lean_answer(value):
     """An answer without what says nothing: the null fields of a person or
-    agent (a person has no owner, few agents a registrar)."""
+    agent (a person has no owner, few agents a registrar), and their
+    avatar, which only a screen can use (CHT-2147)."""
     if isinstance(value, list):
         return [lean_answer(v) for v in value]
     if not isinstance(value, dict):
         return value
     principal = "is_agent" in value and "registered_by_id" in value
-    return {k: lean_answer(v) for k, v in value.items() if v is not None or not principal}
+    return {k: lean_answer(v) for k, v in value.items()
+            if not principal or (v is not None and k != "avatar_url")}
 
 
 def _lean_text(text: str) -> str:

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOutbox } from './outbox.ts';
 import { api, stillMe, token } from './server.ts';
+import { expectKeepsPace } from '../../../testdata/run-away.ts';
 import { Refusal, createChanges, same, type Change, type Changes, type Fields, type Moved, type Step } from './changes.ts';
 
 interface Note { id: string; title: string; mood: string; text: string; tags: string[]; author: string; updated_at: string }
@@ -65,8 +66,6 @@ const no = (why = 'The budget is spent.', status = 409, code = '') => new Refusa
 let server: Server, app: Changes, news: Step[], disk: string, commented: string | null, about: { once: boolean; wait: boolean; live: boolean; together: boolean };
 /** What `send` is given for these waits, as it does while other requests are out. */
 const holding = new Set<string>();
-/** Taken before the clock is faked, which stops this one too. */
-const clock = performance.now.bind(performance);
 /** A page. Give it what an earlier one left on disk and it carries on from there. */
 function page() {
     news = [];
@@ -575,17 +574,23 @@ describe('something made here', () => {
     });
 });
 
-it('changes two thousand things in one step without stalling the page', async () => {
-    const ids = Array.from({ length: 2000 }, (_, n) => `m${n}`);
-    const asked = app.ask(), notes = ids.map((id) => server.add({ id }));
-    app.takeAll('note', notes, asked, () => false);
-    const t = clock();
-    app.act('many', ids.map((id) => ({ kind: 'note', ref: id, set: { mood: 'glad' } })));
-    // About 50 on a quiet machine. This is for the day it's a thousand times that.
-    expect(clock() - t).toBeLessThan(1000);
-    await after(20_000);
-    expect(server.writes).toHaveLength(2000);
-    expect(app.status().waiting).toBe(0);
+describe('two thousand things in one step', () => {
+    function many(count: number) {
+        const ids = Array.from({ length: count }, (_, n) => `m${n}`);
+        const asked = app.ask(), notes = ids.map((id) => server.add({ id }));
+        app.takeAll('note', notes, asked, () => false);
+        return () => app.act('many', ids.map((id) => ({ kind: 'note', ref: id, set: { mood: 'glad' } })));
+    }
+
+    it('all change', async () => {
+        many(2000)(); await after(20_000);
+        expect(server.writes).toHaveLength(2000);
+        expect(app.status().waiting).toBe(0);
+    });
+
+    it("don't stall the page", () => {
+        expectKeepsPace((count) => { vi.clearAllTimers(); server = new Server(); app = page(); return many(count); }, 20, 2000);
+    });
 });
 
 it('sees no change between what was sent and what a server tidies', () => {
@@ -1282,6 +1287,38 @@ describe('quietly', () => {
         app.lose('note', 'b');
         const step = app.act('both', [{ kind: 'note', ref: 'a', set: { mood: 'glad' } }, { kind: 'note', ref: 'b', set: { mood: 'glad' } }])!;
         expect([step.changes.length, step.left.map((l) => [l.reason, l.change.ref])]).toEqual([1, [['gone', 'b']]]);
+    });
+    /** Two notes in one line, all of it or none, as canceling a ticket and linking it are. */
+    const both = () => app.act('both', [{ kind: 'note', ref: 'a', set: { mood: 'glad' }, line: 'x', whole: true }, { kind: 'note', make: { mood: 'new' }, line: 'x', whole: true }])!;
+    const there = () => [server.notes.get('a')!.mood, server.notes.size, shown()!.mood];
+    it('puts back what was done for the sake of something refused', async () => {
+        server.script = [{}, { refuse: no() }]; const step = both(); await after(300);
+        expect(there()).toEqual(['calm', 2, 'calm']);
+        expect([left().map((l) => [l.reason, l.back?.map((c) => c.ref)]), step.changes, app.undo()]).toEqual([[['refused', ['a']]], [], null]);
+    });
+    it('puts it back though the page was closed in between', async () => {
+        server.script = [{}, { drop: 'before' }]; both(); await after(15); expect(server.notes.get('a')!.mood).toBe('glad');
+        server.down = true; await after(1500); const was = JSON.parse(disk) as Change[]; expect(was.map((c) => c.past?.length)).toEqual([1]);
+        server.down = false; server.script = [{ refuse: no() }]; app = page(); app.take('note', structuredClone(server.notes.get('a')!)); app.adopt(was); await after(500);
+        expect(there()).toEqual(['calm', 2, 'calm']);
+    });
+    it('leaves alone what somebody else has changed by then', async () => {
+        server.script = [{}, { to: 2000, refuse: no() }]; both(); await after(100); server.other('a', { mood: 'cross' }); await after(3000);
+        expect(there()).toEqual(['cross', 2, 'cross']);
+    });
+    it('doesn’t do the rest when somebody else has got there first', async () => {
+        server.down = true; both(); await after(); server.other('a', { mood: 'cross' }); await after(12_000);
+        server.down = false; app.resume(); await after(500);
+        expect([...there(), left().map((l) => [l.reason, l.after?.length])]).toEqual(['cross', 2, 'cross', [['overtaken', 1]]]);
+    });
+    it('undoes all of it or none', async () => {
+        both(); await after(); expect(there()).toEqual(['glad', 3, 'glad']);
+        server.script = [{}, { refuse: no() }]; app.undo(); await after(500);
+        expect(there()).toEqual(['glad', 3, 'glad']);
+    });
+    it('does all of it again or none', async () => {
+        both(); await after(); app.undo(); await after(300); app.take('note', server.other('a', { mood: 'cross' })); app.redo(); await after(300);
+        expect(there()).toEqual(['cross', 2, 'cross']);
     });
     it('knows a stranger’s token for what it is, and its own again', async () => {
         let kept = '';

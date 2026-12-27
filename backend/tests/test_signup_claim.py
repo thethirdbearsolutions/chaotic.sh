@@ -401,6 +401,7 @@ class TestReplaceable:
             ("inbox_entries", "comment_id"),
             ("issue_activities", "comment_id"),
             ("issue_aliases", "project_id"),
+            ("issue_search_rows", "issue_id"),
             ("projects", "default_epic_id"),
             ("push_devices", "installation_id"),
             ("push_devices", "vapid_key_id"),

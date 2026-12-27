@@ -19,6 +19,7 @@
  * names the ticket. A dropped connection reloads the log.
  */
 
+import { principalInitial, principalLabel } from './principal.js';
 import { api } from './api.js';
 import { escapeHtml, escapeAttr, formatStatus, getStatusIcon, formatTimeAgo } from './utils.js';
 import { initialsOf } from './initials.js';
@@ -241,8 +242,10 @@ export function participants(comments) {
 
 const initials = (name) => initialsOf(name); // whole graphemes (CHT-2005)
 
-function avatar(id, name, { size = '' } = {}) {
-    return `<span class="chat-avatar${size ? ` chat-avatar-${size}` : ''}" data-who="${identityOf(id)}" aria-hidden="true">${escapeHtml(initials(name))}</span>`;
+function avatar(id, name, { size = '', principal = null } = {}) {
+    // A room's own avatar, coloured per identity; square for an agent (CHT-1429).
+    const face = principalInitial(principal, { name });
+    return `<span class="chat-avatar${size ? ` chat-avatar-${size}` : ''}${face.cls}" data-who="${identityOf(id)}" aria-hidden="true">${escapeHtml(initials(name))}</span>`;
 }
 
 function chip(r) {
@@ -306,16 +309,17 @@ export function messageHtml(c, prev, me, { withDivider = true, fresh = false } =
     const agent = c.author?.is_agent
         ? `<span class="chat-agent" title="${escapeAttr(c.author.owner_name ? `AI agent of ${c.author.owner_name}` : 'AI agent')}">agent</span>`
         : '';
-    const gutter = cont ? `<div class="chat-gutter">${time}</div>` : `<div class="chat-gutter">${avatar(c.author_id, c.author_name)}</div>`;
+    const author = c.author_name || 'Deleted user'; // principal-ok: a room marks an agent with its own chat-agent chip, below
+    const gutter = cont ? `<div class="chat-gutter">${time}</div>` : `<div class="chat-gutter">${avatar(c.author_id, c.author_name, { principal: c.author })}</div>`; // principal-ok: the room's avatar, given the summary
     const head = cont ? '' : `
                 <div class="chat-msg-head">
-                    <span class="chat-author" data-who="${identityOf(c.author_id)}">${escapeHtml(c.author_name || 'Deleted user')}</span>${agent}
+                    <span class="chat-author" data-who="${identityOf(c.author_id)}">${escapeHtml(author)}</span>${agent}
                     ${time}
                     ${to}
                 </div>`;
     const actions = `
             <div class="chat-actions" role="toolbar" aria-label="Message actions">
-                ${c.author_id && !mine ? `<button type="button" data-action="channel-reply" data-user-id="${escapeAttr(c.author_id)}" title="Reply to ${escapeAttr(c.author_name || '')}">Reply</button>` : ''}
+                ${c.author_id && !mine ? `<button type="button" data-action="channel-reply" data-user-id="${escapeAttr(c.author_id)}" title="Reply to ${escapeAttr(principalLabel(c.author, { name: c.author_name, fallback: '' }))}">Reply</button>` : ''}
                 <button type="button" data-action="channel-copy-link" data-comment-id="${escapeAttr(c.id)}" title="Copy a link to this message">Copy link</button>
             </div>`;
     return `${divider}

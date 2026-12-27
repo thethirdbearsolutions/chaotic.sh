@@ -13,7 +13,7 @@ from ..shapes import COMPACT_DOCUMENT_FIELDS, DETAIL_DOC_DESC, listing
 
 async def doc_list(
     backend: Backend,
-    search: Annotated[str | None, Field(description="Search documents by title.")] = None,
+    search: Annotated[str | None, Field(description="Only documents whose title has all these words, in any order.")] = None,
     project: Annotated[
         str | None,
         Field(description="Project id, key, or name to scope to. Defaults to the current project.")
@@ -23,7 +23,7 @@ async def doc_list(
         Field(description="List every document in the team instead of just the current/given project.")
     ] = False,
     team: Annotated[str | None, Field(description=TEAM_FIELD_DESC)] = None,
-    limit: Annotated[int, Field(description="Maximum number of documents to return.", ge=1, le=500)] = 50,
+    limit: Annotated[int, Field(description="Most documents to return.", ge=1, le=500)] = 50,
     detail: Annotated[bool, Field(description=DETAIL_DOC_DESC)] = False,
 ) -> dict:
     """List documents (project-scoped by default, team-wide with all_projects=true).
@@ -57,7 +57,7 @@ async def doc_view(
 async def doc_revisions(
     backend: Backend,
     document_id: Annotated[str, Field(description="Document id, exact title, or id prefix.")],
-    limit: Annotated[int, Field(description="Maximum number of revisions to return.", ge=1, le=500)] = 20,
+    limit: Annotated[int, Field(description="Most revisions to return.", ge=1, le=500)] = 20,
 ) -> dict:
     """List a document's earlier versions, newest first.
 

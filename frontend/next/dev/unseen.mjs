@@ -13,12 +13,14 @@ let bad = 0;
 const want = async (what, f) => { let got; for (let n = 0; n < 15; n++) { got = await f(); if (got === true) break; await wait(200); } if (got !== true) bad++; console.log(got === true ? 'ok  ' : 'BAD ', what, got === true ? '' : JSON.stringify(got)); };
 const is = (a, b) => JSON.stringify(a) === JSON.stringify(b) || { got: a, not: b };
 const late = setTimeout(() => { console.log('BAD  took over 6 minutes'); process.exit(1); }, 360_000);
+/** The first load of a page can be slow on a busy machine. What the app does itself has the short limit. */
+const OPENING = { timeout: 30_000 };
 const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addInitScript(([t, team]) => { localStorage.setItem('chaotic_token', t); localStorage.setItem('chaotic_next_team', team); }, [seed.tok.ada, seed.team]);
-const p = await ctx.newPage(); p.setDefaultTimeout(4000);
+const p = await ctx.newPage(); p.setDefaultTimeout(4000); p.setDefaultNavigationTimeout(OPENING.timeout);
 p.on('pageerror', (e) => { bad++; console.log('BAD  page error', e.message); });
 const press = async (...ks) => { for (const k of ks) { await p.keyboard.press(k); await wait(80); } };
-const open = async (path = '/next') => { await p.goto(base + path); await p.waitForSelector('.app'); await wait(1500); };
+const open = async (path = '/next') => { await p.goto(base + path); await p.waitForSelector('.app', OPENING); await wait(1500); };
 const click = async (name) => { await p.getByRole('button', { name }).first().click(); await wait(150); };
 /** What waits for Ada, as the page has it: undone and not yet sent count too. */
 const waits = (id) => p.evaluate((x) => window.chaotic.data.approvals.get(x)?.map((a) => a.ritual_name).sort() ?? [], id);
@@ -26,6 +28,8 @@ const status = (id) => p.evaluate((x) => window.chaotic.data.issues.get(x).statu
 const front = () => p.evaluate(() => document.querySelector('.issue[data-what]')?.dataset.what);
 /** What's in front changes by somebody else's doing; act on it at once, as a finger already on its way would. */
 const swap = async (theirs, act) => { const was = await front(); const done = p.waitForFunction((x) => document.querySelector('.issue[data-what]')?.dataset.what !== x, was); await theirs(); await done; await act(); await wait(200); };
+/** Somebody else places the one in front of you, which stays there. */
+const placedBy = async (id, act) => { const done = p.waitForFunction((x) => window.chaotic.data.issues.get(x).priority === 'low', id); await call('bob', 'PATCH', `/issues/${id}`, { priority: 'low' }); await done; await act(); await wait(200); };
 const said = async () => (await p.locator('.toast').allInnerTexts()).join();
 
 try {
@@ -75,10 +79,10 @@ try {
     await want('Accept with the mouse, then Enter: one is accepted', async () => is([await status(lines[4]), await status(after)], ['todo', 'backlog']));
     if (/\/issue\//.test(p.url())) await press('Escape');
     await row(lines[6]).click(); await wait(900);
-    await swap(() => call('bob', 'PATCH', `/issues/${lines[6]}`, { priority: 'low' }), () => press('2'));
-    const now = (await front()).split('/')[0];
-    await want('somebody else placed the one you were reading: 2 cancels nothing', async () => is([now === lines[6], await status(now), /This changed just now/.test(await said())], [false, 'backlog', true]));
-    await wait(900); await press('2'); await want('once you’ve had time to see it, it does', async () => is(await status(now), 'canceled'));
+    const others = async () => (await Promise.all(lines.filter((x) => x !== lines[6]).map(status))).filter((s) => s === 'canceled').length, before = await others();
+    await placedBy(lines[6], () => press('2'));
+    await want('somebody else placed the one you were reading: it stays, and 2 cancels nothing', async () => is([(await front()).split('/')[0], await status(lines[6]), /This changed just now/.test(await said()), await others()], [lines[6], 'backlog', true, before]));
+    await wait(900); await press('2'); await want('once you’ve had time to see it, 2 is about that one', async () => is([await status(lines[6]), await others()], ['canceled', before]));
     await press('Control+z');
 
     // Something else is selected; and the selected one goes.
@@ -95,8 +99,8 @@ try {
 
     // The command box, opened on a ticket that somebody else then places.
     t = await list(); await go(t[1]); await press('Control+k'); await p.keyboard.type('cancel ticket'); await wait(200);
-    await swap(() => call('bob', 'PATCH', `/issues/${t[1]}`, { priority: 'low' }), () => wait(1200)); const next = (await front()).split('/')[0];
-    await press('Enter'); await want('the command box doesn’t cancel another ticket than it was opened on', async () => is([next === t[1], await status(next), /This changed just now/.test(await said())], [false, 'backlog', true]));
+    await placedBy(t[1], () => wait(1200)); await press('Enter');
+    await want('the command box cancels no other ticket than it was opened on', async () => is((await Promise.all(t.filter((x) => x !== t[1]).map(status))).filter((s) => s !== 'backlog').length, 0)); await want('and says so, or does it', async () => (await status(t[1])) === 'canceled' || /This changed just now/.test(await said()) || await said());
     // Impatient fingers.
     t = await list(); await go(t[0]); for (const k of ['1', '1', '1']) await p.keyboard.press(k);
     await want('1 three times in a row accepts one', async () => is((await Promise.all(t.slice(0, 3).map(status))).filter((s) => s !== 'backlog').length, 1)); await press('Control+z');

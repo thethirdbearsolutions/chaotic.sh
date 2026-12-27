@@ -1,7 +1,8 @@
 # The next web app
 
 It lives at `/next`, beside the current one and not linked from it (CHT-2473).
-So far: the desk, lists, the sprint, triage and the ticket, all by keyboard.
+So far: the desk, lists, the sprint, triage, the ticket, documents and a page for
+each agent, all by keyboard.
 
 ```bash
 npm ci
@@ -30,6 +31,25 @@ guess, so the words it takes for no question are shown as said to you, never as
 something to skip. A line that somebody else settles stays where it is until you
 go on, so no key lands on a line you haven't seen.
 
+## One agent
+
+An agent's name leads to its page (`/next/agent/ID`), and so does `G W`.
+`src/agent.ts` decides what's on it, from what's written down: what it has in
+progress and since when, what it was given, what it finished, what it did on
+others' tickets, and what you last said to each other. It never says what an
+agent is doing now, or that it's waiting: Chaotic doesn't know.
+
+- **Finished** is what it moved to done itself, whoever has the ticket. A close
+  that waited for approval is its own too, not the approver's. Closes from before the server
+  wrote down whose they were (CHT-2653) are nobody's.
+- **Not answered yet** is only what it wrote as it handed you a ticket, or since,
+  with nothing from you after it. A question asked any other way isn't there.
+  Where its logbook begins later than your tickets, those are asked who gave
+  them to you, up to 150; if that isn't all, the page says so.
+- **What it did on others' tickets** has approvals given in Chaotic. Reviews done
+  elsewhere aren't written down here.
+- It reads back to Monday, at most 1,000 things. "Or more" means there was more.
+
 ## Changing many at once
 
 `F` filters a list, by words in the title too. `/` finds tickets anywhere, and
@@ -54,6 +74,27 @@ one question. Labels by themselves go one by one. With something else they go in
 the same request, which is refused if somebody has changed the labels meanwhile,
 and then asked again with theirs kept. What the server refused is named, with the
 reason, and a button selects just those.
+
+## Where the data lives
+
+Each file is built only on those above it (`src/circles.test.ts`):
+
+| | |
+|---|---|
+| `redraw.ts` | tells the page something is different |
+| `toasts.ts` | the line that says what just happened |
+| `kinds.ts` | what each kind of thing is: how it's sent, read and undone |
+| `data.ts` | what's held, and what a screen may ask of it |
+| `shelf.ts` | yesterday's copy, kept in the browser |
+| `load.ts` | asks the server, and asks again when things may have changed |
+| `writing.ts` | what is being written, until it's sent |
+| `live.ts` | the open line: what others do, as they do it; and which team it's for |
+| `acts.ts` | every way a screen may change something |
+| `news.ts` | puts into words what was undone or refused, and why; asks what a ritual wants |
+| `visit.ts` | opening the page, being away, closing it, signing out |
+
+`data.ts` is made of the kinds, and they need the data, so it hands itself to
+them. What's further down is told through `tell`.
 
 ## Every change goes through one place
 
@@ -86,6 +127,10 @@ What follows from that, each with its tests:
   thing (`live`). What stands together (a reply, then a change) goes one part
   at a time, so the rest waits too.
   Otherwise they wait for the next page.
+- **All of a line, or none.** Parts in one line go out in order, and when one is
+  refused the rest don't go. Marked `whole`, what had already happened is put
+  back too, so a ticket isn't left canceled as a repeat of nothing. What had
+  happened is written down with the part that's next, so a later page can do it.
 - **Done once.** Each change has an `Idempotency-Key`. Not every route on the
   server knows about those, so each kind says whether its own do (`once`).
   Where they don't, and there's no way to look, a change whose answer was lost

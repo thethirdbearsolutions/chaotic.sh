@@ -23,6 +23,7 @@
 
 package sh.chaotic.api.models
 
+import sh.chaotic.api.models.IssueDecision
 import sh.chaotic.api.models.IssuePriority
 import sh.chaotic.api.models.IssueStatus
 import sh.chaotic.api.models.IssueType
@@ -75,6 +76,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param leaseExpiresAt 
  * @param statusPinned 
  * @param claimPendingReview 
+ * @param lastDecision What was last decided about the work, while it's news: sent back, until somebody asks for approval again or it's finished; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting.
  * @param labels 
  * @param warnings 
  * @param parentPrompt 
@@ -181,6 +183,10 @@ data class IssueUpdateResponse (
 
     @SerialName(value = "claim_pending_review")
     val claimPendingReview: kotlin.Boolean? = false,
+
+    /* What was last decided about the work, while it's news: sent back, until somebody asks for approval again or it's finished; or approved, until the status changes. Null on a finished ticket. Another ritual may still be waiting. */
+    @SerialName(value = "last_decision")
+    val lastDecision: IssueDecision? = null,
 
     @SerialName(value = "labels")
     val labels: kotlin.collections.List<LabelResponse>? = null,

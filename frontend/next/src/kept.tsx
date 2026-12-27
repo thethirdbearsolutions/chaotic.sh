@@ -1,10 +1,16 @@
 /** What isn't on the server: on its way, held up, or refused and waiting for you. */
 import { useEffect, useRef, useState } from 'react';
 import type { Change } from './changes.ts';
-import { stillMe } from './server.ts';
-import { about, api, changed, changes, data, drafts, reconnect, reply, sendAgain, strays, toast, token } from './data.ts';
+import { sendAgain } from './acts.ts';
+import { changes, data } from './data.ts';
+import { reconnect } from './live.ts';
+import { about } from './news.ts';
+import { changed } from './redraw.ts';
+import { api, stillMe, token } from './server.ts';
+import { toast } from './toasts.ts';
+import { drafts, putBack, strays } from './writing.ts';
 import { draft } from './commands.tsx';
-import { midSentence, openIssue, screen } from './screen.ts';
+import { midSentence, openIssue, openPaper, screen } from './screen.ts';
 import type { Issue } from './types.ts';
 import { ago } from './words.ts';
 
@@ -40,7 +46,7 @@ export function Unsaved() {
 const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => toast('Copied'), () => toast('The browser would not copy', { bad: true }));
 
 function Kept({ change: c }: { change: Change }) {
-    const { what, issue, text } = about(c), clash = c.code === 'overtaken';
+    const { what, issue, paper, text } = about(c), clash = c.code === 'overtaken';
     const edit = () => {
         let down = false;
         if (c.kind === 'issue' && c.does === 'make') {
@@ -48,10 +54,13 @@ function Kept({ change: c }: { change: Change }) {
             // In a place of its own, so it replaces no other ticket you have begun.
             down = draft({ ...fields, labels: data.labels.filter((l) => label_ids?.includes(l.id)) }, `new:again:${c.id}`);
         } else if (issue) {
-            const begun = reply.get(changes.real(issue));
-            down = reply.set(changes.real(issue), !begun ? text : begun === text || begun.startsWith(`${text}\n\n`) ? begun : `${text}\n\n${begun}`);
+            down = putBack({ issue_id: issue }, text);
             screen.redraw++;
             openIssue(changes.real(issue)); changed();
+        } else if (paper) {
+            down = putBack({ document_id: paper }, text);
+            screen.redraw++;
+            openPaper(paper); changed();
         }
         // Only when the words are written down somewhere else.
         if (down) changes.discard(c.id);

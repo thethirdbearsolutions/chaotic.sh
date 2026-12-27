@@ -101,6 +101,8 @@ def test_remove_does_not_guess_between_two_of_one_name(run, server):
         member("Wren"), {**member("Wren", handle=None), "user_id": "u-old"}]}
     assert "u-Wren, u-old" in run("crew", "remove", "night-watch", "wren", code=1).output
     server.update_crew.assert_not_called()
+    # The one with no handle to tell it by is shown with one of its ID's.
+    assert "  Wren  @wren\n  Wren @wren.uold  gone\n" in run("crew", "show", "night-watch").stdout
     run("crew", "remove", "night-watch", "u-old")
     server.update_crew.assert_called_once_with("t1", "night-watch", remove=["u-old"])
 

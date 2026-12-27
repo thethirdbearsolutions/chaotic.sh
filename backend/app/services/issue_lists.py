@@ -1,5 +1,4 @@
-"""Lists of tickets: by project, team, sprint, assignee or parent, and by
-the words in them. They answer which tickets and in what order, and leave
+"""Lists of tickets: by project, team, sprint, assignee or parent. They answer which tickets and in what order, and leave
 who may see them to the caller. ``issue ready`` is not one of them: what
 may be started is a rule of its own, in ``IssueService``.
 """
@@ -9,7 +8,6 @@ import random
 
 from oxyde import execute_raw
 
-from app.enums import IssueStatus
 from app.oxyde_models.issue import OxydeIssue
 from app.oxyde_models.label import OxydeLabel
 from app.oxyde_models.project import OxydeProject
@@ -389,47 +387,6 @@ async def list_by_assignee(
     if needs_shuffle:
         random.shuffle(issues)
 
-    return issues
-
-
-async def search(
-    team_id: str,
-    query: str,
-    skip: int = 0,
-    limit: int = 50,
-    project_id: str | None = None,
-    statuses: list[IssueStatus] | None = None,
-) -> list[OxydeIssue]:
-    """Search issues by title, description, or identifier."""
-    pattern = f"%{query}%"
-    conditions = [
-        "p.team_id = ?",
-        "(i.title LIKE ? OR i.description LIKE ? OR i.identifier LIKE ?)",
-    ]
-    params = [team_id, pattern, pattern, pattern]
-
-    if project_id:
-        conditions.append("i.project_id = ?")
-        params.append(project_id)
-
-    if statuses:
-        conditions.append(f"i.status IN ({', '.join('?' * len(statuses))})")
-        params.extend(s.name for s in statuses)
-
-    where_clause = " AND ".join(conditions)
-    # raw: a join along a plain id column, which the ORM knows no relation for
-    rows = await execute_raw(
-        f"SELECT i.id FROM issues i JOIN projects p ON i.project_id = p.id "
-        f"WHERE {where_clause} ORDER BY i.updated_at DESC LIMIT ? OFFSET ?",
-        params + [limit, skip],
-    )
-    if not rows:
-        return []
-
-    issue_ids = [r["id"] for r in rows]
-    issues = await OxydeIssue.objects.filter(id__in=issue_ids).join("creator").prefetch("labels").all()
-    id_order = {iid: idx for idx, iid in enumerate(issue_ids)}
-    issues.sort(key=lambda i: id_order.get(i.id, 0))
     return issues
 
 

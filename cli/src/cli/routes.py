@@ -80,7 +80,8 @@ class Routes:
         return self._request("GET", f"/projects/{project_id}/owners")
 
     def set_owner(self, project_id: str, user_id: str, **change) -> dict:
-        """`change`: rule, builds, reviews, always_review; only what is passed changes."""
+        """`change`: rule, builds, reviews, always_review; only what is passed changes.
+        With `if_updated_at`, only if that is still when it was last changed."""
         return self._request("PATCH", f"/projects/{project_id}/owners/{user_id}", change)
 
     def tell_owners(self, issue_id: str, files: list[str], review: bool = False) -> dict:
@@ -384,8 +385,11 @@ class Routes:
 
     def search_issues(
         self, team_id: str, query: str, project_id: str = None, limit: int = None, status: str = None,
-        skip: int | None = None,
+        skip: int | None = None, loose: bool = False,
     ) -> list:
+        """The issues that hold ``query`` as typed. With ``loose``, those
+        that share some of its words follow, their ``match`` being
+        ``words``; an older server ignores it."""
         url = f"/issues/search?team_id={team_id}&q={quote(query)}"
         if project_id:
             url += f"&project_id={project_id}"
@@ -395,6 +399,8 @@ class Routes:
             url += f"&issue_status={quote(status)}"
         if skip is not None:
             url += f"&skip={skip}"
+        if loose:
+            url += "&loose=true"
         return self._request("GET", url)
 
     def update_issue(self, issue_id: str, *, attest: dict[str, str] | None = None, **kwargs) -> dict:
@@ -413,29 +419,40 @@ class Routes:
         except APIError as e:
             if e.error_code not in ("ticket_rituals_pending", "claim_rituals_pending") or "attested" in (e.detail or {}):
                 raise
+        recorded = []
         try:
-            awaiting = self._attest_one_by_one(issue_id, attest)
-        except APIError as e:
+            awaiting = self._attest_one_by_one(issue_id, attest, recorded)
             if updated is None or not kwargs:
-                raise
-            raise APIError(f"{e} The other changes were saved.", status_code=e.status_code,
-                           detail=e.detail, error_code=e.error_code) from e
-        if updated is None or not kwargs:
-            updated = self._request("PATCH", f"/issues/{issue_id}", kwargs)
+                return {**self._request("PATCH", f"/issues/{issue_id}", kwargs),
+                        "attested": list(attest), "awaiting_approval": awaiting or None}
+        except APIError as e:
+            # Say what this server kept: it does not undo one for the other.
+            if recorded:
+                e.args = (f"{e}\nRecorded: {', '.join(recorded)}.",)
+                if isinstance(e.detail, dict):
+                    e.detail = {**e.detail, "attested": recorded}
+            if updated is not None and kwargs:
+                e.args = (f"{e} The other changes were saved.",)
+            raise
         return {**updated, "attested": list(attest), "awaiting_approval": awaiting or None}
 
-    def _attest_one_by_one(self, issue_id: str, attest: dict[str, str]) -> list[str]:
+    def _attest_one_by_one(self, issue_id: str, attest: dict[str, str], recorded: list[str]) -> list[str]:
         """For servers that do not take ``attest`` on an update. Returns
-        the names that wait for a person's approval."""
+        the names that wait for a person's approval, and adds to
+        ``recorded`` each one as it is saved. Every name is looked up
+        first: these servers finish a refused close or claim with its last
+        ritual, so a wrong name after that would report a failure for a
+        ticket that had closed."""
         awaiting = []
         rituals = self.get_pending_issue_rituals(issue_id) or {}
         pending = {r["name"]: r for r in rituals.get("pending_rituals") or []}
         completed = {r["name"] for r in rituals.get("completed_rituals") or []}
-        for name, note in attest.items():
-            ritual = pending.get(name)
-            if ritual is None and name not in completed:
+        for name in attest:
+            if name not in pending and name not in completed:
                 known = ", ".join(sorted(pending)) or "none"
                 raise APIError(f"Not a pending ticket ritual: {name}. Pending: {known}.", status_code=400)
+        for name, note in attest.items():
+            ritual = pending.get(name)
             if ritual is None:
                 continue
             if ritual.get("approval_mode") == "review":
@@ -446,6 +463,7 @@ class Routes:
                 self.complete_gate_ritual_for_issue(ritual["id"], issue_id, note)
             else:
                 self.attest_ritual_for_issue(ritual["id"], issue_id, note)
+            recorded.append(name)
         return awaiting
 
     def batch_update_issues(self, issue_ids: list[str], **fields) -> list:
@@ -809,6 +827,12 @@ class Routes:
             self._attestation_body(note, document_id, url),
         )
 
+    def claim_ritual(self, ritual_id: str, to: str | None = None) -> dict:
+        return self._request("POST", f"/rituals/{ritual_id}/claim", {"to": to} if to else {})
+
+    def release_ritual(self, ritual_id: str, holder_id: str | None = None) -> dict:
+        return self._request("DELETE", self._with_query(f"/rituals/{ritual_id}/claim", holder_id=holder_id))
+
     def approve_ritual(self, ritual_id: str, project_id: str, note: str | None = None) -> dict:
         return self._request(
             "POST", f"/rituals/{ritual_id}/approve?project_id={project_id}", {"note": note} if note else {},
@@ -938,8 +962,7 @@ class Routes:
         """Every key that signs in as the agent, active or revoked."""
         return self._request("GET", f"/agents/{agent_id}/keys")
 
-    # Inbox (CHT-1250)
-    # Rooms (CHT-2628). What is said in one is its document's comments.
+    # Crews (CHT-2625)
     def get_crews(self, team_id: str) -> list:
         return self._request("GET", f"/teams/{team_id}/crews")
 
@@ -956,6 +979,8 @@ class Routes:
     def disband_crew(self, team_id: str, name: str) -> None:
         self._request("DELETE", _crew(team_id, name))
 
+    # Inbox (CHT-1250)
+    # Rooms (CHT-2628). What is said in one is its document's comments.
     def get_rooms(self, project_id: str, ended: bool = False, skip: int = 0, limit: int = 50) -> list:
         return self._request("GET", self._with_query(
             f"/projects/{project_id}/rooms", ended=str(ended).lower(), skip=skip, limit=limit))

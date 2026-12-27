@@ -327,6 +327,31 @@ class TestIssueSearch:
         assert result.exit_code == 0
         assert 'No issues found' in result.output
 
+    def test_search_sets_loose_matches_apart(self, cli_runner, sample_issues):
+        """What only shares some words is a list of its own, with the line
+        that matched, as it was written (CHT-2566)."""
+        from cli.main import cli, client
+
+        one = {**sample_issues[0], "identifier": "CHT-7", "title": "Lamp [red]", "match": "words",
+               "excerpt": "we [b]log[/b] the customer out"}
+        client.search_issues = MagicMock(return_value=[{**sample_issues[0], "match": "phrase", "excerpt": None}, one])
+        both = cli_runner.invoke(cli, ['issue', 'search', 'logged out']).output
+        assert both.index("Search Results") < both.index("CHT-100") < both.index("share some of the words") < both.index("CHT-7")
+        assert "CHT-7: we [b]log[/b] the customer out" in both and "Lamp [red]" in both
+
+        client.search_issues = MagicMock(return_value=[one])
+        alone = cli_runner.invoke(cli, ['issue', 'search', '[x] out']).output
+        assert client.search_issues.call_args[1]["loose"] is True
+        assert "No issue has '[x] out' as typed in current project." in alone and "Search Results" not in alone and "CHT-7" in alone
+
+    def test_search_json_asks_for_exact_ones_only(self, cli_runner, sample_issues):
+        """Empty still means that nothing has the phrase (CHT-2566)."""
+        from cli.main import cli, client
+
+        client.search_issues = MagicMock(return_value=[])
+        assert cli_runner.invoke(cli, ['issue', 'search', 'query', '--json']).output.strip() == "[]"
+        assert client.search_issues.call_args[1]["loose"] is False
+
     def test_search_all_projects(self, cli_runner, sample_issues):
         """issue search --all searches all projects."""
         from cli.main import cli, client

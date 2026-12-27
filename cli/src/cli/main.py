@@ -35,7 +35,7 @@ from chaotic_mcp_tools.errors import code_for
 from . import __version__, scope as _scope
 from .client import client, APIError
 from .system import system
-from .markup import esc, link_text
+from .markup import esc, link_text, plain
 from .output import (  # noqa: F401 - also the command modules', through cli.main
     Fail, asks_for_json, give_every_command_json, is_json_output, json_result, needs_yes, output_json,
 )
@@ -74,7 +74,7 @@ def confirm_action(prompt: str, **kwargs) -> bool:
     if is_json_output():
         raise needs_yes(prompt)
     kwargs.setdefault("err", True)
-    return click.confirm(prompt, **kwargs)
+    return click.confirm(plain(prompt), **kwargs)
 
 
 def sanitize_text_input(value: str, max_len: int = 255) -> str:
@@ -112,10 +112,23 @@ def has_credential() -> bool:
     return session_identity.has_proxied_identity()
 
 
+#: No whole command with a made-up ref: whoever copied it would become
+#: that owner, or make one.
+WAKE_TO_SIGN_IN = (
+    "To sign in as a lasting owner, run 'chaotic wake <ref>' with that owner's own ref. "
+    "To sign in as just this session, run 'chaotic config set-session-identity auto'.")
+
+
 def not_authenticated() -> click.ClickException:
     """Why there is no credential: a profile that isn't there (CHT-2336),
-    or nobody logged in."""
-    return missing_profile() or Fail(
+    a session that has not woken yet (CHT-2519), or nobody logged in."""
+    from cli import session_identity
+
+    if missing := missing_profile():
+        return missing
+    if session_identity.could_wake():
+        return Fail(f"Not authenticated. {WAKE_TO_SIGN_IN}", "not_authenticated")
+    return Fail(
         "Not authenticated. Run 'chaotic auth login' or 'chaotic auth set-key', "
         "or 'chaotic quickstart' to get set up.", "not_authenticated")
 
@@ -231,7 +244,10 @@ def error_fields(e: Exception) -> dict:
         detail = getattr(e, "detail", None)
         code = detail.get("error_code") if isinstance(detail, dict) else None
         code = code or getattr(e, "error_code", None) or code_for(getattr(e, "status_code", None), detail)
-        return {"error": str(e), "error_code": code}
+        fields = {"error": str(e), "error_code": code}
+        # Which owners a slip may have meant (CHT-2765), so no script has to
+        # read them out of the sentence.
+        return {**fields, "similar": detail.get("similar")} if code == "similar_owner" else fields
     if isinstance(e, Reported):
         return e.fields
     if isinstance(e, click.UsageError):
@@ -279,9 +295,12 @@ def handle_error(f):
             return f(*args, **kwargs)
         except (APIError, httpx.HTTPError) as e:
             failure = Reported(error_fields(e))
+            failure.message = plain(failure.message)
             failure.quiet_json = True
             raise failure from e
         except click.ClickException as e:
+            if not is_json_output():  # JSON gives the text as it is
+                e.message = plain(e.message)  # it may name a teammate or a ticket (CHT-2671)
             e.quiet_json = True
             raise
     return wrapper
@@ -328,9 +347,7 @@ def resolve_teammate(assignee_value: str, team_id: str | None = None,
     matches = (names.find([t for t in everyone if t.id not in elsewhere], assignee_value)
                or names.find(everyone, assignee_value))
     if not matches:
-        raise click.ClickException(
-            f"Assignee not found: '{assignee_value}'. Use a user/agent ID, name, @handle, email, or 'me'."
-        )
+        raise click.ClickException(names.not_found_message(assignee_value))
     if len(matches) > 1:
         # In the message, not printed: `chaotic mcp` calls this too, and its
         # stdout is the protocol channel (CHT-1951).
@@ -457,7 +474,9 @@ def cli(ctx, profile, json_output, yes):
 
     if ctx.invoked_subcommand is None:
         # No subcommand - check auth status and show appropriate message
-        if not has_credential():
+        from cli import session_identity
+
+        if not has_credential() and not session_identity.could_wake():
             console.print("\n[bold]Welcome to Chaotic![/bold]\n")
             console.print("To get started, run:\n")
             console.print("  [bold cyan]chaotic quickstart[/bold cyan]")
@@ -466,7 +485,7 @@ def cli(ctx, profile, json_output, yes):
             console.print("  [bold cyan]chaotic init[/bold cyan]")
             console.print("  [dim]Opens browser to authenticate and configure[/dim]\n")
         else:
-            # Authenticated - show status
+            # Authenticated, or `chaotic wake` is what signs in - show status
             return ctx.invoke(cli.commands["status"])
 
 

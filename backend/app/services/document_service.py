@@ -25,11 +25,15 @@ from app.oxyde_models.user import OxydeUser
 from app.enums import DocumentActivityType
 from app.schemas.document import (
     DocumentCommentCreate, DocumentCommentCreated, DocumentCommentResponse, DocumentCommentUpdate, DocumentCreate,
-    DocumentUpdate,
+    DocumentResponse, DocumentUpdate,
 )
+from app.schemas.issue import LabelResponse
 from app.services.notices import Deleted, Mentioned, tell, try_to_tell
 from app.services.principals import fill_principals
 from app.utils import ensure_utc
+
+# The longest title the schema takes.
+TITLE_MAX = 500
 
 # Type aliases for API compatibility
 Document = OxydeDocument
@@ -49,6 +53,43 @@ def comment_response(comment, author_name: str | None = None) -> DocumentComment
         created_at=ensure_utc(comment.created_at),
         updated_at=ensure_utc(comment.updated_at),
     )
+
+
+def document_response(doc, author_name: str | None = None) -> DocumentResponse:
+    """Build a DocumentResponse with author_name."""
+    return DocumentResponse(
+        id=doc.id,
+        team_id=doc.team_id,
+        author_id=doc.author_id,
+        author_name=author_name if author_name is not None else (doc.author and doc.author.name),
+        project_id=doc.project_id,
+        sprint_id=doc.sprint_id,
+        title=doc.title,
+        content=doc.content,
+        icon=doc.icon,
+        created_at=ensure_utc(doc.created_at),
+        updated_at=ensure_utc(doc.updated_at),
+        labels=[
+            LabelResponse(
+                id=label.id,
+                team_id=label.team_id,
+                name=label.name,
+                color=label.color,
+                description=label.description,
+                created_at=ensure_utc(label.created_at),
+            )
+            for label in (doc.labels or [])
+        ],
+    )
+
+
+async def announce(document: OxydeDocument, event: str, author_name: str | None = None) -> DocumentResponse:
+    """Show a document just created or updated to whoever is looking, once
+    it is saved, and return it as they see it."""
+    response = await fill_principals(document_response(document, author_name))
+    await websocket.broadcast_document_event(
+        document.team_id, event, response.model_dump(mode="json"), project_id=document.project_id)
+    return response
 
 
 class DocumentService:
@@ -304,7 +345,12 @@ class DocumentService:
         if sprint_id:
             qs = qs.filter(sprint_id=sprint_id)
         if search:
-            qs = qs.filter(title__icontains=search)
+            # Every word, in any order: a title is seldom remembered exactly.
+            words = dict.fromkeys(search.split())
+            if len(" ".join(words)) > TITLE_MAX:
+                return []  # more than any title holds, and too much for one query
+            for word in words:
+                qs = qs.filter(title__icontains=word)
         return await qs.join("author").prefetch("labels").order_by("-updated_at").offset(skip).limit(limit).all()
 
     async def get_linked_issues(self, document_id: str) -> list[OxydeIssue]:

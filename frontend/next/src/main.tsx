@@ -2,14 +2,23 @@ import '@fontsource-variable/inter/wght.css';
 import './style.css';
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Refusal, changed, changes, create, data, drafts, forget, isNew, isOpen, issueOf, start, toast, token, useData, write } from './data.ts';
+import { create } from './acts.ts';
+import { Refusal } from './changes.ts';
+import { changes, data, isNew, isOpen, issueOf } from './data.ts';
+import { changed, useData } from './redraw.ts';
+import { token } from './server.ts';
+import { toast } from './toasts.ts';
+import { forget, start } from './visit.ts';
+import { drafts, write } from './writing.ts';
 import { COMMANDS, matter, current, draft, keepDraft, onKey, onPointer, onRelease, targets } from './commands.tsx';
 import { Writing } from './editor.tsx';
 import { Desk } from './desk.tsx';
 import { IssueView, Properties } from './issue.tsx';
 import { SignIn, Unsaved } from './kept.tsx';
+import { AgentPage } from './agent.tsx';
+import { PaperPage } from './paper.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
-import { acted, inFront, arrive, go, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
+import { acted, inFront, arrive, go, home, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
 import type { Issue } from './types.ts';
 import { Icon, Keys, Menu, Toasts, within, once } from './ui.tsx';
 
@@ -20,12 +29,14 @@ function App() {
     useEffect(nextAsk);
     const w = where();
     const issue = w.view === 'issue' ? issueOf(w.key!) : null;
-    useEffect(() => { document.title = issue ? `${issue.identifier} ${issue.title}` : 'Chaotic'; }, [issue?.id, issue?.title]);
+    const paper = w.view === 'document' ? data.papers.get(w.key!) : null;
+    const agent = w.view === 'agent' ? data.known.get(w.key!)?.name : undefined;
+    useEffect(() => { document.title = issue ? `${issue.identifier} ${issue.title}` : paper?.title ?? agent ?? 'Chaotic'; }, [issue?.id, issue?.title, paper?.title, agent]);
     if (!data.ready) return null;
     return (
         <div className="app" data-side={screen.side || undefined}>
             {screen.side && <Side version={version} />}
-            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : <List key={screen.path} version={version} />}
+            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : w.view === 'agent' ? <AgentPage key={w.key} id={w.key!} /> : <List key={screen.path} version={version} />}
             {screen.draft && <Create />}
             {screen.prompt && <Ask key={screen.prompt.slot} prompt={screen.prompt} />}
             {screen.help && <Help />}
@@ -37,7 +48,7 @@ function App() {
 
 function Side({ version: _ }: { version: number }) {
     // An issue belongs to the list you came to it from.
-    const at = where(), w = at.view === 'issue' && screen.list ? where(screen.list.path) : at, p = project(), fresh = data.desk.filter((l) => l.part === 'needs').length;
+    const w = home(), p = project(), fresh = data.desk.filter((l) => l.part === 'needs').length;
     const news = p ? newIn(p) : 0;
     const item = (path: string, name: string, icon: React.ReactNode, on: boolean, n?: number, k?: string) => (
         <a href={path} aria-current={on || undefined} title={k && `${name}: ${k.replace(' ', ' then ')}`} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(path); }}>{icon}<span>{name}</span>{!!n && <em>{n}</em>}</a>
@@ -73,7 +84,7 @@ function IssuePage({ issue }: { issue: Issue | null }) {
     return (
         <main className="panel">
             <Bar title=""><button className="quiet crumb" onClick={leaveIssue}>{l?.title ?? project()?.name}</button><span className="note">›</span><span className="crumb">{issue?.identifier ?? where().key}</span><span className="gap" />
-                {l && n >= 0 && <><span className="note">{n + 1} of {l.ids.length}</span><button className="quiet tool" aria-label="Previous" title="Previous ( K )" disabled={n === 0} onClick={() => step(-1)}><Icon is="up" /></button><button className="quiet tool" aria-label="Next" title="Next ( J )" disabled={n === l.ids.length - 1} onClick={() => step(1)}><Icon is="down" /></button></>}
+                {l && n >= 0 && l.ids.length > 1 && <><span className="note">{n + 1} of {l.ids.length}</span><button className="quiet tool" aria-label="Previous" title="Previous ( K )" disabled={n === 0} onClick={() => step(-1)}><Icon is="up" /></button><button className="quiet tool" aria-label="Next" title="Next ( J )" disabled={n === l.ids.length - 1} onClick={() => step(1)}><Icon is="down" /></button></>}
                 <Tool id="details" icon="side" name="Details" k="mod+i" />
             </Bar>
             <div className="body">{issue ? <IssueView issue={issue} /> : <div className="empty"><b>There is no {where().key}</b><p>It may have been deleted, or be somewhere you cannot see.</p></div>}</div>
@@ -115,7 +126,7 @@ function Create() {
                 <textarea ref={title} className="name" rows={1} placeholder="Issue title" aria-label="Title" value={d.title} onChange={(e) => set({ title: e.target.value.replace(/\n/g, ' ') })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault(); (document.querySelector('.draft .prose') as HTMLElement)?.focus(); } }} />
                 <Writing key={again} value={d.description ?? ''} label="Description" hint="Add a description…" onChange={(md) => set({ description: md })} onSend={(how) => send(how === 'send+')} onEscape={shut} />
                 <div className="props"><Properties issue={d} on={subject} /></div>
-                <footer><span className="note">Tab past the text, then <Keys k="p" /> <Keys k="a" /> <Keys k="l" /> as anywhere, or <Keys k="mod+k" /></span><span className="gap" /><button className="main" onClick={() => send(false)}>Create issue <Keys k="mod+enter" /></button></footer>
+                <footer><span className="note"><Keys k="mod+k" /> and say it: “high bug”</span><span className="gap" /><button className="main" onClick={() => send(false)}>Create issue <Keys k="mod+enter" /></button></footer>
             </section>
         </div>
     );
@@ -157,7 +168,7 @@ const root = createRoot(document.getElementById('root')!);
 for (const is of ['keydown', 'mousedown', 'click', 'popstate']) addEventListener(is, acted, true);
 // A list that moves under a mouse at rest isn't.
 addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) acted(); }, true);
-addEventListener('popstate', arrive);
+addEventListener('popstate', () => arrive(true));
 for (const is of ['mouseup', 'dragend']) addEventListener(is, onRelease, true);
 addEventListener('keydown', pressed, true);
 addEventListener('keydown', onKey);
@@ -168,7 +179,7 @@ if (!token.get()) { void forget(); root.render(<SignIn said="" />); }
 else {
     root.render(<StrictMode><App /></StrictMode>);
     screen.path = location.pathname;
-    start().then(arrive, (e) => {
+    start().then(() => arrive(), (e) => {
         if (e instanceof Refusal && e.status === 401) { token.set(''); root.render(<SignIn said="" />); } else if (!data.ready) root.render(<SignIn said={e.message} />);
         else console.error(e);
     });

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { expectKeepsPace } from '../../testdata/run-away.ts';
 import { stripMarkdown } from './plain-text.js';
 
 describe('stripMarkdown (CHT-2048)', () => {
@@ -32,13 +33,12 @@ describe('stripMarkdown (CHT-2048)', () => {
 });
 
 describe('stripMarkdown review cases (PR #688)', () => {
-  it('stays fast on adversarial bodies', () => {
-    const start = Date.now();
-    stripMarkdown('\n'.repeat(80000));
-    stripMarkdown(' \n'.repeat(40000));
-    stripMarkdown('`'.repeat(40000));
-    stripMarkdown('*a'.repeat(40000));
-    expect(Date.now() - start).toBeLessThan(1000);
+  it.each(['\n', ' \n', '`', '*a', '[', '- '])('stays fast on a body of nothing but %j', (unit) => {
+    // Some rules look ahead to the end of a line from every mark on it, which
+    // is n * n at worst and fine for 2,000 characters. n * n * n is not.
+    expectKeepsPace((length) => () => {
+      for (let n = 0; n < 10; n++) stripMarkdown(unit.repeat(length / unit.length));
+    }, 120, 1920, { power: 2 });
   });
 
   it('reads only the start of a long body', () => {

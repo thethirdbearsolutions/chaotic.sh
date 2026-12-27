@@ -58,6 +58,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param sprintName 
  * @param commentId 
  * @param recipients 
+ * @param askedById 
  */
 @Serializable
 
@@ -121,7 +122,10 @@ data class IssueActivityFeedResponse (
     val commentId: kotlin.String? = null,
 
     @SerialName(value = "recipients")
-    val recipients: kotlin.collections.List<CommentRecipient>? = null
+    val recipients: kotlin.collections.List<CommentRecipient>? = null,
+
+    @SerialName(value = "asked_by_id")
+    val askedById: kotlin.String? = null
 
 ) {
 

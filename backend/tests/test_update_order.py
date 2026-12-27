@@ -126,6 +126,7 @@ async def test_a_close_that_files_the_ticket_and_empties_its_epic(world):
         "read issues",
         "read issues",
         "read ritual_attestations",
+        "read issues",
         "update issues: completed_at, parent_id, status, updated_at",
         "insert issue_activities STATUS_CHANGED",
         "insert issue_activities UPDATED",
@@ -136,6 +137,8 @@ async def test_a_close_that_files_the_ticket_and_empties_its_epic(world):
         "lock",
         "UPDATE issues SET",
         "commit",
+        "send issue updated",
+        "send activity created",
     ]
 
 
@@ -149,6 +152,7 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         "begin",
         "lock",
         "update ticket_limbo",
+        "read issues",
         "read issues",
         "update issues: assignee_id",
         "update issues: assignee_id, claimed_at, description, lease_expires_at, parent_id, status, title, updated_at",
@@ -171,14 +175,19 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
+        "send activity created",
         "begin",
         "lock",
         "UPDATE issues SET",
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
+        "send activity created",
         "begin",
         "lock",
+        "read issues",
+        "read issues",
+        "read projects",
         "read users",
         "read team_members",
         "read inbox_entries",
@@ -186,6 +195,8 @@ async def test_everything_an_edit_can_carry(world, test_team, agent_user):
         "read inbox_entries",
         "commit",
         "send inbox created",
+        "send issue updated",
+        "send activity created",
     ]
 
 
@@ -199,6 +210,7 @@ async def test_a_claim_ahead_of_its_review(world):
         "begin",
         "lock",
         "update ticket_limbo",
+        "read issues",
         "update issues: assignee_id",
         "update issues: assignee_id, claimed_at, lease_expires_at, status, updated_at",
         "update ritual_attestations",
@@ -210,6 +222,8 @@ async def test_a_claim_ahead_of_its_review(world):
         "commit",
         "update inbox_entries",
         "send activity intent_cleared",
+        "send issue updated",
+        "send activity created",
     ]
 
 
@@ -228,22 +242,21 @@ async def test_canceling_what_somebody_was_asked_about(world):
         "update ticket_limbo_blockers",
         "update ticket_limbo",
         "insert issue_activities INTENT_CANCELED",
+        "update inbox_entries",
+        "update inbox_entries",
         "commit",
+        "send inbox resolved",
+        "send inbox resolved",
         "send activity intent_canceled",
-        "begin",
-        "lock",
-        "read inbox_entries",
-        "update inbox_entries",
-        "update inbox_entries",
-        "commit",
-        "send inbox resolved",
-        "send inbox resolved",
         "begin",
         "lock",
         "UPDATE issues SET",
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
+        "send activity created",
+        "send issue updated",
+        "send activity created",
     ]
 
 
@@ -263,12 +276,16 @@ async def test_moving_the_last_open_ticket_to_another_parent(world):
         "insert issue_activities STATUS_CHANGED",
         "commit",
         "send issue updated",
+        "send activity created",
         "begin",
         "lock",
         "UPDATE issues SET",
         "commit",
         "begin",
         "lock",
+        "read issues",
+        "read issues",
+        "read projects",
         "read users",
         "read team_members",
         "read inbox_entries",
@@ -276,6 +293,8 @@ async def test_moving_the_last_open_ticket_to_another_parent(world):
         "read inbox_entries",
         "commit",
         "send inbox created",
+        "send issue updated",
+        "send activity created",
     ]
 
 
