@@ -11,7 +11,7 @@ import { showModal, closeModal, showToast, showApiError } from './ui.js';
 import { getCurrentTeam, getCurrentUser } from './state.js';
 import { registerActions } from './event-delegation.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
-import { getProjects } from './projects.js';
+import { getProjects, projectListState } from './projects.js';
 import { buildAssignees, updateAssigneeFilter } from './assignees.js';
 import { getMembers } from './teams.js';
 
@@ -169,7 +169,17 @@ export function renderAgents() {
  * Show the create agent modal
  */
 export function showCreateAgentModal() {
-  const projects = getProjects();
+  // The current team's projects, and only once they have loaded: a list
+  // still held from the team before a switch, or one that failed to load,
+  // is not "no projects" (CHT-482 review).
+  const { projects: loaded, teamId: listTeam, failedTeamId } = projectListState();
+  const teamId = getCurrentTeam()?.id;
+  const projects = listTeam === teamId ? loaded : [];
+  const noProjectsText = failedTeamId === teamId
+    ? 'This team\'s projects could not be loaded. Close this and try again, or leave Project-scoped unticked for a team-wide agent.'
+    : listTeam !== teamId
+      ? 'This team\'s projects are still loading. Close this and try again in a moment.'
+      : 'This team has no projects yet. Create one first to give an agent a project of its own, or untick Project-scoped for a team-wide agent.';
 
   document.getElementById('modal-title').textContent = 'Create Agent';
   document.getElementById('modal-content').innerHTML = `
@@ -203,7 +213,7 @@ export function showCreateAgentModal() {
           ? `<select id="agent-project">
           ${projects.map((p) => `<option value="${escapeAttr(p.id)}">${escapeHtml(p.name)}</option>`).join('')}
         </select>`
-          : `<p class="form-help" id="agent-project-none">This team has no projects yet. Create one first to scope an agent to it, or leave Project-scoped unticked for a team-wide agent.</p>`}
+          : `<p class="form-help" id="agent-project-none">${escapeHtml(noProjectsText)}</p>`}
       </div>
       <button type="submit" class="btn btn-primary">Create Agent</button>
     </form>
@@ -275,8 +285,17 @@ export async function handleCreateAgent(event) {
   // Asked for a project-scoped agent with no project to scope it to: never
   // fall back to a team-wide one, which can reach every project (CHT-482).
   if (projectScoped && !projectId) {
-    showToast('Choose a project for a project-scoped agent, or untick Project-scoped.', 'error');
+    showToast('A project-scoped agent needs a project. Untick Project-scoped for a team-wide one.', 'error');
     return false;
+  }
+  // A form opened before a team switch lists the other team's projects; the
+  // server takes the team from the project, so check it is this team's.
+  if (projectScoped) {
+    const { projects: loaded, teamId: listTeam } = projectListState();
+    if (listTeam !== teamId || !loaded.some((p) => p.id === projectId)) {
+      showToast('That project is not in this team. Close the form and open it again.', 'error');
+      return false;
+    }
   }
 
   try {

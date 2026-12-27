@@ -41,9 +41,15 @@ vi.mock('./event-delegation.js', () => ({
   registerActions: vi.fn(),
 }));
 
-vi.mock('./projects.js', () => ({
-  getProjects: vi.fn(() => []),
-}));
+// Whose projects the list holds, and whether loading them failed (CHT-482).
+const projectList = vi.hoisted(() => ({ teamId: 'team-1', failedTeamId: null }));
+vi.mock('./projects.js', () => {
+  const getProjects = vi.fn(() => []);
+  return {
+    getProjects,
+    projectListState: vi.fn(() => ({ projects: getProjects(), ...projectList })),
+  };
+});
 
 const mockUpdateAssigneeFilter = vi.fn();
 const mockBuildAssignees = vi.fn();
@@ -328,6 +334,7 @@ describe('showCreateAgentModal', () => {
       <div id="modal-content"></div>
     `;
     getProjects.mockReturnValue([{ id: 'proj-1', name: 'Test Project' }]);
+    setCurrentTeam({ id: 'team-1' });
   });
 
   it('sets modal title', () => {
@@ -369,14 +376,60 @@ describe('showCreateAgentModal', () => {
   });
 });
 
-describe('showCreateAgentModal with no projects (CHT-482)', () => {
-  it('says the team has no projects instead of an empty dropdown', () => {
+describe('showCreateAgentModal with no projects to offer (CHT-482)', () => {
+  beforeEach(() => {
     document.body.innerHTML = '<div id="modal-title"></div><div id="modal-content"></div>';
     getProjects.mockReturnValue([]);
+    setCurrentTeam({ id: 'team-1' });
+  });
+  afterEach(() => {
+    Object.assign(projectList, { teamId: 'team-1', failedTeamId: null });
+    setCurrentTeam(null);
+  });
+
+  function tickScoped() {
     showCreateAgentModal();
-    const content = document.getElementById('modal-content');
-    expect(content.querySelector('#agent-project')).toBeNull();
-    expect(content.textContent).toContain('This team has no projects yet');
+    const box = document.getElementById('agent-project-scoped');
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    return document.getElementById('agent-project-select');
+  }
+
+  it('says the team has no projects instead of an empty dropdown', () => {
+    const section = tickScoped();
+    expect(section.style.display).toBe('block');
+    expect(section.querySelector('#agent-project')).toBeNull();
+    expect(section.textContent).toContain('This team has no projects yet');
+  });
+
+  it('says the projects could not be loaded when that is what happened', () => {
+    projectList.failedTeamId = 'team-1';
+    expect(tickScoped().textContent).toContain('could not be loaded');
+  });
+
+  it('does not offer the previous team\'s projects while this team\'s load', () => {
+    projectList.teamId = 'team-0';
+    getProjects.mockReturnValue([{ id: 'other-team-project', name: 'Theirs' }]);
+    const section = tickScoped();
+    expect(section.querySelector('#agent-project')).toBeNull();
+    expect(section.textContent).toContain('still loading');
+  });
+
+  it('escapes a project id in its option', () => {
+    getProjects.mockReturnValue([{ id: '"><b id=x>', name: 'P' }]);
+    tickScoped();
+    expect(document.getElementById('x')).toBeNull();
+    expect(document.getElementById('agent-project').value).toBe('"><b id=x>');
+  });
+
+  it('the real empty form, submitted with Project-scoped ticked, makes no agent', async () => {
+    tickScoped();
+    document.body.insertAdjacentHTML('beforeend', '<input id="agent-name" value="Bot"><div id="agents-list"></div>');
+    document.getElementById('agent-name').value = 'Bot';
+    const result = await handleCreateAgent({ preventDefault: vi.fn() });
+    expect(result).toBe(false);
+    expect(api.createTeamAgent).not.toHaveBeenCalled();
+    expect(api.createProjectAgent).not.toHaveBeenCalled();
   });
 });
 
@@ -414,6 +467,7 @@ describe('handleCreateAgent', () => {
   });
 
   it('creates project agent when project-scoped', async () => {
+    getProjects.mockReturnValue([{ id: 'proj-1', name: 'P' }]);
     document.getElementById('agent-project-scoped').checked = true;
     const event = { preventDefault: vi.fn() };
     api.createProjectAgent.mockResolvedValue({ api_key: 'test-key-123' });
@@ -429,7 +483,18 @@ describe('handleCreateAgent', () => {
     expect(result).toBe(false);
     expect(api.createTeamAgent).not.toHaveBeenCalled();
     expect(api.createProjectAgent).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('untick Project-scoped'), 'error');
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('Untick Project-scoped'), 'error');
+  });
+
+  it('a form left open across a team switch cannot make the agent in the old team', async () => {
+    getProjects.mockReturnValue([{ id: 'proj-1', name: 'P' }]);
+    projectList.teamId = 'team-0'; // the list still holds the other team's projects
+    document.getElementById('agent-project-scoped').checked = true;
+    const result = await handleCreateAgent({ preventDefault: vi.fn() });
+    projectList.teamId = 'team-1';
+    expect(result).toBe(false);
+    expect(api.createProjectAgent).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('not in this team'), 'error');
   });
 
   it('shows API key after creation', async () => {
