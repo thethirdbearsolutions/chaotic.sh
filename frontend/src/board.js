@@ -17,6 +17,7 @@ import { getCurrentProject, getCurrentView, subscribe, getSelectedBoardIndex, se
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
 import { getProjects, formatEstimate, isOutOfScale } from './projects.js';
 import { lastResult, rememberResult, resultKey, sameResult } from './last-result.js';
+import { syncAllNavHrefs } from './router.js';
 
 // Board status configuration
 export const BOARD_STATUSES = [
@@ -57,28 +58,31 @@ function setBoardSprintChoice(value) {
 }
 
 /**
- * Fill the sprint picker from the project's sprints: every sprint, the
- * current one, then the open sprints and the closed ones by name. A choice
- * the list doesn't hold (a sprint of another project, or deleted) falls
- * back to every sprint. Returns the sprint id to ask for, or null.
+ * Fill the sprint picker with the choices the Issues list's Sprint filter
+ * offers, in its words: every sprint, none, the current one, then each
+ * sprint. A choice the list doesn't hold (another project's sprint, or one
+ * deleted) falls back to every sprint and leaves the address. Returns what
+ * to show: { sprintId } for one sprint, { noSprint: true }, { none: true }
+ * for the current sprint when none is active, or {} for every sprint.
  */
 export function fillSprintPicker(select, sprints, choice) {
     const active = sprints.find(s => s.status === 'active');
-    const open = sprints.filter(s => s.status !== 'completed');
-    const closed = sprints.filter(s => s.status === 'completed');
     const option = (value, text) => `<option value="${escapeAttr(value)}">${escapeHtml(text)}</option>`;
+    const label = (s) => s.status === 'active' ? ' (Active)' : s.status === 'completed' ? ' (Done)' : '';
     select.innerHTML = [
-        option('', 'All sprints'),
-        option('current', active ? `Current sprint (${active.name})` : 'Current sprint (none)'),
-        ...open.map(s => option(s.id, s.status === 'active' ? `${s.name} (active)` : s.name)),
-        ...closed.map(s => option(s.id, `${s.name} (closed)`)),
+        option('', 'All Sprints'),
+        option('no_sprint', 'No Sprint'),
+        option('current', active ? `Current Sprint (${active.name})` : 'Current Sprint (none running)'),
+        ...sprints.map(s => option(s.id, `${s.name}${label(s)}`)),
     ].join('');
-    const known = choice === '' || choice === 'current' || sprints.some(s => s.id === choice);
+    const known = ['', 'no_sprint', 'current'].includes(choice) || sprints.some(s => s.id === choice);
     const value = known ? choice : '';
+    if (!known) setBoardSprintChoice('');
     select.value = value;
     select.hidden = false;
-    if (value === 'current') return active ? active.id : null;
-    return value || null;
+    if (value === 'current') return active ? { sprintId: active.id } : { none: true };
+    if (value === 'no_sprint') return { noSprint: true };
+    return value ? { sprintId: value } : {};
 }
 
 /**
@@ -197,21 +201,26 @@ export async function loadBoard({ fromMemory = false } = {}) {
     try {
         const choice = boardSprintChoice();
         const picker = document.getElementById('board-sprint-filter');
-        let sprintId = null;
+        let shown = {};
         if (picker) {
             const sprints = await api.getSprints(projectId);
             if (requestId !== loadBoardRequestId) return;
-            sprintId = fillSprintPicker(picker, sprints, choice);
-            // The current sprint with none active shows nothing rather
-            // than every sprint, so the choice says what is on screen.
-            if (choice === 'current' && !sprintId) {
+            shown = fillSprintPicker(picker, sprints, choice);
+            // The current sprint with none running shows nothing rather
+            // than every sprint, and says why.
+            if (shown.none) {
                 boardIssues = [];
                 boardKey = key;
-                renderBoard();
+                if (board) board.innerHTML = renderEmptyState({
+                    icon: EMPTY_ICONS.board,
+                    heading: 'No sprint is running',
+                    description: 'This project has no active sprint. Pick another sprint above, or All Sprints.',
+                });
                 return;
             }
         }
-        const issues = await api.getIssues({ project_id: projectId, ...(sprintId ? { sprint_id: sprintId } : {}) });
+        let issues = await api.getIssues({ project_id: projectId, ...(shown.sprintId ? { sprint_id: shown.sprintId } : {}) });
+        if (shown.noSprint) issues = issues.filter(issue => !issue.sprint_id);
         if (requestId !== loadBoardRequestId) return; // a newer loadBoard() has since started — drop this stale response
 
         // Unchanged since the paint above: skip a second render.
@@ -472,6 +481,7 @@ registerActions({
     'board-sprint-change': (event, data, target) => {
         if (event.type !== 'change') return;
         setBoardSprintChoice(target.value);
+        syncAllNavHrefs(); // the List link carries the choice (CHT-467)
         loadBoard();
     },
     'board-card': (event, data, target) => {
