@@ -83,9 +83,30 @@ try {
     await press('Escape'); await press('Escape'); await press('Escape'); await want('and out to where you started', async () => p.url() === at || p.url());
     await press('g', 'c'); await p.keyboard.type('someday'); await press('Enter'); await want('G C finds one, with nobody in it', has(/^someday[\s\S]*Nobody is in this crew yet\./)); await want('and no empty chart', async () => await p.locator('.weeks').count() === 0 || 'there is one');
     await press('1'); await want('a key for tickets does nothing here, and says so', async () => /does nothing here/.test(await p.locator('.toasts').innerText()) || 'silence');
+    // One person alone is no crew to count.
+    await crew('solo', ['Bob']); await want('a crew just named is in the menu, unasked', has(/solo/, '.side'));
+    await press('g', 'c'); await p.keyboard.type('solo'); await press('Enter'); await want('a crew of one has its goals', has(/^solo[\s\S]*Tidy the example payloads/));
+    await want('and no chart or count of its own', async () => await p.locator('.weeks').count() === 0 && !/by this crew/.test(await text('.about-one')) || await text('.about-one'));
+    // Somebody gives it another name while you look.
+    await call('juniper', 'PATCH', `/teams/${seed.team}/crews/solo`, { name: 'alone' });
+    await want('the page goes with it', async () => p.url().endsWith('/next/crew/alone') && /^alone/.test(await text('.about-one')) || `${p.url()} ${await text('.about-one')}`, 30);
+
+    // As many as a crew may have, and many crews: the rest of the page stays within reach.
+    const everybody = roster.map((x) => x.user_id);
+    for (let n = everybody.length; n < 25; n++) everybody.push((await call('ada', 'POST', `/teams/${seed.team}/agents`, { name: `Helper ${n}` })).id);
+    await call('juniper', 'POST', `/teams/${seed.team}/crews`, { name: 'all-hands', people: everybody.slice(0, 25) });
+    for (let n = 0; n < 12; n++) await crew(`shift-${n + 1}`, ['Moss', 'Wren']);
+    await go('/next/crew/all-hands'); await want('a crew of 25', has(/^all-hands[\s\S]*Who’s in it/));
+    await want('others’ crews are a few names and a number', has(/also in [\w-]+, [\w-]+, [\w-]+ and \d+ more/, '.people'));
+    const within = () => p.evaluate(() => { const h = innerHeight, box = (q) => document.querySelector(q).getBoundingClientRect(), s = document.querySelector('.issue .scroll'); s.scrollTop = s.scrollHeight; return ['.panel', '.side .foot:last-child', '.about-one'].filter((q) => box(q).bottom > h).join(' '); });
+    await want('the page ends within the window, scrolled down, and the menu’s buttons are there', async () => (await within()) === '' || within());
+    await want('the last crew can be reached in the menu', async () => p.evaluate(() => { const all = document.querySelectorAll('.side .crew'), e = all[all.length - 1]; e.focus(); const r = e.getBoundingClientRect(); return r.bottom <= innerHeight || String(r.bottom); }));
+    await shot('crew-many');
     await go('/next/crew/nobody'); await want('one that isn’t there', has(/There is no crew called nobody/, '.empty'));
     await go('/next/crew/deliveries'); await want('by its address', has(/^deliveries[\s\S]*Sign every delivery/)); await press('Escape'); await want('there’s a way out', async () => p.url().endsWith('/next') || p.url());
     await go('/next/crew/deliveries'); await p.setViewportSize({ width: 820, height: 900 }); await wait(200);
     await want('nothing sticks out when it’s narrow', async () => await p.evaluate(() => { const s = document.querySelector('.issue .scroll'); return s.scrollWidth <= s.clientWidth; }) || 'it does'); await shot('crew-narrow');
+    await p.setViewportSize({ width: 390, height: 800 }); await wait(200);
+    await want('nor on a phone’s width with the menu open', async () => await p.evaluate(() => [...document.querySelectorAll('.goal .kid')].every((k) => k.scrollWidth <= k.clientWidth + 1 && k.querySelector('.title').clientWidth > 40)) || 'it does'); await shot('crew-phone');
 } catch (e) { bad++; console.log('BAD ', e.message); }
 clearTimeout(late); await browser.close(); console.log(bad ? `${bad} BAD` : 'all ok'); process.exit(bad ? 1 : 0);

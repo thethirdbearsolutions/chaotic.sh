@@ -16,7 +16,7 @@ import { Desk } from './desk.tsx';
 import { IssueView, Properties } from './issue.tsx';
 import { SignIn, Unsaved } from './kept.tsx';
 import { AgentPage } from './agent.tsx';
-import { CrewPage } from './crew.tsx';
+import { CrewPage, link } from './crew.tsx';
 import { PaperPage } from './paper.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
 import { acted, agentPath, cameFrom, crewPath, inFront, arrive, go, home, leaveIssue, nextAsk, openAgent, openCrew, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
@@ -66,6 +66,7 @@ function Side({ version: _ }: { version: number }) {
                 <button className="quiet" aria-label="Search" title="Search ( / )" onClick={() => show(COMMANDS.find((c) => c.id === 'search')!.run() as any)}><Icon is="search" /></button>
                 <button className="quiet" aria-label="New issue" title="New issue ( C )" onClick={() => draft()}><Icon is="edit" /></button>
             </header>
+            <div className="places">
             {item('/next', 'Desk', <Icon is="inbox" />, w.view === 'desk', fresh, 'G D')}
             {item('/next/mine', 'My issues', <Icon is="person" />, w.view === 'mine', undefined, 'G M')}
             {data.projects.map((x) => <section key={x.id}>
@@ -78,12 +79,12 @@ function Side({ version: _ }: { version: number }) {
             </section>)}
             {!!data.crews?.length && <section aria-label="Crews"><b className="project"><Icon is="people" />Crews</b>
                 {data.crews.map((c) => <div key={c.id}>
-                    <a href={crewPath(c.name)} className="crew" aria-current={(now.view === 'crew' && now.key === c.name) || undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); openCrew(c.name); }}><span>{c.name}</span>{crew !== c.name && <em>{c.people.slice(0, 4).map((m) => <Face key={m.user_id} id={m.user_id} size={14} />)}</em>}</a>
+                    <a {...link(crewPath(c.name), () => openCrew(c.name))} className="crew" aria-current={(now.view === 'crew' && now.key === c.name) || undefined}><span>{c.name}</span>{crew !== c.name && <em>{c.people.slice(0, 4).map((m) => <Face key={m.user_id} id={m.user_id} size={14} />)}</em>}</a>
                     {crew === c.name && c.people.map((m) => data.known.get(m.user_id)?.is_agent
-                        ? <a key={m.user_id} href={agentPath(m.user_id)} className="mate" aria-current={(now.view === 'agent' && now.key === m.user_id) || undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); openAgent(m.user_id); }}><Face id={m.user_id} size={16} /><span>{m.user?.name}</span></a>
+                        ? <a key={m.user_id} {...link(agentPath(m.user_id), () => openAgent(m.user_id))} className="mate" aria-current={(now.view === 'agent' && now.key === m.user_id) || undefined}><Face id={m.user_id} size={16} /><span>{m.user?.name}</span></a>
                         : <span key={m.user_id} className="mate"><Face id={m.user_id} size={16} /><span>{m.user?.name}</span></span>)}
                 </div>)}</section>}
-            <span className="gap" />
+            </div>
             {!data.live && <p className="note">Reconnecting…</p>}
             <button className="quiet foot" onClick={() => show(COMMANDS.find((c) => c.id === 'menu')!.run() as any)}>Commands <Keys k="mod+k" /></button>
             <button className="quiet foot" onClick={() => { screen.help = true; changed(); }}>Shortcuts <Keys k="?" /></button>

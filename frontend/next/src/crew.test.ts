@@ -25,7 +25,7 @@ it('each week counts what they finished in it, unless it’s open again', () => 
     expect(n).toEqual([0, 0, 0, 0, 0, 0, 1, 2]);
 });
 it('a goal has what they have in progress, what they finished, and how far everybody is', () => {
-    const under = { parent_id: 'e' }, w = world(epic('e'), issue('a', { ...under, status: 'in_progress', assignee_id: 'wren' }), issue('b', { ...under, status: 'in_progress', assignee_id: 'ada' }), issue('c', { ...under, status: 'done' }), issue('d', { ...under, status: 'done' }), issue('x', { ...under, status: 'canceled' }));
+    const under = { parent_id: 'e' }, w = world(epic('e'), issue('a', { ...under, status: 'in_progress', assignee_id: 'wren' }), issue('b', { ...under, status: 'in_progress', assignee_id: 'ada' }), issue('c', { ...under, status: 'done' }), issue('d', { ...under, status: 'done' }), issue('x', { ...under, status: 'canceled' }), epic('within', { ...under, status: 'done' }));
     const [g, ...rest] = goals(w, watch, work([start('a', 'ada', -2), start('b', 'wren', -1)], [finish('c', 'tern', -3, 'bob')]), NOW);
     expect(rest).toEqual([]);
     expect([g.epic!.id, g.of, g.done, g.doing.map((d) => [d.issue.id, d.who, d.start!.user_id]), g.did.map((d) => [d.issue.id, d.user_id, d.approved_by])]).toEqual(['e', 4, 2, [['a', 'wren', 'ada']], [['c', 'tern', ['bob']]]]);
@@ -52,6 +52,13 @@ it('a goal only one of them has, who is in another crew, gets a line at the end'
     const other = crew('night', 'wren', 'moss'), all = goals(w, watch, work([], []), NOW), { own, aside } = asides([watch, other], watch, all);
     expect(own.map((g) => g.epic!.id).sort()).toEqual(['alone', 'ours']);
     expect(aside.map((a) => [a.goal.epic!.id, a.who, a.crews.map((c) => c.name)])).toEqual([['theirs', 'wren', ['night']]]);
+    // What's under no goal is nobody else's, and with nothing else there'd be no goals at all.
+    const none = goals(world(doing('c', 'wren', 'nowhere'), doing('a', 'tern', 'nowhere')), watch, work([], []), NOW);
+    expect(asides([watch, other], watch, none).aside).toEqual([]);
+    const loose = goals(world(epic('ours'), issue('l', { status: 'in_progress', assignee_id: 'wren' }), doing('a', 'tern', 'ours')), watch, work([], []), NOW);
+    expect(asides([watch, other], watch, loose)).toEqual({ own: loose, aside: [] });
+    const only = goals(world(epic('theirs'), doing('c', 'wren', 'theirs')), watch, work([], []), NOW);
+    expect(asides([watch, other], watch, only)).toEqual({ own: only, aside: [] });
     // In a crew of two, one of them is half of it.
     const two = crew('two', 'wren', 'tern');
     expect(asides([two, other], two, all).aside).toEqual([]);

@@ -62,7 +62,8 @@ is `/next/crew/NAME`; `G C` goes there too. `src/crew.ts` decides what's on it.
 - A goal that only one of them works on, who is in another crew too, gets a line
   at the end and not a place of its own.
 - **Tickets they finished each week** is the crew together, eight weeks back.
-  There's no count for one person, and nothing says who is awake or idle.
+  There's no count for one person, so a crew of one has no chart, and nothing
+  says who is awake or idle.
 
 ## Changing many at once
 

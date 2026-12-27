@@ -10,6 +10,7 @@ from app.auth.authorize import authorize
 from app.auth.reach import confined_project_id
 from app.schemas.crew import CrewCreate, CrewResponse, CrewUpdate, CrewWork
 from app.services import crew_service, crew_work
+from app.websocket import broadcast_crew_event
 
 router = APIRouter()
 
@@ -26,6 +27,11 @@ async def _visible_crew(user, team_id: str, name: str):
     if crew is None:
         raise not_found("Crew not found")
     return crew
+
+
+async def _tell(crew, event: str) -> None:
+    """Only which crew: who may see its page differs, so whoever hears asks."""
+    await broadcast_crew_event(crew.team_id, event, {"id": crew.id}, project_id=None)
 
 
 async def _check_page(user, team_id: str, page_id: str | None) -> None:
@@ -57,6 +63,7 @@ async def create_crew(team_id: str, crew_in: CrewCreate, current_user: CurrentUs
         crew = await crew_service.create(team_id, crew_in)
     except crew_service.CrewRefused as e:
         raise _refused(e) from e
+    await _tell(crew, "created")
     return (await _shown(current_user, [crew]))[0]
 
 
@@ -77,7 +84,10 @@ async def get_crew_work(
     goal that is still open. Only tickets the caller can see."""
     crew = await _visible_crew(current_user, team_id, name)
     since = since or datetime.now(timezone.utc) - timedelta(weeks=8)
-    return await crew_work.of_crew(crew, since, confined_project_id(current_user))
+    try:
+        return await crew_work.of_crew(crew, since, confined_project_id(current_user))
+    except OverflowError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "since is out of range") from e
 
 
 @router.patch("/{team_id}/crews/{name}", response_model=CrewResponse)
@@ -100,6 +110,7 @@ async def update_crew(team_id: str, name: str, change: CrewUpdate, current_user:
         raise _refused(e) from e
     if changed is None:
         raise not_found("Crew not found")
+    await _tell(changed, "updated")
     return (await _shown(current_user, [changed]))[0]
 
 
@@ -113,3 +124,4 @@ async def disband_crew(team_id: str, name: str, current_user: CurrentUser) -> No
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Agents cannot disband a crew. Ask a person.")
     await authorize("crew.set")
     await crew_service.disband(crew)
+    await _tell(crew, "deleted")

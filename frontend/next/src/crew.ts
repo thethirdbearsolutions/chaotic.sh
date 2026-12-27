@@ -27,7 +27,7 @@ export function byWeek(w: Seen, work: Work, now = new Date()) {
 export interface Doing { issue: Issue; /** Whose it is; whoever started it, when it's nobody's. */ who: string | null; start?: Start }
 export interface Did extends Finish { issue: Issue }
 export interface Goal {
-    /** Null for tickets under no goal. */ epic: Issue | null; doing: Doing[]; did: Did[]; /** Of all its tickets, whoever's: those canceled don't count. */ of: number; done: number;
+    /** Null for tickets under no goal. */ epic: Issue | null; doing: Doing[]; did: Did[]; /** Of all its tickets, whoever's. Those canceled don't count, nor goals within it: nobody is told as having finished one. */ of: number; done: number;
 }
 /**
  * The goals they have tickets in. First those with something in progress, then
@@ -37,7 +37,7 @@ export interface Goal {
 export function goals(w: Seen, crew: Crew, work: Work, now = new Date()): Goal[] {
     const people = new Set(crew.people.map((p) => p.user_id)), starts = new Map(work.started.map((s) => [s.issue_id, s])), since = Date.parse(weeks(now)[0]);
     const by = new Map<string | null, Goal>(), all = new Map<string, { of: number; done: number }>();
-    for (const i of w.issues.values()) if (i.parent_id && i.status !== 'canceled') { const n = all.get(i.parent_id) ?? { of: 0, done: 0 }; n.of++; if (i.status === 'done') n.done++; all.set(i.parent_id, n); }
+    for (const i of w.issues.values()) if (i.parent_id && i.status !== 'canceled' && i.issue_type !== 'epic') { const n = all.get(i.parent_id) ?? { of: 0, done: 0 }; n.of++; if (i.status === 'done') n.done++; all.set(i.parent_id, n); }
     const goal = (i: Issue) => {
         const parent = i.parent_id ? w.issues.get(i.parent_id) : undefined, epic = parent?.issue_type === 'epic' ? parent : null, id = epic?.id ?? null;
         return by.get(id) ?? by.set(id, { epic, doing: [], did: [], of: 0, done: 0, ...(id ? all.get(id) : {}) }).get(id)!;
@@ -57,7 +57,8 @@ export function goals(w: Seen, crew: Crew, work: Work, now = new Date()): Goal[]
 export const alsoIn = (crews: readonly Crew[], who: string, not: string) => crews.filter((c) => c.id !== not && c.people.some((p) => p.user_id === who));
 /**
  * Goals only one of them has tickets in, and that one is in another crew too:
- * likelier that crew's than this one's, so each gets a line of its own. A crew of one or two is what they do.
+ * likelier that crew's than this one's, so each gets a line of its own. A crew of one or two is what they do,
+ * and where there'd be nothing else, they're this crew's goals after all.
  */
 export function asides(crews: readonly Crew[], crew: Crew, all: readonly Goal[]) {
     const own: Goal[] = [], aside: { goal: Goal; who: string; crews: Crew[] }[] = [];
@@ -65,7 +66,7 @@ export function asides(crews: readonly Crew[], crew: Crew, all: readonly Goal[])
         const hands = new Set([...g.doing.map((d) => d.who!), ...g.did.map((d) => d.user_id)]), [who] = hands, others = hands.size === 1 ? alsoIn(crews, who, crew.id) : [];
         if (g.epic && crew.people.length > 2 && others.length) aside.push({ goal: g, who, crews: others }); else own.push(g);
     }
-    return { own, aside };
+    return own.length ? { own, aside } : { own: [...all], aside: [] };
 }
 /** The first thing a document says: not its headings, lists or pictures. */
 export function opening(md: string | null, most = 320) {

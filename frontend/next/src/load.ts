@@ -16,7 +16,13 @@ export const load = {
         changes.takeAll('issue', await api<Issue[]>('GET', `/issues?team_id=${data.team.id}&limit=20000`), asked, () => true);
     },
     async people() { data.people = new Map((await api<Person[]>('GET', `/teams/${data.team.id}/roster`)).map((p) => [p.user_id, p])); },
-    async crews() { data.crews = await api<Crew[]>('GET', `/teams/${data.team.id}/crews`); },
+    async crews() {
+        const asked = changes.ask(), all = await api<Crew[]>('GET', `/teams/${data.team.id}/crews`);
+        // Asked twice at once, the later answer counts, whichever came first.
+        if (asked < (newestAsked.get('crews') ?? 0)) return;
+        newestAsked.set('crews', asked);
+        data.crews = all;
+    },
     async labels() { data.labels = (await api<Label[]>('GET', `/teams/${data.team.id}/labels?limit=1000`)).sort((a, b) => a.name.localeCompare(b.name)); },
     /** Your notices and what waits for approval, together: an entry goes when its question has been answered. */
     async needs() {
@@ -156,12 +162,14 @@ export async function loadGiven(ids: string[]) {
     learned();
     return lost;
 }
-/** What a crew has done, and who's in it now. */
-export async function loadCrew(name: string) {
+/** What a crew has done, and who's in it now unless only their work moved on. */
+export async function loadCrew(name: string, news = false) {
     const key = `crew ${name}`, asked = changes.ask(), late = () => asked < (newestAsked.get(key) ?? 0);
     try {
-        const [work] = await Promise.all([api<Work>('GET', `/teams/${data.team.id}/crews/${encodeURIComponent(name)}/work?since=${encodeURIComponent(weeks()[0])}`).catch(orNull), load.crews()]);
+        const [work] = await Promise.all([api<Work>('GET', `/teams/${data.team.id}/crews/${encodeURIComponent(name)}/work?since=${encodeURIComponent(weeks()[0])}`).catch(orNull), news ? null : load.crews()]);
         if (late()) return;
+        // It got this name, or was named, between the two questions.
+        if (!work && data.crews?.some((c) => c.name === name)) throw new Error(`no work of ${name} yet`);
         newestAsked.set(key, asked);
         data.work.set(name, work);
         data.unread.delete(key);
