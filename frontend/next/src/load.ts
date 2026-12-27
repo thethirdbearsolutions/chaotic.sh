@@ -131,7 +131,7 @@ export async function loadLog(id: string, news = false) {
             for (const a of some) rows.set(a.id, a);
             from = some.length < size ? '' : some.at(-1)!.created_at;
             // It goes on where what we have begins.
-            if (from && had?.rows.some((a) => rows.has(a.id))) { for (const a of had.rows) if (a.created_at < from) rows.set(a.id, a); from = had.from; break; }
+            if (from && had?.rows.some((a) => rows.has(a.id))) { for (const a of had.rows) if (a.created_at <= from && !rows.has(a.id)) rows.set(a.id, a); from = had.from; break; }
             if (!from || Date.parse(from) < week) break;
         }
         if (late()) return;
@@ -140,6 +140,19 @@ export async function loadLog(id: string, news = false) {
         data.unread.delete(`log ${id}`);
         learned();
     } catch (e) { if (late()) return; data.unread.add(`log ${id}`); unheard(e); changed(); throw e; }
+}
+/** Who gave these tickets to whom, a few at a time. What's learned is kept: what happens from now on is in the logbook. Answers how many couldn't be read. */
+export async function loadGiven(ids: string[]) {
+    const left = ids.filter((id) => !data.given.has(id));
+    let lost = 0;
+    await Promise.all([1, 2, 3].map(async () => {
+        for (let id = left.pop(); id; id = left.pop()) {
+            const on = id;
+            await api<Activity[]>('GET', `/issues/${on}/activities?limit=200`).then((all) => data.given.set(on, all.filter((a) => a.activity_type === 'assigned')), (e) => { lost++; unheard(e); });
+        }
+    }));
+    learned();
+    return lost;
 }
 /** Who looks after what. Worth having, and nothing waits for it. */
 export async function loadParts() {

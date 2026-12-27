@@ -1,14 +1,14 @@
 /** One agent: what's written down about it, and what it asked you. */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { answerOn } from './acts.ts';
-import { between, finished, helped, inReview, lastWords, onItsPlate, startedAt, thisWeek, unanswered, underWay, wanted, type Question } from './agent.ts';
+import { between, finished, helped, inReview, lastWords, onItsPlate, perhaps, startedAt, thisWeek, unanswered, underWay, wanted, type Question } from './agent.ts';
 import { current, scroll } from './commands.tsx';
 import { data } from './data.ts';
 import { byName } from './desk.ts';
 import { Prose, Writing, type Hand } from './editor.tsx';
 import { who } from './issue.tsx';
 import { Bar } from './list.tsx';
-import { loadLog, loadParts, loadThread } from './load.ts';
+import { loadGiven, loadLog, loadParts, loadThread } from './load.ts';
 import { called } from './paper.tsx';
 import { derive } from './redraw.ts';
 import { cameFrom, land, leavePaper, openIssue, pathOf, screen } from './screen.ts';
@@ -28,7 +28,10 @@ export function AgentPage({ id }: { id: string }) {
     // What it said last, when it started, and whether you've answered are in the tickets' own threads. Each is asked for once; what's new in it comes by itself.
     const all = derive(`wanted ${id}`, () => wanted(data, id)), need = all.slice(0, 40), wants = [...need].sort().join();
     useEffect(() => { const { had } = tries.current; for (const on of wants.split(',')) if (on && had.get(on) !== data.caught) { had.set(on, data.caught); keep(() => loadThread(on)); } }, [wants, data.caught]);
-    const unsure = !!log && (all.length > need.length || need.some((on) => data.unread.has(on)));
+    // A question from before its logbook begins may be on another ticket of yours. Ask only who gave you each.
+    const older = derive(`perhaps ${id}`, () => perhaps(data, id)), look = older.slice(0, 150), [missed, setMissed] = useState(0), begun = !!log?.from;
+    useEffect(() => { let over = false; if (begun) void loadGiven(look).then((n) => { if (!over) setMissed(n); }); return () => { over = true; }; }, [begun, data.caught]);
+    const unsure = !!log && (missed > 0 || older.length > look.length || need.length < all.length || need.some((on) => data.unread.has(on)));
     // No ticket is in front of you here, so no key may be about one.
     current.ids = []; current.fit = []; current.move = (d) => scroll(80 * d);
     const nobody = !it && !!log;

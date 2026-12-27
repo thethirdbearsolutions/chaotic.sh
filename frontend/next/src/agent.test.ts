@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { between, finished, helped, inReview, onItsPlate, startedAt, thisWeek, unanswered, underWay, wanted, weekStart, type Seen } from './agent.ts';
+import { between, finished, helped, inReview, onItsPlate, perhaps, startedAt, thisWeek, unanswered, underWay, wanted, weekStart, type Seen } from './agent.ts';
 import type { Comment, Did, Issue } from './types.ts';
 
 const at = (h: number) => new Date(Date.parse('2026-03-04T12:00:00Z') + h * 3600e3).toISOString();
@@ -14,7 +14,7 @@ function world(issues: Issue[], rows: Did[], x: { comments?: Comment[]; threads?
     const comments = new Map<string, Comment[]>();
     for (const c of x.comments ?? []) comments.set(c.issue_id, [...(comments.get(c.issue_id) ?? []), c]);
     const log = (id: string) => ({ rows: rows.filter((r) => r.user_id === id).sort((a, b) => b.created_at.localeCompare(a.created_at)), from: x.from ?? '' });
-    return { me: 'ada', issues: new Map(issues.map((i) => [i.id, i])), comments, activity: new Map((x.threads ?? []).map((t) => [t, rows.filter((r) => r.issue_id === t)])), logs: new Map([['wren', log('wren')], ['ada', log('ada')]]) };
+    return { me: 'ada', given: new Map(), issues: new Map(issues.map((i) => [i.id, i])), comments, activity: new Map((x.threads ?? []).map((t) => [t, rows.filter((r) => r.issue_id === t)])), logs: new Map([['wren', log('wren')], ['ada', log('ada')]]) };
 }
 const ids = (all: Issue[]) => all.map((i) => i.id);
 
@@ -130,10 +130,11 @@ it('a question from before its logbook begins is found in the ticket’s own his
     const w = world([issue('a', yours), issue('b', { assignee_id: 'ada', status: 'done' })], [hand('a', -200)], { threads: ['a'], comments: [comment('wren', 'a', 'Which?', -200)], from: at(-50) });
     const cut = { ...w, logs: new Map([['wren', { rows: [], from: at(-50) }]]) };
     expect(unanswered(cut, 'wren')).toHaveLength(1);
-    // And until that history is here, it's asked for.
+    // Until its history is here, it's asked who gave it to you, and then for the rest.
     const none = { ...cut, activity: new Map(), comments: new Map() };
-    expect(wanted(none, 'wren')).toEqual(['a']);
-    expect(wanted({ ...none, logs: new Map([['wren', { rows: [], from: '' }]]) }, 'wren')).toEqual([]);
+    expect([perhaps(none, 'wren'), wanted(none, 'wren')]).toEqual([['a'], []]);
+    expect(wanted({ ...none, given: new Map([['a', [hand('a', -200)]]]) }, 'wren')).toEqual(['a']);
+    expect(perhaps({ ...none, logs: new Map([['wren', { rows: [], from: '' }]]) }, 'wren')).toEqual([]);
 });
 it('an answer on its way counts, by a clock that runs behind too', () => {
     const w = world([issue('a', yours)], [hand('a', -2)], { threads: ['a'], comments: [comment('wren', 'a', 'Which?', -2), { ...comment('ada', 'a', 'This.', -2.1), unsent: true }] });
@@ -153,4 +154,12 @@ it('whose ticket it was then is what counts, where that’s known', () => {
 it('a question and its answer are between the two of you, though the ticket changed hands in the middle', () => {
     const w = world([issue('a', yours)], [hand('a', -2, { old_value: 'wren' })], { threads: ['a'], comments: [comment('wren', 'a', 'Which?', -2.01), comment('ada', 'a', 'This.', -1)] });
     expect(between(w, 'wren')[0].said.map((s) => s.text)).toEqual(['Which?', 'This.']);
+});
+it('what it said once you’d passed the ticket on was for whoever had it', () => {
+    const rows = [hand('a', -9, { old_value: 'wren' }), did('ada', 'a', 'assigned', -5, { old_value: 'ada', new_value: 'bob' })];
+    const w = world([issue('a', { assignee_id: 'bob' })], rows, { threads: ['a'], comments: [comment('wren', 'a', 'Which?', -9.1), comment('ada', 'a', 'This.', -8), comment('wren', 'a', 'Bob, this is for you.', -2)] });
+    expect(between(w, 'wren')[0].said.map((s) => s.text)).toEqual(['Which?', 'This.']);
+});
+it('an approved close from before it was written down whose it was is nobody’s', () => {
+    expect(finished(world([issue('a', { status: 'done' })], [to('wren', 'a', 'done', -2), did('wren', 'a', 'ritual_approved', -2)]), 'wren')).toEqual([]);
 });

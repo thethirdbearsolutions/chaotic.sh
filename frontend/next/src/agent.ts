@@ -11,7 +11,7 @@ import { plain, priorityRank } from './words.ts';
 export interface Seen {
     me: string; issues: ReadonlyMap<string, Issue>; comments: ReadonlyMap<string, Comment[]>;
     /** A ticket's own history, for those we've asked about. */ activity: ReadonlyMap<string, Activity[]>;
-    logs: ReadonlyMap<string, Logbook>;
+    logs: ReadonlyMap<string, Logbook>; /** Only who gave it to whom, for tickets where that was all we asked. */ given: ReadonlyMap<string, Activity[]>;
 }
 const HOUR = 3600e3;
 const open = (i: Issue) => i.status !== 'done' && i.status !== 'canceled';
@@ -43,13 +43,16 @@ export const onItsPlate = (w: Seen, id: string) => given(w, id, (i) => i.status 
 /** Moved to done by it, and still done. Whoever has the ticket now, and whoever had it then, doesn't matter. */
 export function finished(w: Seen, id: string): { issue: Issue; at: string }[] {
     const seen = new Set<string>(), out: { issue: Issue; at: string }[] = [];
+    // Before a close said whose it was, one that waited for approval was only the approver's. Then it isn't known whose it is.
+    const approvals = rows(w, id).filter((a) => a.activity_type === 'ritual_approved');
+    const unknown = (a: Did) => !a.asked_by_id && approvals.some((x) => x.issue_id === a.issue_id && Math.abs(Date.parse(x.created_at) - Date.parse(a.created_at)) < 10_000);
     for (const a of [...rows(w, id)].sort(newest)) {
         const issue = a.issue_id ? w.issues.get(a.issue_id) : undefined;
         if (a.activity_type !== 'status_changed' || a.new_value !== 'done' || whose(a) !== id || !issue || issue.issue_type === 'epic' || seen.has(issue.id)) continue;
         seen.add(issue.id);
         // Reopened, and finished again by somebody else: that's theirs.
         const again = issue.completed_at && Date.parse(issue.completed_at) - Date.parse(a.created_at) > 60_000;
-        if (issue.status === 'done' && !again) out.push({ issue, at: a.created_at });
+        if (issue.status === 'done' && !again && !unknown(a)) out.push({ issue, at: a.created_at });
     }
     return out;
 }
@@ -61,12 +64,12 @@ export function thisWeek(w: Seen, id: string, from = weekStart()) {
 export const lastWords = (w: Seen, id: string, issue: string) => [...(w.comments.get(issue) ?? [])].filter((c) => c.author_id === id).sort(newest)[0];
 
 // ---- what it asked you -----------------------------------------------------------------
-const yours = (w: Seen) => [...w.issues.values()].filter((i) => i.assignee_id === w.me && open(i) && i.issue_type !== 'epic');
+const yours = (w: Seen) => [...w.issues.values()].filter((i) => i.assignee_id === w.me && open(i));
 /** Tickets it handed to you that you still have, as its logbook has it, or the ticket's own history. */
 const handed = (w: Seen, id: string) => {
     const at = new Map<string, string>(), look = (on: string | null, all: readonly Activity[]) => { for (const a of all) if (a.user_id === id && a.activity_type === 'assigned' && a.new_value === w.me && on && a.created_at > (at.get(on) ?? '')) at.set(on, a.created_at); };
     for (const a of rows(w, id)) look(a.issue_id, [a]);
-    return yours(w).flatMap((issue) => { look(issue.id, w.activity.get(issue.id) ?? []); return at.has(issue.id) ? [{ issue, at: at.get(issue.id)! }] : []; });
+    return yours(w).flatMap((issue) => { look(issue.id, w.activity.get(issue.id) ?? w.given.get(issue.id) ?? []); return at.has(issue.id) ? [{ issue, at: at.get(issue.id)! }] : []; });
 };
 /** Said to somebody else, by name. */
 const elsewhere = (c: { recipients?: { id: string }[] }, to: string) => !!c.recipients?.length && !c.recipients.some((r) => r.id === to);
@@ -87,11 +90,9 @@ export function unanswered(w: Seen, id: string): Question[] {
     }).sort((a, b) => a.words[0].created_at.localeCompare(b.words[0].created_at));
 }
 /** Tickets whose threads this page wants, the most needed first: what may be a question, what's under way, what you talked on. */
-export function wanted(w: Seen, id: string) {
-    // Its logbook doesn't go back all the way, so a question may be on any ticket of yours.
-    const more = w.logs.get(id)?.from ? yours(w).sort((a, b) => b.updated_at.localeCompare(a.updated_at)) : [];
-    return [...new Set([...handed(w, id).map((h) => h.issue.id), ...underWay(w, id).map((i) => i.id), ...between(w, id).map((t) => t.issue.id), ...more.map((i) => i.id)])];
-}
+export const wanted = (w: Seen, id: string) => [...new Set([...handed(w, id).map((h) => h.issue.id), ...underWay(w, id).map((i) => i.id), ...between(w, id).map((t) => t.issue.id)])];
+/** Where its logbook doesn't go back all the way, it may have given you any of these before that. */
+export const perhaps = (w: Seen, id: string) => (w.logs.get(id)?.from ? yours(w).filter((i) => !w.activity.has(i.id) && i.created_at < w.logs.get(id)!.from).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map((i) => i.id) : []);
 
 // ---- others' tickets ---------------------------------------------------------------------
 const WORK = ['in_progress', 'in_review', 'done'];
@@ -120,21 +121,17 @@ export function helped(w: Seen, id: string): Helped[] {
 
 // ---- the two of you ------------------------------------------------------------------------
 export interface Spoken { id: string; by: string; text: string; at: string }
-/** Who had a ticket then, as its history has it, if we have that. */
-function holder(w: Seen, i: Issue, at: string) {
-    const moves = (w.activity.get(i.id) ?? []).filter((a) => ['assigned', 'unassigned'].includes(a.activity_type)), next = moves.filter((a) => a.created_at > at).sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
-    return next ? next.old_value : i.assignee_id;
-}
-/** When one of you first gave it to the other. What's said on it from just before then is between the two of you. */
-function handover(w: Seen, id: string, i: Issue) {
-    const all = [...rows(w, id), ...rows(w, w.me)].filter((a) => a.issue_id === i.id).concat((w.activity.get(i.id) ?? []) as Did[]);
-    const at = all.filter((a) => a.activity_type === 'assigned' && ((a.user_id === id && a.new_value === w.me) || (a.user_id === w.me && a.new_value === id))).map((a) => Date.parse(a.created_at));
-    return at.length ? Math.min(...at) - HOUR : Infinity;
+/** Who had a ticket then, who gave it to them, and who was given it next and by whom: as far as we know its history. */
+function then(w: Seen, id: string, i: Issue, at: string) {
+    const known = w.activity.get(i.id) ?? [id, w.me].flatMap((x) => rows(w, x).filter((a) => a.issue_id === i.id));
+    const moves = known.filter((a) => ['assigned', 'unassigned'].includes(a.activity_type)).sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const before = moves.findLast((a) => a.created_at <= at), next = moves.find((a) => a.created_at > at);
+    return { had: next ? next.old_value : before ? before.new_value : i.assignee_id, from: before?.user_id, next };
 }
 /**
  * The tickets on which one of you last wrote to the other, the newest at the
  * end. Written to somebody: it mentions them, or it mentions nobody and the
- * ticket was theirs.
+ * ticket was theirs, came from them, or was given to them just after.
  */
 export function between(w: Seen, id: string, tickets = 2, lines = 3): { issue: Issue; said: Spoken[] }[] {
     type Line = Spoken & { recipients?: { id: string }[]; unsent?: boolean };
@@ -146,9 +143,14 @@ export function between(w: Seen, id: string, tickets = 2, lines = 3): { issue: I
     return [...by].flatMap(([on, all]) => {
         const issue = w.issues.get(on), other = (s: Line) => (s.by === id ? w.me : id);
         if (!issue) return [];
-        const said = [...all.values()].filter((s) => !elsewhere(s, other(s))).sort(order);
-        const gave = handover(w, id, issue);
-        return said.some((s) => !!s.recipients?.length || Date.parse(s.at) >= gave || holder(w, issue, s.at) === other(s)) ? [{ issue, said: said.slice(-lines) }] : [];
+        const known = [...all.values()].sort(order).map((s) => ({ s, t: then(w, id, issue, s.at) }));
+        const to = ({ s, t }: typeof known[0]) => !!s.recipients?.length || t.had === other(s) || (t.had === s.by && t.from === other(s))
+            || (t.next?.user_id === s.by && t.next.new_value === other(s) && Date.parse(t.next.created_at) - Date.parse(s.at) < HOUR);
+        // Straight after being called by name, it's the answer to that.
+        const answers = ({ s }: typeof known[0], n: number) => { const l = known[n - 1]?.s; return !!l && l.by !== s.by && !!l.recipients?.some((r) => r.id === s.by); };
+        // What was said while somebody else had it was for them, unless it names one of you.
+        const said = known.filter((k, n) => !elsewhere(k.s, other(k.s)) && (to(k) || answers(k, n) || !k.t.had || k.t.had === k.s.by));
+        return said.some(to) ? [{ issue, said: said.map((k) => k.s).slice(-lines) }] : [];
     }).sort((a, b) => order(a.said.at(-1)!, b.said.at(-1)!)).slice(-tickets)
         .map((t) => ({ issue: t.issue, said: t.said.map(({ id: x, by: b, text, at }) => ({ id: x, by: b, text: plain(text), at })) }));
 }

@@ -40,9 +40,12 @@ others' tickets, and what you last said to each other. It never says what an
 agent is doing now, or that it's waiting: Chaotic doesn't know.
 
 - **Finished** is what it moved to done itself, whoever has the ticket. A close
-  that waited for approval is its own too, not the approver's.
+  that waited for approval is its own too, not the approver's. Closes from before the server
+  wrote down whose they were (CHT-2653) are nobody's.
 - **Not answered yet** is only what it wrote as it handed you a ticket, or since,
   with nothing from you after it. A question asked any other way isn't there.
+  Where its logbook begins later than your tickets, those are asked who gave
+  them to you, up to 150; if that isn't all, the page says so.
 - **What it did on others' tickets** has approvals given in Chaotic. Reviews done
   elsewhere aren't written down here.
 - It reads back to Monday, at most 1,000 things. "Or more" means there was more.

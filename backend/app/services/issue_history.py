@@ -179,7 +179,7 @@ async def list_team_activities(
     if user_id and with_asked:
         # Apart, for one query with OR reads the whole team's history.
         theirs.append((
-            " AND ia.asked_by_id = ? AND ia.user_id != ? AND ia.issue_id IN"
+            " AND ia.asked_by_id = ? AND ia.user_id IS NOT ? AND ia.issue_id IN"
             " (SELECT o.issue_id FROM issue_activities o WHERE o.user_id = ? AND o.activity_type = ?)",
             [user_id, user_id, user_id, ActivityType.INTENT_OPENED.name],
         ))

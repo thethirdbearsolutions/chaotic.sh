@@ -34,7 +34,7 @@ export function PaperPage({ id }: { id: string }) {
             <Bar title=""><button className="quiet crumb" title="Back ( Escape )" onClick={leavePaper}>{called(cameFrom())}</button><span className="note">›</span><span className="crumb">Document</span><span className="gap" />
                 {!!paper && contents(body(paper)) && <Tool id="details" icon="side" name="Contents" k="mod+i" />}
             </Bar>
-            <div className="body">{paper ? <Read key={screen.redraw} paper={paper} lost={lost} /> : <div className="empty">{paper === null ? <><b>There is no document here</b><p>It may have been deleted, or be somewhere you cannot see.</p></> : lost ? <p role="alert">This document could not be loaded. Trying again…</p> : <p className="loading">Loading…</p>}</div>}</div>
+            <div className="body">{paper ? <Read paper={paper} lost={lost} /> : <div className="empty">{paper === null ? <><b>There is no document here</b><p>It may have been deleted, or be somewhere you cannot see.</p></> : lost ? <p role="alert">This document could not be loaded. Trying again…</p> : <p className="loading">Loading…</p>}</div>}</div>
         </main>
     );
 }
@@ -63,7 +63,7 @@ function Read({ paper: p, lost }: { paper: Paper; lost: boolean }) {
                 {lost && <p className="note" role="alert">What’s new here could not be loaded. Trying again…</p>}
                 <div className="paper">{text.trim() ? <Prose md={text} /> : <p className="note">There’s nothing in it yet.</p>}</div>
                 {tickets.length > 0 && <section className="kids"><h2>Linked issues</h2>{tickets.map((i) => <Row key={i.id} issue={i} onClick={() => openIssue(i.id, { ids: tickets.map((x) => x.id), title: p.title })} />)}</section>}
-                <section className="thread"><h2>Comments</h2>{said.map((c) => <Remark key={c.id} said={c} />)}<Answer id={p.id} /></section>
+                <section className="thread"><h2>Comments</h2>{said.map((c) => <Remark key={c.id} said={c} />)}<Answer key={screen.redraw} id={p.id} /></section>
             </div></div>
         </article>
     );
