@@ -31,6 +31,7 @@ export const PriorityIcon = memo(({ is }: { is: Priority }) => {
 });
 const LINES = {
     inbox: 'M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5v2.2c0 1 .8 1.8 1.8 1.8h7.4c1 0 1.8-.8 1.8-1.8V9.5L11.8 3.6c-.2-.7-.8-1.1-1.4-1.1H5.6c-.6 0-1.2.4-1.4 1.1Z',
+    people: 'M6 7.5a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8ZM1.5 13.3c.2-2.2 2-3.6 4.5-3.6s4.3 1.4 4.5 3.6M10.3 2.9a2.3 2.3 0 0 1 0 4.4M12.2 10c1.4.5 2.2 1.7 2.3 3.3',
     person: 'M8 7.5a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2ZM3 13.7c.3-2.4 2.3-3.9 5-3.9s4.7 1.5 5 3.9',
     page: 'M9.5 2.5H5.3c-1 0-1.8.8-1.8 1.8v7.4c0 1 .8 1.8 1.8 1.8h5.4c1 0 1.8-.8 1.8-1.8V5.5l-3-3ZM6 8h4M6 10.7h4',
     list: 'M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01', triage: 'M8 2.5v6.7M5.3 6.6 8 9.3l2.7-2.7M2.5 10v1.7c0 1 .8 1.8 1.8 1.8h7.4c1 0 1.8-.8 1.8-1.8V10',
@@ -57,6 +58,11 @@ const Drawn = memo(({ name, title, agent, size }: { name: string; title: string;
 /** Somebody's name where it's printed. An agent's leads to its page. */
 export const Name = ({ id, children }: { id?: string | null; children: React.ReactNode }) => id && data.known.get(id)?.is_agent
     ? <a className="named" href={agentPath(id)} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openAgent(id); }}>{children}</a> : <>{children}</>;
+/** The first few, and the rest when you ask. */
+export function Some<T>({ of, most, children }: { of: T[]; most: number; children: (x: T) => React.ReactNode }) {
+    const [every, setEvery] = useState(false);
+    return <>{(every ? of : of.slice(0, most)).map(children)}{of.length > most && <button className="quiet" onClick={() => setEvery(!every)}>{every ? 'Show fewer' : `Show all ${of.length}`}</button>}</>;
+}
 export const Dot = ({ c }: { c: string }) => <span className="dot" style={{ background: c }} />;
 export const Keys = ({ k }: { k?: string }) => k ? <span className="keys">{k.split(' ').map((part, i) => <kbd key={i}>{pretty(part)}</kbd>)}</span> : null;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);

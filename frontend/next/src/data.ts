@@ -11,7 +11,7 @@ import { createKinds, type How } from './kinds.ts';
 import { everybody, type Known } from './known.ts';
 import { createOutbox } from './outbox.ts';
 import { derive, groupBy, learned } from './redraw.ts';
-import type { Activity, Aside, Comment, Decision, Entry, FileOn, Issue, Label, Logbook, Paper, Part, Person, Project, Said, Sprint, Tie } from './types.ts';
+import type { Activity, Aside, Comment, Crew, Decision, Entry, FileOn, Issue, Label, Logbook, Paper, Part, Person, Project, Said, Sprint, Tie, Work } from './types.ts';
 
 /** Told by what's built on this: `news.ts` puts things into words, `load.ts` asks for what a change makes different. */
 const nobody = (what: string) => console.error(`Nobody hears of ${what}: its file isn’t loaded.`);
@@ -51,7 +51,7 @@ export const data = {
     caught: 0, /** Threads that could not be loaded. */ unread: new Set<string>(), me: '', team: { id: '', name: '' }, teams: [] as { id: string; name: string }[],
     projects: [] as Project[], people: new Map<string, Person>(), labels: [] as Label[],
     activity: new Map<string, Activity[]>(), /** Files on a ticket; null when they couldn't be asked for. */ files: new Map<string, FileOn[] | null>(),
-    /** What those whose page you've opened did, and you. */ logs: new Map<string, Logbook>(), /** Who gave a ticket to whom, where only that was asked. */ given: new Map<string, Activity[]>(), /** Whose page is open. */ reading: '', parts: [] as Part[],
+    /** What those whose page you've opened did, and you. */ logs: new Map<string, Logbook>(), /** Who gave a ticket to whom, where only that was asked. */ given: new Map<string, Activity[]>(), /** Whose page is open. */ reading: '', /** The crews by name; null until they've been asked for. */ crews: null as Crew[] | null, /** What each crew whose page you've opened has in progress and finished, by its name; null when there's no such crew. */ work: new Map<string, Work | null>(), /** Which crew's page is open. */ crew: '', /** How many times one was opened. */ opened: 0, parts: [] as Part[],
     issues: views.issue.view,
     /** Everybody to show by name, those no longer on the roster too. */
     get known() { return derive('known', () => met.of(data.team.id, (before) => everybody(data.people, { issues: views.issue.view.values(), comments: views.comment.view.values(), activity: [...data.activity.values(), ...[...data.logs.values()].map((l) => l.rows)], entries: views.entry.view.values(), asks: views.decision.view.values() }, before))); },

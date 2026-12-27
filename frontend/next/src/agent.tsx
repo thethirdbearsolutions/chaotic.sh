@@ -13,7 +13,7 @@ import { called } from './paper.tsx';
 import { derive } from './redraw.ts';
 import { cameFrom, land, leavePaper, openIssue, pathOf, screen } from './screen.ts';
 import type { Issue } from './types.ts';
-import { Face, Icon, Keys, Name } from './ui.tsx';
+import { Face, Icon, Keys, Name, Some } from './ui.tsx';
 import { day, plain } from './words.ts';
 import { reply } from './writing.ts';
 
@@ -43,11 +43,6 @@ export function AgentPage({ id }: { id: string }) {
     );
 }
 
-/** The first few, and the rest when you ask. */
-function Some<T>({ of, most, children }: { of: T[]; most: number; children: (x: T) => React.ReactNode }) {
-    const [every, setEvery] = useState(false);
-    return <>{(every ? of : of.slice(0, most)).map(children)}{of.length > most && <button className="quiet" onClick={() => setEvery(!every)}>{every ? 'Show fewer' : `Show all ${of.length}`}</button>}</>;
-}
 const epicOf = (i: Issue) => (i.parent_id && data.issues.get(i.parent_id)?.title) || '';
 /** A ticket by its title, as part of a sentence. */
 const On = ({ issue: i }: { issue: Issue }) => <a className="on" href={pathOf(i)} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); openIssue(i.id); }}>{i.title}</a>;

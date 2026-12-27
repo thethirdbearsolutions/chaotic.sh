@@ -7,6 +7,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from app.schemas.partial import PartialUpdate
 from app.schemas.principal import HasPrincipals, PrincipalSummary
 from app.schemas.web_link import HasWebLink
+from app.utils.datetimes import DateTimeUTC
 
 #: As many as one room can call.
 MOST = 25
@@ -74,3 +75,27 @@ class CrewResponse(BaseModel):
     page_id: str | None = None
     page: CrewPage | None = None
     people: list[CrewMember] = []
+
+
+class CrewStart(BaseModel):
+    """Who started a ticket that is in progress, and when."""
+
+    issue_id: str
+    user_id: str | None = Field(default=None, description="May be somebody outside the crew, when the ticket has since passed to a member. Null when nobody knows.")
+    at: DateTimeUTC
+
+
+class CrewFinish(BaseModel):
+    """Who finished a ticket, and when."""
+
+    issue_id: str
+    user_id: str
+    at: DateTimeUTC
+    approver_ids: list[str] = Field(default=[], description="Whose approval let it close, the finisher's own aside.")
+
+
+class CrewWork(BaseModel):
+    """What a crew has in progress and what it finished, each the newest first."""
+
+    started: list[CrewStart] = Field(default=[], description="In progress: started by someone in the crew, or assigned to one now.")
+    finished: list[CrewFinish] = Field(default=[], description="Finished by someone in the crew. A done ticket is missing when nobody knows who finished it, so this is no count of all that is done.")

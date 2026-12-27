@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { data, changes } from './data.ts';
 import { follow, inside } from './links.ts';
 import { targets } from './commands.tsx';
-import { arrive, cameFrom, go, home, leaveIssue, leavePaper, openAgent, openIssue, openPaper, screen } from './screen.ts';
+import { arrive, cameFrom, go, home, leaveIssue, leavePaper, openAgent, openCrew, openIssue, openPaper, screen } from './screen.ts';
 import type { Issue } from './types.ts';
 
 const [A, B] = ['11111111-2222-3333-4444-555555555555', '66666666-2222-3333-4444-555555555555'], doc = (id: string) => `/next/document/${id}`;
@@ -69,4 +69,8 @@ it('leads out of a chain of tickets, documents and agents', () => {
     openIssue('i1', { ids: ['i1'], title: 'Active' }); openAgent('w2'); openIssue('i2'); openPaper(A); openAgent('w2');
     leavePaper(); expect(screen.path).toBe('/next/issue/ENG-1');
     leaveIssue(); expect(screen.path).toBe('/next/ENG/active');
+});
+it('a crew’s page leads back too, whatever you opened from it', () => {
+    openIssue('i1', { ids: ['i1'], title: 'Active' }); openCrew('watch'); openAgent('w1'); openCrew('watch');
+    leavePaper(); expect(screen.path).toBe('/next/issue/ENG-1');
 });

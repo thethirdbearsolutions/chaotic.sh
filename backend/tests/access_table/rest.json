@@ -2048,6 +2048,18 @@
    "404 Team not found": "no_team outsider other_team_agent"
   }
  },
+ "GET /api/teams/{team}/crews/watch/work": {
+  "foreign": {
+   "200": "outsider two_teams other_team_agent",
+   "401 Not authenticated": "signed_out",
+   "404 Team not found": "no_team member author admin owner owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent registrar"
+  },
+  "home": {
+   "200": "member author admin owner two_teams owner_at_terminal owner_web owner_app owner_read_only team_agent project_agent sibling_agent registrar",
+   "401 Not authenticated": "signed_out",
+   "404 Team not found": "no_team outsider other_team_agent"
+  }
+ },
  "GET /api/teams/{team}/documents": {
   "foreign": {
    "200 sees @outsider QQQ.document QQQ.project TB.team TB.team_doc": "outsider two_teams other_team_agent",

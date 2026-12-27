@@ -12,13 +12,13 @@ import { dismiss, toast } from './toasts.ts';
 import { signOut } from './visit.ts';
 import { drafts, flush } from './writing.ts';
 import { movedTo, unplaced } from './desk.ts';
-import { ask, askNow, go, leaveIssue, leavePaper, listKey, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject, isPage, openAgent } from './screen.ts';
+import { ask, askNow, go, leaveIssue, leavePaper, listKey, openCrew, openIssue, openPaper, place, project, screen, show, step, how, isMine, searchedFrom, swapped, toldFrom, where, type Grouping, type Item, type MenuSpec, type Ordering, type Subject, isPage, openAgent } from './screen.ts';
 import { plainly, recaller, type Hit } from './recall.ts';
 import { api } from './server.ts';
 import { say, type Part, type Said, type Word } from './say.ts';
 import type { Approval, Issue, Paper, Patch, Priority, Status } from './types.ts';
 import { Dot, Face, Icon, PriorityIcon, StatusIcon, rank } from './ui.tsx';
-import { KIND, PRIORITY, STATUS, ago, match, points, statusName, kindName, plain } from './words.ts';
+import { KIND, PRIORITY, STATUS, ago, match, points, statusName, kindName, plain, count } from './words.ts';
 
 // ---- the thing in front of you -----------------------------------------------
 /** What a list tells us about itself while it is on the screen. */
@@ -220,8 +220,8 @@ const display = (): MenuSpec => ({ hint: 'Group or order by…', at: document.qu
 
 // ---- commands ----------------------------------------------------------------------
 export interface Command { id: string; title: string; keys?: string[]; section: string; icon?: React.ReactNode; when?: () => boolean; run: () => MenuSpec | void; typing?: boolean; hide?: boolean }
-const inList = () => !['issue', 'desk', 'document', 'agent'].includes(where().view);
-const onIssue = () => where().view === 'issue', onPaper = () => where().view === 'document', onAgent = () => where().view === 'agent', onPage = () => isPage(where());
+const inList = () => !['issue', 'desk', 'document', 'agent', 'crew'].includes(where().view);
+const onIssue = () => where().view === 'issue', onPaper = () => where().view === 'document', onOne = () => ['agent', 'crew'].includes(where().view), onPage = () => isPage(where());
 /** By part of a screenful, or by that many pixels. */
 export const scroll = (by: number) => { const el = document.querySelector('.issue .scroll') ?? document.querySelector('.rows'); el?.scrollBy({ top: Math.abs(by) < 1 ? by * el.clientHeight : by, behavior: Math.abs(by) < 1 ? 'smooth' : 'auto' }); };
 const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text).then(() => toast(`${what} copied`, { detail: text.length < 80 ? text : undefined }), () => toast('The browser would not copy', { bad: true })); };
@@ -326,6 +326,7 @@ const agents = (): MenuSpec => {
     return { hint: 'Open an agent’s page…', none: () => 'No agent of that name', items: () => [...data.known].filter(([, p]) => p.is_agent).sort(([a, p], [b, q]) => Number(b === has) - Number(a === has) || p.name.localeCompare(q.name))
         .map(([id, p]) => ({ id, label: p.name, note: id === has ? 'has this ticket' : p.owner_name ? `agent of ${p.owner_name}` : undefined, icon: <Face id={id} />, run: () => openAgent(id) })) };
 };
+const crews = (): MenuSpec => ({ hint: 'Open a crew’s page…', none: () => (data.crews?.length ? 'No crew of that name' : 'Nobody has named a crew yet'), items: () => (data.crews ?? []).map((x) => ({ id: x.id, label: x.name, note: count(x.people.length, 'member'), words: x.people.map((p) => p.user?.name).join(' '), icon: <Icon is="people" />, run: () => openCrew(x.name) })) });
 const here = (view: string) => () => `/next/${project()?.key}/${view}`;
 const prop = (id: string, title: string, keys: string[], icon: React.ReactNode, run: () => MenuSpec | void): Command => ({ id, title, keys, section: 'Issue', icon, when: keys[0].startsWith('m ') ? () => !current.draft && some() : some, run });
 
@@ -351,7 +352,7 @@ export const COMMANDS: Command[] = [
     { id: 'copyid', title: 'Copy issue ID', keys: ['mod+.'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => data.issues.get(t)!.identifier).join(', '), 'ID') },
     { id: 'copyurl', title: 'Copy issue link', keys: ['mod+shift+c'], section: 'Issue', icon: <Icon is="link" />, when: () => !!targets().length, run: () => copy(targets().map((t) => `${location.origin}/next/issue/${data.issues.get(t)!.identifier}`).join('\n'), 'Link') },
     { id: 'copypaper', title: 'Copy document link', keys: ['mod+shift+c'], section: 'Document', icon: <Icon is="link" />, when: onPaper, run: () => copy(`${location.origin}${screen.path}`, 'Link') },
-    { id: 'copyagent', title: 'Copy a link to this page', keys: ['mod+shift+c'], section: 'Agent', icon: <Icon is="link" />, when: onAgent, run: () => copy(`${location.origin}${screen.path}`, 'Link') },
+    { id: 'copyagent', title: 'Copy a link to this page', keys: ['mod+shift+c'], section: 'Page', icon: <Icon is="link" />, when: onOne, run: () => copy(`${location.origin}${screen.path}`, 'Link') },
     { id: 'parent', title: 'Open its epic', keys: ['mod+shift+up'], section: 'Issue', icon: <Icon is="up" />, when: () => !!only()?.parent_id, run: () => openIssue(only()!.parent_id!) },
     { id: 'sub', title: 'New issue under this one', keys: ['mod+shift+o'], section: 'Issue', icon: <Icon is="plus" />, when: () => !!only() && !screen.draft, run: () => { draft({ parent_id: only()!.id }, `new:under:${only()!.id}`); } },
 
@@ -371,6 +372,7 @@ export const COMMANDS: Command[] = [
     nav('current', 'Current sprint', 'g v', here('sprint'), <Icon is="sprint" />),
     { id: 'paper', title: 'Open a document…', keys: ['g o'], section: 'Go to', icon: <Icon is="page" />, run: papers },
     { id: 'agent', title: 'Open an agent’s page…', keys: ['g w'], section: 'Go to', icon: <Icon is="person" />, run: agents },
+    { id: 'crew', title: 'Open a crew’s page…', keys: ['g c'], section: 'Go to', icon: <Icon is="people" />, run: crews },
     { id: 'project', title: 'Switch project…', keys: ['g p'], section: 'Go to', icon: <Icon is="list" />, run: () => ({ hint: 'Go to project…', items: () => data.projects.map((p) => ({ id: p.id, label: p.name, note: p.key, icon: <Dot c={p.color} />, checked: p.key === screen.project, run: () => go(`/next/${p.key}/active`) })) }) },
     { id: 'team', title: 'Switch team…', section: 'Go to', icon: <Icon is="person" />, when: () => data.teams.length > 1, run: () => ({ hint: 'Go to team…', items: () => data.teams.map((t) => ({ id: t.id, label: t.name, checked: t.id === data.team.id, run: () => { localStorage.setItem('chaotic_next_team', t.id); location.assign('/next'); } })) }) },
 
@@ -406,7 +408,7 @@ export const COMMANDS: Command[] = [
     { id: 'undo', title: 'Undo', keys: ['mod+z'], section: 'App', icon: <Icon is="undo" />, run: undo },
     { id: 'redo', title: 'Redo', keys: ['mod+shift+z'], section: 'App', icon: <Icon is="undo" />, run: redo },
     { id: 'menu', title: 'Command box', keys: ['mod+k'], section: 'App', hide: true, typing: true, run: () => box() },
-    { id: 'details', title: 'Show or hide details', keys: ['mod+i'], section: 'App', icon: <Icon is="side" />, when: () => where().view !== 'desk' && !onAgent(), run: () => { screen.details = !screen.details; changed(); } },
+    { id: 'details', title: 'Show or hide details', keys: ['mod+i'], section: 'App', icon: <Icon is="side" />, when: () => where().view !== 'desk' && !onOne(), run: () => { screen.details = !screen.details; changed(); } },
     { id: 'side', title: 'Show or hide the sidebar', keys: ['['], section: 'App', icon: <Icon is="side" />, run: () => { screen.side = !screen.side; localStorage.setItem('chaotic_next_side', screen.side ? 'open' : 'shut'); changed(); } },
     { id: 'theme', title: 'Switch between light and dark', section: 'App', icon: <Icon is="theme" />, run: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('chaotic_next_theme', t); } },
     { id: 'help', title: 'Keyboard shortcuts', keys: ['?'], section: 'App', icon: <Icon is="keys" />, run: () => { screen.help = !screen.help; changed(); } },

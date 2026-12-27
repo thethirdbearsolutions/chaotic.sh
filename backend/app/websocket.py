@@ -267,6 +267,12 @@ async def broadcast_team_event(team_id: str, event_type: str, team_data: dict, *
     await manager.broadcast_to_team(team_id, _envelope(event_type, "team", team_data, project_id))
 
 
+async def broadcast_crew_event(team_id: str, event_type: str, crew_data: dict, *, project_id: None):
+    """A crew was named, changed or disbanded (CHT-2802): the team's, so
+    team-level like the event above."""
+    await manager.broadcast_to_team(team_id, _envelope(event_type, "crew", crew_data, project_id))
+
+
 async def broadcast_issue_event(team_id: str, event_type: str, issue_data: dict, *, project_id: str | None):
     """Broadcast an issue event to the team."""
     await manager.broadcast_to_team(team_id, _envelope(event_type, "issue", issue_data, project_id))
