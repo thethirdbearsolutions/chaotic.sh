@@ -3,7 +3,7 @@ import { Refusal } from './changes.ts';
 import { changes, data, gone, kinds, views } from './data.ts';
 import { joins } from './kinds.ts';
 import { each } from './later.ts';
-import { catchUp, later, loadPaper, loadThread, loadTies, pour, refresh, unheard, loadLog } from './load.ts';
+import { loadCrew, catchUp, later, loadPaper, loadThread, loadTies, pour, refresh, unheard, loadLog } from './load.ts';
 import { changed } from './redraw.ts';
 import { api, token } from './server.ts';
 import { shelf } from './shelf.ts';
@@ -100,16 +100,17 @@ function pushed(m: Word) {
 
 let unseen = false;
 /** Nobody looks at a hidden page, so it asks once it's seen again. */
-async function logbook() {
+async function fresh(open: () => Promise<unknown> | '') {
     if (unseen) return;
     if (document.hidden) { unseen = true; await new Promise((seen) => document.addEventListener('visibilitychange', seen, { once: true })); unseen = false; }
-    if (data.reading) await loadLog(data.reading, true);
+    await open();
 }
 
 function hear(m: { type: string; entity: string; data: any }) {
     const { type, entity, data: d } = m;
     // Something was done, perhaps by whoever's page is open. It doesn't say by whom.
-    if (data.reading && ['activity', 'comment'].includes(entity)) later('log', logbook, 4000);
+    if (data.reading && ['activity', 'comment'].includes(entity)) later('log', () => fresh(() => data.reading && loadLog(data.reading, true)), 4000);
+    if (data.crew && ['activity', 'issue'].includes(entity)) later('crew', () => fresh(() => data.crew && loadCrew(data.crew)), 4000);
     if (entity === 'issue') {
         if (type === 'deleted') { const was = data.issues.get(d.id); if (was) gone.set(d.id, was.identifier); changes.lose('issue', d.id); }
         else if (d.identifier && d.title && 'description' in d) changes.take('issue', { ...views.issue.truth.get(d.id), ...d });

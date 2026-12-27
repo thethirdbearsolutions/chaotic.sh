@@ -26,6 +26,7 @@ package sh.chaotic.api.apis
 import sh.chaotic.api.models.CrewCreate
 import sh.chaotic.api.models.CrewResponse
 import sh.chaotic.api.models.CrewUpdate
+import sh.chaotic.api.models.CrewWork
 import sh.chaotic.api.models.HTTPValidationError
 
 import sh.chaotic.api.infrastructure.*
@@ -135,6 +136,43 @@ import io.ktor.http.ParametersBuilder
             val localVariableConfig = RequestConfig<kotlin.Any?>(
             RequestMethod.GET,
             "/api/teams/{team_id}/crews/{name}".replace("{" + "team_id" + "}", "$teamId").replace("{" + "name" + "}", "$name"),
+            query = localVariableQuery,
+            headers = localVariableHeaders,
+            requiresAuthentication = true,
+            )
+
+            return request(
+            localVariableConfig,
+            localVariableBody,
+            localVariableAuthNames
+            ).wrap()
+            }
+
+        /**
+        * GET /api/teams/{team_id}/crews/{name}/work
+        * Get Crew Work
+        * What a crew has in progress and what it finished, by who did it. Finished means since &#x60;&#x60;since&#x60;&#x60; (eight weeks ago if not given), or for a goal that is still open. Only tickets the caller can see.
+         * @param teamId  
+         * @param name  
+         * @param since  (optional)
+         * @return CrewWork
+        */
+            @Suppress("UNCHECKED_CAST")
+        open suspend fun getCrewWorkApiTeamsTeamIdCrewsNameWorkGet(teamId: kotlin.String, name: kotlin.String, since: kotlin.String? = null): HttpResponse<CrewWork> {
+
+            val localVariableAuthNames = listOf<String>("HTTPBearer")
+
+            val localVariableBody = 
+                    io.ktor.client.utils.EmptyContent
+
+            val localVariableQuery = mutableMapOf<String, List<String>>()
+            since?.apply { localVariableQuery["since"] = listOf("$since") }
+
+            val localVariableHeaders = mutableMapOf<String, String>()
+
+            val localVariableConfig = RequestConfig<kotlin.Any?>(
+            RequestMethod.GET,
+            "/api/teams/{team_id}/crews/{name}/work".replace("{" + "team_id" + "}", "$teamId").replace("{" + "name" + "}", "$name"),
             query = localVariableQuery,
             headers = localVariableHeaders,
             requiresAuthentication = true,

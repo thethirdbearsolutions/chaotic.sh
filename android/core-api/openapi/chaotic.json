@@ -7603,6 +7603,80 @@
         }
       }
     },
+    "/api/teams/{team_id}/crews/{name}/work": {
+      "get": {
+        "tags": [
+          "crews"
+        ],
+        "summary": "Get Crew Work",
+        "description": "What a crew has in progress and what it finished, by who did it.\nFinished means since ``since`` (eight weeks ago if not given), or for a\ngoal that is still open. Only tickets the caller can see.",
+        "operationId": "get_crew_work_api_teams__team_id__crews__name__work_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "team_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Team Id"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrewWork"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{project_id}/rooms": {
       "get": {
         "tags": [
@@ -14157,6 +14231,39 @@
         ],
         "title": "CrewCreate"
       },
+      "CrewFinish": {
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "title": "Issue Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "approved_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approved By",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "issue_id",
+          "user_id",
+          "at"
+        ],
+        "title": "CrewFinish",
+        "description": "Who finished a ticket, and when."
+      },
       "CrewMember": {
         "properties": {
           "user_id": {
@@ -14293,6 +14400,37 @@
         ],
         "title": "CrewResponse"
       },
+      "CrewStart": {
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "title": "Issue Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "issue_id",
+          "at"
+        ],
+        "title": "CrewStart",
+        "description": "Who started a ticket that is in progress, and when."
+      },
       "CrewUpdate": {
         "properties": {
           "name": {
@@ -14355,6 +14493,28 @@
         "type": "object",
         "title": "CrewUpdate",
         "description": "Only what is given changes."
+      },
+      "CrewWork": {
+        "properties": {
+          "started": {
+            "items": {
+              "$ref": "#/components/schemas/CrewStart"
+            },
+            "type": "array",
+            "title": "Started",
+            "default": []
+          },
+          "finished": {
+            "items": {
+              "$ref": "#/components/schemas/CrewFinish"
+            },
+            "type": "array",
+            "title": "Finished",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "CrewWork"
       },
       "DocumentCommentCreate": {
         "properties": {

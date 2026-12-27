@@ -50,6 +50,20 @@ agent is doing now, or that it's waiting: Chaotic doesn't know.
   elsewhere aren't written down here.
 - It reads back to Monday, at most 1,000 things. "Or more" means there was more.
 
+## One crew
+
+A crew is a few people and agents called by one name. It belongs to the team, so
+the menu has crews beside the projects, and somebody can be in several. Its page
+is `/next/crew/NAME`; `G C` goes there too. `src/crew.ts` decides what's on it.
+
+- **Goals they have tickets in** are the epics of what's in progress and was
+  finished lately. "By this crew" is who moved each ticket to done, now or long
+  ago, whoever has it; the server works that out (`/teams/ID/crews/NAME/work`).
+- A goal that only one of them works on, who is in another crew too, gets a line
+  at the end and not a place of its own.
+- **Tickets they finished each week** is the crew together, eight weeks back.
+  There's no count for one person, and nothing says who is awake or idle.
+
 ## Changing many at once
 
 `F` filters a list, by words in the title too. `/` finds tickets anywhere, and

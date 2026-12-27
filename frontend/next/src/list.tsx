@@ -13,7 +13,7 @@ import { PRIORITY, points, priorityRank, statusName, statusRank } from './words.
 export const TALL = 32;
 /** In triage a title has two lines: reading them is what that page is for. */
 const TALLER = 52;
-const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', search: 'Search', epic: 'Epic', desk: 'Desk', issue: '', document: '', agent: '' };
+const TITLES = { triage: 'Triage', active: 'Active', backlog: 'Backlog', all: 'All issues', mine: 'My issues', sprint: 'Sprint', search: 'Search', epic: 'Epic', desk: 'Desk', issue: '', document: '', agent: '', crew: 'Crew' };
 
 /** How many are left to place. One you've just placed stays in the list until you leave it, and doesn't count. */
 export const newIn = (p: { id: string }) => derive('new', () => { const n = new Map<string, number>(); for (const i of data.issues.values()) if (isNew(i)) n.set(i.project_id, (n.get(i.project_id) ?? 0) + 1); return n; }).get(p.id) ?? 0;

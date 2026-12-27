@@ -1,13 +1,14 @@
 /** Asking the server for things, and asking again when they may have changed. */
 import { weekStart } from './agent.ts';
 import { Refusal } from './changes.ts';
+import { weeks } from './crew.ts';
 import { changes, data, gone, isNew, isOpen, kinds, short, tell, views } from './data.ts';
 import { commentsOf, linksOf, tied } from './kinds.ts';
 import { later as soon } from './later.ts';
 import { changed, learned } from './redraw.ts';
 import { api, orNull } from './server.ts';
 import { shelf } from './shelf.ts';
-import type { Activity, Approval, Comment, Did, Entry, FileOn, Issue, Label, Paper, Part, Person, Project, Relation, Sprint, Tie } from './types.ts';
+import type { Activity, Approval, Comment, Crew, Did, Entry, FileOn, Issue, Label, Paper, Part, Person, Project, Relation, Sprint, Tie, Work } from './types.ts';
 
 export const load = {
     async issues() {
@@ -15,6 +16,7 @@ export const load = {
         changes.takeAll('issue', await api<Issue[]>('GET', `/issues?team_id=${data.team.id}&limit=20000`), asked, () => true);
     },
     async people() { data.people = new Map((await api<Person[]>('GET', `/teams/${data.team.id}/roster`)).map((p) => [p.user_id, p])); },
+    async crews() { data.crews = await api<Crew[]>('GET', `/teams/${data.team.id}/crews`); },
     async labels() { data.labels = (await api<Label[]>('GET', `/teams/${data.team.id}/labels?limit=1000`)).sort((a, b) => a.name.localeCompare(b.name)); },
     /** Your notices and what waits for approval, together: an entry goes when its question has been answered. */
     async needs() {
@@ -154,6 +156,18 @@ export async function loadGiven(ids: string[]) {
     learned();
     return lost;
 }
+/** What a crew has done, and who's in it now. */
+export async function loadCrew(name: string) {
+    const key = `crew ${name}`, asked = changes.ask(), late = () => asked < (newestAsked.get(key) ?? 0);
+    try {
+        const [work] = await Promise.all([api<Work>('GET', `/teams/${data.team.id}/crews/${encodeURIComponent(name)}/work?since=${encodeURIComponent(weeks()[0])}`).catch(orNull), load.crews()]);
+        if (late()) return;
+        newestAsked.set(key, asked);
+        data.work.set(name, work);
+        data.unread.delete(key);
+        learned();
+    } catch (e) { if (late()) return; data.unread.add(key); unheard(e); changed(); throw e; }
+}
 /** Who looks after what. Worth having, and nothing waits for it. */
 export async function loadParts() {
     data.parts = (await Promise.all(data.projects.map((p) => api<Part[]>('GET', `/projects/${p.id}/owners`).catch(() => [])))).flat();
@@ -166,6 +180,7 @@ export async function catchUp() {
     data.caught++;
     learned();
     load.blockers().then(learned, () => {});
+    load.crews().then(learned, () => {});
     later('keep', () => shelf.write(data.me, {
         things: Object.fromEntries(Object.entries(views).map(([kind, v]) => [kind, [...v.truth.values()]])),
         data: { team: data.team, projects: data.projects, people: data.people, labels: data.labels },

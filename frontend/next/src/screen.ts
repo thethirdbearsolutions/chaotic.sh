@@ -48,20 +48,21 @@ export function place(key: string): Place {
     return p;
 }
 
-export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue' | 'document' | 'agent'; project?: string; key?: string }
+export interface Where { view: 'desk' | 'mine' | 'triage' | 'active' | 'backlog' | 'all' | 'sprint' | 'epic' | 'search' | 'issue' | 'document' | 'agent' | 'crew'; project?: string; key?: string }
 export function where(path = screen.path): Where {
     // An address somebody typed may have a % in it that means nothing.
     const [a, b, c] = path.replace(/^\/next\/?/, '').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
     if (a === 'issue' && b) return { view: 'issue', key: b };
     if (a === 'document' && b) return { view: 'document', key: b };
     if (a === 'agent' && b) return { view: 'agent', key: b };
+    if (a === 'crew' && b) return { view: 'crew', key: b.toLowerCase() };
     if (a === 'search' && b) return { view: 'search', key: b };
     if (a === 'mine') return { view: 'mine' };
     if (!a || a === 'inbox' || a === 'search') return { view: 'desk' };
     return { view: (b as Where['view']) || 'active', project: a, key: c };
 }
-/** A document or an agent: a page about something that isn't a ticket, which leads back to where you opened it. */
-export const isPage = (w: Where) => w.view === 'document' || w.view === 'agent';
+/** A document, an agent or a crew: a page about something that isn't a ticket, which leads back to where you opened it. */
+export const isPage = (w: Where) => w.view === 'document' || w.view === 'agent' || w.view === 'crew';
 /** The list each page in the browser's history was opened from, for its Back and Forward. */
 const lists = new Map<number, Origin['list']>();
 const depth = (): number => history.state?.depth ?? 0;
@@ -140,10 +141,12 @@ export function home(): Where {
 }
 export const paperPath = (id: string) => `/next/document/${id}`;
 export const agentPath = (id: string) => `/next/agent/${id}`;
-export const titleOf = (w: Where) => (w.view === 'agent' ? data.known.get(w.key!)?.name ?? 'Agent' : data.papers.get(w.key!)?.title ?? 'Document');
+export const crewPath = (name: string) => `/next/crew/${name}`;
+export const titleOf = (w: Where) => (w.view === 'crew' ? w.key! : w.view === 'agent' ? data.known.get(w.key!)?.name ?? 'Agent' : data.papers.get(w.key!)?.title ?? 'Document');
 /** `part`: a heading in it, as in an address: #what-goes-in. */
 export const openPaper = (id: string, part = '') => openPage(paperPath(id), part);
 export const openAgent = (id: string) => openPage(agentPath(id));
+export const openCrew = (name: string) => openPage(crewPath(name));
 function openPage(path: string, part = '') {
     const p = place(listKey(where(path))), here = { path: screen.path, list: screen.list };
     if (path === screen.path) return;

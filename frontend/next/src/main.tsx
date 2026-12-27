@@ -16,11 +16,12 @@ import { Desk } from './desk.tsx';
 import { IssueView, Properties } from './issue.tsx';
 import { SignIn, Unsaved } from './kept.tsx';
 import { AgentPage } from './agent.tsx';
+import { CrewPage } from './crew.tsx';
 import { PaperPage } from './paper.tsx';
 import { Bar, List, Tool, newIn } from './list.tsx';
-import { acted, inFront, arrive, go, home, leaveIssue, nextAsk, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
+import { acted, agentPath, cameFrom, crewPath, inFront, arrive, go, home, leaveIssue, nextAsk, openAgent, openCrew, pathOf, pressed, project, screen, show, step, where, type Prompt, type Subject } from './screen.ts';
 import type { Issue } from './types.ts';
-import { Icon, Keys, Menu, Toasts, within, once } from './ui.tsx';
+import { Face, Icon, Keys, Menu, Toasts, within, once } from './ui.tsx';
 
 function App() {
     const version = useData();
@@ -30,13 +31,13 @@ function App() {
     const w = where();
     const issue = w.view === 'issue' ? issueOf(w.key!) : null;
     const paper = w.view === 'document' ? data.papers.get(w.key!) : null;
-    const agent = w.view === 'agent' ? data.known.get(w.key!)?.name : undefined;
+    const agent = w.view === 'agent' ? data.known.get(w.key!)?.name : w.view === 'crew' ? w.key : undefined;
     useEffect(() => { document.title = issue ? `${issue.identifier} ${issue.title}` : paper?.title ?? agent ?? 'Chaotic'; }, [issue?.id, issue?.title, paper?.title, agent]);
     if (!data.ready) return null;
     return (
         <div className="app" data-side={screen.side || undefined}>
             {screen.side && <Side version={version} />}
-            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : w.view === 'agent' ? <AgentPage key={w.key} id={w.key!} /> : <List key={screen.path} version={version} />}
+            {w.view === 'desk' ? <Desk /> : w.view === 'issue' ? <IssuePage issue={issue ?? null} /> : w.view === 'document' ? <PaperPage key={w.key} id={w.key!} /> : w.view === 'agent' ? <AgentPage key={w.key} id={w.key!} /> : w.view === 'crew' ? <CrewPage key={w.key} name={w.key!} /> : <List key={screen.path} version={version} />}
             {screen.draft && <Create />}
             {screen.prompt && <Ask key={screen.prompt.slot} prompt={screen.prompt} />}
             {screen.help && <Help />}
@@ -46,9 +47,15 @@ function App() {
     );
 }
 
+/** The crew you're looking at, or came from to the agent you're looking at. */
+function shownCrew(): string | null {
+    const now = where(), from = now.view === 'agent' ? where(cameFrom().path) : now;
+    return from.view === 'crew' ? from.key! : null;
+}
+
 function Side({ version: _ }: { version: number }) {
     // An issue belongs to the list you came to it from.
-    const w = home(), p = project(), fresh = data.desk.filter((l) => l.part === 'needs').length;
+    const now = where(), crew = shownCrew(), w = crew ? now : home(), p = project(), fresh = data.desk.filter((l) => l.part === 'needs').length;
     const news = p ? newIn(p) : 0;
     const item = (path: string, name: string, icon: React.ReactNode, on: boolean, n?: number, k?: string) => (
         <a href={path} aria-current={on || undefined} title={k && `${name}: ${k.replace(' ', ' then ')}`} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(path); }}>{icon}<span>{name}</span>{!!n && <em>{n}</em>}</a>
@@ -69,6 +76,13 @@ function Side({ version: _ }: { version: number }) {
                     {item(`/next/${x.key}/sprint`, 'Sprint', <Icon is="sprint" />, w.view === 'sprint', undefined, 'G V')}
                 </>}
             </section>)}
+            {!!data.crews?.length && <section aria-label="Crews"><b className="project"><Icon is="people" />Crews</b>
+                {data.crews.map((c) => <div key={c.id}>
+                    <a href={crewPath(c.name)} className="crew" aria-current={(now.view === 'crew' && now.key === c.name) || undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); openCrew(c.name); }}><span>{c.name}</span>{crew !== c.name && <em>{c.people.slice(0, 4).map((m) => <Face key={m.user_id} id={m.user_id} size={14} />)}</em>}</a>
+                    {crew === c.name && c.people.map((m) => data.known.get(m.user_id)?.is_agent
+                        ? <a key={m.user_id} href={agentPath(m.user_id)} className="mate" aria-current={(now.view === 'agent' && now.key === m.user_id) || undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); openAgent(m.user_id); }}><Face id={m.user_id} size={16} /><span>{m.user?.name}</span></a>
+                        : <span key={m.user_id} className="mate"><Face id={m.user_id} size={16} /><span>{m.user?.name}</span></span>)}
+                </div>)}</section>}
             <span className="gap" />
             {!data.live && <p className="note">Reconnecting…</p>}
             <button className="quiet foot" onClick={() => show(COMMANDS.find((c) => c.id === 'menu')!.run() as any)}>Commands <Keys k="mod+k" /></button>
