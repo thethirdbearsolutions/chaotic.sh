@@ -38,6 +38,49 @@ let draggingIssueId = null;
 // stale data (CHT-1211 item 7).
 let loadBoardRequestId = 0;
 
+// Which sprint the board shows (CHT-467): '' for every sprint, 'current' for
+// the project's active one, or a sprint's id. Kept in the address as
+// ?sprint=, the same parameter the Issues list uses, so a link opens the
+// same board and switching to the List keeps it.
+const SPRINT_PARAM = 'sprint';
+
+/** The board's sprint choice, from the address. */
+export function boardSprintChoice() {
+    return new URLSearchParams(window.location.search).get(SPRINT_PARAM) || '';
+}
+
+function setBoardSprintChoice(value) {
+    const url = new URL(window.location.href);
+    if (value) url.searchParams.set(SPRINT_PARAM, value);
+    else url.searchParams.delete(SPRINT_PARAM);
+    if (url.href !== window.location.href) history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+}
+
+/**
+ * Fill the sprint picker from the project's sprints: every sprint, the
+ * current one, then the open sprints and the closed ones by name. A choice
+ * the list doesn't hold (a sprint of another project, or deleted) falls
+ * back to every sprint. Returns the sprint id to ask for, or null.
+ */
+export function fillSprintPicker(select, sprints, choice) {
+    const active = sprints.find(s => s.status === 'active');
+    const open = sprints.filter(s => s.status !== 'completed');
+    const closed = sprints.filter(s => s.status === 'completed');
+    const option = (value, text) => `<option value="${escapeAttr(value)}">${escapeHtml(text)}</option>`;
+    select.innerHTML = [
+        option('', 'All sprints'),
+        option('current', active ? `Current sprint (${active.name})` : 'Current sprint (none)'),
+        ...open.map(s => option(s.id, s.status === 'active' ? `${s.name} (active)` : s.name)),
+        ...closed.map(s => option(s.id, `${s.name} (closed)`)),
+    ].join('');
+    const known = choice === '' || choice === 'current' || sprints.some(s => s.id === choice);
+    const value = known ? choice : '';
+    select.value = value;
+    select.hidden = false;
+    if (value === 'current') return active ? active.id : null;
+    return value || null;
+}
+
 /**
  * Get current board issues
  * @returns {Array} Current board issues
@@ -105,6 +148,7 @@ export async function loadBoard({ fromMemory = false } = {}) {
 
     const projectId = getCurrentProject();
     if (!projectId) {
+        document.getElementById('board-sprint-filter')?.setAttribute('hidden', '');
         const board = document.getElementById('kanban-board');
         if (board) {
             // CHT-1226: distinguish "no project selected" from "zero
@@ -131,7 +175,7 @@ export async function loadBoard({ fromMemory = false } = {}) {
     const board = document.getElementById('kanban-board');
     // A revisit paints the board it showed last time for this project at
     // once, and the request below refreshes it (CHT-1973).
-    const key = resultKey();
+    const key = `${resultKey()}|${boardSprintChoice()}`;
     const shown = fromMemory ? lastResult('board', key) : undefined;
     if (shown) {
         boardIssues = shown;
@@ -151,7 +195,23 @@ export async function loadBoard({ fromMemory = false } = {}) {
     }
 
     try {
-        const issues = await api.getIssues({ project_id: projectId });
+        const choice = boardSprintChoice();
+        const picker = document.getElementById('board-sprint-filter');
+        let sprintId = null;
+        if (picker) {
+            const sprints = await api.getSprints(projectId);
+            if (requestId !== loadBoardRequestId) return;
+            sprintId = fillSprintPicker(picker, sprints, choice);
+            // The current sprint with none active shows nothing rather
+            // than every sprint, so the choice says what is on screen.
+            if (choice === 'current' && !sprintId) {
+                boardIssues = [];
+                boardKey = key;
+                renderBoard();
+                return;
+            }
+        }
+        const issues = await api.getIssues({ project_id: projectId, ...(sprintId ? { sprint_id: sprintId } : {}) });
         if (requestId !== loadBoardRequestId) return; // a newer loadBoard() has since started — drop this stale response
 
         // Unchanged since the paint above: skip a second render.
@@ -409,6 +469,11 @@ export async function handleCardDrop(e, target) {
 
 // Register delegated event handlers for board actions
 registerActions({
+    'board-sprint-change': (event, data, target) => {
+        if (event.type !== 'change') return;
+        setBoardSprintChoice(target.value);
+        loadBoard();
+    },
     'board-card': (event, data, target) => {
         if (event.type === 'click') {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) {
