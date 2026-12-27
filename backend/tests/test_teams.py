@@ -1081,3 +1081,16 @@ class TestHiddenFields:
             assert r.status_code == 200, r.text
             assert r.json()["hidden_fields"] == []
 
+
+    async def test_a_project_scoped_agent_cannot_hide_fields(self, client, auth_headers, test_team, test_project):
+        """An agent confined to one project may read the team row (the
+        directory) but not change it (PR #977 review)."""
+        made = await client.post(f"/api/projects/{test_project.id}/agents", json={"name": "Scoped"},
+                                 headers=auth_headers)
+        assert made.status_code in (200, 201), made.text
+        key = made.json()["api_key"]
+        r = await client.patch(f"/api/teams/{test_team.id}", json={"hidden_fields": ["labels"]},
+                               headers={"Authorization": f"Bearer {key}"})
+        assert r.status_code in (403, 404), r.text
+        r = await client.get(f"/api/teams/{test_team.id}", headers=auth_headers)
+        assert r.json()["hidden_fields"] == []
