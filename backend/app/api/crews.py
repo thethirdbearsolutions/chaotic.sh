@@ -71,6 +71,8 @@ async def update_crew(team_id: str, name: str, change: CrewUpdate, current_user:
     can, in it or not; only its page takes someone who can see the page."""
     crew = await _visible_crew(current_user, team_id, name)
     await authorize("crew.set")
+    # On purpose, this says that there is a page, where reading the crew says
+    # nothing: better than letting somebody clear one they never saw.
     if "page_id" in change.model_fields_set and any(
         [not await can_access_document(current_user, d) for d in await crew_service.pages([crew])]
     ):

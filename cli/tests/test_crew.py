@@ -69,6 +69,9 @@ def test_changes(run, server):
     run("crew", "update", "night-watch", "--name", "dawn", "--page", "")
     server.update_crew.assert_called_with("t1", "night-watch", name="dawn", page_id=None)
     run("crew", "update", "night-watch", code=2)
+    # An empty name is the server's to refuse, not dropped in silence.
+    run("crew", "update", "night-watch", "--name", "")
+    server.update_crew.assert_called_with("t1", "night-watch", name="")
     run("crew", "disband", "night-watch")
     server.disband_crew.assert_called_once_with("t1", "night-watch")
 
@@ -78,6 +81,20 @@ def test_a_room_calls_a_crew_and_says_who_it_left_out(run, server):
     assert server.open_room.call_args.args == ("p1", "Standup", None, ["tern", "wren"])
     assert "Not called: Finch works only in another project.\nNot called: Gull is no longer here.\n" in said.stderr
     assert "Finch" not in said.stdout
+
+
+def test_someone_confined_to_the_rooms_own_project_is_called(run, server, monkeypatch):
+    # The project's team, which need not be the current one.
+    monkeypatch.setattr("cli.main.get_current_project", lambda: "p2")
+    server.get_project.return_value = {"id": "p2", "team_id": "t2"}
+    run("room", "open", "Standup", "--crew", "night-watch")
+    server.get_crew.assert_called_once_with("t2", "night-watch")
+    assert server.open_room.call_args.args[3] == ["tern", "wren", "finch"]
+
+
+def test_nobodys_name_reaches_the_terminal_as_a_command(run, server):
+    server.get_crew.return_value = {**CREW, "people": [member("Tern"), member("Gu\x1b[2Kll", handle=None)]}
+    assert "\x1b" not in run("room", "open", "Standup", "--crew", "night-watch").stderr
 
 
 def test_a_crew_with_nobody_to_call(run, server):
@@ -91,6 +108,11 @@ def test_a_crew_with_nobody_to_call(run, server):
 
 
 def test_more_than_a_room_calls(run, server):
+    # However --with is typed, somebody in the crew counts once.
+    server.get_crew.side_effect = lambda team, name: {**CREW, "people": [member(f"{name}{n}") for n in range(25)]}
+    run("room", "open", "Standup", "--crew", "a", "--with", " @A1")
+    assert len(server.open_room.call_args.args[3]) == 25
+    server.open_room.reset_mock()
     server.get_crew.side_effect = lambda team, name: {**CREW, "people": [member(f"{name}{n}") for n in range(15)]}
     assert "would call 30" in run("room", "open", "Standup", "--crew", "a", "--crew", "b", code=1).output
     server.open_room.assert_not_called()
@@ -105,6 +127,13 @@ def test_remove_does_not_guess_between_two_of_one_name(run, server):
     assert "  Wren  @wren\n  Wren @wren.uold  gone\n" in run("crew", "show", "night-watch").stdout
     run("crew", "remove", "night-watch", "u-old")
     server.update_crew.assert_called_once_with("t1", "night-watch", remove=["u-old"])
+
+
+@pytest.mark.parametrize("nobody", ["", "@", " "])
+def test_remove_nobody_takes_out_nobody(run, server, nobody):
+    """Gull is gone and has no handle, which is no match for an empty name."""
+    run("crew", "remove", "night-watch", nobody, code=2)
+    server.update_crew.assert_not_called()
 
 
 @pytest.fixture
@@ -132,7 +161,7 @@ def test_no_name_reaches_another_route(sent, name):
 
 
 def test_no_command_can_climb_out_of_its_route(sent):
-    for path in ("/rooms/..", "/teams/t1/labels/..?x=1", "/teams/t1/labels/..#x", "/teams/t1/labels/..#", "/documents/./comments"):
+    for path in ("/rooms/..", "/teams/t1/labels/..?x=1", "/teams/t1/labels/..#x", "/teams/t1/labels/..#", "/teams/t1/labels/%2e%2E", "/teams/t1/labels/x%2f..", "/documents/./comments"):
         with pytest.raises(APIError):
             Client()._request("DELETE", path)
     assert sent == []

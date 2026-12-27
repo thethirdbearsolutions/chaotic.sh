@@ -9,6 +9,7 @@ import click
 from chaotic_mcp_tools.names import told_apart_in
 
 from .. import session_identity
+from ..markup import plain
 from . import await_me
 from .shared import print_warnings, resolve_said_value
 
@@ -116,7 +117,8 @@ def register(cli):
         """
         project_id = in_project(project)
         from_crew, not_called = from_crews(crews, project_id) if crews else ([], [])
-        called = list(dict.fromkeys([*wanted, *from_crew]))
+        # Once each, as the server counts them, however --with was typed.
+        called = list({h.lower(): h for h in (*(w.strip().removeprefix("@") for w in wanted), *from_crew)}.values())
         if crews and not called:
             why = f" ({'; '.join(not_called)})" if not_called else ""
             raise click.ClickException(f"No room was opened: nobody else in {', '.join(crews)} can be called here{why}.")
@@ -124,7 +126,7 @@ def register(cli):
             raise click.ClickException(f"No room was opened: it would call {len(called)}, and a room calls {MOST_CALLED} at most.")
         made = m.client.open_room(project_id, reason, about, called)
         for line in not_called:
-            click.echo(f"Not called: {line}.", err=True)
+            click.echo(plain(f"Not called: {line}."), err=True)
         remember(made, [])
         if m.is_json_output():
             m.output_json({**made, "not_called": not_called} if crews else made)

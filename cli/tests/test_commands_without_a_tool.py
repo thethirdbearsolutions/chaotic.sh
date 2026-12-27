@@ -115,11 +115,12 @@ NOT_REACHED = {
     "only a team admin may":
         "ritual force-clear",
     "it destroys something, which an agent can ask a person to do":
-        "issue delete, issue comment-delete, issue attachment-delete, doc delete, doc comment-delete",
+        "issue delete, issue comment-delete, issue attachment-delete, doc delete, doc comment-delete, crew disband",
     # Agents could use these; `doc comment` is CHT-2751. Move one up when a tool does it.
     "nothing does yet":
         "doc comment, doc comment-edit, issue comment-edit, issue attachment-download, ritual history, "
-        "room open, room end, label create, sprint update, sprint budget, project attachments, team list, team show",
+        "room open, room end, label create, sprint update, sprint budget, project attachments, team list, team show, "
+        "crew list, crew show, crew create, crew add, crew remove, crew update",
 }
 
 

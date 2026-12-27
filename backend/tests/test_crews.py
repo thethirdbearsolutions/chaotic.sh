@@ -109,6 +109,11 @@ async def test_who_left_shows_as_gone(call, birds, user2_in_team):
     await OxydeUser.objects.filter(id=user2_in_team.id).update(is_active=False)
     for gone in (wren, user2_in_team.id):
         await call("PATCH", "/watch", {"add": [gone]}, status=400)
+    # Nor does one who was in it already look like someone to call.
+    crew = await OxydeCrew.objects.get(name="watch")
+    await OxydeCrewMember.objects.create(crew_id=crew.id, user_id=user2_in_team.id)
+    shown = {p["user_id"]: p["handle"] for p in (await call("GET", "/watch"))["people"]}
+    assert shown[user2_in_team.id] is None
 
 
 async def test_only_a_person_disbands_one_and_everyone_stays(call, birds):

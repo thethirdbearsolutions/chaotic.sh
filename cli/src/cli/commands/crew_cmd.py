@@ -142,7 +142,9 @@ def register(cli):
 
         def member(each):
             # Here first: somebody who left the team is found nowhere else.
-            said = each.lower().removeprefix("@")
+            said = each.strip().lower().removeprefix("@")
+            if not said:
+                raise click.UsageError("Say who: a WHO is empty.")
             found = [p["user_id"] for p in there
                      if said in (p["user_id"], (p["handle"] or "").lower(), _name(p).lower())]
             if len(found) > 1:
@@ -161,7 +163,7 @@ def register(cli):
     def crew_update(name, new_name, page):
         """Change a crew's name or its page."""
         team_id = m.get_current_team()
-        change = {"name": new_name} if new_name else {}
+        change = {} if new_name is None else {"name": new_name}
         if page is not None:
             change["page_id"] = page_id(page, team_id)
         if not change:
