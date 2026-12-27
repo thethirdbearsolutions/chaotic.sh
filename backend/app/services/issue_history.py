@@ -129,12 +129,15 @@ async def list_activities(
 async def list_team_activities(
     team_id: str, skip: int = 0, limit: int = 50, project_id: str | None = None,
     *, issue_id: str | None = None, since: datetime | None = None,
-    addressed_to: str | None = None, user_id: str | None = None,
+    addressed_to: str | None = None, user_id: str | None = None, with_asked: bool = False,
 ) -> list:
     """List recent activities for a team, newest first.
 
     ``user_id`` keeps one principal's rows (an agent's logbook,
-    CHT-2252; backed by ix_issue_activities_user_created).
+    CHT-2252; backed by ix_issue_activities_user_created). ``with_asked``
+    adds the moves they asked for and somebody else's answer set off
+    (CHT-2785). Asking wrote a row of their own on that ticket, which is
+    how those are found without an index on asked_by_id.
 
     Optionally narrowed to a project, to one issue, and to rows
     created at or after ``since`` (what a `chaotic await` poll asks
@@ -160,9 +163,6 @@ async def list_team_activities(
     if since is not None:
         where += " AND ia.created_at >= ?"
         params.append(since)
-    if user_id:
-        where += " AND ia.user_id = ?"
-        params.append(user_id)
     if addressed_to is not None:
         where += (
             " AND ia.activity_type = ? AND ("
@@ -173,16 +173,31 @@ async def list_team_activities(
             " WHERE r.comment_id = ia.comment_id AND r.user_id = ?))"
         )
         params.extend([ActivityType.COMMENTED.name, addressed_to])
-    params.extend([limit, skip])
-    # raw: a join along a plain id column, which the ORM knows no relation for
-    rows = await execute_raw(
-        "SELECT ia.* FROM issue_activities ia "
-        "JOIN issues i ON ia.issue_id = i.id "
-        "JOIN projects p ON i.project_id = p.id "
-        f"WHERE {where} "
-        "ORDER BY ia.created_at DESC, ia.id DESC LIMIT ? OFFSET ?",
-        params,
-    )
+    theirs: list[tuple[str, list]] = [("", [])]
+    if user_id:
+        theirs = [(" AND ia.user_id = ?", [user_id])]
+    if user_id and with_asked:
+        # Apart, for one query with OR reads the whole team's history.
+        theirs.append((
+            " AND ia.asked_by_id = ? AND ia.user_id != ? AND ia.issue_id IN"
+            " (SELECT o.issue_id FROM issue_activities o WHERE o.user_id = ? AND o.activity_type = ?)",
+            [user_id, user_id, user_id, ActivityType.INTENT_OPENED.name],
+        ))
+    # Each part supplies all the page could need, where there's more than one.
+    apart = len(theirs) > 1
+    rows = []
+    for only, more in theirs:
+        # raw: a join along a plain id column, which the ORM knows no relation for
+        rows += await execute_raw(
+            "SELECT ia.* FROM issue_activities ia "
+            "JOIN issues i ON ia.issue_id = i.id "
+            "JOIN projects p ON i.project_id = p.id "
+            f"WHERE {where}{only} "
+            "ORDER BY ia.created_at DESC, ia.id DESC LIMIT ? OFFSET ?",
+            [*params, *more, skip + limit if apart else limit, 0 if apart else skip],
+        )
+    if apart:
+        rows = sorted(rows, key=lambda r: (str(r["created_at"]), r["id"]), reverse=True)[skip:skip + limit]
     if not rows:
         return []
 

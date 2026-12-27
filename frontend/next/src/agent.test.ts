@@ -8,7 +8,7 @@ const issue = (id: string, x: Partial<Issue> = {}): Issue => ({ id, project_id: 
 const did = (by: string, on: string, type: string, h: number, x: Partial<Did> = {}): Did => ({ id: `a${n++}`, user_id: by, user_name: null, issue_id: on, comment_id: null, recipients: [], activity_type: type, field_name: null, old_value: null, new_value: null, sprint_name: null, created_at: at(h), ...x });
 const to = (by: string, on: string, status: string, h: number) => did(by, on, 'status_changed', h, { new_value: status });
 const says = (by: string, on: string, text: string, h: number, reached: string[] = []): Did => { const id = `c${n++}`; return did(by, on, 'commented', h, { comment_id: id, new_value: text, recipients: reached.map((r) => ({ id: r, name: r })) }); };
-const comment = (by: string, on: string, content: string, h: number): Comment => ({ id: `c${n++}`, issue_id: on, author_id: by, author_name: null, content, created_at: at(h) });
+const comment = (by: string, on: string, content: string, h: number): Comment => ({ id: `c${n++}`, issue_id: on, author_id: by, author_name: null, content, created_at: at(h), recipients: [] });
 /** Ada looks at Wren. */
 function world(issues: Issue[], rows: Did[], x: { comments?: Comment[]; threads?: string[]; from?: string } = {}): Seen {
     const comments = new Map<string, Comment[]>();
@@ -57,11 +57,11 @@ const hand = (on: string, h: number, x: Partial<Did> = {}) => did('wren', on, 'a
 const yours = { assignee_id: 'ada', status: 'in_progress' as const };
 it('a question is what it said as it gave you the ticket', () => {
     const w = world([issue('a', yours)], [hand('a', -2)], { threads: ['a'], comments: [comment('wren', 'a', '7 days or 30?', -2.01)] });
-    expect(unanswered(w, 'wren')).toEqual([expect.objectContaining({ asks: true, words: expect.objectContaining({ content: '7 days or 30?' }) })]);
+    expect(unanswered(w, 'wren')).toEqual([expect.objectContaining({ asks: true, words: [expect.objectContaining({ content: '7 days or 30?' })] })]);
     expect(unanswered(world([issue('a', yours)], [hand('a', -2)], { threads: ['a'], comments: [comment('wren', 'a', 'All in and tested.', -2)] }), 'wren')[0].asks).toBe(false);
 });
 it('not one you’ve said something to, but one it asked again', () => {
-    const of = (...comments: Comment[]) => unanswered(world([issue('a', yours)], [hand('a', -2)], { threads: ['a'], comments }), 'wren').map((q) => q.words.content);
+    const of = (...comments: Comment[]) => unanswered(world([issue('a', yours)], [hand('a', -2)], { threads: ['a'], comments }), 'wren').flatMap((q) => q.words.map((c) => c.content));
     const first = comment('wren', 'a', 'Which?', -2), mine = comment('ada', 'a', 'This one.', -1);
     expect(of(first, mine)).toEqual([]);
     expect(of(first, mine, comment('wren', 'a', 'And the other?', -0.5))).toEqual(['And the other?']);
@@ -105,4 +105,52 @@ it('the newest are at the end, and an answer is there before the server has it',
 it('with a ticket’s own thread here, what was deleted from it is gone', () => {
     const w = world([issue('a', { assignee_id: 'wren' })], [says('ada', 'a', 'Never mind', -9)], { threads: ['a'], comments: [comment('ada', 'a', 'This', -8)] });
     expect(between(w, 'wren')[0].said.map((s) => s.text)).toEqual(['This']);
+});
+
+// ---- what a review found (CHT-2785) ----
+const approved = (by: string, on: string, h: number, asker: string) => ({ ...to(by, on, 'done', h), asked_by_id: asker });
+it('a close that waited for approval is whoever asked’s, and the approver only approved it', () => {
+    const rows = [approved('bob', 'a', -2, 'wren'), did('bob', 'a', 'ritual_approved', -2)], all = [issue('a', { status: 'done', completed_at: at(-2), assignee_id: 'wren' })];
+    const w = world(all, []), logs = new Map([['wren', { rows: [rows[0]], from: '' }], ['bob', { rows, from: '' }]]);
+    expect(finished({ ...w, logs }, 'wren').map((f) => f.issue.id)).toEqual(['a']);
+    expect([finished({ ...w, logs }, 'bob'), helped({ ...w, logs }, 'bob').map((h) => h.did)]).toEqual([[], ['approved']]);
+});
+it('an approver’s own row in somebody’s logbook isn’t taken for theirs', () => {
+    const w = world([issue('a', { assignee_id: 'bob' })], []), logs = new Map([['wren', { rows: [{ ...did('bob', 'a', 'ritual_approved', -2), asked_by_id: 'wren' }], from: '' }]]);
+    expect(helped({ ...w, logs }, 'wren')).toEqual([]);
+});
+it('sending a claim back, or placing a ticket, doesn’t make it its own', () => {
+    const w = world([issue('a', { assignee_id: 'bob' })], [did('wren', 'a', 'ritual_rejected', -2), to('wren', 'a', 'todo', -2)]);
+    expect(helped(w, 'wren').map((h) => h.did)).toEqual(['sent_back']);
+});
+it('one it gave away was its own, also once you’ve closed it', () => {
+    expect(helped(world([issue('a', { assignee_id: 'ada', status: 'done' })], [hand('a', -2, { old_value: 'wren' }), says('wren', 'a', 'Which?', -2)]), 'wren')).toEqual([]);
+});
+it('a question from before its logbook begins is found in the ticket’s own history', () => {
+    const w = world([issue('a', yours), issue('b', { assignee_id: 'ada', status: 'done' })], [hand('a', -200)], { threads: ['a'], comments: [comment('wren', 'a', 'Which?', -200)], from: at(-50) });
+    const cut = { ...w, logs: new Map([['wren', { rows: [], from: at(-50) }]]) };
+    expect(unanswered(cut, 'wren')).toHaveLength(1);
+    // And until that history is here, it's asked for.
+    const none = { ...cut, activity: new Map(), comments: new Map() };
+    expect(wanted(none, 'wren')).toEqual(['a']);
+    expect(wanted({ ...none, logs: new Map([['wren', { rows: [], from: '' }]]) }, 'wren')).toEqual([]);
+});
+it('an answer on its way counts, by a clock that runs behind too', () => {
+    const w = world([issue('a', yours)], [hand('a', -2)], { threads: ['a'], comments: [comment('wren', 'a', 'Which?', -2), { ...comment('ada', 'a', 'This.', -2.1), unsent: true }] });
+    expect(unanswered(w, 'wren')).toEqual([]);
+    expect(between(w, 'wren')[0].said.map((s) => s.text)).toEqual(['Which?', 'This.']);
+});
+it('all it said since is there, without what it said to somebody else', () => {
+    const for_ = (c: Comment, ...ids: string[]) => ({ ...c, recipients: ids.map((id) => ({ id })) });
+    const w = world([issue('a', yours)], [hand('a', -2)], { threads: ['a'], comments: [comment('wren', 'a', '7 or 30?', -2), comment('wren', 'a', 'Tests are green.', -1), for_(comment('wren', 'a', '@bob can you look?', -0.5), 'bob')] });
+    expect(unanswered(w, 'wren')[0].words.map((c) => c.content)).toEqual(['7 or 30?', 'Tests are green.']);
+});
+it('whose ticket it was then is what counts, where that’s known', () => {
+    const c = { ...comment('wren', 'a', 'To Bob, really.', -5), recipients: [] }, mine = issue('a', { assignee_id: 'ada', status: 'done' });
+    expect(between(world([mine], [did('bob', 'a', 'assigned', -1, { old_value: 'bob', new_value: 'ada' })], { threads: ['a'], comments: [c] }), 'wren')).toEqual([]);
+    expect(between(world([mine], [], { threads: ['a'], comments: [c] }), 'wren')).toHaveLength(1);
+});
+it('a question and its answer are between the two of you, though the ticket changed hands in the middle', () => {
+    const w = world([issue('a', yours)], [hand('a', -2, { old_value: 'wren' })], { threads: ['a'], comments: [comment('wren', 'a', 'Which?', -2.01), comment('ada', 'a', 'This.', -1)] });
+    expect(between(w, 'wren')[0].said.map((s) => s.text)).toEqual(['Which?', 'This.']);
 });

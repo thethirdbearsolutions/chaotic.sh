@@ -979,12 +979,16 @@ async def list_team_activities(
     since: datetime | None = None,
     for_me: bool = False,
     user_id: str | None = None,
+    with_asked: bool = False,
 ) -> list[IssueActivityFeedResponse]:
     """List recent activities for a team (issues and documents), newest first.
 
     ``user_id`` keeps one principal's rows, with whom each of their
     comments was addressed to (``recipients``): an agent's logbook
     (CHT-2252). A principal outside the team simply has no rows here.
+    ``with_asked`` adds the moves they asked for that somebody else's
+    answer to a ritual carried out: those rows have the answerer's
+    ``user_id`` and this principal as ``asked_by_id`` (CHT-2785).
 
     A poll (``since``) by an agent names where it is listening: the
     issue, or else the project. It is noted in this process's memory
@@ -1035,7 +1039,7 @@ async def list_team_activities(
 
     return await activity_feed.of_team(
         current_user, team_id, skip, limit, project_id=project_id, issue_id=issue_id, document_id=document_id,
-        since=since, for_me=for_me, user_id=user_id,
+        since=since, for_me=for_me, user_id=user_id, with_asked=with_asked,
     )
 
 

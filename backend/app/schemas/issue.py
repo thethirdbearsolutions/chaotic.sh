@@ -504,6 +504,9 @@ class IssueActivityFeedResponse(HasPrincipals, HasWebLink, BaseModel):
     # an `await` poll pays nothing for it; [] elsewhere. On that feed a
     # comment's new_value is its current text, null once deleted.
     recipients: list[CommentRecipient] = Field(default_factory=list)
+    # Whose move this was, when `user_id` only gave the answer it waited for.
+    # Filled only on a one-principal feed that asks for it (``with_asked``).
+    asked_by_id: str | None = None
     created_at: DateTimeUTC
 
     model_config = ConfigDict(from_attributes=True)

@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { data, changes } from './data.ts';
 import { follow, inside } from './links.ts';
 import { targets } from './commands.tsx';
-import { arrive, cameFrom, go, home, leaveIssue, leavePaper, openIssue, openPaper, screen } from './screen.ts';
+import { arrive, cameFrom, go, home, leaveIssue, leavePaper, openAgent, openIssue, openPaper, screen } from './screen.ts';
 import type { Issue } from './types.ts';
 
 const [A, B] = ['11111111-2222-3333-4444-555555555555', '66666666-2222-3333-4444-555555555555'], doc = (id: string) => `/next/document/${id}`;
@@ -57,4 +57,16 @@ it('goes back and forward through the browser with the list each ticket was open
     openIssue('i1', { ids: ['i1', 'i2'], title: 'Active' }); openPaper(A); openIssue('i2');
     await turn(-1); await turn(-1); expect([screen.path, screen.list?.title]).toEqual(['/next/issue/ENG-1', 'Active']);
     await turn(1); await turn(1); expect([screen.path, screen.list?.path]).toEqual(['/next/issue/ENG-2', doc(A)]);
+});
+
+it('an agent’s page opened by its address has a way out, however often you’ve been to a ticket and back', () => {
+    const agent = '/next/agent/w1';
+    screen.list = null; screen.path = ''; history.replaceState(null, '', agent); arrive();
+    openIssue('i1'); openAgent('w1'); expect([screen.path, targets()]).toEqual([agent, []]);
+    leavePaper(); expect(screen.path).toBe('/next');
+});
+it('leads out of a chain of tickets, documents and agents', () => {
+    openIssue('i1', { ids: ['i1'], title: 'Active' }); openAgent('w2'); openIssue('i2'); openPaper(A); openAgent('w2');
+    leavePaper(); expect(screen.path).toBe('/next/issue/ENG-1');
+    leaveIssue(); expect(screen.path).toBe('/next/ENG/active');
 });

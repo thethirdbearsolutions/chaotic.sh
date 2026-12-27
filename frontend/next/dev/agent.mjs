@@ -69,6 +69,7 @@ try {
     await want('the server has it', async () => (await call('ada', 'GET', `/issues/${dead.id}/comments`)).some((c) => c.content === 'Seven is right.') || 'no');
     await press('Control+z');
     await want('undone: the question is back', has(/7 days or 30/, '.asked'));
+    await want('and so are your words', has(/Seven is right\./, '.asked .reply'));
     await want('and the server’s copy has gone', async () => !(await call('ada', 'GET', `/issues/${dead.id}/comments`)).some((c) => c.content === 'Seven is right.') || 'still there', 60);
     await p.locator('.asked .prose[contenteditable]').click(); await press('Control+a'); await p.keyboard.type('Thirty.'); await press('Control+Shift+Enter');
     await want('answered and handed back: the ticket is its own again', async () => (await call('ada', 'GET', `/issues/${dead.id}`)).assignee_id === juniper || 'no', 60);

@@ -39,7 +39,8 @@ progress and since when, what it was given, what it finished, what it did on
 others' tickets, and what you last said to each other. It never says what an
 agent is doing now, or that it's waiting: Chaotic doesn't know.
 
-- **Finished** is what it moved to done itself, whoever has the ticket.
+- **Finished** is what it moved to done itself, whoever has the ticket. A close
+  that waited for approval is its own too, not the approver's.
 - **Not answered yet** is only what it wrote as it handed you a ticket, or since,
   with nothing from you after it. A question asked any other way isn't there.
 - **What it did on others' tickets** has approvals given in Chaotic. Reviews done

@@ -98,10 +98,18 @@ function pushed(m: Word) {
     if (left <= 0) listen(); else listening = window.setTimeout(listen, Math.min(250, left));
 }
 
+let unseen = false;
+/** Nobody looks at a hidden page, so it asks once it's seen again. */
+async function logbook() {
+    if (unseen) return;
+    if (document.hidden) { unseen = true; await new Promise((seen) => document.addEventListener('visibilitychange', seen, { once: true })); unseen = false; }
+    if (data.reading) await loadLog(data.reading, true);
+}
+
 function hear(m: { type: string; entity: string; data: any }) {
     const { type, entity, data: d } = m;
     // Something was done, perhaps by whoever's page is open. It doesn't say by whom.
-    if (data.reading && ['activity', 'comment'].includes(entity)) { const id = data.reading; later('log', () => Promise.all([loadLog(id), loadLog(data.me)]), 2000); }
+    if (data.reading && ['activity', 'comment'].includes(entity)) later('log', logbook, 4000);
     if (entity === 'issue') {
         if (type === 'deleted') { const was = data.issues.get(d.id); if (was) gone.set(d.id, was.identifier); changes.lose('issue', d.id); }
         else if (d.identifier && d.title && 'description' in d) changes.take('issue', { ...views.issue.truth.get(d.id), ...d });

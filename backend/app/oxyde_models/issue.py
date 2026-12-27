@@ -138,7 +138,8 @@ class OxydeIssueActivity(Model):
     comment_id: str | None = Field(default=None)
     # Whose request a move carried out, when an answer to a ritual set it
     # off: `user` gave the answer (CHT-2653). None on every other row and on
-    # moves made before it. Not a foreign key, and not in any response.
+    # moves made before it. Not a foreign key. A logbook shows it when asked
+    # to (`with_asked`, CHT-2785); no other response has it.
     asked_by_id: str | None = Field(default=None)
     created_at: DateTimeUTC = Field(default_factory=lambda: datetime.now(timezone.utc))
 

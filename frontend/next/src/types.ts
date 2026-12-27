@@ -16,18 +16,18 @@ export interface Issue {
 export interface Person { user_id: string; name: string; mention_handle: string | null; is_agent: boolean; role: 'owner' | 'admin' | 'member' | null; owner_name: string | null; kind?: string | null; avatar_url: string | null }
 export interface Project { id: string; key: string; name: string; color: string }
 export interface Sprint { id: string; project_id: string; name: string; status: 'planned' | 'active' | 'completed'; budget: number | null; points_spent: number; limbo: boolean; activated_at: string | null; /** Closed here, and not on the server yet. */ closing?: boolean }
-export interface Comment { id: string; /** Empty when it's on a document. */ issue_id: string; document_id?: string; author_id: string | null; author_name: string | null; author?: Principal | null; content: string; created_at: string; unsent?: boolean }
+export interface Comment { id: string; /** Empty when it's on a document. */ issue_id: string; document_id?: string; author_id: string | null; author_name: string | null; author?: Principal | null; content: string; created_at: string; unsent?: boolean; /** Whom its mentions reached, where we've asked for the whole thread. */ recipients?: { id: string }[] }
 export interface Paper {
     id: string; team_id: string; project_id: string | null; title: string; content: string | null; icon: string | null; author_id: string | null; author_name: string | null; author?: Principal | null;
     created_at: string; updated_at: string; labels: Label[];
 }
 export interface Activity { id: string; user_id: string | null; user_name: string | null; user?: Principal | null; activity_type: string; field_name: string | null; old_value: string | null; new_value: string | null; sprint_name: string | null; created_at: string }
 /** A line of somebody's logbook: what they did, and where. */
-export interface Did extends Activity { issue_id: string | null; comment_id: string | null; /** Whom that comment's mentions reached. */ recipients: { id: string; name: string }[] }
+export interface Did extends Activity { issue_id: string | null; comment_id: string | null; /** Whom that comment's mentions reached. */ recipients: { id: string; name: string }[]; /** Whose move it was, when `user_id` only gave the approval it waited for. */ asked_by_id?: string | null }
 /** Newest first. `from`: all they did since then is here; empty when that's all there ever was. */
 export interface Logbook { rows: Did[]; from: string }
 /** What somebody looks after in a project, in the project's own words. */
-export interface Part { project_id: string; user_id: string; rule: string | null }
+export interface Part { project_id: string; user_id: string; rule: string | null; /** False once they've left it. */ here: boolean }
 /** One ticket to another: `from` blocks, repeats or belongs with `to`. */
 export interface Tie { id: string; from: string; to: string; type: 'blocks' | 'duplicates' | 'relates_to' }
 export interface Relation { id: string; issue_id: string; related_issue_id: string; relation_type: string; related_issue_identifier: string; direction: string }

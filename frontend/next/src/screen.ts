@@ -150,7 +150,9 @@ function openPage(path: string, part = '') {
     // Opened again on your way back to it, it still leads to where you first came from, not round in a circle.
     let o: Origin | null = here;
     for (let n = 0; n < 50 && o && o.path !== path; n++) o = prior(o);
-    if (o?.path !== path || !p.origin) p.origin = here;
+    if (o?.path !== path) p.origin = here;
+    // Opened by its address, so all you've opened since came from it.
+    else p.origin ??= { path: '/next', list: null };
     go(path + part);
 }
 /** Where this page was opened from. */

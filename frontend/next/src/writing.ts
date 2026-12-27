@@ -14,6 +14,16 @@ export const write = (slot: string, id: string, text: string) => drafts.set(slot
 export const reply = { get: (id: string) => (drafts.get(`reply:${id}`) as string | null) ?? '', set: (id: string, text: string) => write(`reply:${id}`, id, text) };
 /** The same, on a document. */
 export const remark = { get: (id: string) => (drafts.get(`remark:${id}`) as string | null) ?? '', set: (id: string, text: string) => drafts.set(`remark:${id}`, text, { team: data.papers.get(id)?.team_id ?? data.team.id, name: titled(id) }) };
+/** Words that were sent and are yours to write on again: ahead of anything you've begun there since. Answers whether they're written down. */
+export function putBack(on: { issue_id?: unknown; document_id?: unknown }, text: string) {
+    const [slot, id] = on.issue_id ? [reply, changes.real(String(on.issue_id))] : [remark, String(on.document_id)], begun = slot.get(id);
+    return slot.set(id, !begun ? text : begun === text || begun.startsWith(`${text}\n\n`) ? begun : `${text}\n\n${begun}`);
+}
+/** And sent once more after all. */
+export function takeOut(on: { issue_id?: unknown; document_id?: unknown }, text: string) {
+    const [slot, id] = on.issue_id ? [reply, changes.real(String(on.issue_id))] : [remark, String(on.document_id)], begun = slot.get(id);
+    if (begun === text || begun.startsWith(`${text}\n\n`)) slot.set(id, begun.slice(text.length).trimStart());
+}
 /** Documents we asked for only to know whether they're still there. */
 const looked = new Set<string>();
 /** A ticket got its number, and what was being written on it goes along. */
