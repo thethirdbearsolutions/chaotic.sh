@@ -38,7 +38,7 @@ import kotlinx.serialization.encoding.Encoder
  *
  * @param issueId 
  * @param at 
- * @param userId 
+ * @param userId May be somebody outside the crew, when the ticket has since passed to a member. Null when nobody knows.
  */
 @Serializable
 
@@ -50,6 +50,7 @@ data class CrewStart (
     @SerialName(value = "at")
     val at: kotlin.String,
 
+    /* May be somebody outside the crew, when the ticket has since passed to a member. Null when nobody knows. */
     @SerialName(value = "user_id")
     val userId: kotlin.String? = null
 

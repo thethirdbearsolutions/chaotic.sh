@@ -31,7 +31,7 @@ export interface Part { project_id: string; user_id: string; rule: string | null
 /** People and agents called together by one name. It belongs to the team, and somebody can be in several. */
 export interface Crew { id: string; name: string; page_id: string | null; page: { id: string; title: string } | null; people: { user_id: string; user: Principal | null; /** Null when they aren't on the team any more. */ handle: string | null }[] }
 export interface Start { issue_id: string; user_id: string | null; at: string }
-export interface Finish { issue_id: string; user_id: string; at: string; approved_by: string[] }
+export interface Finish { issue_id: string; user_id: string; at: string; approver_ids: string[] }
 /** What a crew has in progress and what it finished, by who did it. */
 export interface Work { started: Start[]; finished: Finish[] }
 /** One ticket to another: `from` blocks, repeats or belongs with `to`. */

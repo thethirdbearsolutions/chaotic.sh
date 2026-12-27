@@ -81,7 +81,7 @@ class CrewStart(BaseModel):
     """Who started a ticket that is in progress, and when."""
 
     issue_id: str
-    user_id: str | None = None
+    user_id: str | None = Field(default=None, description="May be somebody outside the crew, when the ticket has since passed to a member. Null when nobody knows.")
     at: DateTimeUTC
 
 
@@ -91,11 +91,11 @@ class CrewFinish(BaseModel):
     issue_id: str
     user_id: str
     at: DateTimeUTC
-    # Whose approval let it close, theirs aside.
-    approved_by: list[str] = []
+    approver_ids: list[str] = Field(default=[], description="Whose approval let it close, the finisher's own aside.")
 
 
 class CrewWork(BaseModel):
-    # In progress: started by someone in the crew, or theirs now.
-    started: list[CrewStart] = []
-    finished: list[CrewFinish] = []
+    """What a crew has in progress and what it finished, each the newest first."""
+
+    started: list[CrewStart] = Field(default=[], description="In progress: started by someone in the crew, or assigned to one now.")
+    finished: list[CrewFinish] = Field(default=[], description="Finished by someone in the crew. A done ticket is missing when nobody knows who finished it, so this is no count of all that is done.")

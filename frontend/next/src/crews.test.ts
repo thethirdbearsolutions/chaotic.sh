@@ -9,7 +9,7 @@ import type { Crew, Finish } from './types.ts';
 let held: { path: string; answer: (body: unknown, status?: number) => void }[];
 const settle = () => new Promise((r) => setTimeout(r)), asked = (part: string) => held.filter((h) => h.path.includes(part));
 const crew = (name: string, ...people: string[]) => ({ id: 'c1', name, page_id: null, page: null, people: people.map((user_id) => ({ user_id, user: null, handle: user_id })) }) as Crew;
-const did = (...ids: string[]) => ({ started: [], finished: ids.map((issue_id): Finish => ({ issue_id, user_id: 'wren', at: '2026-12-20T00:00:00Z', approved_by: [] })) });
+const did = (...ids: string[]) => ({ started: [], finished: ids.map((issue_id): Finish => ({ issue_id, user_id: 'wren', at: '2026-12-20T00:00:00Z', approver_ids: [] })) });
 beforeEach(() => {
     held = []; data.crews = null; data.work.clear(); data.unread.clear();
     vi.stubGlobal('fetch', (path: string) => new Promise((done) => held.push({ path, answer: (body, status = 200) => done(new Response(JSON.stringify(body), { status })) })));

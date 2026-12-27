@@ -36,18 +36,20 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * 
+ * What a crew has in progress and what it finished, each the newest first.
  *
- * @param started 
- * @param finished 
+ * @param started In progress: started by someone in the crew, or assigned to one now.
+ * @param finished Finished by someone in the crew. A done ticket is missing when nobody knows who finished it, so this is no count of all that is done.
  */
 @Serializable
 
 data class CrewWork (
 
+    /* In progress: started by someone in the crew, or assigned to one now. */
     @SerialName(value = "started")
     val started: kotlin.collections.List<CrewStart>? = null,
 
+    /* Finished by someone in the crew. A done ticket is missing when nobody knows who finished it, so this is no count of all that is done. */
     @SerialName(value = "finished")
     val finished: kotlin.collections.List<CrewFinish>? = null
 

@@ -14246,12 +14246,13 @@
             "format": "date-time",
             "title": "At"
           },
-          "approved_by": {
+          "approver_ids": {
             "items": {
               "type": "string"
             },
             "type": "array",
-            "title": "Approved By",
+            "title": "Approver Ids",
+            "description": "Whose approval let it close, the finisher's own aside.",
             "default": []
           }
         },
@@ -14415,7 +14416,8 @@
                 "type": "null"
               }
             ],
-            "title": "User Id"
+            "title": "User Id",
+            "description": "May be somebody outside the crew, when the ticket has since passed to a member. Null when nobody knows."
           },
           "at": {
             "type": "string",
@@ -14502,6 +14504,7 @@
             },
             "type": "array",
             "title": "Started",
+            "description": "In progress: started by someone in the crew, or assigned to one now.",
             "default": []
           },
           "finished": {
@@ -14510,11 +14513,13 @@
             },
             "type": "array",
             "title": "Finished",
+            "description": "Finished by someone in the crew. A done ticket is missing when nobody knows who finished it, so this is no count of all that is done.",
             "default": []
           }
         },
         "type": "object",
-        "title": "CrewWork"
+        "title": "CrewWork",
+        "description": "What a crew has in progress and what it finished, each the newest first."
       },
       "DocumentCommentCreate": {
         "properties": {

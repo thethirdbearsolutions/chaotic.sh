@@ -207,7 +207,7 @@ async def test_what_a_crew_did_is_whoever_did_it_not_whoever_has_it(call, birds,
     await move(epic, tern[1], "done")
     work = await call("GET", "/watch/work")
     assert {(s["issue_id"], s["user_id"]) for s in work["started"]} == {(mine, tern[0].id), (taken, test_user.id)}
-    assert [(f["issue_id"], f["user_id"], f["approved_by"]) for f in work["finished"]] == [(given, tern[0].id, [])]
+    assert [(f["issue_id"], f["user_id"], f["approver_ids"]) for f in work["finished"]] == [(given, tern[0].id, [])]
     # Reopened and finished by somebody else, it's theirs.
     await move(given, wren[1], "in_progress", "done")
     assert (await call("GET", "/watch/work"))["finished"] == []
@@ -231,7 +231,7 @@ async def test_a_close_that_waited_is_the_askers_and_says_who_approved(call, cli
         r = await client.post(f"/api/rituals/{ritual}/{path}/{it}", headers=headers, json=body)
         assert r.status_code == 200, r.text
     [done] = (await call("GET", "/watch/work"))["finished"]
-    assert (done["issue_id"], done["user_id"], done["approved_by"]) == (it, tern[0].id, [test_user.id])
+    assert (done["issue_id"], done["user_id"], done["approver_ids"]) == (it, tern[0].id, [test_user.id])
     assert (await call("GET", "/desk/work"))["finished"] == []
     # From before a close said whose it was, it's nobody's.
     row = await OxydeIssueActivity.objects.filter(issue_id=it, new_value="done").first()
@@ -334,8 +334,10 @@ async def test_who_approved_is_of_this_time_it_was_finished(call, birds, ticket,
     own = await told("Approved by its finisher, long before", ("in_progress", tern, None), ("ok", tern, None), ("done", tern, None))
     asked = await told("Started on its behalf", ("in_progress", me, tern))
     work = await call("GET", "/watch/work")
-    assert {f["issue_id"]: f["approved_by"] for f in work["finished"]} == {claim: [], again: [me], back: [wren], own: []}
+    assert {f["issue_id"]: f["approver_ids"] for f in work["finished"]} == {claim: [], again: [me], back: [wren], own: []}
     assert [(s["issue_id"], s["user_id"]) for s in work["started"]] == [(asked, tern)]
+    times = [f["at"] for f in work["finished"]]
+    assert times == sorted(times, reverse=True) and len(set(times)) > 1
 
 
 async def test_a_change_to_a_crew_is_announced_without_what_it_says(call, monkeypatch):

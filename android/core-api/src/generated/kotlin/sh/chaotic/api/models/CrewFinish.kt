@@ -39,7 +39,7 @@ import kotlinx.serialization.encoding.Encoder
  * @param issueId 
  * @param userId 
  * @param at 
- * @param approvedBy 
+ * @param approverIds Whose approval let it close, the finisher's own aside.
  */
 @Serializable
 
@@ -54,8 +54,9 @@ data class CrewFinish (
     @SerialName(value = "at")
     val at: kotlin.String,
 
-    @SerialName(value = "approved_by")
-    val approvedBy: kotlin.collections.List<kotlin.String>? = null
+    /* Whose approval let it close, the finisher's own aside. */
+    @SerialName(value = "approver_ids")
+    val approverIds: kotlin.collections.List<kotlin.String>? = null
 
 ) {
 

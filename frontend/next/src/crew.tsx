@@ -84,7 +84,7 @@ function One({ g, crew }: { g: Goal; crew: Crew }) {
                 {g.epic && <span className="note">{g.done} of {g.of} {g.of === 1 ? 'ticket' : 'tickets'} finished{g.done > 0 && ours !== null && `, ${ours >= g.done ? 'all' : ours || 'none'} by this crew`}</span>}</h3>
             {g.epic && <div className="far" aria-hidden><i style={{ width: `${g.of ? g.done / g.of * 100 : 0}%` }} /></div>}
             {doing.map((d) => <button key={d.issue.id} className="kid" onClick={() => open(d.issue.id)}><Face id={d.who} size={20} /><span className="title">{d.issue.title}</span><span className="gap" />{d.start && <span className="note">{d.start.user_id ? `${who(d.start.user_id)} started it` : 'Started'} {day(d.start.at)}</span>}</button>)}
-            {did.map((d) => <button key={d.issue.id} className="kid did-it" onClick={() => open(d.issue.id)}><Icon is="check" c="var(--done)" /><span className="title">{d.issue.title}</span><span className="gap" /><span className="note">{who(d.user_id)} finished it {day(d.at)}{d.approved_by.length > 0 && `, ${d.approved_by.map((x) => who(x)).join(' and ')} approved it`}</span></button>)}
+            {did.map((d) => <button key={d.issue.id} className="kid did-it" onClick={() => open(d.issue.id)}><Icon is="check" c="var(--done)" /><span className="title">{d.issue.title}</span><span className="gap" /><span className="note">{who(d.user_id)} finished it {day(d.at)}{d.approver_ids.length > 0 && `, ${d.approver_ids.map((x) => who(x)).join(' and ')} approved it`}</span></button>)}
             {(rest > 0 || every) && <button className="quiet" onClick={() => setEvery(!every)}>{every ? 'Show fewer' : `Show ${rest} more`}</button>}
         </section>
     );

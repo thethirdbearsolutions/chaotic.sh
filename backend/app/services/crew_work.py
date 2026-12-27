@@ -62,6 +62,8 @@ async def of_crew(crew: OxydeCrew, since: datetime, project_id: str | None = Non
             start = _start(issue_id, history)
             if start and people & {start.user_id, history[0]["assignee_id"]}:
                 work.started.append(start)
+    for done in (work.started, work.finished):
+        done.sort(key=lambda x: x.at, reverse=True)
     return work
 
 
@@ -110,7 +112,7 @@ def _finish(issue_id: str, history: list[dict]) -> CrewFinish | None:
     if who is None:
         return None
     approvers = dict.fromkeys(r["user_id"] for r in approvals if r["user_id"] not in (None, who))
-    return CrewFinish(issue_id=issue_id, user_id=who, at=_at(move), approved_by=list(approvers))
+    return CrewFinish(issue_id=issue_id, user_id=who, at=_at(move), approver_ids=list(approvers))
 
 
 def _at(row: dict) -> datetime:

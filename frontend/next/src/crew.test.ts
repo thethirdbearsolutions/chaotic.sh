@@ -8,7 +8,7 @@ const epic = (id: string, more: Partial<Issue> = {}) => issue(id, { issue_type: 
 const crew = (name: string, ...people: string[]): Crew => ({ id: name, name, page_id: null, page: null, people: people.map((user_id) => ({ user_id, user: null, handle: user_id })) });
 const world = (...all: Issue[]) => ({ issues: new Map(all.map((i) => [i.id, i])) });
 const start = (issue_id: string, user_id: string, days: number) => ({ issue_id, user_id, at: at(days) });
-const finish = (issue_id: string, user_id: string, days: number, ...approved_by: string[]) => ({ issue_id, user_id, at: at(days), approved_by });
+const finish = (issue_id: string, user_id: string, days: number, ...approver_ids: string[]) => ({ issue_id, user_id, at: at(days), approver_ids });
 const work = (started: Work['started'], finished: Work['finished']): Work => ({ started, finished });
 const watch = crew('watch', 'wren', 'tern', 'bob');
 
@@ -28,7 +28,7 @@ it('a goal has what they have in progress, what they finished, and how far every
     const under = { parent_id: 'e' }, w = world(epic('e'), issue('a', { ...under, status: 'in_progress', assignee_id: 'wren' }), issue('b', { ...under, status: 'in_progress', assignee_id: 'ada' }), issue('c', { ...under, status: 'done' }), issue('d', { ...under, status: 'done' }), issue('x', { ...under, status: 'canceled' }), epic('within', { ...under, status: 'done' }));
     const [g, ...rest] = goals(w, watch, work([start('a', 'ada', -2), start('b', 'wren', -1)], [finish('c', 'tern', -3, 'bob')]), NOW);
     expect(rest).toEqual([]);
-    expect([g.epic!.id, g.of, g.done, g.doing.map((d) => [d.issue.id, d.who, d.start!.user_id]), g.did.map((d) => [d.issue.id, d.user_id, d.approved_by])]).toEqual(['e', 4, 2, [['a', 'wren', 'ada']], [['c', 'tern', ['bob']]]]);
+    expect([g.epic!.id, g.of, g.done, g.doing.map((d) => [d.issue.id, d.who, d.start!.user_id]), g.did.map((d) => [d.issue.id, d.user_id, d.approver_ids])]).toEqual(['e', 4, 2, [['a', 'wren', 'ada']], [['c', 'tern', ['bob']]]]);
 });
 it('one nobody has is whoever’s who started it', () => {
     const w = world(issue('a', { status: 'in_progress' }), issue('b', { status: 'in_progress' }));
