@@ -925,7 +925,7 @@ describe('the board sprint picker (CHT-467)', () => {
     it('No Sprint shows only the issues in no sprint', async () => {
         history.replaceState(null, '', '/board?sprint=no_sprint');
         await loadBoard();
-        expect(getBoardIssues().map(i => i.id)).toEqual(['2']);
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123', sprint_id: 'no_sprint' });
         expect(document.getElementById('board-sprint-filter').value).toBe('no_sprint');
     });
 

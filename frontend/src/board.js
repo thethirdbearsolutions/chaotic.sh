@@ -55,6 +55,7 @@ function setBoardSprintChoice(value) {
     if (value) url.searchParams.set(SPRINT_PARAM, value);
     else url.searchParams.delete(SPRINT_PARAM);
     if (url.href !== window.location.href) history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    syncAllNavHrefs(); // the List and sidebar links carry the choice
 }
 
 /**
@@ -219,8 +220,9 @@ export async function loadBoard({ fromMemory = false } = {}) {
                 return;
             }
         }
-        let issues = await api.getIssues({ project_id: projectId, ...(shown.sprintId ? { sprint_id: shown.sprintId } : {}) });
-        if (shown.noSprint) issues = issues.filter(issue => !issue.sprint_id);
+        // The server reads sprint_id=no_sprint as "in no sprint".
+        const sprintParam = shown.noSprint ? 'no_sprint' : shown.sprintId;
+        const issues = await api.getIssues({ project_id: projectId, ...(sprintParam ? { sprint_id: sprintParam } : {}) });
         if (requestId !== loadBoardRequestId) return; // a newer loadBoard() has since started — drop this stale response
 
         // Unchanged since the paint above: skip a second render.
@@ -481,7 +483,6 @@ registerActions({
     'board-sprint-change': (event, data, target) => {
         if (event.type !== 'change') return;
         setBoardSprintChoice(target.value);
-        syncAllNavHrefs(); // the List link carries the choice (CHT-467)
         loadBoard();
     },
     'board-card': (event, data, target) => {
