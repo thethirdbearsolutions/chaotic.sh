@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('./api.js', () => ({
     api: {
         getIssues: vi.fn(),
+        getSprints: vi.fn(),
         updateIssue: vi.fn(),
     },
 }));
@@ -76,6 +77,8 @@ import {
     handleCardDrop,
     handleDragOver,
     handleCardDragOver,
+    boardSprintChoice,
+    fillSprintPicker,
 } from './board.js';
 import { forgetResults } from './last-result.js';
 
@@ -867,5 +870,121 @@ describe('board', () => {
 
             expect(api.updateIssue).not.toHaveBeenCalled();
         });
+    });
+});
+
+describe('the board sprint picker (CHT-467)', () => {
+    const sprints = [
+        { id: 's1', name: 'Sprint 1', status: 'completed' },
+        { id: 's2', name: 'Sprint 2', status: 'active' },
+        { id: 's3', name: 'Sprint 3', status: 'planned' },
+    ];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        document.body.innerHTML = `
+            <select id="board-sprint-filter" hidden></select>
+            <div id="kanban-board"></div>`;
+        history.replaceState(null, '', '/board');
+        setState('currentProject', 'project-123');
+        api.getSprints.mockResolvedValue(sprints);
+        api.getIssues.mockResolvedValue([
+            { id: '1', title: 'One', status: 'todo', sprint_id: 's2' },
+            { id: '2', title: 'Two', status: 'todo', sprint_id: null },
+        ]);
+    });
+
+    it('offers what the Issues list offers, in its words', () => {
+        const select = document.getElementById('board-sprint-filter');
+        fillSprintPicker(select, sprints, '');
+        const texts = [...select.options].map(o => o.textContent);
+        expect(texts).toEqual(['All Sprints', 'No Sprint', 'Current Sprint (Sprint 2)', 'Sprint 1 (Done)', 'Sprint 2 (Active)', 'Sprint 3']);
+        expect(select.hidden).toBe(false);
+    });
+
+    it('shows every sprint when the address names none, as before', async () => {
+        await loadBoard();
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123' });
+        expect(getBoardIssues()).toHaveLength(2);
+        expect(document.getElementById('board-sprint-filter').value).toBe('');
+    });
+
+    it('?sprint=current asks for the active sprint only', async () => {
+        history.replaceState(null, '', '/board?sprint=current');
+        await loadBoard();
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123', sprint_id: 's2' });
+        expect(document.getElementById('board-sprint-filter').value).toBe('current');
+    });
+
+    it('a sprint id asks for that sprint', async () => {
+        history.replaceState(null, '', '/board?sprint=s1');
+        await loadBoard();
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123', sprint_id: 's1' });
+    });
+
+    it('No Sprint shows only the issues in no sprint', async () => {
+        history.replaceState(null, '', '/board?sprint=no_sprint');
+        await loadBoard();
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123', sprint_id: 'no_sprint' });
+        expect(document.getElementById('board-sprint-filter').value).toBe('no_sprint');
+    });
+
+    it('a sprint the project does not have falls back to every sprint and leaves the address', async () => {
+        history.replaceState(null, '', '/board?sprint=elsewhere');
+        await loadBoard();
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123' });
+        expect(document.getElementById('board-sprint-filter').value).toBe('');
+        expect(window.location.search).toBe('');
+    });
+
+    it('the current sprint with none running says so instead of showing every issue', async () => {
+        api.getSprints.mockResolvedValue([{ id: 's1', name: 'Sprint 1', status: 'completed' }]);
+        history.replaceState(null, '', '/board?sprint=current');
+        await loadBoard();
+        expect(api.getIssues).not.toHaveBeenCalled();
+        expect(getBoardIssues()).toEqual([]);
+        expect(document.getElementById('kanban-board').textContent).toContain('No sprint is running');
+    });
+
+    it('a second load with the same issues still draws the board (CHT-467 review)', async () => {
+        history.replaceState(null, '', '/board?sprint=s3');
+        await loadBoard();
+        await loadBoard();
+        expect(document.getElementById('kanban-board').innerHTML).not.toContain('skeleton');
+        expect(document.querySelectorAll('#kanban-board .kanban-column').length).toBeGreaterThan(0);
+        expect(document.getElementById('kanban-board').textContent).toContain('One');
+    });
+
+    it('a failed sprint list still shows the board, without the picker', async () => {
+        api.getSprints.mockRejectedValue(new Error('down'));
+        await loadBoard();
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123' });
+        expect(document.getElementById('kanban-board').textContent).toContain('One');
+        expect(document.getElementById('board-sprint-filter').hidden).toBe(true);
+    });
+
+    it('asks for issues and sprints together unless it needs the current sprint first', async () => {
+        let release;
+        api.getSprints.mockReturnValue(new Promise(r => { release = r; }));
+        history.replaceState(null, '', '/board?sprint=s3');
+        const loading = loadBoard();
+        await Promise.resolve();
+        expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123', sprint_id: 's3' });
+        release(sprints);
+        await loading;
+        expect(api.getIssues).toHaveBeenCalledTimes(1);
+    });
+
+    it('choosing a sprint puts it in the address and reloads', async () => {
+        const select = document.getElementById('board-sprint-filter');
+        fillSprintPicker(select, sprints, '');
+        select.value = 's3';
+        boardActions['board-sprint-change']({ type: 'change' }, {}, select);
+        expect(boardSprintChoice()).toBe('s3');
+        expect(window.location.search).toBe('?sprint=s3');
+        await vi.waitFor(() => expect(api.getIssues).toHaveBeenCalledWith({ project_id: 'project-123', sprint_id: 's3' }));
+        select.value = '';
+        boardActions['board-sprint-change']({ type: 'change' }, {}, select);
+        expect(window.location.search).toBe('');
     });
 });
