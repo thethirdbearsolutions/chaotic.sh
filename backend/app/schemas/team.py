@@ -48,7 +48,8 @@ class TeamUpdate(PartialUpdate):
     hidden_fields: list[str] | None = Field(
         default=None, max_length=len(HIDEABLE_FIELDS) * 2,
         description="Fields the team's web app hides: any of " + ", ".join(HIDEABLE_FIELDS)
-        + ". Replaces the whole list; [] or null shows them all. Display only: the API keeps every field.",
+        + ". Replaces the whole list (at most 10 entries; repeats are folded); [] or null shows them all. "
+        "Display only: the API keeps every field.",
     )
 
     @field_validator("hidden_fields")
@@ -59,7 +60,7 @@ class TeamUpdate(PartialUpdate):
         unknown = sorted(set(v) - set(HIDEABLE_FIELDS))
         if unknown:
             raise ValueError(
-                f"Cannot hide {', '.join(unknown)}: a team can hide {', '.join(HIDEABLE_FIELDS)}"
+                f"Cannot hide {', '.join(repr(u) for u in unknown)}: a team can hide {', '.join(HIDEABLE_FIELDS)}"
             )
         return sorted(set(v))
 

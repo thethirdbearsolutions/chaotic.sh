@@ -446,6 +446,16 @@ class TestTeamUpdate:
         assert result.exit_code != 0
         assert "too old" in result.output + str(result.exception)
 
+    def test_an_old_server_says_only_what_did_change(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value=mock_team)
+        client.update_team = MagicMock(return_value=mock_team)
+
+        result = cli_runner.invoke(cli, ['team', 'update', '--name', 'Y', '--hide', 'estimate'])
+
+        out = result.output + str(result.exception)
+        assert "The name was changed." in out and "description" not in out
+
     def test_nothing_to_change_and_both_hide_and_show_are_refused(self, cli_runner):
         from cli.main import cli, client
         client.update_team = MagicMock()
@@ -471,6 +481,13 @@ class TestTeamUpdate:
         result = cli_runner.invoke(cli, ['team', 'show'])
         assert result.exit_code == 0
         assert "Hidden in the web app: due_date, estimate" in result.output
+
+    def test_show_says_nothing_is_hidden_and_old_servers_get_no_line(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value={**mock_team, "hidden_fields": []})
+        assert "Hidden in the web app: nothing" in cli_runner.invoke(cli, ['team', 'show']).output
+        client.get_team = MagicMock(return_value=mock_team)
+        assert "Hidden" not in cli_runner.invoke(cli, ['team', 'show']).output
 
 
 class TestTeamMembers:

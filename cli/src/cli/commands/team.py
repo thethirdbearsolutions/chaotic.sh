@@ -480,7 +480,9 @@ def register(cli):
             f"[bold]{esc(t['name'])}[/bold]\n"
             f"Key: {esc(t['key'])}\n"
             f"Description: {esc(t.get('description') or 'None')}"
-            + (f"\nHidden in the web app: {esc(', '.join(hidden))}" if hidden else ""),
+            # A server older than the setting sends no list: say nothing then.
+            + (f"\nHidden in the web app: {esc(', '.join(hidden)) if hidden else 'nothing'}"
+               if hidden is not None else ""),
             title="Current Team"
         ))
 
@@ -498,7 +500,7 @@ def register(cli):
         web app hides (admins only).
 
         Hiding is display only: the API, CLI and MCP keep every field, and
-        a value already set still shows. For example:
+        the web app still shows a value a ticket already has. For example:
 
         \b
             chaotic team update --hide due_date --hide estimate
@@ -523,9 +525,10 @@ def register(cli):
         t = _client().update_team(team_id, **changes)
         if (hide or show) and "hidden_fields" not in t:
             # An older server ignores a field it doesn't know (CHT-2789).
+            changed = " and ".join(w for w, v in (("name", name), ("description", description)) if v is not None)
             raise click.ClickException(
-                "This server is too old to hide fields; nothing was hidden or shown. Upgrade it first."
-                + (" The name and description were changed." if name is not None or description is not None else "")
+                "This server is too old to hide fields (it needs migration 0087); nothing was hidden or shown."
+                + (f" The {changed} {'were' if ' and ' in changed else 'was'} changed." if changed else "")
             )
         if m.is_json_output():
             m.output_json(t)
