@@ -199,9 +199,11 @@ export function showCreateAgentModal() {
       </div>
       <div class="form-group" id="agent-project-select" style="display: none;">
         <label for="agent-project">Project</label>
-        <select id="agent-project">
-          ${projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('')}
-        </select>
+        ${projects.length
+          ? `<select id="agent-project">
+          ${projects.map((p) => `<option value="${escapeAttr(p.id)}">${escapeHtml(p.name)}</option>`).join('')}
+        </select>`
+          : `<p class="form-help" id="agent-project-none">This team has no projects yet. Create one first to scope an agent to it, or leave Project-scoped unticked for a team-wide agent.</p>`}
       </div>
       <button type="submit" class="btn btn-primary">Create Agent</button>
     </form>
@@ -270,9 +272,16 @@ export async function handleCreateAgent(event) {
   const projectId = document.getElementById('agent-project')?.value;
   const registrar = Boolean(document.getElementById('agent-registrar')?.checked);
 
+  // Asked for a project-scoped agent with no project to scope it to: never
+  // fall back to a team-wide one, which can reach every project (CHT-482).
+  if (projectScoped && !projectId) {
+    showToast('Choose a project for a project-scoped agent, or untick Project-scoped.', 'error');
+    return false;
+  }
+
   try {
     let result;
-    if (projectScoped && projectId) {
+    if (projectScoped) {
       result = await api.createProjectAgent(projectId, name, avatar, registrar);
     } else {
       result = await api.createTeamAgent(teamId, name, avatar, registrar);

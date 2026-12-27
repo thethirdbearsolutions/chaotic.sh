@@ -15,7 +15,7 @@ import {
 } from './agents.js';
 import { api } from './api.js';
 import { getProjects } from './projects.js';
-import { showApiError } from './ui.js';
+import { showApiError, showToast } from './ui.js';
 
 // Mock the api module
 vi.mock('./api.js', () => ({
@@ -369,6 +369,17 @@ describe('showCreateAgentModal', () => {
   });
 });
 
+describe('showCreateAgentModal with no projects (CHT-482)', () => {
+  it('says the team has no projects instead of an empty dropdown', () => {
+    document.body.innerHTML = '<div id="modal-title"></div><div id="modal-content"></div>';
+    getProjects.mockReturnValue([]);
+    showCreateAgentModal();
+    const content = document.getElementById('modal-content');
+    expect(content.querySelector('#agent-project')).toBeNull();
+    expect(content.textContent).toContain('This team has no projects yet');
+  });
+});
+
 describe('handleCreateAgent', () => {
   beforeEach(() => {
     document.body.innerHTML = `
@@ -408,6 +419,17 @@ describe('handleCreateAgent', () => {
     api.createProjectAgent.mockResolvedValue({ api_key: 'test-key-123' });
     await handleCreateAgent(event);
     expect(api.createProjectAgent).toHaveBeenCalledWith('proj-1', 'NewBot', '🤖', false);
+  });
+
+  it('a project-scoped agent with no project is refused, never made team-wide (CHT-482)', async () => {
+    document.getElementById('agent-project').remove(); // a team with no projects has no select
+    document.getElementById('agent-project-scoped').checked = true;
+    const event = { preventDefault: vi.fn() };
+    const result = await handleCreateAgent(event);
+    expect(result).toBe(false);
+    expect(api.createTeamAgent).not.toHaveBeenCalled();
+    expect(api.createProjectAgent).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('untick Project-scoped'), 'error');
   });
 
   it('shows API key after creation', async () => {
