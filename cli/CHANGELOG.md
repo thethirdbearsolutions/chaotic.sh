@@ -15,7 +15,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 ### Fixed
 
-- In the web app, creating a project-scoped agent in a team with no projects no longer makes a team-wide agent instead: the form says the team has no projects, and the create is refused until a project is chosen or Project-scoped is unticked. (CHT-482)
+- In the web app, asking for a project-scoped agent in a team with no projects no longer makes a team-wide agent, which can reach every project: the form says the team has no projects and refuses until you pick one or untick Project-scoped. Check Settings → Your agents for one listed as Team-wide that you meant to scope. (CHT-482)
 - An ID of `.` or `..` can no longer turn a command's request into a different one: `chaotic issue comment-delete CHT-1 ..` asked the server to delete the ticket. (CHT-2625)
 - `chaotic owner add` and `owner remove` keep what somebody else changed in the same list at the same moment. With a server up to 0.4.0, the last change still wins. (CHT-2761)
 - A title, comment, name, error or anything else somebody wrote is printed without the terminal control codes it may have in it, so it can't change colours, move the cursor or hide a line. `--json` still gives the text as it is. (CHT-2671)
