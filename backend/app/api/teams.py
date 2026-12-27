@@ -114,7 +114,7 @@ async def update_team(
 
     team = await team_service.update(team, team_in)
     response = TeamResponse.model_validate(team)
-    await broadcast_team_event(team_id, "updated", response.model_dump(mode="json"))
+    await broadcast_team_event(team_id, "updated", response.model_dump(mode="json"), project_id=None)
     return response
 
 
