@@ -304,6 +304,7 @@ class TestIssueDuplicate:
             {"id": "dup-id", "identifier": "CHT-101", "status": "in_progress"},
             {"id": "orig-id", "identifier": "CHT-100", "status": "in_progress"},
         ])
+        client.get_relations = MagicMock(return_value=[])
         client.create_relation = MagicMock()
         client.create_comment = MagicMock()
         client.update_issue = MagicMock()
@@ -326,6 +327,7 @@ class TestIssueDuplicate:
             {"id": "dup-id", "identifier": "CHT-101", "status": "in_progress"},
             {"id": "orig-id", "identifier": "CHT-100", "status": "in_progress"},
         ])
+        client.get_relations = MagicMock(return_value=[])
         client.create_relation = MagicMock(side_effect=APIError(
             "These issues already have a 'blocks' relation (id rel-1); remove it "
             "before relating them as 'duplicates'",
@@ -342,6 +344,109 @@ class TestIssueDuplicate:
         assert "already have a 'blocks' relation" in (result.output + str(result.exception))
         client.create_comment.assert_not_called()
         client.update_issue.assert_not_called()
+
+    def _two_issues(self, client):
+        client.get_issue_by_identifier = MagicMock(side_effect=[
+            {"id": "dup-id", "identifier": "CHT-101", "status": "in_progress"},
+            {"id": "orig-id", "identifier": "CHT-100", "status": "in_progress"},
+        ])
+
+    def test_a_refused_close_takes_the_relation_back(self, cli_runner):
+        """CHT-255: closing is what a pause, arrears or permission refuses.
+        It comes before the comment, and the relation this command made is
+        removed again, so the refusal leaves the ticket as it was."""
+        from cli.main import cli, client, APIError
+
+        self._two_issues(client)
+        client.get_relations = MagicMock(return_value=[])
+        client.create_relation = MagicMock(return_value={"id": "rel-9"})
+        client.update_issue = MagicMock(side_effect=APIError("The sprint is paused.", status_code=409))
+        client.delete_relation = MagicMock()
+        client.create_comment = MagicMock()
+
+        result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code != 0
+        out = result.output + str(result.exception)
+        assert "The sprint is paused." in out
+        assert "Nothing changed" in out and "still open" in out
+        client.delete_relation.assert_called_once_with('dup-id', 'rel-9')
+        client.create_comment.assert_not_called()
+
+    def test_a_refused_close_keeps_a_relation_that_was_there(self, cli_runner):
+        """A pair already related before the command keeps its relation."""
+        from cli.main import cli, client, APIError
+
+        self._two_issues(client)
+        client.get_relations = MagicMock(return_value=[
+            {"id": "rel-1", "issue_id": "dup-id", "related_issue_id": "orig-id", "relation_type": "relates_to"},
+        ])
+        client.create_relation = MagicMock(return_value={"id": "rel-1"})
+        client.update_issue = MagicMock(side_effect=APIError("The sprint is paused.", status_code=409))
+        client.delete_relation = MagicMock()
+        client.create_comment = MagicMock()
+
+        result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code != 0
+        assert "already related" in result.output + str(result.exception)
+        client.delete_relation.assert_not_called()
+        client.create_comment.assert_not_called()
+
+    def test_a_relation_that_cannot_be_taken_back_is_named(self, cli_runner):
+        """If removing the relation fails too, the error says how to."""
+        from cli.main import cli, client, APIError
+
+        self._two_issues(client)
+        client.get_relations = MagicMock(return_value=[])
+        client.create_relation = MagicMock(return_value={"id": "rel-9"})
+        client.update_issue = MagicMock(side_effect=APIError("The sprint is paused.", status_code=409))
+        client.delete_relation = MagicMock(side_effect=APIError("Server error", status_code=500))
+        client.create_comment = MagicMock()
+
+        result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code != 0
+        assert "chaotic issue unblock CHT-101 rel-9" in result.output + str(result.exception)
+
+    def test_a_failed_comment_says_the_close_went_through(self, cli_runner):
+        """The comment is the last step: if it fails, the ticket is closed and
+        linked, and the error says only the comment is missing."""
+        from cli.main import cli, client, APIError
+
+        self._two_issues(client)
+        client.get_relations = MagicMock(return_value=[])
+        client.create_relation = MagicMock(return_value={"id": "rel-9"})
+        client.update_issue = MagicMock()
+        client.delete_relation = MagicMock()
+        client.create_comment = MagicMock(side_effect=APIError("Server error", status_code=500))
+
+        result = cli_runner.invoke(cli, ['issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code != 0
+        out = result.output + str(result.exception)
+        assert "is closed as a duplicate of CHT-100" in out and "comment" in out
+        client.delete_relation.assert_not_called()
+
+    def test_a_refusal_keeps_its_code_under_json(self, cli_runner):
+        """--json still carries the server's error_code for the refusal."""
+        import json
+        from cli.main import cli, client, APIError
+
+        self._two_issues(client)
+        client.get_relations = MagicMock(return_value=[])
+        client.create_relation = MagicMock(return_value={"id": "rel-9"})
+        client.update_issue = MagicMock(side_effect=APIError(
+            "The sprint is paused.", status_code=409, detail={"error_code": "sprint_in_limbo"}))
+        client.delete_relation = MagicMock()
+        client.create_comment = MagicMock()
+
+        result = cli_runner.invoke(cli, ['--json', 'issue', 'duplicate', 'CHT-101', 'CHT-100'])
+
+        assert result.exit_code != 0
+        body = json.loads(result.output)
+        assert body["error_code"] == "sprint_in_limbo"
+        assert "Nothing changed" in body["error"]
 
     def test_duplicate_same_issue_errors(self, cli_runner):
         """issue duplicate with same issue twice shows error."""

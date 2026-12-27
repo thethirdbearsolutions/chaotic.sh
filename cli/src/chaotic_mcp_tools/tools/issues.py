@@ -1149,8 +1149,9 @@ async def issue_block(
     Direction matters for `blocks`: the second one stops showing up in
     issue_ready.
 
-    To close a duplicate: relation_type='duplicates', then issue_comment,
-    then issue_update status='canceled'.
+    To close a duplicate: relation_type='duplicates', then issue_update
+    status='canceled', then issue_comment. If the close is refused (a
+    pause, arrears), issue_unblock the relation again.
 
     Repeating a relation is a no-op. A plain relates_to on the pair is
     upgraded to the 'blocks' or 'duplicates' you ask for; asking for

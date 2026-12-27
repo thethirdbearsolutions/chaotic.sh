@@ -29,6 +29,33 @@ def _main():
     return sys.modules['cli.main']
 
 
+def _undo_relation(duplicate: dict, relation, related_before: bool, dup_identifier: str,
+                   orig_identifier: str) -> str:
+    """After a refused close: take back the relation `issue duplicate` made,
+    and say what is left (CHT-255)."""
+    rel_id = relation.get("id") if isinstance(relation, dict) else None
+    if related_before:
+        return f"Nothing else changed: {dup_identifier} was already related to {orig_identifier}, so that stays."
+    if rel_id:
+        try:
+            _client().delete_relation(duplicate["id"], rel_id)
+            return f"Nothing changed: the duplicates relation was taken back, and {dup_identifier} is still open."
+        except _main().APIError:
+            pass
+    shown = f" {rel_id}" if rel_id else ""
+    return (f"{dup_identifier} is still open, but it is now related to {orig_identifier} as a duplicate; "
+            f"remove that with 'chaotic issue unblock {dup_identifier}{shown}'.")
+
+
+def _partly_done(e: Exception, what_is_left: str) -> Exception:
+    """The server's refusal, in its own words and with its own code, followed
+    by what the command had already done (CHT-255)."""
+    fields = _main().error_fields(e)
+    fields = {**fields, "error": f"{fields['error']} {what_is_left}"}
+    failure = _main().Reported(fields)
+    return failure
+
+
 def register(issue):
     """Register these on the `issue` group."""
 
@@ -46,8 +73,12 @@ def register(issue):
 
         This will:
         1. Create a 'duplicates' relation
-        2. Add a comment explaining the closure
-        3. Close the duplicate as 'canceled' (skips ritual checks)
+        2. Close the duplicate as 'canceled' (skips ritual checks)
+        3. Add a comment explaining the closure
+
+        If the close is refused (a sprint's pause, arrears, permission),
+        the relation this command made is taken back, so nothing changes.
+        If a later step fails, the error says which part is missing.
         """
         duplicate = _client().get_issue_by_identifier(duplicate_identifier)
         original = _client().get_issue_by_identifier(original_identifier)
@@ -63,17 +94,30 @@ def register(issue):
                 "Cannot mark a closed issue as duplicate."
             )
 
-        # Create the duplicates relation
-        _client().create_relation(duplicate["id"], original["id"], "duplicates")
-
-        # Add comment explaining the closure
-        _client().create_comment(
-            duplicate["id"],
-            f"Closed as duplicate of {original_identifier}."
+        # Was the pair related before? Then a refused close leaves that
+        # relation alone: it isn't this command's to take back (CHT-255).
+        related_before = any(
+            original["id"] in (r.get("related_issue_id"), r.get("issue_id"))
+            for r in _client().get_relations(duplicate["id"]) or [] if isinstance(r, dict)
         )
 
-        # Close the duplicate as canceled (skips rituals per CHT-171)
-        _client().update_issue(duplicate["id"], status="canceled")
+        # The relation first: a pair already related as 'blocks' is refused
+        # here (CHT-2013), before anything is changed.
+        relation = _client().create_relation(duplicate["id"], original["id"], "duplicates")
+
+        # Close the duplicate as canceled (skips rituals per CHT-171). This is
+        # the step a pause, arrears or a permission refuses.
+        try:
+            _client().update_issue(duplicate["id"], status="canceled")
+        except _main().APIError as e:
+            raise _partly_done(e, _undo_relation(duplicate, relation, related_before, duplicate_identifier,
+                                                 original_identifier)) from e
+
+        try:
+            _client().create_comment(duplicate["id"], f"Closed as duplicate of {original_identifier}.")
+        except _main().APIError as e:
+            raise _partly_done(e, f"{duplicate_identifier} is closed as a duplicate of {original_identifier}, "
+                                  "but the comment saying so was not added.") from e
 
         console.print(f"[green]{esc(duplicate_identifier)} closed as duplicate of {esc(original_identifier)}.[/green]")
 
