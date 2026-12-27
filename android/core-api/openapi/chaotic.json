@@ -843,7 +843,7 @@
           "teams"
         ],
         "summary": "Update Team",
-        "description": "Update a team. Its members' open web apps hear of it (`team`\n`updated` over the websocket), so a change to `hidden_fields` shows\nwithout a reload (CHT-2789).",
+        "description": "Update a team. Its members hear of it over the websocket (`team`\n`updated`, CHT-2789), so a web app can follow a change to\n`hidden_fields` without a reload.",
         "operationId": "update_team_api_teams__team_id__patch",
         "security": [
           {

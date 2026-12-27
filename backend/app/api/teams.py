@@ -99,9 +99,9 @@ async def get_team(team_id: str, current_user: CurrentUser):
 async def update_team(
     team_id: str, team_in: TeamUpdate, current_user: CurrentUser
 ) -> TeamResponse:
-    """Update a team. Its members' open web apps hear of it (`team`
-    `updated` over the websocket), so a change to `hidden_fields` shows
-    without a reload (CHT-2789)."""
+    """Update a team. Its members hear of it over the websocket (`team`
+    `updated`, CHT-2789), so a web app can follow a change to
+    `hidden_fields` without a reload."""
     team_service = TeamService()
     # Visible (else 404, as if missing), then admin (403) (CHT-1785).
     team = await visible_team(current_user, team_id)

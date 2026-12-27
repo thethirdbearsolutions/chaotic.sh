@@ -102,8 +102,14 @@ class TeamResponse(BaseModel):
     @field_validator("hidden_fields", mode="before")
     @classmethod
     def parse_hidden_fields(cls, v):
-        # The column holds JSON text, NULL for none.
-        return json.loads(v) if isinstance(v, str) else v or []
+        # The column holds JSON text, NULL for none. Text that isn't a JSON
+        # list (hand-edited, say) reads as nothing hidden, not a 500.
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except ValueError:
+                return []
+        return [f for f in v if isinstance(f, str)] if isinstance(v, list) else []
 
 
 class TeamMemberResponse(HasPrincipals, BaseModel):

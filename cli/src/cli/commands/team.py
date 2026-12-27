@@ -520,14 +520,19 @@ def register(cli):
         if hide or show:
             # The whole list is replaced: read it, change it, write it. Two
             # admins at once: the last write wins.
-            current = _client().get_team(team_id).get("hidden_fields") or []
+            team_now = _client().get_team(team_id)
+            if "hidden_fields" not in team_now:
+                # An older server would ignore the field: refuse before changing anything.
+                raise click.ClickException(
+                    "This server is too old to hide fields; nothing was changed. Upgrade it first.")
+            current = team_now.get("hidden_fields") or []
             changes["hidden_fields"] = sorted((set(current) | set(hide)) - set(show))
         t = _client().update_team(team_id, **changes)
         if (hide or show) and "hidden_fields" not in t:
             # An older server ignores a field it doesn't know (CHT-2789).
             changed = " and ".join(w for w, v in (("name", name), ("description", description)) if v is not None)
             raise click.ClickException(
-                "This server is too old to hide fields (it needs migration 0087); nothing was hidden or shown."
+                "This server is too old to hide fields; nothing was hidden or shown. Upgrade it first."
                 + (f" The {changed} {'were' if ' and ' in changed else 'was'} changed." if changed else "")
             )
         if m.is_json_output():

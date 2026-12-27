@@ -445,16 +445,20 @@ class TestTeamUpdate:
 
         assert result.exit_code != 0
         assert "too old" in result.output + str(result.exception)
+        client.update_team.assert_not_called()
 
-    def test_an_old_server_says_only_what_did_change(self, cli_runner, mock_team):
+    def test_an_old_server_changes_nothing_at_all(self, cli_runner, mock_team):
+        """The read before the write shows the server is too old: nothing is
+        sent, not even the rename asked for with it (PR review)."""
         from cli.main import cli, client
         client.get_team = MagicMock(return_value=mock_team)
         client.update_team = MagicMock(return_value=mock_team)
 
         result = cli_runner.invoke(cli, ['team', 'update', '--name', 'Y', '--hide', 'estimate'])
 
-        out = result.output + str(result.exception)
-        assert "The name was changed." in out and "description" not in out
+        assert result.exit_code != 0
+        assert "nothing was changed" in result.output + str(result.exception)
+        client.update_team.assert_not_called()
 
     def test_nothing_to_change_and_both_hide_and_show_are_refused(self, cli_runner):
         from cli.main import cli, client

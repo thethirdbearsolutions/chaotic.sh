@@ -256,6 +256,9 @@ def _envelope(event_type: str, entity: str, data: dict, project_id: str | None, 
 # (CHT-1840). ``tests/test_ws_broadcast_tags.py`` checks the tags.
 
 
+# `project_id: None` on purpose: a team event is never a project's, and the
+# keyword without a default is what test_ws_project_reach.py asks of every
+# broadcast, so each call site says where its event belongs.
 async def broadcast_team_event(team_id: str, event_type: str, team_data: dict, *, project_id: None):
     """A change to the team itself (CHT-2789), such as the fields its web
     app hides: team-level (``project_id=None``, said at the call site like

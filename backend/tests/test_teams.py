@@ -1064,3 +1064,20 @@ class TestHiddenFields:
         assert r.status_code == 200, r.text
         mine = [t for t in r.json() if t["id"] == test_team.id]
         assert mine and mine[0]["hidden_fields"] == ["issue_type"]
+
+    async def test_a_new_team_hides_nothing_and_the_list_is_capped(self, client, auth_headers, test_team):
+        r = await client.post("/api/teams", headers=auth_headers, json={"name": "Fresh", "key": "FRS"})
+        assert r.status_code in (200, 201), r.text
+        assert r.json()["hidden_fields"] == []
+        r = await client.patch(f"/api/teams/{test_team.id}", headers=auth_headers,
+                               json={"hidden_fields": ["labels"] * 11})
+        assert r.status_code == 422
+
+    async def test_stored_text_that_is_not_a_list_reads_as_nothing_hidden(self, client, auth_headers, test_team):
+        from app.oxyde_models.team import OxydeTeam
+        for bad in ("not json", "null", '{"a": 1}'):
+            await OxydeTeam.objects.filter(id=test_team.id).update(hidden_fields=bad)
+            r = await client.get(f"/api/teams/{test_team.id}", headers=auth_headers)
+            assert r.status_code == 200, r.text
+            assert r.json()["hidden_fields"] == []
+
