@@ -153,11 +153,15 @@ export function placeDropdown(dropdown, rect) {
 }
 
 /**
- * A dropdown whose options have to be fetched first (CHT-454): it opens at
- * once with `loadingText`, closes on a click outside (`multiSelect` keeps it
- * open for clicks inside), and once `load()` resolves, `render(data)` fills
- * it and it is placed again for its new size. `load` handles its own errors.
- * Resolves false, without rendering, if the dropdown was closed meanwhile.
+ * A dropdown whose options have to be fetched first (CHT-454): it goes on
+ * the page at once, holding `loadingText` but kept hidden until it is placed
+ * with its real content (`dropdown-positioning`), and closes on a click
+ * outside (`multiSelect` keeps it open for clicks inside). Once `load()`
+ * resolves, `render(data)` fills it and it is placed again for its new size,
+ * then shown. Resolves false, without rendering, if the dropdown was closed
+ * meanwhile. `load` should handle its own errors; if it or `render` throws
+ * anyway, the dropdown is taken off the page (not left there invisible, which
+ * would keep the issues list's keys away) and the error goes on.
  */
 export async function openAsyncDropdown(dropdown, rect, { loadingText, load, render, multiSelect = false }) {
     dropdown.innerHTML = `<div class="dropdown-header">${escapeHtml(loadingText)}</div>`;
@@ -166,10 +170,14 @@ export async function openAsyncDropdown(dropdown, rect, { loadingText, load, ren
     positionDropdown(dropdown, rect);
     registerDropdownClickOutside(dropdown, { multiSelect });
 
-    const data = await load();
-    if (!dropdown.parentNode) return false;
-
-    render(data);
+    try {
+        const data = await load();
+        if (!dropdown.parentNode) return false;
+        render(data);
+    } catch (e) {
+        dropdown.remove();
+        throw e;
+    }
     positionDropdown(dropdown, rect);
     dropdown.classList.remove('dropdown-positioning');
     return true;
