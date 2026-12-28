@@ -767,7 +767,7 @@ function estimateNotes() {
   }
   const needing = projects.filter((p) => p.require_estimate_on_claim);
   if (needing.length) {
-    notes.push(`${needing.map((p) => p.name).join(', ')} still ${needing.length === 1 ? 'needs' : 'need'} an estimate to start a ticket, which can then be set only from the CLI or by showing estimates again.`);
+    notes.push(`${needing.map((p) => `“${p.name}”`).join(', ')} still ${needing.length === 1 ? 'needs' : 'need'} an estimate to start a ticket, which can then be set only from the CLI or by showing estimates again.`);
   }
   return notes;
 }
@@ -788,7 +788,7 @@ function renderFieldsSection(team) {
                     <input type="checkbox" data-team-field="${escapeAttr(name)}" ${hidden.includes(name) ? '' : 'checked'}>
                     ${escapeHtml(label)}
                 </label>
-                ${name === 'estimate' && notes.length ? notes.map((n) => `<small class="form-hint">${escapeHtml(n)}</small>`).join('') : ''}`).join('')}
+                ${name === 'estimate' && notes.length ? notes.map((n) => `<small class="form-hint team-field-note">${escapeHtml(n)}</small>`).join('') : ''}`).join('')}
             </fieldset>`;
 }
 

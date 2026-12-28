@@ -2561,7 +2561,7 @@ ${t}`)?i:[i,t].filter(Boolean).join(`
             </div>
             <button type="submit" class="btn btn-primary">Create Team</button>
         </form>
-    `,K()}function H2(){const e=ne(),t=[];e.some(i=>i.default_sprint_budget!=null)&&t.push("Sprint budgets still count points: 1 for each ticket without an estimate.");const n=e.filter(i=>i.require_estimate_on_claim);return n.length&&t.push(`${n.map(i=>i.name).join(", ")} still ${n.length===1?"needs":"need"} an estimate to start a ticket, which can then be set only from the CLI or by showing estimates again.`),t}function F2(e){const t=xl(e),n=H2();return`
+    `,K()}function H2(){const e=ne(),t=[];e.some(i=>i.default_sprint_budget!=null)&&t.push("Sprint budgets still count points: 1 for each ticket without an estimate.");const n=e.filter(i=>i.require_estimate_on_claim);return n.length&&t.push(`${n.map(i=>`“${i.name}”`).join(", ")} still ${n.length===1?"needs":"need"} an estimate to start a ticket, which can then be set only from the CLI or by showing estimates again.`),t}function F2(e){const t=xl(e),n=H2();return`
             <fieldset class="form-group team-fields" id="team-fields" data-hidden-at-open="${f(t.join(","))}">
                 <legend>Fields</legend>
                 <small class="form-hint">Show these in this team's web app. Hiding one changes only what the web app shows: nothing is deleted, a value a ticket already has still shows, and the CLI and agents can still set it.</small>
@@ -2570,7 +2570,7 @@ ${t}`)?i:[i,t].filter(Boolean).join(`
                     <input type="checkbox" data-team-field="${f(i)}" ${t.includes(i)?"":"checked"}>
                     ${p(s)}
                 </label>
-                ${i==="estimate"&&n.length?n.map(o=>`<small class="form-hint">${p(o)}</small>`).join(""):""}`).join("")}
+                ${i==="estimate"&&n.length?n.map(o=>`<small class="form-hint team-field-note">${p(o)}</small>`).join(""):""}`).join("")}
             </fieldset>`}function U2(){L()&&(document.getElementById("modal-title").textContent="Edit Team",document.getElementById("modal-content").innerHTML=`
         <form data-action="update-team">
             <div class="form-group">

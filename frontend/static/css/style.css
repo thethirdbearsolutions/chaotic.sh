@@ -13105,4 +13105,6 @@ body.theme-light .lease-lapsed { color: #9a6700; }
 .team-fields legend { padding: 0 var(--space-sm); color: var(--text-secondary); font-size: 0.875rem; }
 .team-fields > .form-hint { display: block; margin-bottom: var(--space-sm); }
 .team-fields .checkbox-label { display: flex; align-items: center; gap: var(--space-sm); margin: var(--space-xs) 0; color: var(--text-primary); }
-.team-fields .checkbox-label + .form-hint { display: block; margin: 0 0 var(--space-xs) calc(var(--space-sm) + 16px); }
+.team-fields .team-field-note { display: block; margin: 0 0 var(--space-xs) calc(var(--space-sm) + 16px); }
+/* A field the team hides, read-only in Edit Issue (CHT-2790): labelled like the controls around it. */
+.form-group .form-label { display: block; margin-bottom: 0.5rem; color: var(--text-secondary); font-size: 0.875rem; }
