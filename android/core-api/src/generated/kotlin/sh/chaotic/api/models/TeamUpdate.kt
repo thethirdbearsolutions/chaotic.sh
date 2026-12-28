@@ -40,6 +40,8 @@ import kotlinx.serialization.encoding.Encoder
  * @param description 
  * @param logoUrl 
  * @param hiddenFields Fields the team's web app hides: any of due_date, estimate, issue_type, labels, templates. Replaces the whole list (at most 10 entries; repeats are folded); [] or null shows them all. Display only: the API keeps every field.
+ * @param hideFields Fields to add to the hidden list as it stands when this is saved, so a change made at the same time by someone else is kept. Not with hidden_fields.
+ * @param showFields Fields to take off the hidden list as it stands when this is saved. Not with hidden_fields.
  */
 @Serializable
 
@@ -56,7 +58,15 @@ data class TeamUpdate (
 
     /* Fields the team's web app hides: any of due_date, estimate, issue_type, labels, templates. Replaces the whole list (at most 10 entries; repeats are folded); [] or null shows them all. Display only: the API keeps every field. */
     @SerialName(value = "hidden_fields")
-    val hiddenFields: kotlin.collections.List<kotlin.String>? = null
+    val hiddenFields: kotlin.collections.List<kotlin.String>? = null,
+
+    /* Fields to add to the hidden list as it stands when this is saved, so a change made at the same time by someone else is kept. Not with hidden_fields. */
+    @SerialName(value = "hide_fields")
+    val hideFields: kotlin.collections.List<kotlin.String>? = null,
+
+    /* Fields to take off the hidden list as it stands when this is saved. Not with hidden_fields. */
+    @SerialName(value = "show_fields")
+    val showFields: kotlin.collections.List<kotlin.String>? = null
 
 ) {
 

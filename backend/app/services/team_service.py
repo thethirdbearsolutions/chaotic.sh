@@ -10,9 +10,9 @@ from app.oxyde_models.user import OxydeUser
 from app.utils.email_address import fold_email, same_email
 from app.oxyde_models.team import OxydeTeam, OxydeTeamActivity, OxydeTeamMember, OxydeTeamInvitation
 from app.enums import TeamActivityAction, TeamRole, InvitationStatus
-from app.schemas.team import TeamCreate, TeamUpdate, TeamInvitationCreate
+from app.schemas.team import TeamCreate, TeamResponse, TeamUpdate, TeamInvitationCreate
 from oxyde import IntegrityError, execute_raw
-from app.db.transactions import atomic
+from app.db.transactions import atomic, take_writer_lock
 from app.utils import ensure_utc
 from app.services.credential_events import revoking
 
@@ -194,12 +194,22 @@ class TeamService:
     async def update(self, team: OxydeTeam, team_in: TeamUpdate) -> OxydeTeam:
         """Update a team."""
         update_data = team_in.model_dump(exclude_unset=True)
-        if "hidden_fields" in update_data:  # a JSON list in a TEXT column, NULL for none (CHT-2789)
-            update_data["hidden_fields"] = json.dumps(update_data["hidden_fields"]) if update_data["hidden_fields"] else None
-        for field, value in update_data.items():
-            setattr(team, field, value)
-        team.updated_at = datetime.now(timezone.utc)
-        await team.save(update_fields=set(update_data.keys()) | {"updated_at"})
+        hide = set(update_data.pop("hide_fields", None) or ())
+        show = set(update_data.pop("show_fields", None) or ())
+        async with atomic():
+            if hide or show:
+                # Changed from the list as it is now, read under the writer
+                # lock, so a change saved meanwhile is kept (CHT-2800).
+                await take_writer_lock()
+                await team.refresh()
+                now = set(TeamResponse.parse_hidden_fields(team.hidden_fields))
+                update_data["hidden_fields"] = sorted((now | hide) - show)
+            if "hidden_fields" in update_data:  # a JSON list in a TEXT column, NULL for none (CHT-2789)
+                update_data["hidden_fields"] = json.dumps(update_data["hidden_fields"]) if update_data["hidden_fields"] else None
+            for field, value in update_data.items():
+                setattr(team, field, value)
+            team.updated_at = datetime.now(timezone.utc)
+            await team.save(update_fields=set(update_data.keys()) | {"updated_at"})
         await team.refresh()
         return team
 

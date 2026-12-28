@@ -19,6 +19,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 
 - In the web app, asking for a project-scoped agent in a team with no projects no longer makes a team-wide agent, which can reach every project: the form says the team has no projects and refuses to create it. Check Settings → Your agents for one listed as Team-wide that you meant to scope. (CHT-482)
 - An ID of `.` or `..` can no longer turn a command's request into a different one: `chaotic issue comment-delete CHT-1 ..` asked the server to delete the ticket. (CHT-2625)
+- Two admins running `chaotic team update --hide` or `--show` at the same moment now both keep their change; before, the second could undo the first. The API takes `hide_fields` and `show_fields` for this. The CLI still works with an older server, where the last change wins. (CHT-2800)
 - `chaotic owner add` and `owner remove` keep what somebody else changed in the same list at the same moment. With a server up to 0.4.0, the last change still wins. (CHT-2761)
 - A title, comment, name, error or anything else somebody wrote is printed without the terminal control codes it may have in it, so it can't change colours, move the cursor or hide a line. `--json` still gives the text as it is. (CHT-2671)
 - `chaotic owner for` and `owner tell` say so when a path you name isn't in the checkout, and what to type if you meant the one at the top of it (not with `--json`). Before, a path typed from a subfolder sounded like a file nobody looks after. (CHT-2768)

@@ -411,7 +411,9 @@ class TestTeamUpdate:
         result = cli_runner.invoke(cli, ['team', 'update', '--hide', 'due_date'])
 
         assert result.exit_code == 0, result.output
-        client.update_team.assert_called_once_with("test-team-123", hidden_fields=["due_date", "labels"])
+        # The server adds it to the list as it stands, so a change made
+        # at the same time by another admin stays (CHT-2800).
+        client.update_team.assert_called_once_with("test-team-123", hide_fields=["due_date"])
         assert "due_date, labels" in result.output
 
     def test_show_takes_away_and_nothing_hidden_says_so(self, cli_runner, mock_team):
@@ -422,8 +424,37 @@ class TestTeamUpdate:
         result = cli_runner.invoke(cli, ['team', 'update', '--show', 'labels'])
 
         assert result.exit_code == 0, result.output
-        client.update_team.assert_called_once_with("test-team-123", hidden_fields=[])
+        client.update_team.assert_called_once_with("test-team-123", show_fields=["labels"])
         assert "nothing" in result.output
+
+    def test_a_server_that_ignores_the_change_gets_the_whole_list(self, cli_runner, mock_team):
+        """A server from before CHT-2800 knows hidden_fields but ignores
+        hide_fields: the CLI notices and writes the whole list instead."""
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value={**mock_team, "hidden_fields": ["labels"]})
+        client.update_team = MagicMock(side_effect=[
+            {**mock_team, "name": "Y", "hidden_fields": ["labels"]},
+            {**mock_team, "name": "Y", "hidden_fields": ["estimate", "labels"]},
+        ])
+
+        result = cli_runner.invoke(cli, ['team', 'update', '--name', 'Y', '--hide', 'estimate'])
+
+        assert result.exit_code == 0, result.output
+        assert client.update_team.call_args_list[0].kwargs == {"name": "Y", "hide_fields": ["estimate"]}
+        assert client.update_team.call_args_list[1].kwargs == {"hidden_fields": ["estimate", "labels"]}
+        assert "estimate, labels" in result.output
+
+    def test_hide_and_show_together_are_sent_together(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value={**mock_team, "hidden_fields": ["labels"]})
+        client.update_team = MagicMock(return_value={**mock_team, "hidden_fields": ["estimate"]})
+
+        result = cli_runner.invoke(cli, ['team', 'update', '--hide', 'estimate', '--hide', 'estimate',
+                                         '--show', 'labels'])
+
+        assert result.exit_code == 0, result.output
+        client.update_team.assert_called_once_with("test-team-123", hide_fields=["estimate"],
+                                                   show_fields=["labels"])
 
     def test_name_and_description_alone_do_not_read_the_list(self, cli_runner, mock_team):
         from cli.main import cli, client

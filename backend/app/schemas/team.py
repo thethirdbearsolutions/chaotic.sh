@@ -2,7 +2,7 @@
 import json
 from typing import ClassVar
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from app.schemas.partial import PartialUpdate
 from app.enums import AgentKind, TeamActivityAction, TeamRole, InvitationStatus
 from app.schemas.principal import HasPrincipals, PrincipalSummary
@@ -52,7 +52,19 @@ class TeamUpdate(PartialUpdate):
         "Display only: the API keeps every field.",
     )
 
-    @field_validator("hidden_fields")
+    # Or a change to the list as it stands when it is saved, so two admins
+    # at once both keep their change (CHT-2800).
+    hide_fields: list[str] | None = Field(
+        default=None, max_length=len(HIDEABLE_FIELDS) * 2,
+        description="Fields to add to the hidden list as it stands when this is saved, so a change made at the same "
+        "time by someone else is kept. Not with hidden_fields.",
+    )
+    show_fields: list[str] | None = Field(
+        default=None, max_length=len(HIDEABLE_FIELDS) * 2,
+        description="Fields to take off the hidden list as it stands when this is saved. Not with hidden_fields.",
+    )
+
+    @field_validator("hidden_fields", "hide_fields", "show_fields")
     @classmethod
     def known_hideable_fields(cls, v):
         if v is None:
@@ -63,6 +75,15 @@ class TeamUpdate(PartialUpdate):
                 f"Cannot hide {', '.join(repr(u) for u in unknown)}: a team can hide {', '.join(HIDEABLE_FIELDS)}"
             )
         return sorted(set(v))
+
+    @model_validator(mode="after")
+    def one_way_to_change_the_list(self):
+        if "hidden_fields" in self.model_fields_set and (self.hide_fields or self.show_fields):
+            raise ValueError("Give hidden_fields, or hide_fields and show_fields, not both")
+        both = sorted(set(self.hide_fields or ()) & set(self.show_fields or ()))
+        if both:
+            raise ValueError(f"Cannot both hide and show {', '.join(both)}")
+        return self
 
 
 class TeamRoleUpdate(BaseModel):

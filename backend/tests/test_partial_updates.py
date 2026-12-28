@@ -23,7 +23,8 @@ SOMETHING = {
     "builds": ["src"], "reviews": ["docs"], "always_review": ["db"],
 }
 # Commands rather than stored fields: null is "not asked".
-COMMANDS = {"attest", "expect", "label_ids", "lease_seconds", "status_follows_children", "budget_follows_default", "add", "remove"}
+COMMANDS = {"attest", "expect", "label_ids", "lease_seconds", "status_follows_children", "budget_follows_default", "add", "remove",
+            "hide_fields", "show_fields"}
 # A condition on the change rather than a field: null is "there was none",
 # which is untrue of what this test changes.
 CONDITIONS = {"if_updated_at"}
