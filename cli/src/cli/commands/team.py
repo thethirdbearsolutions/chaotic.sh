@@ -22,6 +22,13 @@ from .shared import _client, console, page_hint, resolve_content_value
 HIDEABLE_FIELDS = ("due_date", "estimate", "issue_type", "labels", "templates")
 
 
+def _not_applied(team: dict, hide, show) -> bool:
+    """Whether the team as saved lacks a field it was asked to hide, or
+    still has one it was asked to show."""
+    hidden = set(team.get("hidden_fields") or ())
+    return bool(set(hide) - hidden or set(show) & hidden)
+
+
 # The server's TeamActivityAction values (backend app/enums.py), listed
 # here so --help shows them and a typo is refused before any request. The
 # CLI cannot import the backend; e2e's test_teams.py checks the two lists
@@ -518,16 +525,34 @@ def register(cli):
         if description is not None:
             changes["description"] = description or None
         if hide or show:
-            # The whole list is replaced: read it, change it, write it. Two
-            # admins at once: the last write wins.
+            # Only to find a server too old to hide fields at all; the change
+            # itself is made on the server (CHT-2800).
             team_now = _client().get_team(team_id)
             if "hidden_fields" not in team_now:
                 # An older server would ignore the field: refuse before changing anything.
                 raise click.ClickException(
                     "This server is too old to hide fields; nothing was changed. Upgrade it first.")
-            current = team_now.get("hidden_fields") or []
-            changes["hidden_fields"] = sorted((set(current) | set(hide)) - set(show))
+            # The server changes the list as it stands when it saves, so an
+            # admin changing it at the same time keeps theirs (CHT-2800).
+            if hide:
+                changes["hide_fields"] = sorted(set(hide))
+            if show:
+                changes["show_fields"] = sorted(set(show))
         t = _client().update_team(team_id, **changes)
+        if (hide or show) and "hidden_fields" in t and _not_applied(t, hide, show):
+            # A server from before CHT-2800 knows the list but not a change
+            # to it, and ignores one: write the whole list, as it did then.
+            current = t.get("hidden_fields") or []
+            try:
+                t = _client().update_team(team_id, hidden_fields=sorted((set(current) | set(hide)) - set(show)))
+            except Exception as e:
+                changed = " and ".join(w for w, v in (("name", name), ("description", description)) if v is not None)
+                if not changed:
+                    raise
+                # The first write went in: say so, not only what failed (PR #979 review).
+                raise click.ClickException(
+                    f"The {changed} {'were' if ' and ' in changed else 'was'} changed, but the fields were not "
+                    f"hidden or shown: {e}") from e
         if (hide or show) and "hidden_fields" not in t:
             # An older server ignores a field it doesn't know (CHT-2789).
             changed = " and ".join(w for w, v in (("name", name), ("description", description)) if v is not None)

@@ -1,4 +1,5 @@
 """Tests for team endpoints."""
+import json
 import asyncio
 
 import pytest
@@ -1081,6 +1082,85 @@ class TestHiddenFields:
             assert r.status_code == 200, r.text
             assert r.json()["hidden_fields"] == []
 
+
+    async def test_hide_and_show_change_the_list_as_it_stands(self, client, auth_headers, test_team):
+        """Two admins at once: each sends only their change, so neither
+        loses the other's (CHT-2800)."""
+        url = f"/api/teams/{test_team.id}"
+        r = await client.patch(url, headers=auth_headers, json={"hide_fields": ["labels"]})
+        assert r.status_code == 200, r.text
+        assert r.json()["hidden_fields"] == ["labels"]
+        # Made from a view that had nothing hidden: labels stays hidden.
+        r = await client.patch(url, headers=auth_headers, json={"hide_fields": ["estimate", "estimate"]})
+        assert r.json()["hidden_fields"] == ["estimate", "labels"]
+        r = await client.patch(url, headers=auth_headers, json={"show_fields": ["labels", "due_date"],
+                                                                "hide_fields": ["templates"]})
+        assert r.status_code == 200, r.text
+        assert r.json()["hidden_fields"] == ["estimate", "templates"]
+        r = await client.patch(url, headers=auth_headers, json={"show_fields": ["estimate", "templates"]})
+        assert r.json()["hidden_fields"] == []
+        from app.oxyde_models.team import OxydeTeam
+        assert (await OxydeTeam.objects.get(id=test_team.id)).hidden_fields is None
+
+    async def test_hide_reads_the_list_as_saved_not_as_loaded(self, test_team):
+        """The service is handed a team row loaded before another admin's
+        change was saved: the change is made to the saved list."""
+        from app.oxyde_models.team import OxydeTeam
+        from app.schemas.team import TeamUpdate
+        from app.services.team_service import TeamService
+        loaded = await OxydeTeam.objects.get(id=test_team.id)
+        await OxydeTeam.objects.filter(id=test_team.id).update(hidden_fields='["labels"]')
+        team = await TeamService().update(loaded, TeamUpdate(hide_fields=["estimate"], name="Renamed"))
+        assert team.hidden_fields == '["estimate", "labels"]' and team.name == "Renamed"
+
+    async def test_changes_made_at_once_all_stay(self, test_team):
+        """Several deltas at once, each from a row loaded before any of
+        them was saved: every one stays (PR #979 review)."""
+        from app.oxyde_models.team import OxydeTeam
+        from app.schemas.team import HIDEABLE_FIELDS, TeamUpdate
+        from app.services.team_service import TeamService
+        rows = [await OxydeTeam.objects.get(id=test_team.id) for _ in HIDEABLE_FIELDS]
+        await asyncio.gather(*(TeamService().update(row, TeamUpdate(hide_fields=[f]))
+                               for row, f in zip(rows, HIDEABLE_FIELDS)))
+        saved = await OxydeTeam.objects.get(id=test_team.id)
+        assert saved.hidden_fields == json.dumps(sorted(HIDEABLE_FIELDS))
+
+    async def test_a_name_the_server_no_longer_knows_is_dropped_by_a_change(self, test_team):
+        """Stored text holding a name outside the list (hand-edited, or a
+        field since retired) is not written back by a delta (PR #979 review)."""
+        from app.oxyde_models.team import OxydeTeam
+        from app.schemas.team import TeamUpdate
+        from app.services.team_service import TeamService
+        await OxydeTeam.objects.filter(id=test_team.id).update(hidden_fields='["priority", "labels"]')
+        team = await TeamService().update(await OxydeTeam.objects.get(id=test_team.id),
+                                          TeamUpdate(hide_fields=["estimate"]))
+        assert team.hidden_fields == '["estimate", "labels"]'
+
+    async def test_hide_and_show_are_checked(self, client, auth_headers, test_team):
+        url = f"/api/teams/{test_team.id}"
+        for body in ({"hide_fields": ["priority"]}, {"show_fields": ["nope"]},
+                     {"hide_fields": ["labels"], "show_fields": ["labels"]},
+                     {"hidden_fields": ["labels"], "hide_fields": ["estimate"]},
+                     {"hidden_fields": None, "show_fields": ["estimate"]},
+                     {"hide_fields": ["labels"] * 11}):
+            r = await client.patch(url, headers=auth_headers, json=body)
+            assert r.status_code == 422, (body, r.text)
+        r = await client.patch(url, headers=auth_headers, json={"show_fields": ["nope"]})
+        assert "Cannot show 'nope'" in r.text
+        r = await client.get(url, headers=auth_headers)
+        assert r.json()["hidden_fields"] == []
+
+    async def test_hide_is_for_admins_and_is_heard(self, client, auth_headers, auth_headers2, test_team,
+                                                   test_user2, captured_broadcasts):
+        from app.oxyde_models.team import OxydeTeamMember
+        from app.enums import TeamRole
+        await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=test_user2.id, role=TeamRole.MEMBER)
+        url = f"/api/teams/{test_team.id}"
+        r = await client.patch(url, headers=auth_headers2, json={"hide_fields": ["labels"]})
+        assert r.status_code == 403
+        r = await client.patch(url, headers=auth_headers, json={"hide_fields": ["labels"]})
+        sent = [m for _, m in captured_broadcasts if m["entity"] == "team"]
+        assert len(sent) == 1 and sent[0]["data"]["hidden_fields"] == ["labels"]
 
     async def test_a_project_scoped_agent_cannot_hide_fields(self, client, auth_headers, test_team, test_project):
         """An agent confined to one project may read the team row (the

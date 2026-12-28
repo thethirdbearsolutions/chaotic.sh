@@ -25550,7 +25550,39 @@
               }
             ],
             "title": "Hidden Fields",
-            "description": "Fields the team's web app hides: any of due_date, estimate, issue_type, labels, templates. Replaces the whole list (at most 10 entries; repeats are folded); [] or null shows them all. Display only: the API keeps every field."
+            "description": "Fields the team's web app hides: any of due_date, estimate, issue_type, labels, templates. Replaces the whole list (at most 10 entries; repeats are folded); [] or null shows them all. To change some without undoing a change someone else made meanwhile, send hide_fields and show_fields instead. Display only: the API keeps every field."
+          },
+          "hide_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hide Fields",
+            "description": "Fields to add to the hidden list as it stands when this is saved, so a change made at the same time by someone else is kept. Not with hidden_fields."
+          },
+          "show_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Fields",
+            "description": "Fields to take off the hidden list as it stands when this is saved. Not with hidden_fields."
           }
         },
         "type": "object",
