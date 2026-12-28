@@ -12,6 +12,7 @@ vi.mock('./api.js', () => ({
         getSprints: vi.fn(async () => []),
         getLabels: vi.fn(async () => []),
         updateTeam: vi.fn(),
+        getComments: vi.fn(async () => []),
     },
 }));
 
@@ -29,13 +30,19 @@ import { showEditIssueModal, handleUpdateIssue } from './issue-edit.js';
 import { renderLabelsRow, renderEstimateRow, renderTypeRow } from './issue-fields.js';
 import { showKeyboardShortcutsHelp } from './keyboard-help.js';
 import { showInlineDropdown } from './inline-dropdown.js';
+import { showCreateSubIssueModal } from './issue-creation.js';
+import { paintDetailFromRow } from './issue-detail-view.js';
+import { showEditTeamModal, handleUpdateTeam, setMembers, setTeams, getTeams } from './teams.js';
+import { registerWsHandlers } from './ws-handlers.js';
+import { dispatch } from './ws.js';
+import { setCurrentUser } from './state.js';
 
 const TEAM = { id: 'team-1', name: 'Eng', key: 'ENG', description: null };
 
 function setup() {
     document.body.innerHTML = `
         <div id="modal-overlay" class="hidden"><div id="modal-title"></div><div id="modal-content"></div></div>
-        <span id="current-team-name">Eng</span><div id="toast-container"></div>`;
+        <span id="current-team-name">Eng</span><div id="team-list"></div><div id="toast-container"></div>`;
 }
 
 const plain = { id: 'i-1', project_id: 'p-1', issue_type: 'task', estimate: null, labels: [], due_date: null };
@@ -208,4 +215,81 @@ describe.each(Object.keys(CONTROLS))('hiding %s', (field) => {
             expect(document.querySelector('.inline-dropdown')).toBeNull();
         });
     }
+});
+
+describe('more places (PR #980 review)', () => {
+    beforeEach(() => {
+        setup();
+        setCurrentTeam({ ...TEAM, hidden_fields: ['issue_type', 'estimate', 'labels'] });
+    });
+
+    it('leaves the chips out of New sub-issue too', () => {
+        showCreateSubIssueModal('parent-1', 'p-1');
+        for (const sel of ['#create-issue-type-btn', '#create-issue-estimate-btn', '#create-issue-labels-btn']) {
+            expect(document.querySelector(sel), sel).toBeNull();
+        }
+        expect(document.querySelector('#create-issue-assignee-btn')).not.toBeNull();
+    });
+
+    it('leaves unset hidden fields out of the first paint from a list row, and keeps set ones', () => {
+        document.body.innerHTML += '<div id="issue-detail-view"><div id="issue-detail-content"></div></div>';
+        paintDetailFromRow({ ...plain, identifier: 'ENG-1', title: 'T', status: 'todo', priority: 'low' });
+        const view = document.getElementById('issue-detail-view');
+        for (const f of ['type', 'labels', 'estimate']) expect(view.querySelector(`[data-row="${f}"]`), f).toBeNull();
+        paintDetailFromRow({ ...filled, identifier: 'ENG-2', title: 'T', status: 'todo', priority: 'low' });
+        for (const f of ['type', 'labels', 'estimate']) expect(view.querySelector(`[data-row="${f}"]`), f).not.toBeNull();
+    });
+});
+
+describe('Edit Team → Fields', () => {
+    beforeEach(() => {
+        setup();
+        setCurrentUser({ id: 'u-1', name: 'Alice' });
+        setMembers([{ user_id: 'u-1', role: 'admin' }]);
+        setCurrentTeam({ ...TEAM, hidden_fields: ['labels'] });
+    });
+
+    it('sends only the switches turned since it opened', async () => {
+        showEditTeamModal();
+        const box = (n) => document.querySelector(`[data-team-field="${n}"]`);
+        expect(box('labels').checked).toBe(false);
+        expect(box('estimate').checked).toBe(true);
+        box('estimate').checked = false;
+        box('labels').checked = true;
+        api.updateTeam.mockResolvedValueOnce({ ...TEAM, hidden_fields: ['estimate'] });
+        await handleUpdateTeam({ preventDefault() {} });
+        const sent = api.updateTeam.mock.calls.at(-1)[1];
+        expect(sent.hide_fields).toEqual(['estimate']);
+        expect(sent.show_fields).toEqual(['labels']);
+        expect(sent).not.toHaveProperty('hidden_fields');
+        expect(getCurrentTeam().hidden_fields).toEqual(['estimate']);
+    });
+
+    it('sends no field change when no switch turned, and is not shown to a member', async () => {
+        showEditTeamModal();
+        api.updateTeam.mockResolvedValueOnce({ ...TEAM, hidden_fields: ['labels'] });
+        await handleUpdateTeam({ preventDefault() {} });
+        const sent = api.updateTeam.mock.calls.at(-1)[1];
+        expect(sent).not.toHaveProperty('hide_fields');
+        expect(sent).not.toHaveProperty('show_fields');
+        setMembers([{ user_id: 'u-1', role: 'member' }]);
+        showEditTeamModal();
+        expect(document.getElementById('team-fields')).toBeNull();
+    });
+});
+
+describe('a change from another admin', () => {
+    beforeEach(() => {
+        setup();
+        setCurrentTeam({ ...TEAM, hidden_fields: [] });
+    });
+
+    it('arrives over the websocket and patches the team menu row, so switching back keeps it', () => {
+        registerWsHandlers();
+        setTeams([{ ...TEAM, hidden_fields: [] }, { id: 'team-2', name: 'Ops', key: 'OPS', hidden_fields: [] }]);
+        dispatch({ entity: 'team', type: 'updated', data: { ...TEAM, hidden_fields: ['estimate'] } });
+        expect(fieldShown('estimate')).toBe(false);
+        expect(getTeams().find(t => t.id === 'team-1').hidden_fields).toEqual(['estimate']);
+        expect(getTeams().find(t => t.id === 'team-2').hidden_fields).toEqual([]);
+    });
 });

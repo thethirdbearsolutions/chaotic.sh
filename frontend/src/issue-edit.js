@@ -22,9 +22,10 @@ import { getDescriptionDraft, setDescriptionDraft, getDescriptionDraftBase } fro
  */
 function readOnlyField(label, text) {
     if (text == null) return '';
+    const id = `edit-issue-readonly-${label.toLowerCase()}`;
     return `
-                <div class="form-group">
-                    <span class="form-label">${escapeHtml(label)}</span>
+                <div class="form-group" role="group" aria-labelledby="${id}">
+                    <span class="form-label" id="${id}">${escapeHtml(label)}</span>
                     <span class="property-value-static">${escapeHtml(text)}</span>
                 </div>`;
 }

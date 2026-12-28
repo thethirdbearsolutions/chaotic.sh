@@ -43,14 +43,8 @@ export function typeIsSet(issueType) {
     return !!issueType && issueType !== 'task';
 }
 
-/**
- * Take a fresher copy of the current team (from `GET /teams` or a `team`
- * `updated` event), over the one held now. Fields the copy lacks are kept:
- * an event may carry only some. When it hides different fields, whoever
- * listens (onHiddenFieldsChanged) redraws what is on screen; returns
- * whether it did. Another team's row is ignored.
- */
 const listeners = new Set();
+const adopters = new Set();
 
 /** Call `fn` whenever the current team starts hiding other fields. */
 export function onHiddenFieldsChanged(fn) {
@@ -58,6 +52,28 @@ export function onHiddenFieldsChanged(fn) {
     return () => listeners.delete(fn);
 }
 
+/**
+ * Call `fn(team)` with every fresher copy of the current team taken, so
+ * the team menu's row and the team's name on the page follow it.
+ */
+export function onTeamAdopted(fn) {
+    adopters.add(fn);
+    return () => adopters.delete(fn);
+}
+
+function tell(fns, ...args) {
+    for (const fn of fns) {
+        try { fn(...args); } catch (e) { console.error('Team listener failed:', e); }
+    }
+}
+
+/**
+ * Take a fresher copy of the current team (from `GET /teams` or a `team`
+ * `updated` event), over the one held now. Fields the copy lacks are kept:
+ * an event may carry only some. When it hides different fields, whoever
+ * listens (onHiddenFieldsChanged) redraws what is on screen; returns
+ * whether it did. Another team's row is ignored.
+ */
 export function adoptTeam(fresh) {
     const current = getCurrentTeam();
     if (!current || !fresh || fresh.id !== current.id) return false;
@@ -72,11 +88,8 @@ export function adoptTeam(fresh) {
         setCurrentTeam(merged);
         const name = document.getElementById('current-team-name');
         if (name) name.textContent = merged.name;
+        tell(adopters, merged);
     }
-    if (changed) {
-        for (const fn of listeners) {
-            try { fn(); } catch (e) { console.error('Hidden fields listener failed:', e); }
-        }
-    }
+    if (changed) tell(listeners);
     return changed;
 }

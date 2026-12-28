@@ -1104,7 +1104,7 @@ function markDetailLoading(on) {
  * row. It does become the current detail issue, so j/k and
  * the arrows move on from this issue rather than the one before it.
  */
-function paintDetailFromRow(row) {
+export function paintDetailFromRow(row) { // exported for hidden-fields.test.js
     const detailView = document.getElementById('issue-detail-view');
     const content = detailView?.querySelector('#issue-detail-content');
     if (!content) return;

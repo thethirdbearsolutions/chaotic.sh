@@ -682,8 +682,9 @@ async function runEpicRefresh(epicId) {
 function redrawForHiddenFields() {
     const issueId = openDetailIssueId();
     if (issueId) scheduleDetailRefresh(issueId, 0);
+    // Scheduled, so a refresh held back by an open menu is tried again.
     const epicId = openEpicTree()?.epicId;
-    if (epicId) refreshEpic(epicId).catch(e => console.error('Failed to refresh epic:', e));
+    if (epicId) scheduleEpicRefresh(epicId, 0);
 }
 
 function handleProject(data, { type }) {
