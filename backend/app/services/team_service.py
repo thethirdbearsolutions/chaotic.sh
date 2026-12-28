@@ -10,7 +10,7 @@ from app.oxyde_models.user import OxydeUser
 from app.utils.email_address import fold_email, same_email
 from app.oxyde_models.team import OxydeTeam, OxydeTeamActivity, OxydeTeamMember, OxydeTeamInvitation
 from app.enums import TeamActivityAction, TeamRole, InvitationStatus
-from app.schemas.team import TeamCreate, TeamResponse, TeamUpdate, TeamInvitationCreate
+from app.schemas.team import HIDEABLE_FIELDS, TeamCreate, TeamResponse, TeamUpdate, TeamInvitationCreate
 from oxyde import IntegrityError, execute_raw
 from app.db.transactions import atomic, take_writer_lock
 from app.utils import ensure_utc
@@ -202,7 +202,8 @@ class TeamService:
                 # lock, so a change saved meanwhile is kept (CHT-2800).
                 await take_writer_lock()
                 await team.refresh()
-                now = set(TeamResponse.parse_hidden_fields(team.hidden_fields))
+                # Only names the server knows: what a delta writes is valid (PR #979 review).
+                now = set(TeamResponse.parse_hidden_fields(team.hidden_fields)) & set(HIDEABLE_FIELDS)
                 update_data["hidden_fields"] = sorted((now | hide) - show)
             if "hidden_fields" in update_data:  # a JSON list in a TEXT column, NULL for none (CHT-2789)
                 update_data["hidden_fields"] = json.dumps(update_data["hidden_fields"]) if update_data["hidden_fields"] else None

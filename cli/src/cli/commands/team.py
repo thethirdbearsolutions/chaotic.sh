@@ -525,6 +525,8 @@ def register(cli):
         if description is not None:
             changes["description"] = description or None
         if hide or show:
+            # Only to find a server too old to hide fields at all; the change
+            # itself is made on the server (CHT-2800).
             team_now = _client().get_team(team_id)
             if "hidden_fields" not in team_now:
                 # An older server would ignore the field: refuse before changing anything.
@@ -541,7 +543,16 @@ def register(cli):
             # A server from before CHT-2800 knows the list but not a change
             # to it, and ignores one: write the whole list, as it did then.
             current = t.get("hidden_fields") or []
-            t = _client().update_team(team_id, hidden_fields=sorted((set(current) | set(hide)) - set(show)))
+            try:
+                t = _client().update_team(team_id, hidden_fields=sorted((set(current) | set(hide)) - set(show)))
+            except Exception as e:
+                changed = " and ".join(w for w, v in (("name", name), ("description", description)) if v is not None)
+                if not changed:
+                    raise
+                # The first write went in: say so, not only what failed (PR #979 review).
+                raise click.ClickException(
+                    f"The {changed} {'were' if ' and ' in changed else 'was'} changed, but the fields were not "
+                    f"hidden or shown: {e}") from e
         if (hide or show) and "hidden_fields" not in t:
             # An older server ignores a field it doesn't know (CHT-2789).
             changed = " and ".join(w for w, v in (("name", name), ("description", description)) if v is not None)

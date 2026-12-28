@@ -444,6 +444,19 @@ class TestTeamUpdate:
         assert client.update_team.call_args_list[1].kwargs == {"hidden_fields": ["estimate", "labels"]}
         assert "estimate, labels" in result.output
 
+    def test_a_failed_fallback_says_the_rename_went_in(self, cli_runner, mock_team):
+        from cli.main import cli, client
+        client.get_team = MagicMock(return_value={**mock_team, "hidden_fields": []})
+        client.update_team = MagicMock(side_effect=[
+            {**mock_team, "name": "Y", "hidden_fields": []},
+            RuntimeError("connection reset"),
+        ])
+
+        result = cli_runner.invoke(cli, ['team', 'update', '--name', 'Y', '--hide', 'estimate'])
+
+        assert result.exit_code != 0
+        assert "name was changed" in result.output and "connection reset" in result.output
+
     def test_hide_and_show_together_are_sent_together(self, cli_runner, mock_team):
         from cli.main import cli, client
         client.get_team = MagicMock(return_value={**mock_team, "hidden_fields": ["labels"]})

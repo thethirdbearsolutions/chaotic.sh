@@ -49,7 +49,8 @@ class TeamUpdate(PartialUpdate):
         default=None, max_length=len(HIDEABLE_FIELDS) * 2,
         description="Fields the team's web app hides: any of " + ", ".join(HIDEABLE_FIELDS)
         + ". Replaces the whole list (at most 10 entries; repeats are folded); [] or null shows them all. "
-        "Display only: the API keeps every field.",
+        "To change some without undoing a change someone else made meanwhile, send hide_fields and show_fields "
+        "instead. Display only: the API keeps every field.",
     )
 
     # Or a change to the list as it stands when it is saved, so two admins

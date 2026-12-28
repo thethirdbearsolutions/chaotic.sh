@@ -1,4 +1,5 @@
 """Tests for team endpoints."""
+import json
 import asyncio
 
 import pytest
@@ -1087,7 +1088,8 @@ class TestHiddenFields:
         loses the other's (CHT-2800)."""
         url = f"/api/teams/{test_team.id}"
         r = await client.patch(url, headers=auth_headers, json={"hide_fields": ["labels"]})
-        assert r.status_code == 200, r.text and r.json()["hidden_fields"] == ["labels"]
+        assert r.status_code == 200, r.text
+        assert r.json()["hidden_fields"] == ["labels"]
         # Made from a view that had nothing hidden: labels stays hidden.
         r = await client.patch(url, headers=auth_headers, json={"hide_fields": ["estimate", "estimate"]})
         assert r.json()["hidden_fields"] == ["estimate", "labels"]
@@ -1110,6 +1112,29 @@ class TestHiddenFields:
         await OxydeTeam.objects.filter(id=test_team.id).update(hidden_fields='["labels"]')
         team = await TeamService().update(loaded, TeamUpdate(hide_fields=["estimate"], name="Renamed"))
         assert team.hidden_fields == '["estimate", "labels"]' and team.name == "Renamed"
+
+    async def test_changes_made_at_once_all_stay(self, test_team):
+        """Several deltas at once, each from a row loaded before any of
+        them was saved: every one stays (PR #979 review)."""
+        from app.oxyde_models.team import OxydeTeam
+        from app.schemas.team import HIDEABLE_FIELDS, TeamUpdate
+        from app.services.team_service import TeamService
+        rows = [await OxydeTeam.objects.get(id=test_team.id) for _ in HIDEABLE_FIELDS]
+        await asyncio.gather(*(TeamService().update(row, TeamUpdate(hide_fields=[f]))
+                               for row, f in zip(rows, HIDEABLE_FIELDS)))
+        saved = await OxydeTeam.objects.get(id=test_team.id)
+        assert saved.hidden_fields == json.dumps(sorted(HIDEABLE_FIELDS))
+
+    async def test_a_name_the_server_no_longer_knows_is_dropped_by_a_change(self, test_team):
+        """Stored text holding a name outside the list (hand-edited, or a
+        field since retired) is not written back by a delta (PR #979 review)."""
+        from app.oxyde_models.team import OxydeTeam
+        from app.schemas.team import TeamUpdate
+        from app.services.team_service import TeamService
+        await OxydeTeam.objects.filter(id=test_team.id).update(hidden_fields='["priority", "labels"]')
+        team = await TeamService().update(await OxydeTeam.objects.get(id=test_team.id),
+                                          TeamUpdate(hide_fields=["estimate"]))
+        assert team.hidden_fields == '["estimate", "labels"]'
 
     async def test_hide_and_show_are_checked(self, client, auth_headers, test_team):
         url = f"/api/teams/{test_team.id}"
