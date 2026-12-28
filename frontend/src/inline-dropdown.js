@@ -3,6 +3,7 @@
  * Extracted from app.js for testability
  */
 
+import { fieldShown } from './hidden-fields.js';
 import { principalAvatar, renderPrincipal } from './principal.js';
 import { handleCloseFollowups } from './epic-prompt.js';
 import { api } from './api.js';
@@ -245,9 +246,14 @@ export function renderAssigneeOptions(options, attrs, selected) {
  * @param {string} issueId - Issue ID being edited
  * @param {Element} [anchorEl] - Element to anchor dropdown to (defaults to event.currentTarget)
  */
+// The picker types that change a field a team can hide (CHT-2790).
+const PICKER_FIELD = { type: 'issue_type', estimate: 'estimate', labels: 'labels' };
+
 export async function showInlineDropdown(event, type, issueId, anchorEl) {
     event.preventDefault();
     closeAllDropdowns();
+    // A field the team hides has no picker, wherever it is asked for from.
+    if (PICKER_FIELD[type] && !fieldShown(PICKER_FIELD[type])) return;
 
     const btn = anchorEl || event.currentTarget;
     unfoldFor(btn);

@@ -10,6 +10,7 @@
  * needs to import from app.js.
  */
 
+import { adoptTeam } from './hidden-fields.js';
 import { api } from './api.js';
 import { showAuthScreen, showLogin, showSignup, showMainScreen, updateUserInfo } from './auth.js';
 import { getTeams, getMembers, loadTeams, selectTeam, setTeams, teamDataLoadedFor } from './teams.js';
@@ -169,12 +170,10 @@ async function bootFromSnapshot(snapshot, team, teamsRequest) {
             window.location.reload();
             return;
         }
-        // A renamed team shows its new name (PR #517 review M1).
-        if (getCurrentTeam()?.id === fresh.id && fresh.name !== getCurrentTeam().name) {
-            setCurrentTeam(fresh);
-            const name = document.getElementById('current-team-name');
-            if (name) name.textContent = fresh.name;
-        }
+        // A renamed team shows its new name (PR #517 review M1), and one
+        // that hides other fields than the boot cache said is redrawn
+        // (CHT-2790).
+        adoptTeam(fresh);
     }, (e) => console.error('Failed to refresh teams:', e));
 }
 

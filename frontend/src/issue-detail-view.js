@@ -15,7 +15,8 @@ import { getAssigneeById, canBeAssigned } from './assignees.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { getStatusIcon, getPriorityIcon } from './issue-list.js';
 import { placeSidebar } from './detail-sidebar.js';
-import { renderStateRows, renderLabelsRow, renderEstimateRow } from './issue-fields.js';
+import { renderStateRows, renderLabelsRow, renderEstimateRow, renderTypeRow } from './issue-fields.js';
+import { fieldShown, typeIsSet } from './hidden-fields.js';
 import { setupMentionAutocomplete } from './mention-autocomplete.js';
 import { COMMENT_PAGE, EARLIER_PAGE, COMMENT_SLACK } from './page-sizes.js';
 import { assignedToMeBy, askWith, askedFrom, fitAsk, renderAsk, renderReassignBack, ACTIVITY_PAGE, COMMENTS_SINCE_MAX } from './reassign-back.js';
@@ -1103,7 +1104,7 @@ function markDetailLoading(on) {
  * row. It does become the current detail issue, so j/k and
  * the arrows move on from this issue rather than the one before it.
  */
-function paintDetailFromRow(row) {
+export function paintDetailFromRow(row) { // exported for hidden-fields.test.js
     const detailView = document.getElementById('issue-detail-view');
     const content = detailView?.querySelector('#issue-detail-content');
     if (!content) return;
@@ -1151,13 +1152,13 @@ function paintDetailFromRow(row) {
                     <div class="detail-sidebar-inner">
                     <div class="sidebar-section">
                         <h4>Details</h4>
-                        <div class="property-row" data-row="type"><span class="property-label">Type</span><span class="property-value"><span class="issue-type-badge type-${escapeAttr(row.issue_type || 'task')}">${formatIssueType(row.issue_type)}</span></span></div>
+                        ${!fieldShown('issue_type') && !typeIsSet(row.issue_type) ? '' : `<div class="property-row" data-row="type"><span class="property-label">Type</span><span class="property-value"><span class="issue-type-badge type-${escapeAttr(row.issue_type || 'task')}">${formatIssueType(row.issue_type)}</span></span></div>`}
                         <div class="property-row"><span class="property-label">Sprint</span><span class="property-value"><span class="skeleton skeleton-line" style="width: 6em"></span></span></div>
-                        <div class="property-row" data-row="labels"><span class="property-label">Labels</span><span class="property-value property-labels-btn">${Array.isArray(row.labels) && row.labels.length > 0
+                        ${!fieldShown('labels') && !(Array.isArray(row.labels) && row.labels.length) ? '' : `<div class="property-row" data-row="labels"><span class="property-label">Labels</span><span class="property-value property-labels-btn">${Array.isArray(row.labels) && row.labels.length > 0
                             ? row.labels.map(label => `<span class="issue-label" style="background: ${sanitizeColor(label.color)}20; color: ${sanitizeColor(label.color)}">${escapeHtml(label.name)}</span>`).join('')
-                            : '<span class="text-muted">No Labels</span>'}</span></div>
+                            : '<span class="text-muted">No Labels</span>'}</span></div>`}
                         ${project ? `<div class="property-row"><span class="property-label">Project</span><span class="property-value-static">${escapeHtml(project.name)}</span></div>` : ''}
-                        <div class="property-row" data-row="estimate"><span class="property-label">Estimate</span><span class="property-value"><span>${formatEstimate(row.estimate, row.project_id)}</span></span></div>
+                        ${!fieldShown('estimate') && row.estimate == null ? '' : `<div class="property-row" data-row="estimate"><span class="property-label">Estimate</span><span class="property-value"><span>${formatEstimate(row.estimate, row.project_id)}</span></span></div>`}
                     </div>
                     </div>
                 </aside>
@@ -1433,12 +1434,7 @@ export async function viewIssue(issueId, pushHistory = true, { refresh = false, 
                     <div class="sidebar-section">
                         <h4>Details</h4>
 
-                        <div class="property-row" data-field="type" data-action="show-detail-dropdown" data-dropdown-type="type" data-issue-id="${escapeAttr(issue.id)}">
-                            <span class="property-label">Type</span>
-                            <button class="property-value">
-                                <span class="issue-type-badge type-${issue.issue_type || 'task'}">${formatIssueType(issue.issue_type)}</span>
-                            </button>
-                        </div>
+                        ${renderTypeRow(issue)}
 
                         <div class="property-row" data-field="sprint" data-action="show-detail-dropdown" data-dropdown-type="sprint" data-issue-id="${escapeAttr(issue.id)}">
                             <span class="property-label">Sprint</span>

@@ -9,7 +9,8 @@ import { showModal, closeModal, showToast, showApiError, isModalOpen } from './u
 import { getCurrentTeam, setCurrentTeam, getCurrentView, getCurrentUser, setLabels } from './state.js';
 import { registerActions } from './event-delegation.js';
 import { navigateTo, handleRoute } from './router.js';
-import { loadProjects, setProjects, updateProjectFilters, chooseCurrentProject } from './projects.js';
+import { loadProjects, setProjects, updateProjectFilters, chooseCurrentProject, getProjects } from './projects.js';
+import { HIDEABLE_FIELDS, hiddenFields, adoptTeam, onTeamAdopted } from './hidden-fields.js';
 import { loadTeamAgentsQuiet, setAgents } from './agents.js';
 import { importIssueStore } from './issue-store.js';
 import { connectWebSocket } from './ws.js';
@@ -38,6 +39,27 @@ export function setTeams(list) {
   teams = Array.isArray(list) ? list : [];
   renderTeamList();
 }
+
+/** The team's name and description where the page shows them. */
+function showTeamName(team) {
+  document.getElementById('current-team-name').textContent = team.name;
+  const mobileTeamName = document.getElementById('mobile-team-name');
+  if (mobileTeamName) mobileTeamName.textContent = team.name;
+  const teamDescription = document.getElementById('team-description-text');
+  if (teamDescription) {
+    teamDescription.textContent = team.description || '';
+  }
+}
+
+// A fresher copy of the current team (another admin's change, or a fresh
+// GET /teams) replaces its row in the team menu too, so switching away and
+// back keeps what it hides (PR #980 review).
+onTeamAdopted((team) => {
+  showTeamName(team);
+  if (!teams.some((t) => t.id === team.id)) return;
+  teams = teams.map((t) => (t.id === team.id ? { ...t, ...team } : t));
+  if (document.getElementById('team-list')) renderTeamList();
+});
 
 /**
  * Get current members list
@@ -104,13 +126,7 @@ export async function selectTeam(team, isInitialLoad = false, { seed = null } = 
   setCurrentTeam(team);
   // The last team's invitations are its admins' business, not this team's.
   clearTeamInvitations();
-  document.getElementById('current-team-name').textContent = team.name;
-  const mobileTeamName = document.getElementById('mobile-team-name');
-  if (mobileTeamName) mobileTeamName.textContent = team.name;
-  const teamDescription = document.getElementById('team-description-text');
-  if (teamDescription) {
-    teamDescription.textContent = team.description || '';
-  }
+  showTeamName(team);
   // Close dropdown instead of toggle (fix for dropdown staying open)
   document.getElementById('team-dropdown').classList.add('hidden');
 
@@ -754,6 +770,48 @@ export function showCreateTeamModal() {
 }
 
 /**
+ * What hiding estimates leaves standing in this team's projects (CHT-433
+ * design): budgets still count points, and a project that needs an
+ * estimate to claim still does.
+ */
+function estimateNotes() {
+  const projects = getProjects();
+  const names = (list) => list.map((p) => `“${p.name}”`).join(', ');
+  const verb = (list, one, many) => (list.length === 1 ? one : many);
+  // Whether any sprint has a budget isn't known here: say it always.
+  const notes = ['Sprint budgets still count estimates.'];
+  const blocking = projects.filter((p) => p.unestimated_handling === 'block_until_estimated');
+  if (blocking.length) {
+    notes.push(`${names(blocking)} ${verb(blocking, "doesn't", "don't")} let a ticket without an estimate be closed, which can then be set only from the CLI or by showing estimates again.`);
+  }
+  const needing = projects.filter((p) => p.require_estimate_on_claim);
+  if (needing.length) {
+    notes.push(`${names(needing)} still ${verb(needing, 'needs', 'need')} an estimate to start a ticket, which can then be set only from the CLI or by showing estimates again.`);
+  }
+  return notes;
+}
+
+/**
+ * The Fields section of Edit Team, for admins (CHT-2790): a switch per
+ * field the team can leave out of its web app.
+ */
+function renderFieldsSection(team) {
+  const hidden = hiddenFields(team);
+  const notes = estimateNotes();
+  return `
+            <fieldset class="form-group team-fields" id="team-fields" aria-describedby="team-fields-hint" data-hidden-at-open="${escapeAttr(hidden.join(','))}">
+                <legend>Fields shown in the web app</legend>
+                <small class="form-hint" id="team-fields-hint">Show these in this team's web app. Hiding one changes only what the web app shows: nothing is deleted, a value a ticket already has still shows, and the CLI and agents can still set it.</small>
+                ${HIDEABLE_FIELDS.map(({ name, label }) => `
+                <label class="checkbox-label">
+                    <input type="checkbox" data-team-field="${escapeAttr(name)}" ${hidden.includes(name) ? '' : 'checked'}${name === 'estimate' ? ` aria-describedby="${notes.map((_, i) => `team-field-note-${i}`).join(' ')}"` : ''}>
+                    ${escapeHtml(label)}
+                </label>
+                ${name === 'estimate' ? notes.map((n, i) => `<small class="form-hint team-field-note" id="team-field-note-${i}">${escapeHtml(n)}</small>`).join('') : ''}`).join('')}
+            </fieldset>`;
+}
+
+/**
  * Show the edit team modal
  */
 export function showEditTeamModal() {
@@ -774,6 +832,7 @@ export function showEditTeamModal() {
                 <label for="team-description">Description</label>
                 <textarea id="team-description">${escapeHtml(getCurrentTeam().description || '')}</textarea>
             </div>
+            ${isCurrentUserAdmin() && Array.isArray(getCurrentTeam().hidden_fields) ? renderFieldsSection(getCurrentTeam()) : ''}
             <div class="form-actions">
                 <button type="submit" class="btn btn-primary">Save Changes</button>
             </div>
@@ -817,15 +876,24 @@ export async function handleUpdateTeam(event) {
     name: document.getElementById('team-name').value,
     description: document.getElementById('team-description').value,
   };
+  // Only the switches turned since the dialog opened, applied to the list
+  // as it is when saved, so another admin's change meanwhile stays (CHT-2800).
+  const fields = document.getElementById('team-fields');
+  const hiddenAtOpen = new Set((fields?.dataset.hiddenAtOpen || '').split(',').filter(Boolean));
+  const hide = [];
+  const show = [];
+  fields?.querySelectorAll('[data-team-field]').forEach((box) => {
+    const name = box.dataset.teamField;
+    if (!box.checked && !hiddenAtOpen.has(name)) hide.push(name);
+    if (box.checked && hiddenAtOpen.has(name)) show.push(name);
+  });
+  if (hide.length) data.hide_fields = hide;
+  if (show.length) data.show_fields = show;
 
   try {
     const updated = await api.updateTeam(getCurrentTeam().id, data);
-    setCurrentTeam(updated);
-    document.getElementById('current-team-name').textContent = updated.name;
-    const teamDescription = document.getElementById('team-description-text');
-    if (teamDescription) {
-      teamDescription.textContent = updated.description || '';
-    }
+    adoptTeam(updated);
+    showTeamName(updated);
     await loadTeams();
     closeModal();
     showToast('Team updated!', 'success');

@@ -7,6 +7,7 @@
 
 import { showModal } from './ui.js';
 import { escapeHtml } from './utils.js';
+import { fieldShown } from './hidden-fields.js';
 
 const SHORTCUT_GROUPS = [
     {
@@ -58,9 +59,9 @@ const SHORTCUT_GROUPS = [
             { key: 's', description: 'Status' },
             { key: 'p', description: 'Priority' },
             { key: 'a', description: 'Assignee' },
-            { key: 'l', description: 'Labels' },
-            { key: 'e', description: 'Estimate' },
-            { key: 't', description: 'Type' },
+            { key: 'l', description: 'Labels', field: 'labels' },
+            { key: 'e', description: 'Estimate', field: 'estimate' },
+            { key: 't', description: 'Type', field: 'issue_type' },
             { key: '⌘⇧.', description: 'Quote selection into comment' },
         ],
     },
@@ -113,7 +114,10 @@ function renderShortcutRow(shortcut) {
 function renderGroup(group) {
     return `<div class="shortcut-group">
         <h4 class="shortcut-group-title">${escapeHtml(group.title)}</h4>
-        ${group.shortcuts.map(renderShortcutRow).join('')}
+        ${group.shortcuts
+            // A key for a field the team hides does nothing (CHT-2790).
+            .filter(shortcut => !shortcut.field || fieldShown(shortcut.field))
+            .map(renderShortcutRow).join('')}
     </div>`;
 }
 

@@ -18,7 +18,8 @@ let openedFor = null;
  */
 function summaryText(part) {
     return ['type', 'sprint', 'labels', 'estimate']
-        .map(f => part.querySelector(`:is([data-field="${f}"], [data-row="${f}"]) .property-value`))
+        // -static: a field the team hides, shown read-only (CHT-2790).
+        .map(f => part.querySelector(`:is([data-field="${f}"], [data-row="${f}"]) :is(.property-value, .property-value-static)`))
         .filter(v => v && !v.querySelector('.text-muted'))
         .flatMap(v => { const chips = [...v.querySelectorAll('.issue-label')]; return chips.length ? chips : [v]; })
         .map(v => v.textContent.trim())
