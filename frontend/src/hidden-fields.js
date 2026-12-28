@@ -61,9 +61,14 @@ export function onHiddenFieldsChanged(fn) {
 export function adoptTeam(fresh) {
     const current = getCurrentTeam();
     if (!current || !fresh || fresh.id !== current.id) return false;
+    // Two changes' events can arrive out of order: an older copy than the
+    // one held is not taken (PR #979 review).
+    if (fresh.updated_at && current.updated_at && Date.parse(fresh.updated_at) < Date.parse(current.updated_at)) {
+        return false;
+    }
     const merged = { ...current, ...fresh };
     const changed = hiddenFieldsDiffer(current, merged);
-    if (changed || merged.name !== current.name || merged.description !== current.description) {
+    if (Object.keys(merged).some((k) => JSON.stringify(merged[k]) !== JSON.stringify(current[k]))) {
         setCurrentTeam(merged);
         const name = document.getElementById('current-team-name');
         if (name) name.textContent = merged.name;

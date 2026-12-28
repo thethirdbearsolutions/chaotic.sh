@@ -117,6 +117,13 @@ describe('adoptTeam', () => {
         stop();
     });
 
+    it('ignores a copy older than the one held: events can arrive out of order', () => {
+        setCurrentTeam({ ...TEAM, hidden_fields: ['labels'], updated_at: '2030-01-01T00:00:02Z' });
+        expect(adoptTeam({ id: 'team-1', hidden_fields: [], updated_at: '2030-01-01T00:00:01Z' })).toBe(false);
+        expect(getCurrentTeam().hidden_fields).toEqual(['labels']);
+        expect(adoptTeam({ id: 'team-1', hidden_fields: [], updated_at: '2030-01-01T00:00:03Z' })).toBe(true);
+    });
+
     it("ignores another team's row", () => {
         expect(adoptTeam({ id: 'team-2', hidden_fields: ['labels'] })).toBe(false);
         expect(getCurrentTeam().hidden_fields).toEqual([]);

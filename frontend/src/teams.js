@@ -874,7 +874,6 @@ export async function handleUpdateTeam(event) {
   try {
     const updated = await api.updateTeam(getCurrentTeam().id, data);
     adoptTeam(updated);
-    setCurrentTeam(updated);
     document.getElementById('current-team-name').textContent = updated.name;
     const teamDescription = document.getElementById('team-description-text');
     if (teamDescription) {
