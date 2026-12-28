@@ -210,7 +210,9 @@ class TeamService:
                 setattr(team, field, value)
             team.updated_at = datetime.now(timezone.utc)
             await team.save(update_fields=set(update_data.keys()) | {"updated_at"})
-        await team.refresh()
+            # Still inside: what is returned is this write, not one that
+            # landed after it (the CLI checks its change is there, CHT-2800).
+            await team.refresh()
         return team
 
     async def delete(self, team: OxydeTeam, *, actor_id: str | None = None) -> None:

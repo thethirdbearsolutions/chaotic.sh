@@ -1120,6 +1120,8 @@ class TestHiddenFields:
                      {"hide_fields": ["labels"] * 11}):
             r = await client.patch(url, headers=auth_headers, json=body)
             assert r.status_code == 422, (body, r.text)
+        r = await client.patch(url, headers=auth_headers, json={"show_fields": ["nope"]})
+        assert "Cannot show 'nope'" in r.text
         r = await client.get(url, headers=auth_headers)
         assert r.json()["hidden_fields"] == []
 

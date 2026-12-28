@@ -66,13 +66,14 @@ class TeamUpdate(PartialUpdate):
 
     @field_validator("hidden_fields", "hide_fields", "show_fields")
     @classmethod
-    def known_hideable_fields(cls, v):
+    def known_hideable_fields(cls, v, info):
         if v is None:
             return v
         unknown = sorted(set(v) - set(HIDEABLE_FIELDS))
         if unknown:
+            verb = "show" if info.field_name == "show_fields" else "hide"
             raise ValueError(
-                f"Cannot hide {', '.join(repr(u) for u in unknown)}: a team can hide {', '.join(HIDEABLE_FIELDS)}"
+                f"Cannot {verb} {', '.join(repr(u) for u in unknown)}: a team can hide {', '.join(HIDEABLE_FIELDS)}"
             )
         return sorted(set(v))
 
