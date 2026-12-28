@@ -45,6 +45,16 @@ class TestTeamCRUD:
             api_client.update_team(test_team["id"], hidden_fields=["priority"])
         assert api_client.update_team(test_team["id"], hidden_fields=[])["hidden_fields"] == []
 
+    def test_hide_and_show_change_the_list_as_saved(self, api_client, test_team):
+        """CHT-2800: a change to the list, not the whole list, against a real server."""
+        tid = test_team["id"]
+        api_client.update_team(tid, hidden_fields=["labels"])
+        assert api_client.update_team(tid, hide_fields=["estimate"])["hidden_fields"] == ["estimate", "labels"]
+        assert api_client.update_team(tid, show_fields=["labels"])["hidden_fields"] == ["estimate"]
+        with pytest.raises(APIError):
+            api_client.update_team(tid, hidden_fields=[], hide_fields=["labels"])
+        assert api_client.update_team(tid, show_fields=["estimate"])["hidden_fields"] == []
+
     def test_delete_team(self, api_client):
         team = api_client.create_team(name="To Delete", key="DEL")
         api_client.delete_team(team["id"])
