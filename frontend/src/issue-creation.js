@@ -19,6 +19,7 @@ import { getAssigneeOptionList } from './assignees.js';
 import { registerActions } from './event-delegation.js';
 import { BOARD_STATUSES, PRIORITY_OPTIONS } from './constants.js';
 import { enhanceSelect } from './select-picker.js';
+import { fieldShown } from './hidden-fields.js';
 import { refreshAttachments } from './attachments.js';
 import { renderAttachChip, renderNewIssueFiles, setupNewIssueFiles, submittingNewIssueFiles, sendNewIssueFiles, createdMessage } from './new-issue-files.js';
 
@@ -108,13 +109,53 @@ function renderCreateChips({ sprint = false, more = '' } = {}) {
                 <div class="toolbar-buttons">
                     ${chip('status', getStatusIcon('backlog'), 'Backlog')}
                     ${chip('priority', getPriorityIcon('no_priority'), 'Priority')}
-                    ${chip('type', typeDot('task'), 'Task')}
-                    ${chip('labels', CHIP_ICON.labels, 'Labels')}
+                    ${fieldShown('issue_type') ? chip('type', typeDot('task'), 'Task') : ''}
+                    ${fieldShown('labels') ? chip('labels', CHIP_ICON.labels, 'Labels') : ''}
                     ${chip('assignee', CHIP_ICON.assignee, 'Assignee')}
-                    ${chip('estimate', CHIP_ICON.estimate, 'Estimate')}
+                    ${fieldShown('estimate') ? chip('estimate', CHIP_ICON.estimate, 'Estimate') : ''}
                     ${sprint ? chip('sprint', CHIP_ICON.sprint, 'Sprint') : ''}
                     ${renderAttachChip()}
                     ${more}
+                </div>
+            </div>`;
+}
+
+/**
+ * What the disclosure holds: the template and the due date, each unless
+ * the team hides it (CHT-2790). Both hidden, there is no disclosure.
+ */
+function moreOptions() {
+    return [fieldShown('templates') && 'template', fieldShown('due_date') && 'due date'].filter(Boolean);
+}
+
+function moreOptionsToggle() {
+    const parts = moreOptions();
+    if (!parts.length) return '';
+    const text = parts.join(' and ');
+    return `
+                    <button type="button" class="more-options-toggle" id="more-options-toggle" data-action="toggle-create-options" aria-expanded="false" aria-controls="create-issue-options-panel">
+                        ${text[0].toUpperCase()}${text.slice(1)}
+                        <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>`;
+}
+
+function moreOptionsPanel() {
+    if (!moreOptions().length) return '';
+    return `
+            <div class="create-issue-options collapsed" id="create-issue-options-panel" inert>
+                <div class="create-issue-options-content">
+                    ${fieldShown('templates') ? `
+                    <div class="create-issue-option">
+                        <label for="create-issue-template">Template</label>
+                        <select id="create-issue-template" aria-label="Template" data-action="apply-template">
+                            ${ISSUE_TEMPLATES.map(t => `<option value="${t.id}">${t.label}</option>`).join('')}
+                        </select>
+                    </div>` : ''}
+                    ${fieldShown('due_date') ? `
+                    <div class="create-issue-option">
+                        <label for="create-issue-due-date">Due date</label>
+                        <input type="date" id="create-issue-due-date">
+                    </div>` : ''}
                 </div>
             </div>`;
 }
@@ -160,25 +201,8 @@ export function showCreateIssueModal(preselectedProjectId = null) {
                 <textarea id="create-issue-description" class="create-issue-description-input" placeholder="Add description…" aria-label="Description" rows="5"></textarea>
             </div>
             <!-- Only template and due date stay behind the disclosure (CHT-1770). -->
-            ${renderCreateChips({ sprint: true, more: `
-                    <button type="button" class="more-options-toggle" id="more-options-toggle" data-action="toggle-create-options" aria-expanded="false" aria-controls="create-issue-options-panel">
-                        Template and due date
-                        <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-                    </button>` })}
-            <div class="create-issue-options collapsed" id="create-issue-options-panel" inert>
-                <div class="create-issue-options-content">
-                    <div class="create-issue-option">
-                        <label for="create-issue-template">Template</label>
-                        <select id="create-issue-template" aria-label="Template" data-action="apply-template">
-                            ${ISSUE_TEMPLATES.map(t => `<option value="${t.id}">${t.label}</option>`).join('')}
-                        </select>
-                    </div>
-                    <div class="create-issue-option">
-                        <label for="create-issue-due-date">Due date</label>
-                        <input type="date" id="create-issue-due-date">
-                    </div>
-                </div>
-            </div>
+            ${renderCreateChips({ sprint: true, more: moreOptionsToggle() })}
+            ${moreOptionsPanel()}
             <div class="create-issue-footer">
                 <button type="button" id="btn-create-and-new" class="btn btn-secondary" data-action="create-issue-and-new" title="Create it and keep this dialog open for another">Create &amp; new</button>
                 <button type="button" id="btn-create-issue" class="btn btn-primary" data-action="create-issue-submit" title="Create issue (${SUBMIT_KEYS()})">Create issue</button>
@@ -194,7 +218,8 @@ export function showCreateIssueModal(preselectedProjectId = null) {
     // The same searchable picker as the sidebar's project switcher, not the
     // browser's own dropdown (CHT-2119).
     enhanceSelect(document.getElementById('create-issue-project'));
-    enhanceSelect(document.getElementById('create-issue-template'));
+    const template = document.getElementById('create-issue-template');
+    if (template) enhanceSelect(template);
     showModal();
     submitOnCmdEnter();
     setupNewIssueFiles();
@@ -508,7 +533,9 @@ export function updateCreateIssueProject() {
 
 export function setCreateIssueField(field, value, label) {
     document.getElementById(`create-issue-${field}`).value = value;
-    document.getElementById(`create-issue-${field}-label`).textContent = label;
+    // A field the team hides has no chip to label (CHT-2790).
+    const chipLabel = document.getElementById(`create-issue-${field}-label`);
+    if (chipLabel) chipLabel.textContent = label;
     // Hidden inputs can't be diffed against their defaults, so tell the
     // modal it now holds a choice Escape shouldn't throw away (CHT-1231).
     markModalDirty();

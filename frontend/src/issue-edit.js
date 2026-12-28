@@ -7,13 +7,27 @@
 import { handleCloseFollowups } from './epic-prompt.js';
 import { api } from './api.js';
 import { showModal, closeModal, showToast, showApiError, showMentionWarnings, setModalDraftKeeps } from './ui.js';
-import { escapeHtml, escapeAttr } from './utils.js';
-import { getEstimateOptions, loadProjects, ZERO_ESTIMATE_HINT } from './projects.js';
+import { escapeHtml, escapeAttr, formatIssueType } from './utils.js';
+import { getEstimateOptions, loadProjects, ZERO_ESTIMATE_HINT, formatEstimate } from './projects.js';
 import { viewIssue, syncDescriptionDraftBadge } from './issue-detail-view.js';
 import { navigateTo } from './router.js';
 import { loadIssues } from './issues-view.js';
 import { registerActions } from './event-delegation.js';
+import { fieldShown, typeIsSet } from './hidden-fields.js';
 import { getDescriptionDraft, setDescriptionDraft, getDescriptionDraftBase } from './storage.js';
+
+/**
+ * A field the team hides (CHT-2790): its value, read-only, when the ticket
+ * has one; nothing when it hasn't.
+ */
+function readOnlyField(label, text) {
+    if (text == null) return '';
+    return `
+                <div class="form-group">
+                    <span class="form-label">${escapeHtml(label)}</span>
+                    <span class="property-value-static">${escapeHtml(text)}</span>
+                </div>`;
+}
 
 export async function showEditIssueModal(issueId) {
     try {
@@ -59,6 +73,7 @@ export async function showEditIssueModal(issueId) {
                         <option value="urgent" ${issue.priority === 'urgent' ? 'selected' : ''}>Urgent</option>
                     </select>
                 </div>
+                ${fieldShown('issue_type') ? `
                 <div class="form-group">
                     <label for="edit-issue-type">Type</label>
                     <select id="edit-issue-type">
@@ -72,12 +87,15 @@ export async function showEditIssueModal(issueId) {
                         <option value="epic" ${issue.issue_type === 'epic' ? 'selected' : ''}>Epic</option>
                     </select>
                 </div>
+                ` : readOnlyField('Type', typeIsSet(issue.issue_type) ? formatIssueType(issue.issue_type) : null)}
+                ${fieldShown('estimate') ? `
                 <div class="form-group">
                     <label for="edit-issue-estimate">Estimate</label>
                     <select id="edit-issue-estimate">
                         ${estimateSelectOptions}
                     </select>
                 </div>
+                ` : readOnlyField('Estimate', issue.estimate != null ? formatEstimate(issue.estimate, issue.project_id) : null)}
                 <div class="form-group">
                     <label for="edit-issue-sprint">Sprint</label>
                     <select id="edit-issue-sprint">
@@ -168,7 +186,7 @@ export async function handleUpdateIssue(event, issueId) {
         const estimateEl = document.getElementById('edit-issue-estimate');
         const sprintEl = document.getElementById('edit-issue-sprint');
 
-        if (!titleEl || !statusEl || !priorityEl || !typeEl) {
+        if (!titleEl || !statusEl || !priorityEl) {
             throw new Error('Required form fields not found');
         }
 
@@ -176,10 +194,11 @@ export async function handleUpdateIssue(event, issueId) {
             title: titleEl.value,
             description: descEl ? descEl.value : '',
             priority: priorityEl.value,
-            issue_type: typeEl.value,
-            estimate: estimateEl && estimateEl.value ? parseInt(estimateEl.value) : null,
             sprint_id: sprintEl && sprintEl.value ? sprintEl.value : null,
         };
+        // A field the team hides has no control and is left as it is (CHT-2790).
+        if (typeEl) data.issue_type = typeEl.value;
+        if (estimateEl) data.estimate = estimateEl.value ? parseInt(estimateEl.value) : null;
 
         // Status only when the user changed it: a form opened before a
         // derived epic status moved would otherwise put it back and pin

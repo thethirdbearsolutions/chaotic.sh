@@ -9,6 +9,7 @@ import { getAssigneeById } from './assignees.js';
 import { principalLabel } from './principal.js';
 import { upsertIssue, removeIssue } from './issue-store.js';
 import { subscribe } from './ws.js';
+import { adoptTeam, onHiddenFieldsChanged } from './hidden-fields.js';
 import { getIssues, setIssues, getDetailNavContext, setDetailNavContext, getCurrentUser, setCurrentUser, setCurrentTeam, getCurrentView, getCurrentDetailIssue } from './state.js';
 import { getMyIssues, setMyIssues, renderMyIssues, loadMyIssues, loadDashboardActivity, loadSprintStatus } from './dashboard.js';
 import { renderIssues } from './issue-list.js';
@@ -99,6 +100,10 @@ export function registerWsHandlers() {
 
     // Project events
     subscribe('project', handleProject);
+
+    // The team's settings, such as the fields it hides (CHT-2790).
+    subscribe('team:updated', (data) => adoptTeam(data));
+    onHiddenFieldsChanged(redrawForHiddenFields);
 
     // Sprint events
     subscribe('sprint', handleSprint);
@@ -667,6 +672,18 @@ async function runEpicRefresh(epicId) {
     } else if (outcome === 'retry') {
         scheduleEpicRefresh(epicId, DETAIL_REFRESH_RETRY_MS);
     }
+}
+
+/**
+ * Redraw what shows a field a team can hide, after the team's list
+ * changed (CHT-2790): the open ticket or epic. A dialog already open
+ * keeps what it was drawn with; the next one follows the new list.
+ */
+function redrawForHiddenFields() {
+    const issueId = openDetailIssueId();
+    if (issueId) scheduleDetailRefresh(issueId, 0);
+    const epicId = openEpicTree()?.epicId;
+    if (epicId) refreshEpic(epicId).catch(e => console.error('Failed to refresh epic:', e));
 }
 
 function handleProject(data, { type }) {

@@ -9,7 +9,8 @@ import { showModal, closeModal, showToast, showApiError, isModalOpen } from './u
 import { getCurrentTeam, setCurrentTeam, getCurrentView, getCurrentUser, setLabels } from './state.js';
 import { registerActions } from './event-delegation.js';
 import { navigateTo, handleRoute } from './router.js';
-import { loadProjects, setProjects, updateProjectFilters, chooseCurrentProject } from './projects.js';
+import { loadProjects, setProjects, updateProjectFilters, chooseCurrentProject, getProjects } from './projects.js';
+import { HIDEABLE_FIELDS, hiddenFields, adoptTeam } from './hidden-fields.js';
 import { loadTeamAgentsQuiet, setAgents } from './agents.js';
 import { importIssueStore } from './issue-store.js';
 import { connectWebSocket } from './ws.js';
@@ -754,6 +755,44 @@ export function showCreateTeamModal() {
 }
 
 /**
+ * What hiding estimates leaves standing in this team's projects (CHT-433
+ * design): budgets still count points, and a project that needs an
+ * estimate to claim still does.
+ */
+function estimateNotes() {
+  const projects = getProjects();
+  const notes = [];
+  if (projects.some((p) => p.default_sprint_budget != null)) {
+    notes.push('Sprint budgets still count points: 1 for each ticket without an estimate.');
+  }
+  const needing = projects.filter((p) => p.require_estimate_on_claim);
+  if (needing.length) {
+    notes.push(`${needing.map((p) => p.name).join(', ')} still ${needing.length === 1 ? 'needs' : 'need'} an estimate to start a ticket, which can then be set only from the CLI or by showing estimates again.`);
+  }
+  return notes;
+}
+
+/**
+ * The Fields section of Edit Team, for admins (CHT-2790): a switch per
+ * field the team can leave out of its web app.
+ */
+function renderFieldsSection(team) {
+  const hidden = hiddenFields(team);
+  const notes = estimateNotes();
+  return `
+            <fieldset class="form-group team-fields" id="team-fields" data-hidden-at-open="${escapeAttr(hidden.join(','))}">
+                <legend>Fields</legend>
+                <small class="form-hint">Show these in this team's web app. Hiding one changes only what the web app shows: nothing is deleted, a value a ticket already has still shows, and the CLI and agents can still set it.</small>
+                ${HIDEABLE_FIELDS.map(({ name, label }) => `
+                <label class="checkbox-label">
+                    <input type="checkbox" data-team-field="${escapeAttr(name)}" ${hidden.includes(name) ? '' : 'checked'}>
+                    ${escapeHtml(label)}
+                </label>
+                ${name === 'estimate' && notes.length ? notes.map((n) => `<small class="form-hint">${escapeHtml(n)}</small>`).join('') : ''}`).join('')}
+            </fieldset>`;
+}
+
+/**
  * Show the edit team modal
  */
 export function showEditTeamModal() {
@@ -774,6 +813,7 @@ export function showEditTeamModal() {
                 <label for="team-description">Description</label>
                 <textarea id="team-description">${escapeHtml(getCurrentTeam().description || '')}</textarea>
             </div>
+            ${isCurrentUserAdmin() && Array.isArray(getCurrentTeam().hidden_fields) ? renderFieldsSection(getCurrentTeam()) : ''}
             <div class="form-actions">
                 <button type="submit" class="btn btn-primary">Save Changes</button>
             </div>
@@ -817,9 +857,23 @@ export async function handleUpdateTeam(event) {
     name: document.getElementById('team-name').value,
     description: document.getElementById('team-description').value,
   };
+  // Only the switches turned since the dialog opened, applied to the list
+  // as it is when saved, so another admin's change meanwhile stays (CHT-2800).
+  const fields = document.getElementById('team-fields');
+  const hiddenAtOpen = new Set((fields?.dataset.hiddenAtOpen || '').split(',').filter(Boolean));
+  const hide = [];
+  const show = [];
+  fields?.querySelectorAll('[data-team-field]').forEach((box) => {
+    const name = box.dataset.teamField;
+    if (!box.checked && !hiddenAtOpen.has(name)) hide.push(name);
+    if (box.checked && hiddenAtOpen.has(name)) show.push(name);
+  });
+  if (hide.length) data.hide_fields = hide;
+  if (show.length) data.show_fields = show;
 
   try {
     const updated = await api.updateTeam(getCurrentTeam().id, data);
+    adoptTeam(updated);
     setCurrentTeam(updated);
     document.getElementById('current-team-name').textContent = updated.name;
     const teamDescription = document.getElementById('team-description-text');

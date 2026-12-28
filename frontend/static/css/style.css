@@ -13095,3 +13095,14 @@ body.theme-light .lease-lapsed { color: #9a6700; }
 }
 .is-shortened:has(.description-inline-editor) + .description-more { display: none; }
 .description-more { margin-top: var(--space-sm); }
+
+/* Edit Team's Fields: a switch per field the team's web app can leave out (CHT-2790). */
+.team-fields {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: var(--space-md) var(--space-lg);
+}
+.team-fields legend { padding: 0 var(--space-sm); color: var(--text-secondary); font-size: 0.875rem; }
+.team-fields > .form-hint { display: block; margin-bottom: var(--space-sm); }
+.team-fields .checkbox-label { display: flex; align-items: center; gap: var(--space-sm); margin: var(--space-xs) 0; color: var(--text-primary); }
+.team-fields .checkbox-label + .form-hint { display: block; margin: 0 0 var(--space-xs) calc(var(--space-sm) + 16px); }
