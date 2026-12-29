@@ -374,7 +374,8 @@ export function renderMyIssues() {
 
     if (focusRowId) {
         const row = [...list.querySelectorAll('.issue-row')].find(r => r.dataset.issueId === focusRowId);
-        const el = row && (focusType ? row.querySelector(`[data-dropdown-type="${focusType}"]`) : row.querySelector('.issue-title'));
+        // A control the team's hidden fields took away gives focus to the title (CHT-2791).
+        const el = row && ((focusType && row.querySelector(`[data-dropdown-type="${focusType}"]`)) || row.querySelector('.issue-title'));
         el?.focus({ preventScroll: true });
     }
 

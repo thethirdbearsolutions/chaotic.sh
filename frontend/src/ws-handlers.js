@@ -13,9 +13,11 @@ import { adoptTeam, onHiddenFieldsChanged } from './hidden-fields.js';
 import { getIssues, setIssues, getDetailNavContext, setDetailNavContext, getCurrentUser, setCurrentUser, setCurrentTeam, getCurrentView, getCurrentDetailIssue } from './state.js';
 import { getMyIssues, setMyIssues, renderMyIssues, loadMyIssues, loadDashboardActivity, loadSprintStatus } from './dashboard.js';
 import { renderIssues } from './issue-list.js';
-import { loadIssues } from './issues-view.js';
+import { loadIssues, redrawIssuesForHiddenFields } from './issues-view.js';
 import { loadBoard, scheduleBoardRefresh } from './board.js';
-import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds, refreshOpenLimbo } from './sprints.js';
+import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds, refreshOpenLimbo, redrawSprintDetail } from './sprints.js';
+import { renderColumnPicker } from './query-view.js';
+import { closeHiddenFieldPickers } from './inline-dropdown.js';
 import { loadProjects, renderProjects } from './projects.js';
 import { loadEpics } from './epics.js';
 import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
@@ -676,10 +678,19 @@ async function runEpicRefresh(epicId) {
 
 /**
  * Redraw what shows a field a team can hide, after the team's list
- * changed (CHT-2790): the open ticket or epic. A dialog already open
- * keeps what it was drawn with; the next one follows the new list.
+ * changed (CHT-2790): the open ticket or epic, and (CHT-2791) the issue
+ * list with its filter bar, My Issues, the open sprint and the query
+ * page's column picker. Board cards show only values a ticket has, read
+ * only, so they do not change. A dialog already open keeps what it was
+ * drawn with; the next one follows the new list. A tooltip is drawn on
+ * each hover.
  */
-function redrawForHiddenFields() {
+export function redrawForHiddenFields() {
+    closeHiddenFieldPickers();
+    redrawIssuesForHiddenFields();
+    if (getCurrentView() === 'my-issues') renderMyIssues();
+    redrawSprintDetail();
+    if (getCurrentView() === 'query') renderColumnPicker();
     const issueId = openDetailIssueId();
     if (issueId) scheduleDetailRefresh(issueId, 0);
     // Scheduled, so a refresh held back by an open menu is tried again.

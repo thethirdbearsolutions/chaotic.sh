@@ -7,12 +7,13 @@
 
 import { api } from './api.js';
 import { formatStatus, formatPriority, escapeHtml, sanitizeColor } from './utils.js';
-import { getCurrentTeam, getCurrentProject, setCurrentProject } from './state.js';
+import { getCurrentTeam, getCurrentProject, setCurrentProject, getLabels } from './state.js';
 import { getIssueFilters, setIssueFilters } from './storage.js';
 import { selectAssigneeFilter } from './assignees.js';
 import { OPEN_STATUSES } from './constants.js';
 import { getProjects, projectIdFromUrlParam, projectUrlParam, looksLikeProjectId } from './projects.js';
 import { ISSUES_FILTER_PARAMS } from './issue-filter-keys.js';
+import { fieldShown } from './hidden-fields.js';
 
 // ========================================
 // Filter Getter Functions
@@ -66,6 +67,42 @@ export const FILTER_CATEGORIES = [
 ];
 
 export const CLOSED_STATUSES = ['done', 'canceled'];
+
+// How many labels the team had at the last load of the label filter, or
+// null before one answered. Labels with none to pick are left out of the
+// Filter menu, but only once a load says so: hiding them before it would
+// flicker them in on every entry (CHT-2791).
+let labelCount = null;
+
+/** Tests only: forget what the label loads found. */
+export function _resetLabelCountForTest() {
+    labelCount = null;
+}
+
+/** Whether the label filter last loaded found the current team with no labels. */
+export function teamHasNoLabels(team = getCurrentTeam()) {
+    if (!team || labelCount?.teamId !== team.id || labelCount.count !== 0) return false;
+    // A label made since, from any picker, is in the team's labels the
+    // store keeps: the Labels filters come back at once (#982 review).
+    const known = getLabels();
+    return !(Array.isArray(known) && known.length > 0);
+}
+
+/**
+ * Whether the Filter menu offers a category. A team that hides a field
+ * gets no control to add a filter on it (CHT-2791); one already in the
+ * address still applies, and keeps its chip and its clear button.
+ */
+export function filterCategoryOffered(key) {
+    if (key === 'type') return fieldShown('issue_type');
+    if (key === 'labels' || key === 'exclude_labels') return fieldShown('labels') && !teamHasNoLabels();
+    return true;
+}
+
+/** The Filter menu's categories, less those filterCategoryOffered() leaves out. */
+export function offeredFilterCategories() {
+    return FILTER_CATEGORIES.filter(cat => filterCategoryOffered(cat.key));
+}
 
 // The issue list opens on the Open preset (CHT-1755): with no `status` in
 // the URL it shows open work only. Choosing every status is a choice too,
@@ -397,13 +434,19 @@ export function updateExcludeLabelFilterLabel() {
 export async function populateLabelFilter() {
     if (!getCurrentTeam()) return false;
 
+    const teamId = getCurrentTeam().id;
     let labels;
     try {
-        labels = await api.getLabels(getCurrentTeam().id);
+        labels = await api.getLabels(teamId);
     } catch (e) {
         console.error('Failed to load labels for filter:', e);
+        // Not knowing is not "none": the Labels filters show (#982 review).
+        if (labelCount?.teamId === teamId) labelCount = null;
         return false;
     }
+    // An answer for a team no longer current is no answer for this one.
+    if (getCurrentTeam()?.id !== teamId) return false;
+    labelCount = { teamId, count: labels.length };
 
     _renderLabelFilterDropdown(
         'label-filter-dropdown',

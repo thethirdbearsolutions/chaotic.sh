@@ -249,6 +249,18 @@ export function renderAssigneeOptions(options, attrs, selected) {
 // The picker types that change a field a team can hide (CHT-2790).
 const PICKER_FIELD = { type: 'issue_type', estimate: 'estimate', labels: 'labels' };
 
+/**
+ * Close an open picker for a field the team has just started hiding
+ * (CHT-2791). New issue's own pickers stay: an open dialog keeps what it
+ * was drawn with.
+ */
+export function closeHiddenFieldPickers() {
+    const open = [...document.querySelectorAll('.inline-dropdown')];
+    if (open.some(d => PICKER_FIELD[d.dataset.dropdownType] && !fieldShown(PICKER_FIELD[d.dataset.dropdownType]))) {
+        closeAllDropdowns();
+    }
+}
+
 export async function showInlineDropdown(event, type, issueId, anchorEl) {
     event.preventDefault();
     closeAllDropdowns();
@@ -261,6 +273,8 @@ export async function showInlineDropdown(event, type, issueId, anchorEl) {
 
     const dropdown = document.createElement('div');
     dropdown.className = 'inline-dropdown';
+    // What it picks, so a live hide can close it (#982 review).
+    dropdown.dataset.dropdownType = type;
 
     if (type === 'status') {
         dropdown.innerHTML = `

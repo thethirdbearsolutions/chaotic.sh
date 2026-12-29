@@ -12,6 +12,7 @@ import { getSprintCache } from './sprints.js';
 import { formatStatus, formatPriority, formatIssueType, escapeHtml, escapeAttr, sanitizeColor } from './utils.js';
 import { getGroupByValue, getTotalFilterCount } from './issues-view.js';
 import { registerActions } from './event-delegation.js';
+import { fieldShown, typeIsSet } from './hidden-fields.js';
 import { showInlineDropdown } from './inline-dropdown.js';
 import { viewIssue } from './issue-detail-view.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
@@ -33,8 +34,14 @@ export function sumEstimates(issues) {
  * Render a summary bar showing issue count and total points.
  */
 function renderSummaryBar(issues) {
-    const total = sumEstimates(issues);
-    return `<div class="issue-list-summary">${issues.length} issues · ${total}pt</div>`;
+    // A team that hides estimates sees no sums of them (CHT-2791).
+    const points = fieldShown('estimate') ? `<span class="summary-points"> · ${sumEstimates(issues)}pt</span>` : '';
+    return `<div class="issue-list-summary">${issues.length} issues${points}</div>`;
+}
+
+/** A group header's point sum; nothing while the team hides estimates (CHT-2791). */
+function groupPoints(issues) {
+    return fieldShown('estimate') ? `<span class="group-points">${sumEstimates(issues)}pt</span>` : '';
 }
 
 // ========================================
@@ -349,7 +356,7 @@ function renderGroupedByStatus(list, issues) {
                     <span class="group-icon">${getStatusIcon(status)}</span>
                     <span class="group-title">${formatStatus(status)}</span>
                     <span class="group-count">${groupIssues.length}</span>
-                    <span class="group-points">${sumEstimates(groupIssues)}pt</span>
+                    ${groupPoints(groupIssues)}
                 </div>
                 <div class="issue-group-content">
                     ${rowsHtml(status, groupIssues)}
@@ -386,7 +393,7 @@ function renderGroupedByPriority(list, issues) {
                     <span class="group-icon">${getPriorityIcon(priority)}</span>
                     <span class="group-title">${formatPriority(priority)}</span>
                     <span class="group-count">${groupIssues.length}</span>
-                    <span class="group-points">${sumEstimates(groupIssues)}pt</span>
+                    ${groupPoints(groupIssues)}
                 </div>
                 <div class="issue-group-content">
                     ${rowsHtml(priority, groupIssues)}
@@ -423,7 +430,7 @@ function renderGroupedByType(list, issues) {
                     <span class="group-icon"><span class="issue-type-badge type-${issueType}">${formatIssueType(issueType)}</span></span>
                     <span class="group-title">${formatIssueType(issueType)}</span>
                     <span class="group-count">${groupIssues.length}</span>
-                    <span class="group-points">${sumEstimates(groupIssues)}pt</span>
+                    ${groupPoints(groupIssues)}
                 </div>
                 <div class="issue-group-content">
                     ${rowsHtml(issueType, groupIssues)}
@@ -472,7 +479,7 @@ function renderGroupedByAssignee(list, issues) {
                     <span class="group-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg></span>
                     <span class="group-title">Unassigned</span>
                     <span class="group-count">${groups[unassignedKey].length}</span>
-                    <span class="group-points">${sumEstimates(groups[unassignedKey])}pt</span>
+                    ${groupPoints(groups[unassignedKey])}
                 </div>
                 <div class="issue-group-content">
                     ${rowsHtml(unassignedKey, groups[unassignedKey])}
@@ -496,7 +503,7 @@ function renderGroupedByAssignee(list, issues) {
                     <span class="group-icon">${principalAvatar(assignee)}</span>
                     <span class="group-title">${renderPrincipal(assignee, { nameClass: '' })}${owner}</span>
                     <span class="group-count">${groupIssues.length}</span>
-                    <span class="group-points">${sumEstimates(groupIssues)}pt</span>
+                    ${groupPoints(groupIssues)}
                 </div>
                 <div class="issue-group-content">
                     ${rowsHtml(assignee.id, groupIssues)}
@@ -559,7 +566,7 @@ function renderGroupedBySprint(list, issues) {
                     <span class="group-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></span>
                     <span class="group-title">${escapeHtml(name)}${statusLabel}</span>
                     <span class="group-count">${groupIssues.length}</span>
-                    <span class="group-points">${sumEstimates(groupIssues)}pt</span>
+                    ${groupPoints(groupIssues)}
                 </div>
                 <div class="issue-group-content">
                     ${rowsHtml(safeId, groupIssues)}
@@ -579,7 +586,7 @@ function renderGroupedBySprint(list, issues) {
                     <span class="group-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></span>
                     <span class="group-title">No Sprint</span>
                     <span class="group-count">${groups[noSprintKey].length}</span>
-                    <span class="group-points">${sumEstimates(groups[noSprintKey])}pt</span>
+                    ${groupPoints(groups[noSprintKey])}
                 </div>
                 <div class="issue-group-content">
                     ${rowsHtml(noSprintKey, groups[noSprintKey])}
@@ -710,9 +717,11 @@ function restoreFocus(list, { issueId, dropdownType, isTitle }) {
     if (list.contains(document.activeElement)) return;
     const row = findRow(list, issueId);
     if (!row) return;
-    const target = dropdownType ? row.querySelector(`[data-dropdown-type="${dropdownType}"]`)
+    // A control the team's hidden fields took away gives focus to the
+    // row's title (CHT-2791).
+    const target = (dropdownType ? row.querySelector(`[data-dropdown-type="${dropdownType}"]`)
         : isTitle ? row.querySelector('.issue-title')
-            : row.querySelector('a[href], button');
+            : row.querySelector('a[href], button')) || row.querySelector('.issue-title');
     target?.focus({ preventScroll: true });
 }
 
@@ -758,6 +767,11 @@ export function getDescriptionSnippet(description, query, contextChars = 40) {
 // script time (CHT-1894).
 const SHORT_DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 
+/**
+ * One issue-list row. On a team that hides a field (CHT-2791) the row has
+ * no button for it: a set estimate shows as a plain badge, a type only
+ * when it is not task, and labels were never a button.
+ */
 export function renderIssueRow(issue) {
     const assignee = issue.assignee_id ? getAssigneeById(issue.assignee_id) : null;
     const assigneeName = assignee ? formatAssigneeName(assignee) : null;
@@ -789,7 +803,7 @@ export function renderIssueRow(issue) {
                     ${getStatusIcon(issue.status)}
                 </button>
                 <span class="issue-identifier">${issue.identifier}</span>
-                <span class="issue-type-badge type-${issue.issue_type || 'task'}">${formatIssueType(issue.issue_type)}</span>
+                ${fieldShown('issue_type') || typeIsSet(issue.issue_type) ? `<span class="issue-type-badge type-${issue.issue_type || 'task'}">${formatIssueType(issue.issue_type)}</span>` : ''}
                 <a class="issue-title" href="/issue/${encodeURIComponent(issue.identifier)}" data-action="navigate-issue" data-issue-id="${escapeAttr(issue.id)}">${highlightSearchMatch(issue.title, searchQuery)}${descriptionSnippet ? ` <span class="issue-search-snippet" title="Matched in description">— ${descriptionSnippet}</span>` : ''}</a>
             </div>
             <div class="issue-row-right">
@@ -804,9 +818,9 @@ export function renderIssueRow(issue) {
                 <button class="issue-icon-btn sprint-btn" data-action="show-inline-dropdown" data-dropdown-type="sprint" data-issue-id="${escapeAttr(issue.id)}" title="Sprint: ${sprintName ? escapeHtml(sprintName) : 'None'}">
                     ${sprintName ? `<span class="sprint-badge">${escapeHtml(sprintName)}</span>` : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity="0.4"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>`}
                 </button>
-                <button class="issue-icon-btn estimate-btn" data-action="show-inline-dropdown" data-dropdown-type="estimate" data-issue-id="${escapeAttr(issue.id)}" title="${outOfScale ? 'Estimate outside current scale' : `Estimate: ${estimateDisplay || 'None'}`}">
+                ${fieldShown('estimate') ? `<button class="issue-icon-btn estimate-btn" data-action="show-inline-dropdown" data-dropdown-type="estimate" data-issue-id="${escapeAttr(issue.id)}" title="${outOfScale ? 'Estimate outside current scale' : `Estimate: ${estimateDisplay || 'None'}`}">
                     ${estimateDisplay ? `<span class="estimate-badge${outOfScale ? ' out-of-scale' : ''}">${estimateDisplay}</span>` : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity="0.4"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`}
-                </button>
+                </button>` : estimateDisplay ? `<span class="estimate-badge estimate-static${outOfScale ? ' out-of-scale' : ''}" title="Estimate: ${escapeAttr(estimateDisplay)}">${escapeHtml(estimateDisplay)}</span>` : ''}
                 <span class="issue-date">${createdDate}</span>
                 <button class="issue-icon-btn assignee-btn" data-action="show-inline-dropdown" data-dropdown-type="assignee" data-issue-id="${escapeAttr(issue.id)}" title="${escapeAttr(assigneeName || 'Unassigned')}">
                     ${assigneeName ? principalAvatar(assignee) : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></svg>`}

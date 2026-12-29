@@ -15,6 +15,9 @@ vi.mock('./state.js', () => {
         getCurrentUser: vi.fn(() => ({ id: 'u-1' })),
         getSelectedIssueIndex: vi.fn(() => _selectedIndex),
         setSelectedIssueIndex: vi.fn((i) => { _selectedIndex = i; }),
+        // hidden-fields.js reads the team (CHT-2791): one that hides nothing.
+        getCurrentTeam: vi.fn(() => null),
+        setCurrentTeam: vi.fn(),
     };
 });
 

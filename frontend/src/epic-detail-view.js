@@ -19,6 +19,7 @@ import { getProjects, followDetailProject } from './projects.js';
 import { formatTimeAgo, escapeHtml, escapeAttr } from './utils.js';
 import { renderIssueRow } from './issue-list.js';
 import { renderStateRows, renderLabelsRow, renderEstimateRow } from './issue-fields.js';
+import { fieldShown } from './hidden-fields.js';
 import { placeSidebar, shortenDescription } from './detail-sidebar.js';
 import { setInlineEditHolder, isInlineDropdownOpen, withEditsInFlight } from './inline-dropdown.js';
 import { renderEmptyState, EMPTY_ICONS } from './empty-states.js';
@@ -410,7 +411,7 @@ function activityRows(activities, identifiers) {
         </div>`).join('');
 }
 
-function renderEpicPage(state) {
+export function renderEpicPage(state) { // exported for hidden-fields-lists.test.js
     const { epic, overview, progress } = state;
     const backView = getCurrentView() || 'epics';
     const project = getProjects().find(p => p.id === epic.project_id);
@@ -421,6 +422,7 @@ function renderEpicPage(state) {
     const tickets = overview.tickets.filter(t => t.issue_type !== 'epic');
     const done = tickets.filter(t => t.status === 'done');
     const counted = tickets.filter(t => t.status !== 'canceled');
+    // No sum of estimates on a team that hides them (CHT-2791).
     const points = (list) => list.reduce((n, t) => n + (t.estimate ?? 1), 0);
     const pct = counted.length ? Math.round((done.length / counted.length) * 100) : 0;
     const lastTouched = Math.max(time(epic.updated_at), ...overview.tickets.map(t => time(t.updated_at)));
@@ -475,7 +477,7 @@ function renderEpicPage(state) {
                             <div class="epic-detail-progress-fill${pct === 100 ? ' epic-progress-complete' : ''}" style="width: ${pct}%"></div>
                         </div>
                         <div class="epic-detail-progress-label">
-                            <span>${done.length} of ${counted.length} sub-issues done · ${points(done)} of ${points(counted)} points</span>
+                            <span>${done.length} of ${counted.length} sub-issues done${fieldShown('estimate') ? `<span class="epic-points"> · ${points(done)} of ${points(counted)} points</span>` : ''}</span>
                             <span>${counted.length ? `${pct}%` : 'No sub-issues yet'}</span>
                         </div>
                     </div>

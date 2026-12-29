@@ -25,6 +25,7 @@ import { api } from './api.js';
 import { escapeHtml, escapeAttr, sanitizeColor, formatStatus, formatPriority, formatIssueType, formatDate } from './utils.js';
 import { showToast } from './ui.js';
 import { getCurrentProject, setCurrentProject, getCurrentTeam, getCurrentView } from './state.js';
+import { fieldShown } from './hidden-fields.js';
 import { getProjects, chooseAllProjects, syncProjectSwitcher, projectIdFromUrlParam, projectUrlParam } from './projects.js';
 
 export const PAGE_SIZE = 100;
@@ -51,25 +52,26 @@ function principalName(issue, key) {
 
 /**
  * Every column the table can show, in the order the column picker lists them.
- * `fixed` columns are always shown.
+ * `fixed` columns are always shown. `field` names the team field a column
+ * shows: while the team hides it, the picker leaves it out (CHT-2791).
  */
 export const QUERY_COLUMNS = [
     { id: 'identifier', label: 'ID', fixed: true, render: (i) => issueLink(i.identifier, i.id, i.identifier) },
     { id: 'title', label: 'Title', fixed: true, render: (i) => issueLink(i.identifier, i.id, i.title) },
     { id: 'status', label: 'Status', render: (i) => esc(formatStatus(i.status)) },
     { id: 'priority', label: 'Priority', render: (i) => esc(formatPriority(i.priority)) },
-    { id: 'type', label: 'Type', render: (i) => esc(formatIssueType(i.issue_type)) },
+    { id: 'type', field: 'issue_type', label: 'Type', render: (i) => esc(formatIssueType(i.issue_type)) },
     { id: 'assignee', label: 'Assignee', render: (i) => esc(principalName(i, 'assignee')) },
     { id: 'creator', label: 'Creator', render: (i) => esc(principalName(i, 'creator')) },
     { id: 'project', label: 'Project', render: (i) => esc(i.project_key) },
     { id: 'sprint', label: 'Sprint', render: (i) => esc(i.sprint_name) },
     {
-        id: 'labels', label: 'Labels', render: (i) => (i.labels || []).map((l) => {
+        id: 'labels', field: 'labels', label: 'Labels', render: (i) => (i.labels || []).map((l) => {
             const color = sanitizeColor(l.color);
             return `<span class="issue-label" style="background: ${color}20; color: ${color}">${esc(l.name)}</span>`;
         }).join(' '),
     },
-    { id: 'estimate', label: 'Estimate', render: (i) => esc(i.estimate) },
+    { id: 'estimate', field: 'estimate', label: 'Estimate', render: (i) => esc(i.estimate) },
     {
         id: 'parent', label: 'Parent', render: (i) => (i.parent_identifier
             ? `<a href="/issue/${encodeURIComponent(i.parent_identifier)}" data-action="navigate-issue" data-issue-id="${escapeAttr(i.parent_id)}">${esc(i.parent_identifier)}</a>`
@@ -78,7 +80,7 @@ export const QUERY_COLUMNS = [
     { id: 'created', label: 'Created', render: (i) => esc(formatDate(i.created_at)) },
     { id: 'updated', label: 'Updated', render: (i) => esc(formatDate(i.updated_at)) },
     { id: 'completed', label: 'Completed', render: (i) => esc(formatDate(i.completed_at)) },
-    { id: 'due', label: 'Due', render: (i) => esc(formatDate(i.due_date)) },
+    { id: 'due', field: 'due_date', label: 'Due', render: (i) => esc(formatDate(i.due_date)) },
 ];
 
 const COLUMN_BY_ID = Object.fromEntries(QUERY_COLUMNS.map((c) => [c.id, c]));
@@ -313,10 +315,18 @@ function syncScopeToSwitcher() {
     }
 }
 
-function renderColumnPicker() {
+/**
+ * The columns the picker offers: a column for a field the team hides only
+ * when the table already shows it, as a saved `cols=` link may (CHT-2791).
+ */
+export function pickableColumns(cols) {
+    return QUERY_COLUMNS.filter((c) => !c.field || fieldShown(c.field) || cols.includes(c.id));
+}
+
+export function renderColumnPicker() {
     const menu = el('query-columns-menu');
-    if (!menu) return;
-    menu.innerHTML = QUERY_COLUMNS.map((c) => `
+    if (!menu || !state) return;
+    menu.innerHTML = pickableColumns(state.cols).map((c) => `
         <label class="query-column-option">
             <input type="checkbox" value="${escapeAttr(c.id)}"${state.cols.includes(c.id) ? ' checked' : ''}${c.fixed ? ' disabled' : ''}>
             ${esc(c.label)}
