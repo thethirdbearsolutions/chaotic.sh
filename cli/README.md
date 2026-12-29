@@ -309,7 +309,7 @@ and warns, without stopping, when the link names another host; use
 
 ```bash
 chaotic project list           # List projects in current team
-chaotic project use <project-id>  # Set current project
+chaotic project use <project-id>  # Set current project (also: project switch, project select)
 chaotic project show           # Show current project details
 chaotic project create         # Create a new project
 chaotic project update         # Update current project

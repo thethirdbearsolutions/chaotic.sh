@@ -1567,9 +1567,10 @@ class TestUseAliases:
     def test_aliases_stay_out_of_help_and_errors_say_use(self, cli_runner, group):
         from cli.main import cli
 
-        help_text = cli_runner.invoke(cli, [group, '--help']).output
-        assert ' use ' in help_text
-        assert 'switch' not in help_text and 'select' not in help_text
+        group_cmd = cli.commands[group]
+        listed = group_cmd.list_commands(click.Context(group_cmd))
+        assert 'use' in listed
+        assert 'switch' not in listed and 'select' not in listed
 
         missing = cli_runner.invoke(cli, [group, 'switch'])
         assert missing.exit_code == 2
@@ -1581,3 +1582,48 @@ class TestUseAliases:
         result = cli_runner.invoke(cli, ['team', 'swap'])
         assert result.exit_code == 2
         assert "No such command 'swap'" in result.output
+
+    @pytest.mark.parametrize("group", ["team", "project"])
+    def test_aliases_are_not_completed(self, group):
+        from cli.main import cli
+
+        group_cmd = cli.commands[group]
+        ctx = click.Context(group_cmd, info_name=group)
+        offered = [c.value for c in group_cmd.shell_complete(ctx, "s")]
+        assert 'switch' not in offered and 'select' not in offered
+
+    @pytest.mark.parametrize("group", ["team", "project"])
+    def test_no_alias_is_also_a_command(self, group):
+        from cli.main import cli
+
+        cli.commands[group].check_aliases()
+
+    def test_a_clashing_alias_is_refused(self):
+        from cli.aliases import AliasGroup
+        from types import MappingProxyType
+
+        class Clashing(AliasGroup):
+            aliases = MappingProxyType({"show": "use"})
+
+        g = Clashing("demo")
+        g.command("show")(lambda: None)
+        g.command("use")(lambda: None)
+        with pytest.raises(RuntimeError, match="alias also a command: show"):
+            g.get_command(click.Context(g), "show")
+
+    def test_an_alias_with_json_answers_in_json(self, cli_runner):
+        from cli.main import cli
+
+        # The refusal comes back in JSON on stdout, as for `team use`.
+        result = cli_runner.invoke(cli, ['team', 'switch', 'NOPE', '--json'])
+
+        assert result.exit_code == 1
+        body = json.loads(result.stdout[result.stdout.index('{'):])
+        assert body["error"] and body["error_code"]
+
+    def test_json_detection_follows_an_alias(self):
+        from cli.main import cli
+        from cli.output import asks_for_json
+
+        assert asks_for_json(cli, ['team', 'switch', 'ENG', '--json'])
+        assert asks_for_json(cli, ['project', 'select', 'APP', '--json'])
