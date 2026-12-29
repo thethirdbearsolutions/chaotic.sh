@@ -205,6 +205,8 @@ def unknown_command(text: str) -> str | None:
             if taken is not None and not getattr(taken, "is_flag", False) and "=" not in word:
                 i += 1
         elif isinstance(cmd, click.Group):
+            # A group's hidden other names count too (`team switch`, CHT-483).
+            word = getattr(cmd, "aliases", {}).get(word, word)
             if word not in cmd.commands:
                 return f"no command {word!r}" if re.fullmatch(r"[a-z][a-z-]*", word) else None
             cmd = cmd.commands[word]
