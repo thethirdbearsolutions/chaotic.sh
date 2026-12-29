@@ -19,6 +19,7 @@ import httpx
 import pytest
 
 from cli.main import cli
+from cli.aliases import subcommand
 from cli.output import OWN_CONTRACT
 
 REPO = Path(__file__).resolve().parents[2]
@@ -205,9 +206,11 @@ def unknown_command(text: str) -> str | None:
             if taken is not None and not getattr(taken, "is_flag", False) and "=" not in word:
                 i += 1
         elif isinstance(cmd, click.Group):
-            if word not in cmd.commands:
+            # A group's hidden other names count too (`team switch`, CHT-483).
+            found = subcommand(cmd, word)
+            if found is None:
                 return f"no command {word!r}" if re.fullmatch(r"[a-z][a-z-]*", word) else None
-            cmd = cmd.commands[word]
+            cmd = found
         i += 1
     return None
 
@@ -217,6 +220,8 @@ def test_the_reader_of_commands_reads():
     assert unknown_command("--json issue list --status todo") is None
     assert unknown_command("sprint delete") == "no command 'delete'"
     assert unknown_command("issue list --nope") == "no option --nope"
+    assert unknown_command("team switch ENG") is None
+    assert unknown_command("team switch ENG --nope") == "no option --nope"
 
 
 def _named_commands(path: Path):
