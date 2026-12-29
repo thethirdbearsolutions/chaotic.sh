@@ -352,7 +352,7 @@ function renderTooltip(issue) {
     tooltipEl.innerHTML = tooltipHtml(issue);
 }
 
-/** The tooltip's content for an issue (exported for hidden-fields.test.js). */
+/** The tooltip's content for an issue (exported for hidden-fields-lists.test.js). */
 export function tooltipHtml(issue) {
     const statusColor = STATUS_COLORS[issue.status] || STATUS_COLORS.backlog;
     const priorityColor = PRIORITY_COLORS[issue.priority] || PRIORITY_COLORS.no_priority;

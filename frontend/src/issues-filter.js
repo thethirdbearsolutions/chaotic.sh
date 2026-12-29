@@ -7,7 +7,7 @@
 
 import { api } from './api.js';
 import { formatStatus, formatPriority, escapeHtml, sanitizeColor } from './utils.js';
-import { getCurrentTeam, getCurrentProject, setCurrentProject } from './state.js';
+import { getCurrentTeam, getCurrentProject, setCurrentProject, getLabels } from './state.js';
 import { getIssueFilters, setIssueFilters } from './storage.js';
 import { selectAssigneeFilter } from './assignees.js';
 import { OPEN_STATUSES } from './constants.js';
@@ -74,9 +74,18 @@ export const CLOSED_STATUSES = ['done', 'canceled'];
 // flicker them in on every entry (CHT-2791).
 let labelCount = null;
 
+/** Tests only: forget what the label loads found. */
+export function _resetLabelCountForTest() {
+    labelCount = null;
+}
+
 /** Whether the label filter last loaded found the current team with no labels. */
 export function teamHasNoLabels(team = getCurrentTeam()) {
-    return !!team && labelCount?.teamId === team.id && labelCount.count === 0;
+    if (!team || labelCount?.teamId !== team.id || labelCount.count !== 0) return false;
+    // A label made since, from any picker, is in the team's labels the
+    // store keeps: the Labels filters come back at once (#982 review).
+    const known = getLabels();
+    return !(Array.isArray(known) && known.length > 0);
 }
 
 /**
@@ -431,8 +440,12 @@ export async function populateLabelFilter() {
         labels = await api.getLabels(teamId);
     } catch (e) {
         console.error('Failed to load labels for filter:', e);
+        // Not knowing is not "none": the Labels filters show (#982 review).
+        if (labelCount?.teamId === teamId) labelCount = null;
         return false;
     }
+    // An answer for a team no longer current is no answer for this one.
+    if (getCurrentTeam()?.id !== teamId) return false;
     labelCount = { teamId, count: labels.length };
 
     _renderLabelFilterDropdown(

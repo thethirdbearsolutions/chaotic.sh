@@ -411,7 +411,7 @@ function activityRows(activities, identifiers) {
         </div>`).join('');
 }
 
-function renderEpicPage(state) {
+export function renderEpicPage(state) { // exported for hidden-fields-lists.test.js
     const { epic, overview, progress } = state;
     const backView = getCurrentView() || 'epics';
     const project = getProjects().find(p => p.id === epic.project_id);
@@ -477,7 +477,7 @@ function renderEpicPage(state) {
                             <div class="epic-detail-progress-fill${pct === 100 ? ' epic-progress-complete' : ''}" style="width: ${pct}%"></div>
                         </div>
                         <div class="epic-detail-progress-label">
-                            <span>${done.length} of ${counted.length} sub-issues done${fieldShown('estimate') ? ` · ${points(done)} of ${points(counted)} points` : ''}</span>
+                            <span>${done.length} of ${counted.length} sub-issues done${fieldShown('estimate') ? `<span class="epic-points"> · ${points(done)} of ${points(counted)} points</span>` : ''}</span>
                             <span>${counted.length ? `${pct}%` : 'No sub-issues yet'}</span>
                         </div>
                     </div>

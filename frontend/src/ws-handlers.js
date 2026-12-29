@@ -17,6 +17,7 @@ import { loadIssues, redrawIssuesForHiddenFields } from './issues-view.js';
 import { loadBoard, scheduleBoardRefresh } from './board.js';
 import { loadSprints, viewSprint, getCurrentSprintDetail, clearCachedCurrentSprintIds, refreshOpenLimbo, redrawSprintDetail } from './sprints.js';
 import { renderColumnPicker } from './query-view.js';
+import { closeHiddenFieldPickers } from './inline-dropdown.js';
 import { loadProjects, renderProjects } from './projects.js';
 import { loadEpics } from './epics.js';
 import { viewIssue, noteSkippedDetailRefresh, refreshNumberNeighbors } from './issue-detail-view.js';
@@ -685,6 +686,7 @@ async function runEpicRefresh(epicId) {
  * each hover.
  */
 export function redrawForHiddenFields() {
+    closeHiddenFieldPickers();
     redrawIssuesForHiddenFields();
     if (getCurrentView() === 'my-issues') renderMyIssues();
     redrawSprintDetail();

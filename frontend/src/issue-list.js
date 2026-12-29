@@ -35,9 +35,8 @@ export function sumEstimates(issues) {
  */
 function renderSummaryBar(issues) {
     // A team that hides estimates sees no sums of them (CHT-2791).
-    if (!fieldShown('estimate')) return `<div class="issue-list-summary">${issues.length} issues</div>`;
-    const total = sumEstimates(issues);
-    return `<div class="issue-list-summary">${issues.length} issues · ${total}pt</div>`;
+    const points = fieldShown('estimate') ? `<span class="summary-points"> · ${sumEstimates(issues)}pt</span>` : '';
+    return `<div class="issue-list-summary">${issues.length} issues${points}</div>`;
 }
 
 /** A group header's point sum; nothing while the team hides estimates (CHT-2791). */
@@ -718,9 +717,11 @@ function restoreFocus(list, { issueId, dropdownType, isTitle }) {
     if (list.contains(document.activeElement)) return;
     const row = findRow(list, issueId);
     if (!row) return;
-    const target = dropdownType ? row.querySelector(`[data-dropdown-type="${dropdownType}"]`)
+    // A control the team's hidden fields took away gives focus to the
+    // row's title (CHT-2791).
+    const target = (dropdownType ? row.querySelector(`[data-dropdown-type="${dropdownType}"]`)
         : isTitle ? row.querySelector('.issue-title')
-            : row.querySelector('a[href], button');
+            : row.querySelector('a[href], button')) || row.querySelector('.issue-title');
     target?.focus({ preventScroll: true });
 }
 

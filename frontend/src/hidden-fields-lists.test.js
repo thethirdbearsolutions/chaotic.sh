@@ -18,17 +18,26 @@ vi.mock('./api.js', () => ({
         getSprintTransactions: vi.fn(async () => []),
         getDocuments: vi.fn(async () => []),
         getComments: vi.fn(async () => []),
+        getTeamIssues: vi.fn(async () => []),
+        queryIssues: vi.fn(async () => ({ issues: [], total: 0, where: '', order: '' })),
     },
 }));
 
 import { api } from './api.js';
-import { setCurrentTeam, setCurrentView, setIssues } from './state.js';
+import { setCurrentTeam, setCurrentView, setIssues, setLabels } from './state.js';
 import { HIDEABLE_FIELDS, adoptTeam } from './hidden-fields.js';
 import { renderIssueRow, renderIssues } from './issue-list.js';
 import { renderFilterMenuCategories, renderDisplayMenuOptions, showFilterCategoryOptions, updateFilterChips } from './issues-render.js';
 import {
     populateLabelFilter, loadFiltersFromUrl, syncFiltersToUrl, getTotalFilterCount, teamHasNoLabels,
+    _resetLabelCountForTest,
 } from './issues-filter.js';
+import { loadIssues } from './issues-view.js';
+import { setMyIssues, renderMyIssues } from './dashboard.js';
+import { setProjects } from './projects.js';
+import { loadQueryView } from './query-view.js';
+import { renderEpicPage } from './epic-detail-view.js';
+import { showInlineDropdown } from './inline-dropdown.js';
 import { tooltipHtml } from './issue-tooltip.js';
 import { pickableColumns, DEFAULT_COLUMNS } from './query-view.js';
 import { viewSprint } from './sprints.js';
@@ -86,6 +95,14 @@ function groupedList() {
     return document.getElementById('issues-list');
 }
 
+function epicPage() {
+    const epic = { ...plain, id: 'e-1', identifier: 'ENG-9', title: 'Goal', issue_type: 'epic', description: '' };
+    return html(renderEpicPage({
+        epic, progress: null, inbox: [],
+        overview: { tickets: [plain, { ...filled, status: 'done' }], issues: [plain, filled], documents: [], activities: [], more_activity: false },
+    }));
+}
+
 async function sprintPage() {
     api.getSprint.mockResolvedValue(served({ id: 's-1', name: 'Sprint 1', status: 'active', budget: 20, points_spent: 3, project_id: 'p-1' }));
     api.getIssues.mockResolvedValue([plain, { ...filled, status: 'done' }]);
@@ -106,7 +123,8 @@ const CONTROLS = {
     estimate: {
         plainRow: ['.estimate-btn'],
         filledRow: ['.estimate-btn'],
-        list: ['.group-points'],
+        list: ['.group-points', '.summary-points'],
+        epic: ['.epic-points'],
         sprint: ['[data-stat="points"]'],
         columns: ['estimate'],
     },
@@ -127,6 +145,7 @@ async function surfaces() {
         filledRow: html(renderIssueRow(filled)),
         tooltip: html(tooltipHtml(plain)),
         list: groupedList(),
+        epic: epicPage(),
         sprint: await sprintPage(),
     };
 }
@@ -242,7 +261,7 @@ describe('a filter already in the address', () => {
 });
 
 describe('labels with none to pick', () => {
-    beforeEach(() => { setup(); setCurrentTeam({ ...TEAM, id: `team-${Math.random()}`, hidden_fields: [] }); });
+    beforeEach(() => { setup(); _resetLabelCountForTest(); setLabels([]); setCurrentTeam({ ...TEAM, hidden_fields: [] }); });
 
     const offered = () => {
         renderFilterMenuCategories();
@@ -273,6 +292,36 @@ describe('labels with none to pick', () => {
         expect(offered()).toContain('labels');
     });
 
+    it('come back when a failed load follows a load that found none: not knowing is not none', async () => {
+        api.getLabels.mockResolvedValueOnce([]);
+        await populateLabelFilter();
+        expect(offered()).not.toContain('labels');
+        api.getLabels.mockRejectedValueOnce(new Error('offline'));
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await populateLabelFilter();
+        expect(offered()).toContain('labels');
+    });
+
+    it('come back as soon as a label is made, from any picker', async () => {
+        api.getLabels.mockResolvedValueOnce([]);
+        await populateLabelFilter();
+        expect(offered()).not.toContain('labels');
+        setLabels([{ id: 'l-9', name: 'new', color: '#336699' }]);
+        expect(offered()).toContain('labels');
+    });
+
+    it('ignore a load that answers after the team changed', async () => {
+        let answer;
+        api.getLabels.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+        const loading = populateLabelFilter();
+        setCurrentTeam({ ...TEAM, id: 'team-other', hidden_fields: [] });
+        answer([]);
+        expect(await loading).toBe(false);
+        expect(teamHasNoLabels()).toBe(false);
+        setCurrentTeam({ ...TEAM, hidden_fields: [] });
+        expect(teamHasNoLabels()).toBe(false);
+    });
+
     it("are another team's answer only for that team", async () => {
         api.getLabels.mockResolvedValueOnce([]);
         await populateLabelFilter();
@@ -283,10 +332,70 @@ describe('labels with none to pick', () => {
 });
 
 describe('a change to the hidden list, live', () => {
-    it('redraws the Filter menu, the Display menu and the open sprint', async () => {
-        registerWsHandlers();
+    let registered = false;
+    beforeEach(() => {
+        if (!registered) registerWsHandlers();
+        registered = true;
         setup();
         setCurrentTeam({ ...TEAM, hidden_fields: [] });
+    });
+
+    it('redraws a painted Issues list, and gives focus on a control it took away to the row title', async () => {
+        setCurrentView('issues');
+        setProjects([{ id: 'p-1', key: 'ENG', name: 'Eng' }]);
+        api.getTeamIssues.mockResolvedValue([filled]);
+        api.getIssues.mockResolvedValue([filled]);
+        await loadIssues();
+        const list = document.getElementById('issues-list');
+        const btn = list.querySelector('.estimate-btn');
+        expect(btn).not.toBeNull();
+        btn.focus();
+        adoptTeam({ id: TEAM.id, hidden_fields: ['estimate'] });
+        expect(list.querySelector('.estimate-btn')).toBeNull();
+        expect(list.querySelector('.estimate-badge').textContent).toBe('3 points');
+        expect(document.activeElement).toBe(list.querySelector('.issue-title'));
+    });
+
+    it('redraws My Issues, focus included', () => {
+        document.body.insertAdjacentHTML('beforeend', '<div id="my-issues-list"></div>');
+        setCurrentView('my-issues');
+        setMyIssues([filled]);
+        renderMyIssues();
+        const list = document.getElementById('my-issues-list');
+        list.querySelector('.estimate-btn').focus();
+        adoptTeam({ id: TEAM.id, hidden_fields: ['estimate'] });
+        expect(list.querySelector('.estimate-btn')).toBeNull();
+        expect(document.activeElement).toBe(list.querySelector('.issue-title'));
+    });
+
+    it("redraws the query page's column picker", async () => {
+        document.body.insertAdjacentHTML('beforeend', '<div id="query-columns-menu"></div><div id="query-results"></div>');
+        history.replaceState({}, '', '/query?scope=team');
+        setCurrentView('query');
+        await loadQueryView();
+        const menu = document.getElementById('query-columns-menu');
+        expect(menu.querySelector('input[value="estimate"]')).not.toBeNull();
+        adoptTeam({ id: TEAM.id, hidden_fields: ['estimate'] });
+        expect(menu.querySelector('input[value="estimate"]')).toBeNull();
+    });
+
+    it('closes an open picker for the field it hides, and only that', async () => {
+        setCurrentView('issues');
+        setIssues([filled]);
+        const anchor = document.createElement('button');
+        document.body.appendChild(anchor);
+        const event = { preventDefault() {}, stopPropagation() {}, currentTarget: anchor };
+        await showInlineDropdown(event, 'priority', filled.id, anchor);
+        expect(document.querySelector('.inline-dropdown')).not.toBeNull();
+        adoptTeam({ id: TEAM.id, hidden_fields: ['estimate'] });
+        expect(document.querySelector('.inline-dropdown')).not.toBeNull(); // priority is not hidden
+        await showInlineDropdown(event, 'labels', filled.id, anchor);
+        expect(document.querySelector('.inline-dropdown[data-dropdown-type="labels"]')).not.toBeNull();
+        adoptTeam({ id: TEAM.id, hidden_fields: ['estimate', 'labels'] });
+        expect(document.querySelector('.inline-dropdown')).toBeNull();
+    });
+
+    it('redraws the Filter menu, the Display menu and the open sprint', async () => {
         api.getLabels.mockResolvedValue([{ id: 'l-1', name: 'backend', color: '#336699' }]);
         await populateLabelFilter();
         // The sprint page, drawn while estimates show.
