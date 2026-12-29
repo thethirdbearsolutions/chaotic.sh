@@ -18,9 +18,11 @@ import {
     getExcludedLabels,
     getFilterCategoryCount,
     getTotalFilterCount,
-    FILTER_CATEGORIES,
     getStatusPreset,
+    filterCategoryOffered,
+    offeredFilterCategories,
 } from './issues-filter.js';
+import { fieldShown } from './hidden-fields.js';
 
 // ========================================
 // Legacy Multi-select Dropdown Functions
@@ -142,7 +144,7 @@ export function renderFilterMenuCategories() {
     if (!container) return;
 
     const projectId = getCurrentProject();
-    container.innerHTML = FILTER_CATEGORIES.map(cat => {
+    container.innerHTML = offeredFilterCategories().map(cat => {
         const count = getFilterCategoryCount(cat.key);
         const isActive = getActiveFilterCategory() === cat.key;
         const isDisabled = cat.key === 'sprint' && !projectId;
@@ -158,6 +160,9 @@ export function renderFilterMenuCategories() {
 }
 
 export function showFilterCategoryOptions(category) {
+    // A category the team's hidden fields took away (CHT-2791) opens the
+    // first one still offered: Status.
+    if (!filterCategoryOffered(category)) category = offeredFilterCategories()[0].key;
     setActiveFilterCategory(category);
     renderFilterMenuCategories();
 
@@ -490,7 +495,9 @@ export function renderDisplayMenuOptions() {
         { value: 'type', label: 'Type' },
         { value: 'assignee', label: 'Assignee' },
         { value: 'sprint', label: 'Sprint' },
-    ];
+    // Grouping by type is a control for the type: gone while the team hides
+    // types, unless it is the grouping in use (CHT-2791).
+    ].filter(opt => opt.value !== 'type' || fieldShown('issue_type') || currentGroup === 'type');
 
     let html = `
         <div class="display-section">

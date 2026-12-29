@@ -22,6 +22,7 @@ import {
     getCurrentProject,
     getCurrentView,
     subscribe,
+    getActiveFilterCategory,
 } from './state.js';
 import { getProjects } from './projects.js';
 import { ensureSprintCacheForIssues, getCachedCurrentSprintId, setCachedCurrentSprintId, getSprintCache } from './sprints.js';
@@ -77,6 +78,7 @@ import {
     updateFilterCountBadge,
     updateSprintFilter,
     showIssuesLoadingSkeleton,
+    renderDisplayMenuOptions,
 } from './issues-render.js';
 
 // Re-export everything from sub-modules for backward compatibility
@@ -133,6 +135,24 @@ onAssigneesChanged(() => {
     if (getCurrentView() !== 'issues' || paintedKey === null) return;
     renderIssues();
 });
+
+/**
+ * Redraw the Issues view for the team's new hidden fields (CHT-2791): the
+ * rows, the chips and the Filter count, and whichever of the Filter and
+ * Display menus is open. The rows only when rows are painted, as above.
+ */
+export function redrawIssuesForHiddenFields() {
+    if (getCurrentView() !== 'issues') return;
+    updateFilterChips();
+    updateFilterCountBadge();
+    const filterMenu = document.getElementById('filter-menu-dropdown');
+    if (filterMenu && !filterMenu.classList.contains('hidden')) {
+        showFilterCategoryOptions(getActiveFilterCategory());
+    }
+    const displayMenu = document.getElementById('display-menu-dropdown');
+    if (displayMenu && !displayMenu.classList.contains('hidden')) renderDisplayMenuOptions();
+    if (paintedKey !== null) renderIssues();
+}
 
 // React to project changes when issues view is active (CHT-1083)
 subscribe((key) => {

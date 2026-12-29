@@ -24,6 +24,7 @@ import { viewIssue } from './issue-detail-view.js';
 import { viewDocument, showCreateSprintDocumentModal } from './documents.js';
 import { lastResult, rememberResult, resultKey, sameResult } from './last-result.js';
 import { describeSprintBudget } from './sprint-budget.js';
+import { fieldShown } from './hidden-fields.js';
 
 // State
 let sprints = [];
@@ -391,6 +392,16 @@ export async function viewSprintByPath(sprintId) {
     }
 }
 
+/**
+ * Draw the open sprint again from what it last loaded, when the team's
+ * hidden fields change (CHT-2791). Nothing when it is not on screen.
+ */
+export function redrawSprintDetail() {
+    const view = document.getElementById('sprint-detail-view');
+    if (!currentSprintDetail || !view || view.classList.contains('hidden')) return;
+    renderSprintDetail();
+}
+
 function renderSprintDetail() {
     const sprint = currentSprintDetail;
     const issues = currentSprintIssues;
@@ -418,7 +429,9 @@ function renderSprintDetail() {
     const closedIssues = issues.filter(i => i.status === 'done');
     const canceledIssues = issues.filter(i => i.status === 'canceled');
 
-    // Calculate stats. A canceled issue is not work anyone will do, so it
+    // Calculate stats. A team that hides estimates sees no sum of them
+    // (CHT-2791); the budget, which counts an unestimated close as 1, stays.
+    // A canceled issue is not work anyone will do, so it
     // is out of the sprint's scope total (CHT-1762); it also never charges
     // the budget, which only a close to done does (CLAUDE.md).
     const sumPoints = list => list.reduce((sum, i) => sum + (i.estimate || 0), 0);
@@ -477,11 +490,11 @@ function renderSprintDetail() {
                 <div class="stat-label">Budget spent</div>
                 <div class="stat-note">See ledger \u2193</div>
             </button>
-            <div class="stat-card">
+            ${fieldShown('estimate') ? `<div class="stat-card" data-stat="points">
                 <div class="stat-value">${completedPoints} / ${scopePoints}</div>
                 <div class="stat-label">Points done of scope</div>
                 ${canceledNote}
-            </div>
+            </div>` : ''}
         </div>
 
         <div class="sprint-detail-sections">

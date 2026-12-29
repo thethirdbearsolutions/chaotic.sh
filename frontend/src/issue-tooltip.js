@@ -3,6 +3,7 @@
  */
 
 import { escapeHtml } from './utils.js';
+import { fieldShown, typeIsSet } from './hidden-fields.js';
 
 // Cache for fetched issues to avoid repeated API calls
 const issueCache = new Map();
@@ -348,15 +349,22 @@ async function fetchIssue(identifier) {
  * Render the tooltip content
  */
 function renderTooltip(issue) {
+    tooltipEl.innerHTML = tooltipHtml(issue);
+}
+
+/** The tooltip's content for an issue (exported for hidden-fields.test.js). */
+export function tooltipHtml(issue) {
     const statusColor = STATUS_COLORS[issue.status] || STATUS_COLORS.backlog;
     const priorityColor = PRIORITY_COLORS[issue.priority] || PRIORITY_COLORS.no_priority;
     const typeLabel = (issue.issue_type || 'task').replace(/_/g, ' ');
+    // A team that hides types sees a type only when it is not task; a set
+    // estimate shows either way, as it does everywhere read-only (CHT-2791).
     const estimateText = issue.estimate != null ? escapeHtml(`${issue.estimate}pt`) : '';
 
-    tooltipEl.innerHTML = `
+    return `
         <div class="issue-tooltip-header">
             <span class="issue-tooltip-id">${escapeHtml(issue.identifier)}</span>
-            <span class="issue-tooltip-type">${escapeHtml(typeLabel)}</span>
+            ${fieldShown('issue_type') || typeIsSet(issue.issue_type) ? `<span class="issue-tooltip-type">${escapeHtml(typeLabel)}</span>` : ''}
             ${estimateText ? `<span class="issue-tooltip-estimate">${estimateText}</span>` : ''}
         </div>
         <div class="issue-tooltip-title">${escapeHtml(issue.title)}</div>
