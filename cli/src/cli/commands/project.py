@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import click
 from rich.panel import Panel
+from ..aliases import UseAliasGroup
 from ..markup import Table, esc
 
 from .shared import _client, console, parse_duration, resolve_content_value, size_text
@@ -80,7 +81,7 @@ def _project_or_current(identifier: str | None) -> dict:
 def register(cli):
     """Register project commands on the CLI group."""
 
-    @cli.group()
+    @cli.group(cls=UseAliasGroup)
     def project():
         """Project management commands."""
         pass

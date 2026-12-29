@@ -1526,3 +1526,58 @@ class TestTeamOwnership:
         result = cli_runner.invoke(cli, ['team', 'role', 'me', 'owner'])
         assert result.exit_code == 0, result.output
         client.update_member_role.assert_called_once_with("test-team-123", "u-me", "owner")
+
+
+class TestUseAliases:
+    """CHT-483: `team switch` / `team select` (and the same for `project`)
+    run `use`, and stay out of --help."""
+
+    @pytest.mark.parametrize("alias", ["switch", "select"])
+    def test_team_alias_runs_use(self, cli_runner, mock_team, tmp_path, monkeypatch, alias):
+        import cli.config as config
+        monkeypatch.setattr(config, "GLOBAL_CONFIG_DIR", tmp_path / "home")
+        monkeypatch.setattr(config, "get_git_root", lambda: None)
+        (tmp_path / "work").mkdir()
+        monkeypatch.chdir(tmp_path / "work")
+        from cli.main import cli, client
+
+        client.get_team = MagicMock(return_value=mock_team)
+        with patch('cli.main.resolve_team_id', return_value='team-uuid-123'), \
+             patch('cli.main.set_current_team') as mock_set_team:
+            result = cli_runner.invoke(cli, ['team', alias, 'CHT'])
+
+        assert result.exit_code == 0, result.output
+        assert 'Switched to team' in result.output
+        assert mock_set_team.call_args.args == ('team-uuid-123',)
+
+    @pytest.mark.parametrize("alias", ["switch", "select"])
+    def test_project_alias_runs_use(self, cli_runner, alias):
+        from cli.main import cli
+
+        project = {"id": "proj-uuid-123", "name": "Engineering", "key": "ENG", "team_id": "team-uuid-123"}
+        with patch('cli.main.resolve_project', return_value=project), \
+             patch('cli.main.set_current_project') as mock_set:
+            result = cli_runner.invoke(cli, ['project', alias, 'ENG'])
+
+        assert result.exit_code == 0, result.output
+        assert 'Switched to project' in result.output
+        mock_set.assert_called_once_with('proj-uuid-123')
+
+    @pytest.mark.parametrize("group", ["team", "project"])
+    def test_aliases_stay_out_of_help_and_errors_say_use(self, cli_runner, group):
+        from cli.main import cli
+
+        help_text = cli_runner.invoke(cli, [group, '--help']).output
+        assert ' use ' in help_text
+        assert 'switch' not in help_text and 'select' not in help_text
+
+        missing = cli_runner.invoke(cli, [group, 'switch'])
+        assert missing.exit_code == 2
+        assert f'{group} use' in missing.output
+
+    def test_an_unknown_command_is_still_unknown(self, cli_runner):
+        from cli.main import cli
+
+        result = cli_runner.invoke(cli, ['team', 'swap'])
+        assert result.exit_code == 2
+        assert "No such command 'swap'" in result.output

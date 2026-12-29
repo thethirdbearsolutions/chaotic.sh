@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import click
 from chaotic_mcp_tools import names
 
+from ..aliases import UseAliasGroup
 from ..output import Fail, yes_option
 from .. import config as cfg
 from ..local_host import is_local_host
@@ -344,7 +345,7 @@ def signed_up_relative(signed_up, invited) -> str:
 def register(cli):
     """Register team commands on the CLI group."""
 
-    @cli.group()
+    @cli.group(cls=UseAliasGroup)
     def team():
         """Team management commands."""
         pass
