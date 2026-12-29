@@ -26,6 +26,7 @@ import traceback
 
 import click
 
+from .aliases import subcommand
 from .markup import plain
 
 OWN_CONTRACT = ("await", "mcp")
@@ -336,9 +337,9 @@ def asks_for_json(group, args):
             option = next((p for p in cmd.params if isinstance(p, click.Option) and arg in p.opts), None)
             if option and not (option.is_flag or option.count or option._flag_needs_value):
                 i += option.nargs
-        elif isinstance(cmd, click.Group) and arg in cmd.commands:
+        elif isinstance(cmd, click.Group) and subcommand(cmd, arg) is not None:
             if cmd is group and arg in OWN_CONTRACT:
                 run = own_contract_run
-            cmd = cmd.commands[arg]
+            cmd = subcommand(cmd, arg)  # `team switch` is `team use` (CHT-483)
         i += 1
     return run if found else False
