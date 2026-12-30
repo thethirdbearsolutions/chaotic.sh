@@ -2177,7 +2177,7 @@
       }
     },
     "ritual_list": {
-      "description": "List a project's rituals: name, trigger, prompt, approval mode and conditions.\n\n`ticket_close` and `ticket_claim` rituals gate a ticket; the others gate\nthe sprint.\n\n`conditions` limit a ticket ritual to the tickets that match, e.g.\n{\"estimate__gte\": 3}. Keys are field__operator (fields estimate,\npriority, issue_type, status, labels; operators eq, in (a list),\ngte/lte (estimate only), contains (labels), isnull) and all must hold. A\nticket with no estimate fails estimate__gte/lte, so \"big or unestimated\"\ntakes a second ritual on {\"estimate__isnull\": true}. No tool creates or\nedits a ritual: use the CLI, `chaotic ritual create` / `ritual update\n--conditions`.",
+      "description": "List a project's rituals: name, trigger, prompt, approval mode and conditions.\n\n`ticket_close` and `ticket_claim` rituals gate a ticket; the others gate\nthe sprint.\n\n`conditions` limit a ticket ritual to the tickets that match, e.g.\n{\"estimate__gte\": 3}. Keys are field__operator (fields estimate,\npriority, issue_type, status, labels, and assignee and sprint by id;\noperators eq, in (a list), gte/lte (estimate only), contains (labels),\nisnull) and all must hold. A\nticket with no estimate fails estimate__gte/lte, so \"big or unestimated\"\ntakes a second ritual on {\"estimate__isnull\": true}. No tool creates or\nedits a ritual: use the CLI, `chaotic ritual create` / `ritual update\n--conditions`.",
       "inputSchema": {
         "properties": {
           "include_inactive": {

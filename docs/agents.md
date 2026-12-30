@@ -2172,8 +2172,12 @@ left to act, to approve a `review` ritual or complete a gate. The notes are
 then kept, and the refusal lists them in `attested`; don't send them again.
 
 Conditions are `field__operator` keys: fields `estimate`, `priority`,
-`issue_type`, `status` and `labels`; operators `eq`, `in`, `gte`,
-`lte`, `contains` and `isnull`. Every key must hold (there is no OR),
+`issue_type`, `status`, `labels`, `assignee` and `sprint`; operators `eq`, `in`, `gte`,
+`lte`, `contains` and `isnull`. `assignee` and `sprint` take ids (`eq`,
+`in`) or `isnull`: `{"assignee__isnull": true}` is a claim ritual for
+picking up a ticket nobody holds. Like every condition they are read on
+the ticket as it is before the claim or close, and an id that names
+nobody in the project is refused when the ritual is saved. Every key must hold (there is no OR),
 and a ticket with no estimate fails `estimate__gte` and `estimate__lte`,
 so a ritual meant for "big or unestimated" tickets needs a second ritual
 on `{"estimate__isnull": true}`. Set them with

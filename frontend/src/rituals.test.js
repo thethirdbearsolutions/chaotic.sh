@@ -46,6 +46,11 @@ describe('rituals.js', () => {
         it('should have correct operators for labels field', () => {
             expect(FIELD_OPERATORS.labels).toEqual(['contains', 'isnull']);
         });
+
+        it('offers assignee and sprint as "is empty" only (CHT-486)', () => {
+            expect(FIELD_OPERATORS.assignee).toEqual(['isnull']);
+            expect(FIELD_OPERATORS.sprint).toEqual(['isnull']);
+        });
     });
 
     describe('OPERATOR_LABELS', () => {
@@ -413,6 +418,14 @@ describe('rituals.js', () => {
         it('keeps non-string stored values exactly when untouched', () => {
             const stored = { estimate__eq: '3', labels__contains: 'backend', priority__eq: null };
             document.body.innerHTML = renderConditionBuilder(stored);
+            expect(collectConditions()).toEqual(stored);
+        });
+
+        it('keeps a stored assignee or sprint id, set from the CLI, when untouched (CHT-486)', () => {
+            const stored = { assignee__eq: 'u-1', sprint__in: ['s-1', 's-2'], assignee__isnull: false };
+            document.body.innerHTML = renderConditionBuilder(stored);
+            const fields = [...document.querySelectorAll('.condition-field')].map(f => f.value);
+            expect(fields).toEqual(['assignee', 'sprint', 'assignee']);
             expect(collectConditions()).toEqual(stored);
         });
 
