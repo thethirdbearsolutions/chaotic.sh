@@ -35,7 +35,7 @@ CONDITIONS_HELP = (
     "assignee and sprint (by id, e.g. '{\"assignee__isnull\": true}' for tickets nobody holds); "
     "operators eq, in (a list), gte and lte (estimate only, and include the value), "
     "contains (labels: a name, or a list the ticket must have all of), isnull (true/false). "
-    "assignee and sprint ids come from `chaotic team members --json` and `chaotic sprint list --json`. "
+    "assignee and sprint ids come from `chaotic team roster --json` (user_id) and `chaotic sprint list --json`. "
     "All conditions must hold (AND; there is no OR). "
     "A ticket with no estimate fails estimate__gte/lte; match it with '{\"estimate__isnull\": true}' "
     "in a second ritual."

@@ -499,6 +499,9 @@ class IssueService:
         is treated as matched: it describes the status a ticket is
         claimed *from*, which a create has none of, so the conservative
         reading is that it applies (PR #373 final check). A
+        `sprint` is the sprint it is created in. `assignee` is read as
+        nobody: conditions read a ticket as it was before the claim, and
+        before a create nobody held it (CHT-486). A
         ROUND_ROBIN or percentage group reports every matching member:
         there is no issue id yet to seed its selection, which is why the
         refusal tells the caller to create the ticket first.
@@ -515,6 +518,7 @@ class IssueService:
             project_id=project_id, identifier="NEW", number=0, title=issue_in.title,
             status=issue_in.status, priority=issue_in.priority,
             issue_type=issue_in.issue_type, estimate=issue_in.estimate,
+            sprint_id=issue_in.sprint_id or None, assignee_id=None,
         )
         probe.labels = labels
         ritual_service = RitualService()

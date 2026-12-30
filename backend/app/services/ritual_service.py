@@ -449,17 +449,20 @@ class RitualService:
         Every refusal reads the same, naming no account (CHT-1785)."""
         if not conditions:
             return
-        held: set[str] = set()
+        held: dict[str, set[str]] = {"assignee": set(), "sprint": set()}
         for key, value in (already or {}).items():
-            if key.split("__")[0] in ("assignee", "sprint"):
-                held.update(value if isinstance(value, list) else [value])
+            field = key.split("__")[0]
+            if field in held:
+                held[field].update(
+                    v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str)
+                )
         project = None
         for key, value in conditions.items():
             field, _, op = key.partition("__")
             if field not in ("assignee", "sprint") or op == "isnull":
                 continue
             for wanted in (value if isinstance(value, list) else [value]):
-                if wanted in held:
+                if wanted in held[field]:
                     continue
                 if field == "sprint":
                     found = await OxydeSprint.objects.filter(id=wanted, project_id=project_id).exists()
@@ -471,7 +474,7 @@ class RitualService:
                     found = bool(project) and await is_eligible_project_member(user, project.team_id, project_id)
                 if not found:
                     what = "a sprint of this project" if field == "sprint" else "somebody who can be assigned work in this project"
-                    where = "chaotic sprint list --json" if field == "sprint" else "chaotic team members --json"
+                    where = "chaotic sprint list --json" if field == "sprint" else "chaotic team roster --json"
                     raise ValueError(f"Condition '{key}': {json.dumps(wanted)} is not {what}; give its id (`{where}` lists them)")
 
     async def create(

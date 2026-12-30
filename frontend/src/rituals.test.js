@@ -429,6 +429,13 @@ describe('rituals.js', () => {
             expect(collectConditions()).toEqual(stored);
         });
 
+        it('saves an edited assignee "is any of" row as a list of ids (CHT-486)', () => {
+            document.body.innerHTML = renderConditionBuilder({ assignee__in: ['u-1'] });
+            document.querySelector('.condition-value').value = 'u-1, u-2';
+            edited(0);
+            expect(collectConditions()).toEqual({ assignee__in: ['u-1', 'u-2'] });
+        });
+
         it('reads a stored "is empty: 0" as no, as the server does', () => {
             document.body.innerHTML = renderConditionBuilder({ estimate__isnull: 0 });
             expect(document.querySelector('.condition-bool').value).toBe('false');

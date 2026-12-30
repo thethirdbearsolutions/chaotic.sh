@@ -2175,9 +2175,13 @@ Conditions are `field__operator` keys: fields `estimate`, `priority`,
 `issue_type`, `status`, `labels`, `assignee` and `sprint`; operators `eq`, `in`, `gte`,
 `lte`, `contains` and `isnull`. `assignee` and `sprint` take ids (`eq`,
 `in`) or `isnull`: `{"assignee__isnull": true}` is a claim ritual for
-picking up a ticket nobody holds. Like every condition they are read on
-the ticket as it is before the claim or close, and an id that names
-nobody in the project is refused when the ritual is saved. Every key must hold (there is no OR),
+picking up a ticket that has no assignee. Like every condition they are
+read on the ticket as it is before the claim or close, so a ticket
+assigned first (to anyone, yourself included) and claimed afterwards no
+longer matches it: it is a condition on the ticket, not a lock. A ticket
+created straight into `in_progress` counts as having had no assignee,
+and as in the sprint it is created in. An id that names nobody in the
+project is refused when the ritual is saved. Every key must hold (there is no OR),
 and a ticket with no estimate fails `estimate__gte` and `estimate__lte`,
 so a ritual meant for "big or unestimated" tickets needs a second ritual
 on `{"estimate__isnull": true}`. Set them with

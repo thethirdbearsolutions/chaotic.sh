@@ -159,3 +159,110 @@ async def test_a_claim_ritual_for_unassigned_tickets_gates_only_those(
         user_id=user2_in_team.id, is_human_request=False,
     )
     assert claimed.status == IssueStatus.IN_PROGRESS
+
+
+@pytest.mark.asyncio
+async def test_a_ticket_created_started_is_read_in_its_sprint_and_unassigned(
+    db, test_project, test_sprint, test_user, make_ritual,
+):
+    """PR #983 review: a create straight into in_progress is a claim of a
+    ticket nobody held before, in the sprint it is created in."""
+    from app.schemas.issue import IssueCreate
+    await make_ritual(
+        name="in-sprint", trigger=RitualTrigger.TICKET_CLAIM,
+        conditions=json.dumps({"sprint__eq": test_sprint.id}),
+    )
+    service = IssueService()
+    with pytest.raises(ClaimRitualsError):
+        await service.create(
+            IssueCreate(title="a", project_id=test_project.id, status=IssueStatus.IN_PROGRESS,
+                        sprint_id=test_sprint.id),
+            test_project, test_user.id, is_human_request=False,
+        )
+    outside = await service.create(
+        IssueCreate(title="b", project_id=test_project.id, status=IssueStatus.IN_PROGRESS),
+        test_project, test_user.id, is_human_request=False,
+    )
+    assert outside.status == IssueStatus.IN_PROGRESS
+    await make_ritual(
+        name="loose", trigger=RitualTrigger.TICKET_CLAIM,
+        conditions=json.dumps({"assignee__isnull": True}),
+    )
+    with pytest.raises(ClaimRitualsError):
+        await service.create(
+            IssueCreate(title="c", project_id=test_project.id, status=IssueStatus.IN_PROGRESS,
+                        assignee_id=test_user.id),
+            test_project, test_user.id, is_human_request=False,
+        )
+
+
+@pytest.mark.asyncio
+async def test_assigning_first_then_claiming_no_longer_matches(
+    db, test_project, test_user, user2_in_team, make_ritual,
+):
+    """Documented, not a lock (PR #983 review): the condition is read on
+    the ticket before the claim, so a ticket assigned first is out of it."""
+    await make_ritual(
+        name="loose", trigger=RitualTrigger.TICKET_CLAIM,
+        conditions=json.dumps({"assignee__isnull": True}),
+    )
+    issue = await OxydeIssue.objects.create(
+        project_id=test_project.id, identifier="PROJ-12", number=12, title="t", creator_id=test_user.id,
+    )
+    service = IssueService()
+    assigned = await service.update(
+        issue, IssueUpdate(assignee_id=user2_in_team.id), user_id=user2_in_team.id, is_human_request=False,
+    )
+    claimed = await service.update(
+        assigned, IssueUpdate(status=IssueStatus.IN_PROGRESS), user_id=user2_in_team.id, is_human_request=False,
+    )
+    assert claimed.status == IssueStatus.IN_PROGRESS
+
+
+@pytest.mark.asyncio
+async def test_patch_with_a_bad_id_is_a_400(client, auth_headers, test_project, db):
+    ritual = await OxydeRitual.objects.create(
+        project_id=test_project.id, name="r", prompt="p", trigger=RitualTrigger.TICKET_CLOSE,
+    )
+    response = await client.patch(
+        f"/api/rituals/{ritual.id}", headers=auth_headers, json={"conditions": {"sprint__eq": "nope"}},
+    )
+    assert response.status_code == 400
+    assert "chaotic sprint list --json" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_who_cannot_be_assigned_here_is_refused(db, test_project, test_team):
+    """A deactivated member, and another project's project-scoped agent
+    in the same team."""
+    from app.oxyde_models.team import OxydeTeamMember
+    from app.enums import TeamRole
+    retired = await OxydeUser.objects.create(email="r@example.com", hashed_password="x", name="R", is_active=False)
+    await OxydeTeamMember.objects.create(team_id=test_team.id, user_id=retired.id, role=TeamRole.MEMBER)
+    sibling = await OxydeProject.objects.create(team_id=test_team.id, name="Ops", key="OPS", color="#000000")
+    scoped = await OxydeUser.objects.create(
+        email="a@example.com", hashed_password="x", name="Scoped", is_agent=True,
+        agent_team_id=test_team.id, agent_project_id=sibling.id,
+    )
+    for who in (retired.id, scoped.id):
+        with pytest.raises(ValueError, match="team roster"):
+            await RitualService().create(
+                RitualCreate(name=f"r-{who[:4]}", prompt="p", trigger="ticket_close",
+                             conditions={"assignee__eq": who}),
+                test_project.id,
+            )
+
+
+@pytest.mark.asyncio
+async def test_held_ids_are_per_field_and_odd_stored_values_do_not_500(db, test_project, test_sprint):
+    ritual = await OxydeRitual.objects.create(
+        project_id=test_project.id, name="r", prompt="p", trigger=RitualTrigger.TICKET_CLOSE,
+        conditions=json.dumps({"sprint__eq": test_sprint.id, "assignee__in": [["odd"], {"x": 1}]}),
+    )
+    service = RitualService()
+    with pytest.raises(ValueError, match="team roster"):
+        await service.update(ritual, RitualUpdate(conditions={"assignee__eq": test_sprint.id}))
+    # A held sprint deleted since still saves.
+    await OxydeSprint.objects.filter(id=test_sprint.id).delete()
+    kept = await service.update(ritual, RitualUpdate(conditions={"sprint__eq": test_sprint.id}))
+    assert json.loads(kept.conditions) == {"sprint__eq": test_sprint.id}
