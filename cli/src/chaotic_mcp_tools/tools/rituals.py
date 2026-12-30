@@ -176,9 +176,9 @@ async def ritual_list(
 
     `conditions` limit a ticket ritual to the tickets that match, e.g.
     {"estimate__gte": 3}. Keys are field__operator (fields estimate,
-    priority, issue_type, status, labels, and assignee and sprint by id;
+    priority, issue_type, status, labels; assignee, sprint by id;
     operators eq, in (a list), gte/lte (estimate only), contains (labels),
-    isnull) and all must hold. A
+    isnull), all must hold. A
     ticket with no estimate fails estimate__gte/lte, so "big or unestimated"
     takes a second ritual on {"estimate__isnull": true}. No tool creates or
     edits a ritual: use the CLI, `chaotic ritual create` / `ritual update
