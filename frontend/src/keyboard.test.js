@@ -1223,6 +1223,45 @@ describe('List Navigation Handler', () => {
             );
         });
 
+        it('t opens the type dropdown on a row with a type chip (CHT-492)', () => {
+            const row = document.querySelectorAll('.issue-row')[1];
+            row.insertAdjacentHTML('afterbegin', '<button class="type-btn"></button>');
+            actions.getSelectedIndex.mockReturnValue(1);
+            const event = makeEvent('t');
+            handler(event);
+            expect(event.preventDefault).toHaveBeenCalled();
+            expect(actions.showInlineDropdown).toHaveBeenCalledWith(event, 'type', 'issue-2', row.querySelector('.type-btn'));
+        });
+
+        it('leaves the second key of a g chord to the global handler (PR #984 review)', () => {
+            const row = document.querySelectorAll('.issue-row')[1];
+            row.insertAdjacentHTML('afterbegin', '<button class="type-btn"></button>');
+            actions.getSelectedIndex.mockReturnValue(1);
+            const navigateTo = vi.fn();
+            const global = createKeyboardHandler({
+                navigateTo, isModalOpen: () => false, closeDropdowns: vi.fn(), isDetailViewActive: () => false,
+            });
+            for (const key of ['t', 's', 'p']) {
+                global(makeEvent('g'));
+                const event = makeEvent(key);
+                handler(event); // the list's handler runs first
+                expect(actions.showInlineDropdown).not.toHaveBeenCalled();
+                global(event);
+            }
+            expect(navigateTo.mock.calls.map(c => c[0])).toEqual(['people', 'sprints', 'projects']);
+            // The chord is over: t opens the picker again.
+            handler(makeEvent('t'));
+            expect(actions.showInlineDropdown).toHaveBeenCalled();
+        });
+
+        it('t does nothing where the team hides types: no chip (CHT-492)', () => {
+            actions.getSelectedIndex.mockReturnValue(0);
+            const event = makeEvent('t');
+            handler(event);
+            expect(event.preventDefault).not.toHaveBeenCalled();
+            expect(actions.showInlineDropdown).not.toHaveBeenCalled();
+        });
+
         it('does nothing when no item selected', () => {
             actions.getSelectedIndex.mockReturnValue(-1);
             handler(makeEvent('s'));

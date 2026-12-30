@@ -34,8 +34,7 @@ let _labelToggleQueue = Promise.resolve();
 
 // Maps an API field name -> the row trigger button's data-dropdown-type, so a
 // completed inline edit can return focus to the right control (CHT-1293).
-// issue_type is intentionally absent: it isn't editable from a list row (it
-// renders as a static badge, no trigger button), so there's nothing to refocus.
+// A row's type chip became a trigger with CHT-492.
 // The Issues list's group-by choice -> the field it groups on (CHT-1915).
 const GROUP_FIELD = {
     status: 'status',
@@ -79,6 +78,7 @@ const DROPDOWN_TYPE_FOR_FIELD = {
     assignee_id: 'assignee',
     estimate: 'estimate',
     sprint_id: 'sprint',
+    issue_type: 'type',
 };
 
 /**
@@ -1107,7 +1107,14 @@ function rerenderIssueRow(issueId, field, issue, { focus }) {
     const newRow = visibleIssueRow(issueId);
     const dropdownType = DROPDOWN_TYPE_FOR_FIELD[field];
     const trigger = dropdownType && newRow?.querySelector(`[data-dropdown-type="${dropdownType}"]`);
-    if (trigger) trigger.focus({ preventScroll: true });
+    if (!trigger) return;
+    trigger.focus({ preventScroll: true });
+    if (document.activeElement !== trigger) {
+        // A task's type chip shows only while its row has focus (CHT-492):
+        // focus the row's title first, then the chip it brings out.
+        newRow.querySelector('.issue-title')?.focus({ preventScroll: true });
+        trigger.focus({ preventScroll: true });
+    }
 }
 
 // Re-render the row and the detail sidebar from the state as it now is.

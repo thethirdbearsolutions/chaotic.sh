@@ -47,6 +47,7 @@ const SHORTCUT_GROUPS = [
             { key: 's', description: 'Change status' },
             { key: 'p', description: 'Change priority' },
             { key: 'a', description: 'Change assignee' },
+            { key: 't', description: 'Change type', field: 'issue_type' },
         ],
     },
     {

@@ -3242,6 +3242,34 @@ input[type="checkbox"] {
         display: none;
     }
 
+    /* ...and its chip, a button since CHT-492, shows when you point at the
+       ticket's key or select the row, so a task can be changed too. Not on
+       any hover of the row: the title would jump as the pointer passes. */
+    :is(#issues-list, #my-issues-list) .issue-row[data-issue-type="task"] .type-btn {
+        display: none;
+    }
+    :is(#issues-list, #my-issues-list) .issue-row[data-issue-type="task"]:is(.keyboard-selected, :focus-within) .type-btn,
+    :is(#issues-list, #my-issues-list) .issue-row[data-issue-type="task"] .issue-identifier:hover + .type-btn,
+    :is(#issues-list, #my-issues-list) .issue-row[data-issue-type="task"] .type-btn:hover {
+        display: flex;
+    }
+    :is(#issues-list, #my-issues-list) .issue-row[data-issue-type="task"] .type-btn .issue-type-badge {
+        display: inline-block;
+        opacity: 0.6;
+    }
+    /* It starts where the key ends, over the row's gap, so the pointer
+       goes from the key onto it without passing over nothing. */
+    :is(#issues-list, #my-issues-list) .issue-row[data-issue-type="task"] .issue-icon-btn.type-btn {
+        margin-left: -6px;
+        padding-left: 6px;
+    }
+    /* Nothing to point with on a touch screen: always show it there. */
+    @media (hover: none) {
+        :is(#issues-list, #my-issues-list) .issue-row[data-issue-type="task"] .type-btn {
+            display: flex;
+        }
+    }
+
     :is(#issues-list, #my-issues-list) .issue-row .issue-date {
         font-size: 12px;
         color: var(--text-muted);
@@ -3374,6 +3402,13 @@ input[type="checkbox"] {
 .property-value.out-of-scale {
     color: var(--warning-color);
     font-style: italic;
+}
+
+.issue-icon-btn.type-btn,
+:is(#issues-list, #my-issues-list) .issue-icon-btn.type-btn {
+    /* Sized to its chip on every screen (CHT-492); beats the lists' 22px. */
+    width: auto;
+    padding: 0;
 }
 
 .sprint-btn {
