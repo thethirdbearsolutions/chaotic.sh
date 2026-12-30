@@ -505,6 +505,21 @@ describe('issue-list', () => {
             expect(formatEstimate).not.toHaveBeenCalled();
         });
 
+        it('draws the type chip as a button that opens the type picker (CHT-492)', () => {
+            const issue = {
+                id: 'issue-9', title: 'T', identifier: 'TEST-9', status: 'todo', priority: 'medium',
+                issue_type: 'bug', project_id: 'p1', created_at: '2024-01-15T10:00:00Z',
+            };
+            const row = document.createElement('div');
+            row.innerHTML = renderIssueRow(issue);
+            const btn = row.querySelector('.type-btn');
+            expect(btn.tagName).toBe('BUTTON');
+            expect(btn.dataset.action).toBe('show-inline-dropdown');
+            expect(btn.dataset.dropdownType).toBe('type');
+            expect(btn.dataset.issueId).toBe('issue-9');
+            expect(btn.querySelector('.issue-type-badge.type-bug')).not.toBeNull();
+        });
+
         it('renders issue with all basic fields', () => {
             const issue = {
                 id: 'issue-1',

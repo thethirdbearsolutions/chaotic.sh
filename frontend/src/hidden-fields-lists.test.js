@@ -116,7 +116,8 @@ async function sprintPage() {
 const CONTROLS = {
     issue_type: {
         filterMenu: ['[data-category="type"]', '[data-action="set-group-by"][data-value="type"]'],
-        plainRow: ['.issue-type-badge'],
+        plainRow: ['.issue-type-badge', '.type-btn'],
+        filledRow: ['.type-btn'],
         tooltip: ['.issue-tooltip-type'],
         columns: ['type'],
     },

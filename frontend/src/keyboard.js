@@ -453,6 +453,12 @@ export function createListNavigationHandler(actions) {
             case 'a':
                 triggerInlineDropdown(e, selectedIndex, 'assignee', 'assignee-btn');
                 break;
+            case 't':
+                // Only where the row has a type chip: a team can hide types (CHT-492).
+                if (getSelectedItem(selectedIndex)?.querySelector('.type-btn')) {
+                    triggerInlineDropdown(e, selectedIndex, 'type', 'type-btn');
+                }
+                break;
             case 'Escape':
                 if (selectedIndex >= 0) {
                     e.preventDefault();

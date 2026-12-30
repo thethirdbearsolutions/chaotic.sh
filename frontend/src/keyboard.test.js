@@ -1223,6 +1223,24 @@ describe('List Navigation Handler', () => {
             );
         });
 
+        it('t opens the type dropdown on a row with a type chip (CHT-492)', () => {
+            const row = document.querySelectorAll('.issue-row')[1];
+            row.insertAdjacentHTML('afterbegin', '<button class="type-btn"></button>');
+            actions.getSelectedIndex.mockReturnValue(1);
+            const event = makeEvent('t');
+            handler(event);
+            expect(event.preventDefault).toHaveBeenCalled();
+            expect(actions.showInlineDropdown).toHaveBeenCalledWith(event, 'type', 'issue-2', row.querySelector('.type-btn'));
+        });
+
+        it('t does nothing where the team hides types: no chip (CHT-492)', () => {
+            actions.getSelectedIndex.mockReturnValue(0);
+            const event = makeEvent('t');
+            handler(event);
+            expect(event.preventDefault).not.toHaveBeenCalled();
+            expect(actions.showInlineDropdown).not.toHaveBeenCalled();
+        });
+
         it('does nothing when no item selected', () => {
             actions.getSelectedIndex.mockReturnValue(-1);
             handler(makeEvent('s'));
