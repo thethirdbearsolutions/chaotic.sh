@@ -3257,6 +3257,18 @@ input[type="checkbox"] {
         display: inline-block;
         opacity: 0.6;
     }
+    /* It starts where the key ends, over the row's gap, so the pointer
+       goes from the key onto it without passing over nothing. */
+    :is(#issues-list, #my-issues-list) .issue-row[data-issue-type="task"] .issue-icon-btn.type-btn {
+        margin-left: -6px;
+        padding-left: 6px;
+    }
+    /* Nothing to point with on a touch screen: always show it there. */
+    @media (hover: none) {
+        :is(#issues-list, #my-issues-list) .issue-row[data-issue-type="task"] .type-btn {
+            display: flex;
+        }
+    }
 
     :is(#issues-list, #my-issues-list) .issue-row .issue-date {
         font-size: 12px;

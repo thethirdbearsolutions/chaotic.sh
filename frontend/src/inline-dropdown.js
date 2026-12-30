@@ -1107,7 +1107,14 @@ function rerenderIssueRow(issueId, field, issue, { focus }) {
     const newRow = visibleIssueRow(issueId);
     const dropdownType = DROPDOWN_TYPE_FOR_FIELD[field];
     const trigger = dropdownType && newRow?.querySelector(`[data-dropdown-type="${dropdownType}"]`);
-    if (trigger) trigger.focus({ preventScroll: true });
+    if (!trigger) return;
+    trigger.focus({ preventScroll: true });
+    if (document.activeElement !== trigger) {
+        // A task's type chip shows only while its row has focus (CHT-492):
+        // focus the row's title first, then the chip it brings out.
+        newRow.querySelector('.issue-title')?.focus({ preventScroll: true });
+        trigger.focus({ preventScroll: true });
+    }
 }
 
 // Re-render the row and the detail sidebar from the state as it now is.

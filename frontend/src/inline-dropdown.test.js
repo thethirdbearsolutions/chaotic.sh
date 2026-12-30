@@ -858,7 +858,32 @@ describe('inline-dropdown', () => {
             expect(document.activeElement).toBe(trigger);
         });
 
-        it('no-ops focus restoration when the field has no list trigger (issue_type)', async () => {
+        it('returns focus to the type chip, through the title when the chip only shows with focus (CHT-492)', async () => {
+            api.updateIssue.mockResolvedValue({ id: 'issue-1', issue_type: 'task' });
+            getIssues.mockReturnValue([{ id: 'issue-1', issue_type: 'bug' }]);
+            const rowHtml =
+                '<div class="issue-row" data-issue-id="issue-1"><a class="issue-title" href="#">T</a>' +
+                '<button class="type-btn" data-dropdown-type="type">Task</button></div>';
+            renderIssueRow.mockReturnValue(rowHtml);
+            document.body.innerHTML =
+                '<div id="issues-list"><div class="issue-row" data-issue-id="issue-1">' +
+                '<button data-dropdown-type="type">Bug</button></div></div>';
+            // As in a browser: the chip can't take focus until the row has it.
+            const realFocus = HTMLElement.prototype.focus;
+            const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (opts) {
+                if (this.classList.contains('type-btn') && !this.closest('.issue-row')?.contains(document.activeElement)) return;
+                return realFocus.call(this, opts);
+            });
+            try {
+                await updateIssueField('issue-1', 'issue_type', 'task');
+                expect(document.activeElement.classList.contains('type-btn')).toBe(true);
+            } finally {
+                focusSpy.mockRestore();
+                renderIssueRow.mockReset();
+            }
+        });
+
+        it('no-ops focus restoration when the row has no type trigger (types hidden)', async () => {
             api.updateIssue.mockResolvedValue({ id: 'issue-1', issue_type: 'bug' });
             getIssues.mockReturnValue([{ id: 'issue-1' }]);
             renderIssueRow.mockReturnValueOnce('<div class="issue-row" data-issue-id="issue-1">no triggers</div>');

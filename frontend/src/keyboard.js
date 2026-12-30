@@ -43,7 +43,18 @@ import { ISSUE_NAV_ROWS, isTextEntry } from './constants.js';
  *   menu is open (CHT-1873).
  * @returns {Function} The keydown event handler
  */
+// A `g` chord is waiting for its second key. The list handlers run before
+// the global one, so they read this and leave `g s`, `g p`, `g t`... to it
+// rather than opening a field picker on the selected row (PR #984 review).
+let navChordPending = false;
+
+/** True between `g` and the key that completes (or abandons) the chord. */
+export function isNavChordPending() {
+    return navChordPending;
+}
+
 export function createKeyboardHandler(actions) {
+    navChordPending = false;
     let waitingForNavKey = false;
     let navKeyTimeout = null;
 
@@ -124,13 +135,15 @@ export function createKeyboardHandler(actions) {
         // Navigation shortcuts (g + key for "go to")
         if (e.key === 'g') {
             waitingForNavKey = true;
+            navChordPending = true;
             clearTimeout(navKeyTimeout);
-            navKeyTimeout = setTimeout(() => { waitingForNavKey = false; }, 1000);
+            navKeyTimeout = setTimeout(() => { waitingForNavKey = false; navChordPending = false; }, 1000);
             return;
         }
 
         if (waitingForNavKey) {
             waitingForNavKey = false;
+            navChordPending = false;
             clearTimeout(navKeyTimeout);
             // CHT-1215 (review finding 2): 6 of the g-prefix targets collide
             // with the issue detail view's own s/p/a/e/t/d shortcut map (its
@@ -404,6 +417,8 @@ export function createListNavigationHandler(actions) {
         // handler owns Arrow/Enter — yield so we don't move the list cursor
         // underneath it (CHT-1290).
         if (actions.isInlineDropdownOpen?.()) return;
+        // The second key of `g s` / `g p` / `g t` is the global handler's.
+        if (isNavChordPending()) return;
 
         // Only a cursor move can reach past the painted rows; the other keys
         // act on the selected row, which is painted already (CHT-1897).

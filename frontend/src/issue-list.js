@@ -805,7 +805,7 @@ export function renderIssueRow(issue) {
                 <span class="issue-identifier">${issue.identifier}</span>
                 ${fieldShown('issue_type')
                     // Changed from the list like status or priority (CHT-492).
-                    ? `<button class="issue-icon-btn type-btn" data-action="show-inline-dropdown" data-dropdown-type="type" data-issue-id="${escapeAttr(issue.id)}" title="Type: ${formatIssueType(issue.issue_type)}"><span class="issue-type-badge type-${issue.issue_type || 'task'}">${formatIssueType(issue.issue_type)}</span></button>`
+                    ? `<button class="issue-icon-btn type-btn" data-action="show-inline-dropdown" data-dropdown-type="type" data-issue-id="${escapeAttr(issue.id)}" title="Type: ${escapeAttr(formatIssueType(issue.issue_type))}" aria-label="Type: ${escapeAttr(formatIssueType(issue.issue_type))}"><span class="issue-type-badge type-${escapeAttr(issue.issue_type || 'task')}">${escapeHtml(formatIssueType(issue.issue_type))}</span></button>`
                     : typeIsSet(issue.issue_type) ? `<span class="issue-type-badge type-${issue.issue_type || 'task'}">${formatIssueType(issue.issue_type)}</span>` : ''}
                 <a class="issue-title" href="/issue/${encodeURIComponent(issue.identifier)}" data-action="navigate-issue" data-issue-id="${escapeAttr(issue.id)}">${highlightSearchMatch(issue.title, searchQuery)}${descriptionSnippet ? ` <span class="issue-search-snippet" title="Matched in description">— ${descriptionSnippet}</span>` : ''}</a>
             </div>
