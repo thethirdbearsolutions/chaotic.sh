@@ -12,7 +12,11 @@ const FIELD_OPERATORS = {
     priority: ['eq', 'in', 'isnull'],
     issue_type: ['eq', 'in', 'isnull'],
     status: ['eq', 'in', 'isnull'],
-    labels: ['contains', 'isnull']
+    labels: ['contains', 'isnull'],
+    // By id from the CLI or MCP (CHT-486); here only "is empty", which
+    // needs no id. A stored id row is shown and saved back as it is.
+    assignee: ['isnull'],
+    sprint: ['isnull']
 };
 
 const OPERATOR_LABELS = {

@@ -15,6 +15,7 @@ and this project adheres to [PEP 440](https://peps.python.org/pep-0440/) version
 - A team admin can turn off fields (issue types, estimates, due dates, labels, templates) in Edit Team → Fields, or with `chaotic team update --hide estimate` (`--show` undoes it). New issue, Edit Issue and an issue's side panel then leave them out; values already set still show. Nothing is deleted. (CHT-2789, CHT-2790, CHT-2800)
 - In the web app, fields a team turns off also leave the Issues list, its Filter menu, sprint pages, issue tooltips and the Query page's column choices. A value a ticket already has still shows, and a link that already filters by a hidden field still filters. (CHT-2791)
 - `chaotic team switch` and `team select` now pick your current team, just like `chaotic team use`; `project switch` and `project select` work like `project use`. Before, they failed with "No such command". (CHT-483)
+- A claim or close ritual can now apply only to tickets with no assignee, with certain assignees, or in a given sprint, e.g. `--conditions '{"assignee__isnull": true}'` on `chaotic ritual create` or `ritual update`. `assignee__eq`/`__in` and `sprint__eq`/`__in` take ids; an id from outside the project is refused. Needs an up-to-date server. (CHT-486)
 - In the web app, the Board can show one sprint: a picker beside List/Board offers all sprints (the default), no sprint, the active one, or any sprint by name. The choice stays in the address (`/board?sprint=current`), so links and switching to the List keep it. (CHT-467)
 
 ### Fixed

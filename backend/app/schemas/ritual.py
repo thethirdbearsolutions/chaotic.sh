@@ -22,7 +22,8 @@ def _coerce_enum(enum_cls, v):
     return v
 
 # Supported condition fields and operators
-CONDITION_FIELDS = {"estimate", "priority", "issue_type", "status", "labels"}
+# assignee and sprint compare ids (CHT-486): assignee__isnull, sprint__eq "<sprint id>".
+CONDITION_FIELDS = {"estimate", "priority", "issue_type", "status", "labels", "assignee", "sprint"}
 CONDITION_OPERATORS = {"eq", "in", "gte", "lte", "contains", "isnull"}
 
 

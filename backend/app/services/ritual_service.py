@@ -439,6 +439,44 @@ class RitualService:
                 "Ask a team admin to turn it on in the project's ritual settings."
             )
 
+    async def _check_condition_rows(
+        self, conditions: dict | None, project_id: str, already: dict | None = None,
+    ) -> None:
+        """Refuse an assignee or sprint id that names nobody in this project
+        (CHT-486): a mistyped id would leave the ritual matching nothing,
+        without a word. Ids the ritual already holds are kept as they are,
+        so editing its prompt never fails on an agent retired since.
+        Every refusal reads the same, naming no account (CHT-1785)."""
+        if not conditions:
+            return
+        held: dict[str, set[str]] = {"assignee": set(), "sprint": set()}
+        for key, value in (already or {}).items():
+            field = key.split("__")[0]
+            if field in held:
+                held[field].update(
+                    v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str)
+                )
+        project = None
+        for key, value in conditions.items():
+            field, _, op = key.partition("__")
+            if field not in ("assignee", "sprint") or op == "isnull":
+                continue
+            for wanted in (value if isinstance(value, list) else [value]):
+                if wanted in held[field]:
+                    continue
+                if field == "sprint":
+                    found = await OxydeSprint.objects.filter(id=wanted, project_id=project_id).exists()
+                else:
+                    from app.auth.reach import is_eligible_project_member
+                    if project is None:
+                        project = await OxydeProject.objects.get_or_none(id=project_id)
+                    user = await OxydeUser.objects.get_or_none(id=wanted)
+                    found = bool(project) and await is_eligible_project_member(user, project.team_id, project_id)
+                if not found:
+                    what = "a sprint of this project" if field == "sprint" else "somebody who can be assigned work in this project"
+                    where = "chaotic sprint list --json" if field == "sprint" else "chaotic team roster --json"
+                    raise ValueError(f"Condition '{key}': {json.dumps(wanted)} is not {what}; give its id (`{where}` lists them)")
+
     async def create(
         self, ritual_in: RitualCreate, project_id: str, *, by_person: bool = False,
     ) -> OxydeRitual:
@@ -476,6 +514,7 @@ class RitualService:
                         f"Got: {ritual_in.weight}"
                     )
 
+        await self._check_condition_rows(ritual_in.conditions, project_id)
         # Serialize conditions to JSON if provided
         conditions_json = None
         if ritual_in.conditions is not None:
@@ -600,6 +639,14 @@ class RitualService:
         # Serialize conditions to JSON if provided
         if "conditions" in update_data:
             if update_data["conditions"] is not None:
+                try:
+                    stored = json.loads(ritual.conditions) if ritual.conditions else None
+                except json.JSONDecodeError:
+                    stored = None
+                await self._check_condition_rows(
+                    update_data["conditions"], ritual.project_id,
+                    stored if isinstance(stored, dict) else None,
+                )
                 update_data["conditions"] = json.dumps(update_data["conditions"])
 
         # Leaving a group (regroup, ungroup) or going inactive through update
@@ -984,7 +1031,7 @@ class RitualService:
         waits on: see sprint_rotation.check_limbo."""
         return await sprint_rotation.check_limbo(project_id)
 
-    CONDITION_FIELDS = {"estimate", "priority", "issue_type", "status", "labels"}
+    CONDITION_FIELDS = {"estimate", "priority", "issue_type", "status", "labels", "assignee", "sprint"}
     CONDITION_OPERATORS = {"eq", "in", "gte", "lte", "contains", "isnull"}
 
     def _evaluate_conditions(self, ritual: OxydeRitual, issue: OxydeIssue) -> bool:
@@ -1049,6 +1096,12 @@ class RitualService:
                     actual_value = None
             elif field == "labels":
                 actual_value = label_names
+            elif field == "assignee":
+                # Ids, as stored (CHT-486). Read before the change, like
+                # every field: a claim ritual sees who held it before.
+                actual_value = issue.assignee_id
+            elif field == "sprint":
+                actual_value = issue.sprint_id
             else:
                 return False
 
