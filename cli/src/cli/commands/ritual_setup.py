@@ -35,6 +35,7 @@ CONDITIONS_HELP = (
     "assignee and sprint (by id, e.g. '{\"assignee__isnull\": true}' for tickets nobody holds); "
     "operators eq, in (a list), gte and lte (estimate only, and include the value), "
     "contains (labels: a name, or a list the ticket must have all of), isnull (true/false). "
+    "assignee and sprint ids come from `chaotic team members --json` and `chaotic sprint list --json`. "
     "All conditions must hold (AND; there is no OR). "
     "A ticket with no estimate fails estimate__gte/lte; match it with '{\"estimate__isnull\": true}' "
     "in a second ritual."
@@ -208,7 +209,7 @@ def register(ritual):
     @click.option("--group", help="Name of ritual group (members must share a trigger; use empty string '' to remove from group)")
     @click.option("--weight", type=float, help="Weight for random selection in group")
     @click.option("--percentage", type=float, help="Percentage chance (0-100) for PERCENTAGE mode groups")
-    @click.option("--conditions", help=CONDITIONS_HELP + " Use '{}' to clear.")
+    @click.option("--conditions", help=CONDITIONS_HELP + " Replaces every condition the ritual has, so give them all; '{}' clears them.")
     @click.option("--no-claim-before-approval", "claims_wait", is_flag=True,
                   help="Make claims wait for a human's approval again. Letting them go ahead of it "
                        "is turned on only in the web app, by a person signed in there (CHT-1379)")

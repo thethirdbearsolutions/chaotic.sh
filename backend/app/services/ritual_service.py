@@ -471,7 +471,8 @@ class RitualService:
                     found = bool(project) and await is_eligible_project_member(user, project.team_id, project_id)
                 if not found:
                     what = "a sprint of this project" if field == "sprint" else "somebody who can be assigned work in this project"
-                    raise ValueError(f"Condition '{key}': {json.dumps(wanted)} is not {what}; give its id")
+                    where = "chaotic sprint list --json" if field == "sprint" else "chaotic team members --json"
+                    raise ValueError(f"Condition '{key}': {json.dumps(wanted)} is not {what}; give its id (`{where}` lists them)")
 
     async def create(
         self, ritual_in: RitualCreate, project_id: str, *, by_person: bool = False,
