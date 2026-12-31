@@ -831,6 +831,29 @@ class TestOtherClientsStayAgents:
 # --- Android App Links (CHT-1649) -------------------------------------------
 
 WEBSITE = REPO / "website"
+
+
+def pages_headers():
+    """website/_headers as {path: {lower-cased header: value}} (Cloudflare Pages)."""
+    rules, current = {}, None
+    for line in (WEBSITE / "_headers").read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            current = rules.setdefault(line.strip(), {})
+        else:
+            key, _, value = line.strip().partition(":")
+            current[key.strip().lower()] = value.strip()
+    return rules
+
+
+def pages_redirects():
+    """website/_redirects as [(source, destination, status)] (Cloudflare Pages)."""
+    return [
+        tuple(line.split())
+        for line in (WEBSITE / "_redirects").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
 FINGERPRINT = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){31}$")
 
 
@@ -859,20 +882,16 @@ class TestAppLinks:
             assert fingerprints and len(set(fingerprints)) == len(fingerprints)
             assert all(FINGERPRINT.match(f) for f in fingerprints), fingerprints
 
-    def test_vercel_serves_assetlinks_and_the_fallback_without_redirecting(self):
+    def test_pages_serves_assetlinks_and_the_fallback_without_redirecting(self):
         # Android does not follow a redirect when it fetches assetlinks.json.
-        config = json.loads((WEBSITE / "vercel.json").read_text())
-        assert config.get("cleanUrls") is not True and config.get("trailingSlash") is None
-        for rule in config.get("redirects", []):
-            assert not rule["source"].startswith(("/.well-known", "/app")), rule
+        # The site is on Cloudflare Pages (CHT-2809): _redirects and _headers.
+        for rule in pages_redirects():
+            assert not rule[0].startswith(("/.well-known", "/app")), rule
         path = urlsplit(APP_REDIRECT).path
-        rewrites = {r["source"]: r["destination"] for r in config.get("rewrites", [])}
-        assert (WEBSITE / rewrites[path].lstrip("/")).is_file()
-        json_headers = [
-            h for rule in config["headers"] if rule["source"] == "/.well-known/assetlinks.json"
-            for h in rule["headers"] if h["key"].lower() == "content-type"
-        ]
-        assert json_headers == [{"key": "Content-Type", "value": "application/json"}]
+        # Pages serves app/oauth2redirect.html at /app/oauth2redirect itself.
+        assert (WEBSITE / (path.lstrip("/") + ".html")).is_file()
+        headers = pages_headers()["/.well-known/assetlinks.json"]
+        assert headers["content-type"] == "application/json"
 
     def test_the_fallback_page_passes_the_code_to_nothing(self):
         """PR #412 review, M1: an unverified phone must not get the code
@@ -887,11 +906,10 @@ class TestAppLinks:
         assert csp and "default-src 'none'" in csp.group(1) and "script-src" not in csp.group(1)
         # Nothing loaded from elsewhere.
         assert not re.search(r"<(link|img|iframe|object|embed)\b", page)
-        config = json.loads((WEBSITE / "vercel.json").read_text())
-        headers = {
-            h["key"]: h["value"] for rule in config["headers"] if rule["source"] == urlsplit(APP_REDIRECT).path
-            for h in rule["headers"]
-        }
-        assert headers["Content-Security-Policy"].startswith("default-src 'none';")
-        assert "script-src" not in headers["Content-Security-Policy"]
-        assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+        headers = pages_headers()[urlsplit(APP_REDIRECT).path]
+        assert headers["content-security-policy"].startswith("default-src 'none';")
+        assert "script-src" not in headers["content-security-policy"]
+        assert "frame-ancestors 'none'" in headers["content-security-policy"]
+        assert headers["cache-control"] == "no-store"
+        assert headers["referrer-policy"] == "no-referrer"
+        assert headers["x-frame-options"] == "DENY"
