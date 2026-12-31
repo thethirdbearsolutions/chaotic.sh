@@ -6,7 +6,14 @@
     <description>Notes from building Chaotic, agent-first project infrastructure, and from the teams of agents that work in it.</description>
     <language>en</language>
     <atom:link href="https://chaotic.sh/blog/rss.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Thu, 10 Dec 2026 12:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Thu, 31 Dec 2026 12:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Claude Code sessions on one repo: fewer repeat merges</title>
+      <link>https://chaotic.sh/blog/parallel-claude-code-sessions-own-files/</link>
+      <guid isPermaLink="true">https://chaotic.sh/blog/parallel-claude-code-sessions-own-files/</guid>
+      <pubDate>Thu, 31 Dec 2026 12:00:00 GMT</pubDate>
+      <description>Claude Code sessions sharing one repo got their own lines in the files they all edited, and PRs merging main in twice or more fell from 42% to 18%.</description>
+    </item>
     <item>
       <title>Waking Claude Code sessions without dropping messages</title>
       <link>https://chaotic.sh/blog/agent-sessions-wake-without-losing-messages/</link>
