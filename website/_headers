@@ -1,0 +1,11 @@
+# Cloudflare Pages headers (CHT-2809; these were in vercel.json).
+# Pages serves app/oauth2redirect.html at /app/oauth2redirect without a rewrite.
+/.well-known/assetlinks.json
+  Content-Type: application/json
+  Cache-Control: public, max-age=300
+
+/app/oauth2redirect
+  Cache-Control: no-store
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY

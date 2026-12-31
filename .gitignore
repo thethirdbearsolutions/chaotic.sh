@@ -61,7 +61,6 @@ frontend/index.html
 Thumbs.db
 
 # Vercel
-.vercel
 
 # Built by frontend/next
 frontend/static/next/
