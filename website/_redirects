@@ -1,0 +1,3 @@
+# Cloudflare Pages redirects (CHT-2809; these were in vercel.json)
+/docs https://github.com/thethirdbearsolutions/chaotic.sh/tree/main/docs 302
+/docs/* https://github.com/thethirdbearsolutions/chaotic.sh/tree/main/docs/:splat 302
